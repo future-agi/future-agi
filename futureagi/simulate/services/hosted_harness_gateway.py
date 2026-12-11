@@ -1955,7 +1955,20 @@ _SOURCE_SCAN_SUFFIXES = (
     ".env.example",
 )
 _SOURCE_SCAN_NAMES = {"dockerfile", "pipfile", "package.json", "pyproject.toml"}
-_SOURCE_SCAN_SKIP_DIRS = ("/node_modules/", "/.git/", "/.venv/", "/venv/", "/dist/")
+_SOURCE_SCAN_SKIP_DIRS = (
+    "/node_modules/",
+    "/.git/",
+    "/.venv/",
+    "/venv/",
+    "/dist/",
+    "/build/",
+    "/.next/",
+    "/__pycache__/",
+    "/tests/",
+    "/test/",
+    "/__tests__/",
+    "/vendor/",
+)
 _SOURCE_SCAN_MAX_FILE_BYTES = 512 * 1024
 _SOURCE_SCAN_MAX_FILES = 4000
 
@@ -2020,14 +2033,12 @@ _VAPI_ASSISTANT_KEYS = (
     re.compile(r'"firstMessage"\s*:'),
     re.compile(r'"(?:voice|transcriber)"\s*:'),
 )
-_MANIFEST_NAMES = {"package.json", "pyproject.toml", "pipfile", "pnpm-lock.yaml"}
+_MANIFEST_NAMES = {"package.json", "pyproject.toml", "pipfile"}
 
 
 def _is_manifest(name: str) -> bool:
-    return (
-        name in _MANIFEST_NAMES
-        or name.endswith((".lock", "-lock.json"))
-        or (name.startswith("requirements") and name.endswith(".txt"))
+    return name in _MANIFEST_NAMES or (
+        name.startswith("requirements") and name.endswith(".txt")
     )
 
 
@@ -2047,8 +2058,8 @@ def _python_imports(text: str) -> set[str]:
 
 
 def _connectors_in(name: str, text: str) -> set[str]:
-    """Connectors one file shows. Packages count in manifests and lock files, imports
-    in code, the host and env names in code and config, and in any other .json only a
+    """Connectors one file shows. Packages count in manifests, imports in code,
+    the host and env names in code and config, and in any other .json only a
     Vapi assistant config. Other .txt files are data and never count."""
     signatures = _CONNECTOR_SIGNATURES.items()
     if _is_manifest(name):
@@ -2071,8 +2082,12 @@ def _connectors_in(name: str, text: str) -> set[str]:
 
 
 def _hard_env_reads(name_pattern: str) -> tuple[re.Pattern[str], ...]:
-    """Env-var reads that raise when unset (Python ``os.environ["X"]``)."""
-    return (re.compile(r"""\benviron\s*\[\s*["']""" + name_pattern + r"""["']"""),)
+    """Env-var reads that raise when unset (Python ``os.environ["X"]``), not assignments."""
+    return (
+        re.compile(
+            r"""\benviron\s*\[\s*["']""" + name_pattern + r"""["']\s*\](?!\s*=(?!=))"""
+        ),
+    )
 
 
 def _nullable_js_env_reads(name_pattern: str) -> tuple[re.Pattern[str], ...]:
@@ -2138,6 +2153,7 @@ def _in_agent_reach(member_name: str, subfolder: str | None) -> bool:
 
 
 def _source_texts(archive: bytes, subfolder: str | None) -> Iterator[tuple[str, str]]:
+    folder = (subfolder or "").strip("/")
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         scanned = 0
         for member in tar:
@@ -2145,9 +2161,15 @@ def _source_texts(archive: bytes, subfolder: str | None) -> Iterator[tuple[str, 
                 continue
             if not _in_agent_reach(member.name, subfolder):
                 continue
-            path = "/" + member.name.lower()
-            if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
+            rel = member.name.removeprefix("./").removeprefix("source/")
+            if folder:
+                if rel.startswith(f"{folder}/"):
+                    below = "/" + rel[len(folder) + 1 :].lower()
+                    if any(skip in below for skip in _SOURCE_SCAN_SKIP_DIRS):
+                        continue
+            elif any(skip in ("/" + rel.lower()) for skip in _SOURCE_SCAN_SKIP_DIRS):
                 continue
+            path = "/" + member.name.lower()
             name = path.rsplit("/", 1)[-1]
             if name not in _SOURCE_SCAN_NAMES and not name.endswith(
                 _SOURCE_SCAN_SUFFIXES
@@ -2304,26 +2326,509 @@ def detect_source_api_keys(
     return detect_source_api_key_reads(archive, subfolder=subfolder)[0]
 
 
+_JS_PROCESS_ENV = r"""(?:(?:globalThis|global)\.)?process\.env"""
+_JS_ENV_OBJECT = rf"""(?:{_JS_PROCESS_ENV}|import\.meta\.env|Bun\.env)"""
+_JS_ENV_DIRECT_KEY = re.compile(
+    rf"""(?<![\w$.]){_JS_ENV_OBJECT}(?:\.([A-Z][A-Z0-9_]*_API_KEY)\b"""
+    r"""|\[\s*["'`]([A-Z][A-Z0-9_]*_API_KEY)["'`]\s*\])"""
+    r"""|(?<![\w$.])Deno\.env\.get\(\s*["'`]([A-Z][A-Z0-9_]*_API_KEY)["'`]\s*\)"""
+)
+_JS_ENV_ALIAS_BIND = re.compile(
+    rf"""(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*{_JS_ENV_OBJECT}(?![\w$.\[?])"""
+)
+_JS_ENV_DESTRUCT = re.compile(
+    r"""(?<![\w$])(?:const|let|var)\s*\{([^{}]{1,4000})\}\s*=\s*"""
+    + _JS_PROCESS_ENV
+    + r"""(?![\w$.\[?])"""
+)
+_JS_ENV_DESTRUCT_ITEM = re.compile(
+    r"""\s*([A-Z][A-Z0-9_]*_API_KEY)\s*(?::\s*[A-Za-z_$][\w$]*\s*)?(=)?"""
+)
+_JS_FALLBACK_AFTER = re.compile(r"""\s*(?:\?\?|\|\||\?(?!\?|\.))""")
+_JS_ASSERT_AFTER = re.compile(r"""!(?!=)""")
+_JS_NEGATED_BEFORE = re.compile(r"""!\s*\Z""")
+_JS_GUARD_EXITS = r"""\)\s*(?:\{[^{}]{0,400}?)?(?:throw\b|process\.exit\s*\()"""
+_JS_THROWS_AFTER = re.compile(r"""[^;{}]{0,400}?""" + _JS_GUARD_EXITS)
+_JS_IF_PRESENCE_BEFORE = re.compile(r"""(?:^|[;\n{])\s*(?:else\s+)?if\s*\(\s*!?\s*\Z""")
+_JS_VAR_BIND_BEFORE = re.compile(
+    r"""(?<![\w$])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\Z"""
+)
+_JS_ZOD_FIELD = re.compile(
+    r"""(?m)^[ \t]*([A-Z][A-Z0-9_]*_API_KEY)[ \t]*:[ \t]*z\.[A-Za-z]+\([^\n]{0,160}"""
+)
+_JS_ZOD_OPTIONAL = re.compile(r"""\.(?:optional|default|nullish)\s*\(""")
+
+_PY_SDK_IMPLIED_KEY_PATTERNS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (
+        re.compile(
+            r"""\b(?:AsyncOpenAI|OpenAI|ChatOpenAI|OpenAIChat|OpenAIServerModel)\s*\("""
+        ),
+        ("OPENAI_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:AsyncAnthropic|Anthropic|ChatAnthropic)\s*\("""),
+        ("ANTHROPIC_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:ChatGoogleGenerativeAI|GoogleGenerativeAI)\s*\("""),
+        ("GOOGLE_API_KEY",),
+    ),
+    (
+        re.compile(r"""\bgenai\.Client\s*\("""),
+        ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    ),
+    (
+        re.compile(r"""\b(?:ChatGroq|Groq)\s*\("""),
+        ("GROQ_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:ChatMistralAI|Mistral)\s*\("""),
+        ("MISTRAL_API_KEY",),
+    ),
+    (
+        re.compile(r"""\bChatCohere\s*\("""),
+        ("CO_API_KEY",),
+    ),
+    (
+        re.compile(r"""\bAzureChatOpenAI\s*\("""),
+        ("AZURE_OPENAI_API_KEY",),
+    ),
+)
+_JS_SDK_IMPLIED_KEY_PATTERNS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (
+        re.compile(r"""\b(?:new\s+OpenAI|new\s+ChatOpenAI|createOpenAI)\s*\("""),
+        ("OPENAI_API_KEY",),
+    ),
+    (
+        re.compile(
+            r"""\b(?:new\s+Anthropic|new\s+ChatAnthropic|createAnthropic)\s*\("""
+        ),
+        ("ANTHROPIC_API_KEY",),
+    ),
+    (
+        re.compile(
+            r"""\b(?:new\s+GoogleGenAI|new\s+GoogleGenerativeAI|createGoogleGenerativeAI)\s*\("""
+        ),
+        ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    ),
+    (
+        re.compile(r"""\b(?:new\s+Groq|createGroq|new\s+ChatGroq)\s*\("""),
+        ("GROQ_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:new\s+Mistral|createMistral|new\s+ChatMistralAI)\s*\("""),
+        ("MISTRAL_API_KEY",),
+    ),
+)
+_CALL_KEY_ARG = r"""\b(?:(?:\w+_)?api_key|apiKey|vertexai)\s*[=:]"""
+_PY_CALL_KEY_ARG_PASSED = re.compile(_CALL_KEY_ARG + r"""|\*\*""")
+_JS_CALL_KEY_ARG_PASSED = re.compile(_CALL_KEY_ARG + r"""|\.\.\.""")
+_CALL_ARGS_MAX_CHARS = 1000
+_CALL_BRACKETS = re.compile(r"""[()\[\]{}]""")
+_GOOGLE_SDK_KEYS = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
+_VERTEX_FLAG_RE = re.compile(
+    r"""\bGOOGLE_GENAI_USE_(?:VERTEXAI|ENTERPRISE)["']?\s*[=:]\s*["']?(?:1|true|yes)\b"""
+    r"""|\bvertexai\s*[=:]\s*true\b""",
+    re.IGNORECASE,
+)
+_PY_BASE_SETTINGS_KEY = re.compile(r"""^[A-Z][A-Z0-9_]*_API_KEY$""")
+
+
+def _js_api_key_reads_in(code: str) -> tuple[set[str], set[str], set[str]]:
+    """Classify JS/TS ``*_API_KEY`` env reads into (hard, nullable, optional)."""
+    hard: set[str] = set()
+    nullable: set[str] = set()
+    optional: set[str] = set()
+
+    def _scan_pattern(pattern: re.Pattern[str]) -> None:
+        for match in pattern.finditer(code):
+            name = next((g for g in match.groups() if g is not None), None)
+            if not name:
+                continue
+            before = code[max(0, match.start() - 60) : match.start()]
+            if _JS_NEGATED_BEFORE.search(
+                code, max(0, match.start() - 8), match.start()
+            ):
+                if _JS_THROWS_AFTER.match(code, match.end()):
+                    hard.add(name)
+                elif _JS_IF_PRESENCE_BEFORE.search(before):
+                    optional.add(name)
+                else:
+                    nullable.add(name)
+            elif _JS_FALLBACK_AFTER.match(code, match.end()):
+                optional.add(name)
+            elif _JS_ASSERT_AFTER.match(code, match.end()):
+                hard.add(name)
+            elif _JS_IF_PRESENCE_BEFORE.search(before):
+                optional.add(name)
+            else:
+                var_m = _JS_VAR_BIND_BEFORE.search(before)
+                if var_m is not None and re.search(
+                    r"""\bif\s*\(\s*!\s*"""
+                    + re.escape(var_m.group(1))
+                    + r"""\b[^;{}]{0,120}"""
+                    + _JS_GUARD_EXITS,
+                    code[match.end() : match.end() + 1000],
+                ):
+                    hard.add(name)
+                else:
+                    nullable.add(name)
+
+    _scan_pattern(_JS_ENV_DIRECT_KEY)
+    aliases = {m.group(1) for m in _JS_ENV_ALIAS_BIND.finditer(code)} - {"process"}
+    if aliases:
+        bound = "|".join(re.escape(a) for a in sorted(aliases))
+        alias_pat = re.compile(
+            rf"""(?<![\w$.])(?:{bound})(?:\?\.|\.)([A-Z][A-Z0-9_]*_API_KEY)(?![\w$])"""
+            rf"""|(?<![\w$.])(?:{bound})(?:\?\.)?\[\s*["'`]([A-Z][A-Z0-9_]*_API_KEY)["'`]\s*\]"""
+        )
+        _scan_pattern(alias_pat)
+    for match in _JS_ENV_DESTRUCT.finditer(code):
+        for item in match.group(1).split(","):
+            found = _JS_ENV_DESTRUCT_ITEM.match(item)
+            if found is not None:
+                if found.group(2):
+                    optional.add(found.group(1))
+                else:
+                    nullable.add(found.group(1))
+    if "process.env" in code and "z." in code:
+        for match in _JS_ZOD_FIELD.finditer(code):
+            z_name = match.group(1)
+            if _JS_ZOD_OPTIONAL.search(match.group(0)):
+                optional.add(z_name)
+            else:
+                hard.add(z_name)
+    return hard, nullable, optional
+
+
+def _closing_brackets(code: str) -> dict[int, int]:
+    """Each opening bracket's offset mapped to the offset of the bracket that closes it."""
+    closes: dict[int, int] = {}
+    opened: list[int] = []
+    for match in _CALL_BRACKETS.finditer(code):
+        if match.group() in "([{":
+            opened.append(match.start())
+        elif opened:
+            closes[opened.pop()] = match.start()
+    return closes
+
+
+def _sdk_implied_keys(
+    code: str,
+    patterns: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...],
+    key_passed: re.Pattern[str],
+) -> set[str]:
+    """Keys an SDK constructor reads for itself when one of its calls passes no key."""
+    implied: set[str] = set()
+    closes: dict[int, int] | None = None
+    for pat, keys in patterns:
+        for match in pat.finditer(code):
+            if closes is None:
+                closes = _closing_brackets(code)
+            start = match.end()
+            end = min(closes.get(start - 1, len(code)), start + _CALL_ARGS_MAX_CHARS)
+            if not key_passed.search(code, start, end):
+                implied.update(keys)
+                break
+    return implied
+
+
+def _ast_node_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _resolve_settings_env_prefix(
+    cls: ast.ClassDef, parent_prefixes: Mapping[str, str | None]
+) -> str | None:
+    """Resolve a BaseSettings subclass's ``env_prefix``, or ``None`` if unresolvable."""
+    found: str | None = ""
+    has_explicit = False
+    for stmt in cls.body:
+        if isinstance(stmt, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "model_config" for t in stmt.targets
+        ):
+            value = stmt.value
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "model_config"
+            and stmt.value is not None
+        ):
+            value = stmt.value
+        else:
+            value = None
+        if value is not None:
+            if isinstance(value, ast.Call):
+                if _ast_node_name(value.func) not in ("SettingsConfigDict", "dict"):
+                    return None
+                if value.args or any(kw.arg is None for kw in value.keywords):
+                    return None
+                for kw in value.keywords:
+                    if kw.arg == "env_prefix":
+                        if isinstance(kw.value, ast.Constant) and isinstance(
+                            kw.value.value, str
+                        ):
+                            found = kw.value.value
+                            has_explicit = True
+                        else:
+                            return None
+            elif isinstance(value, ast.Dict):
+                if any(k is None for k in value.keys):
+                    return None
+                for k, v in zip(value.keys, value.values, strict=True):
+                    if isinstance(k, ast.Constant) and k.value == "env_prefix":
+                        if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                            found = v.value
+                            has_explicit = True
+                        else:
+                            return None
+            else:
+                return None
+        elif isinstance(stmt, ast.ClassDef) and stmt.name == "Config":
+            for cstmt in stmt.body:
+                cval: ast.AST | None = None
+                if isinstance(cstmt, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "env_prefix"
+                    for t in cstmt.targets
+                ):
+                    cval = cstmt.value
+                elif (
+                    isinstance(cstmt, ast.AnnAssign)
+                    and isinstance(cstmt.target, ast.Name)
+                    and cstmt.target.id == "env_prefix"
+                    and cstmt.value is not None
+                ):
+                    cval = cstmt.value
+                if cval is not None:
+                    if isinstance(cval, ast.Constant) and isinstance(cval.value, str):
+                        found = cval.value
+                        has_explicit = True
+                    else:
+                        return None
+    if not has_explicit:
+        for base in cls.bases:
+            bname = _ast_node_name(base)
+            if bname in parent_prefixes:
+                parent_prefix = parent_prefixes[bname]
+                if parent_prefix is None:
+                    return None
+                if parent_prefix:
+                    return parent_prefix
+    return found
+
+
+def _field_call_from_ann_assign(stmt: ast.AnnAssign) -> ast.Call | None:
+    if isinstance(stmt.value, ast.Call) and _ast_node_name(stmt.value.func) == "Field":
+        return stmt.value
+    if (
+        isinstance(stmt.annotation, ast.Subscript)
+        and _ast_node_name(stmt.annotation.value) == "Annotated"
+        and isinstance(stmt.annotation.slice, ast.Tuple)
+    ):
+        for elt in stmt.annotation.slice.elts[1:]:
+            if isinstance(elt, ast.Call) and _ast_node_name(elt.func) == "Field":
+                return elt
+    return None
+
+
+def _resolve_alias_expr(expr: ast.AST) -> list[str] | None:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return [expr.value.upper()]
+    if isinstance(expr, ast.Call) and _ast_node_name(expr.func) == "AliasChoices":
+        return []
+    return None
+
+
+def _resolve_field_env_names(
+    field_call: ast.Call | None, env_prefix: str, field_name: str
+) -> list[str] | None:
+    if field_call is not None:
+        alias_kw = {
+            kw.arg: kw.value
+            for kw in field_call.keywords
+            if kw.arg in ("env", "validation_alias", "alias")
+        }
+        if "env" in alias_kw:
+            env = alias_kw["env"]
+            if isinstance(env, ast.Constant) and isinstance(env.value, str):
+                return [env.value.upper()]
+            if isinstance(env, (ast.List, ast.Tuple)):
+                return []
+            return None
+        if "validation_alias" in alias_kw:
+            return _resolve_alias_expr(alias_kw["validation_alias"])
+        if "alias" in alias_kw:
+            return _resolve_alias_expr(alias_kw["alias"])
+    return [(env_prefix + field_name).upper()]
+
+
+def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
+    """Extract Python BaseSettings ``*_API_KEY`` reads into (hard, optional)."""
+    hard: set[str] = set()
+    optional: set[str] = set()
+    if "BaseSettings" in text:
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError):
+            tree = None
+        if tree is not None:
+            base_settings_names = {"BaseSettings"}
+            all_classes: list[ast.ClassDef] = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module in (
+                    "pydantic_settings",
+                    "pydantic",
+                    "pydantic.v1",
+                ):
+                    for alias in node.names:
+                        if alias.name == "BaseSettings":
+                            base_settings_names.add(alias.asname or alias.name)
+                elif isinstance(node, ast.ClassDef):
+                    all_classes.append(node)
+            known_bases = set(base_settings_names)
+            settings_classes: list[ast.ClassDef] = []
+            seen_ids: set[int] = set()
+            changed = True
+            while changed:
+                changed = False
+                for cls in all_classes:
+                    if id(cls) in seen_ids:
+                        continue
+                    if any(_ast_node_name(b) in known_bases for b in cls.bases):
+                        seen_ids.add(id(cls))
+                        settings_classes.append(cls)
+                        known_bases.add(cls.name)
+                        changed = True
+            resolved_prefixes: dict[str, str | None] = {}
+            for cls in settings_classes:
+                env_prefix = _resolve_settings_env_prefix(cls, resolved_prefixes)
+                resolved_prefixes[cls.name] = env_prefix
+                if env_prefix is None:
+                    continue
+                cls_hard: set[str] = set()
+                cls_optional: set[str] = set()
+                cls_ok = True
+                for stmt in cls.body:
+                    if not isinstance(stmt, ast.AnnAssign) or not isinstance(
+                        stmt.target, ast.Name
+                    ):
+                        continue
+                    field_name = stmt.target.id
+                    if field_name.startswith("_") or field_name == "model_config":
+                        continue
+                    if any(
+                        isinstance(p, ast.Name) and p.id == "ClassVar"
+                        for p in ast.walk(stmt.annotation)
+                    ):
+                        continue
+                    field_call = _field_call_from_ann_assign(stmt)
+                    env_names = _resolve_field_env_names(
+                        field_call, env_prefix, field_name
+                    )
+                    if env_names is None:
+                        cls_ok = False
+                        break
+                    matching = [
+                        n for n in env_names if _PY_BASE_SETTINGS_KEY.fullmatch(n)
+                    ]
+                    if not matching:
+                        continue
+                    allows_none = any(
+                        (isinstance(p, ast.Constant) and p.value is None)
+                        or (isinstance(p, ast.Name) and p.id in ("Optional", "None"))
+                        for p in ast.walk(stmt.annotation)
+                    )
+                    is_req = stmt.value is None or (
+                        isinstance(stmt.value, ast.Constant)
+                        and stmt.value.value is Ellipsis
+                    )
+                    if field_call is not None and (
+                        stmt.value is None or stmt.value is field_call
+                    ):
+                        if field_call.args:
+                            is_req = (
+                                isinstance(field_call.args[0], ast.Constant)
+                                and field_call.args[0].value is Ellipsis
+                            )
+                        else:
+                            is_req = True
+                            for kw in field_call.keywords:
+                                if kw.arg in ("default", "default_factory"):
+                                    is_req = (
+                                        kw.arg == "default"
+                                        and isinstance(kw.value, ast.Constant)
+                                        and kw.value.value is Ellipsis
+                                    )
+                                    break
+                    if len(env_names) == 1 and is_req and not allows_none:
+                        cls_hard.add(matching[0])
+                    else:
+                        cls_optional.update(matching)
+                if cls_ok:
+                    hard.update(cls_hard)
+                    optional.update(cls_optional)
+    return hard, optional
+
+
 def detect_source_api_key_reads(
     archive: bytes, *, subfolder: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
-    Python nullable lookups, and required ones read only via nullable JS/TS
-    ``process.env`` lookups (eligible for a multi-model OR choice)."""
+    Python nullable lookups or JS fallback reads, and required ones read only via
+    nullable JS/TS ``process.env`` lookups (eligible for a multi-model OR choice)."""
     hard: set[str] = set()
     nullable: set[str] = set()
     optional: set[str] = set()
+    implied: set[str] = set()
+    vertex_mode = False
     try:
         for name, text in _source_texts(archive, subfolder):
+            if (
+                name.startswith("test_")
+                or name.endswith("_test.py")
+                or ".test." in name
+                or ".spec." in name
+                or name == "conftest.py"
+            ):
+                continue
             code = _code_only(name, text)
-            for read in _HARD_API_KEY_READS:
-                hard.update(read.findall(code))
-            for read in _NULLABLE_API_KEY_READS:
-                nullable.update(read.findall(code))
-            for read in _OPTIONAL_API_KEY_READS:
-                optional.update(read.findall(code))
+            if _VERTEX_FLAG_RE.search(code):
+                vertex_mode = True
+            if name.endswith(_SCRIPT_SUFFIXES):
+                js_hard, js_null, js_opt = _js_api_key_reads_in(code)
+                hard.update(js_hard)
+                nullable.update(js_null)
+                optional.update(js_opt)
+                implied |= _sdk_implied_keys(
+                    code, _JS_SDK_IMPLIED_KEY_PATTERNS, _JS_CALL_KEY_ARG_PASSED
+                )
+            elif name.endswith(".py"):
+                for read in _HARD_API_KEY_READS:
+                    hard.update(read.findall(code))
+                for read in _OPTIONAL_API_KEY_READS:
+                    optional.update(read.findall(code))
+                py_hard, py_opt = _python_extra_api_key_reads_in(text)
+                hard.update(py_hard)
+                optional.update(py_opt)
+                implied |= _sdk_implied_keys(
+                    code, _PY_SDK_IMPLIED_KEY_PATTERNS, _PY_CALL_KEY_ARG_PASSED
+                )
+            else:
+                for read in _HARD_API_KEY_READS:
+                    hard.update(read.findall(code))
     except (tarfile.TarError, OSError, EOFError):
         return [], [], []
+    if vertex_mode:
+        optional -= _GOOGLE_SDK_KEYS
+        implied -= _GOOGLE_SDK_KEYS
+    if "GEMINI_API_KEY" in implied:
+        implied.discard("GOOGLE_API_KEY")
+        optional.add("GOOGLE_API_KEY")
+    hard |= implied
     required = hard | nullable
     return sorted(required), sorted(optional - required), sorted(nullable - hard)
 

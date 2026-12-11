@@ -2385,6 +2385,7 @@ def _run_preflight(
     workspace_id: Any = None,
     *,
     scan_required_envs: list[str] | None = None,
+    scan_required_choices: list[list[str]] | None = None,
     allow_unchecked_keys: bool = False,
 ) -> tuple[bool, dict]:
     """Check the source and the credentials; a ``scan`` already made of this source
@@ -2411,6 +2412,7 @@ def _run_preflight(
             analysis,
             workspace_id=workspace_id,
             scan_required_envs=scan_required_envs,
+            scan_required_choices=scan_required_choices,
         )
     )
     (
@@ -4260,7 +4262,7 @@ def check_creation_credentials(
     when they fail."""
     from simulate.services.harness_provider import (
         _connector_credential_readiness,
-        _scan_required_env_names,
+        _scan_required_env_spec,
         scan_parts,
     )
 
@@ -4295,7 +4297,7 @@ def check_creation_credentials(
         **submitted.secret_set.env,
         **submitted.provider_secrets,
     }
-    scan_required_envs = _scan_required_env_names(
+    scan_required_envs, scan_required_choices = _scan_required_env_spec(
         organization, payload, workspace_id=workspace_id
     )
     try:
@@ -4308,6 +4310,7 @@ def check_creation_credentials(
             scan=scan,
             workspace_id=workspace_id,
             scan_required_envs=scan_required_envs,
+            scan_required_choices=scan_required_choices,
             allow_unchecked_keys=True,
         )
     except Exception as exc:  # noqa: BLE001 - its text may carry a value
@@ -4332,6 +4335,7 @@ def check_creation_credentials(
         scan.get("nullable_api_keys") or (),
         values=submitted_values,
         scan_required_envs=scan_required_envs,
+        scan_required_choices=scan_required_choices,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.

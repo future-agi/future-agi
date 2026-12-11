@@ -1446,7 +1446,7 @@ def test_launch_guard_waives_vertex_file_on_a_scan_required_model_key():
 
     def scan_names(_organization, _payload, workspace_id=None):
         asked["workspace"] = workspace_id
-        return ["OPENAI_API_KEY"]
+        return ["OPENAI_API_KEY"], []
 
     with (
         patch(
@@ -1454,7 +1454,7 @@ def test_launch_guard_waives_vertex_file_on_a_scan_required_model_key():
             return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7, [], [], []),
         ),
         patch(
-            "simulate.services.harness_provider._scan_required_env_names",
+            "simulate.services.harness_provider._scan_required_env_spec",
             side_effect=scan_names,
         ),
     ):
@@ -1479,14 +1479,37 @@ def test_launch_guard_keeps_vertex_file_when_the_scan_names_no_model_key():
             return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7, [], [], []),
         ),
         patch(
-            "simulate.services.harness_provider._scan_required_env_names",
-            return_value=["SUPPORT_DB_URL"],
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=(["SUPPORT_DB_URL"], []),
         ),
         pytest.raises(HostedHarnessError) as exc_info,
     ):
         _validate_required_credential_files(SimpleNamespace(id="org-1"), payload)
 
     assert exc_info.value.code == "credential_file_required"
+
+
+def test_launch_guard_waives_vertex_file_on_a_model_key_from_a_scan_choice():
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {
+            "ANTHROPIC_API_KEY": agent_version_secret_ref("ANTHROPIC_API_KEY")
+        },
+    }
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7, [], [], []),
+        ),
+        patch(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=([], [["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]]),
+        ),
+    ):
+        _validate_required_credential_files(SimpleNamespace(id="org-1"), payload)
 
 
 def test_launch_guard_still_rejects_vertex_source_without_a_model_key():
@@ -2849,8 +2872,8 @@ def test_run_preflight_checks_uses_scan_required_env_names_from_matching_scan(
 
     monkeypatch.setattr(
         harness_provider,
-        "_scan_required_env_names",
-        lambda *_a, **_k: ["OPENAI_API_KEY", "SUPPORT_DB_URL"],
+        "_scan_required_env_spec",
+        lambda *_a, **_k: (["OPENAI_API_KEY", "SUPPORT_DB_URL"], []),
     )
     monkeypatch.setattr(
         harness_provider,
@@ -3098,14 +3121,14 @@ def test_the_creation_check_requires_and_records_the_scan_names(monkeypatch):
     def scan_names(_organization, _payload, workspace_id=None):
         asked["scan"] = workspace_id
         asked["scans"] += 1
-        return ["SUPPORT_DB_URL"]
+        return ["SUPPORT_DB_URL"], []
 
     def preflight(*_args, workspace_id=None, scan_required_envs=None, **_kwargs):
         asked["preflight"] = workspace_id
         asked["handed"] = scan_required_envs
         return True, {}
 
-    monkeypatch.setattr(harness_provider, "_scan_required_env_names", scan_names)
+    monkeypatch.setattr(harness_provider, "_scan_required_env_spec", scan_names)
     monkeypatch.setattr(harness_agent_versions, "_run_preflight", preflight)
     submitted = SimpleNamespace(secret_set=SimpleNamespace(env={}), provider_secrets={})
 
@@ -4563,3 +4586,53 @@ def test_hosted_lifetimes_keep_an_authoring_timeout_set_alone():
     assert lifetimes.authoring_max_duration_seconds == 1650
     assert lifetimes.authoring_timeout_seconds == 3000
     assert lifetimes.sandbox_ttl_seconds == 3600
+
+
+@pytest.mark.parametrize("name", ["GOOGLE_API_KEY", "GROQ_API_KEY"])
+def test_an_unprobed_model_key_groups_with_model_keys_and_waives_no_vertex_file(name):
+    from simulate.services.harness_credential_probes import (
+        LLM_API_KEYS,
+        MODEL_PROVIDER_API_KEYS,
+        VALIDATED_API_KEYS,
+        probed_names,
+    )
+    from simulate.services.harness_provider import (
+        _connector_credential_readiness,
+        _required_credential_files,
+    )
+
+    assert name in MODEL_PROVIDER_API_KEYS
+    assert name not in LLM_API_KEYS
+    assert name not in VALIDATED_API_KEYS
+    assert name not in probed_names("gemini")
+    assert _required_credential_files(
+        {"GOOGLE_APPLICATION_CREDENTIALS_JSON"}, [name], {name}
+    ) == {"GOOGLE_APPLICATION_CREDENTIALS_JSON"}
+
+    payload = {
+        "source": {"kind": "github", "repository": "acme/agent"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    lone = _connector_credential_readiness(payload, optional_source_api_keys=[name])
+    either = _connector_credential_readiness(
+        payload, optional_source_api_keys=[name, "OPENAI_API_KEY"]
+    )
+
+    assert lone["missing"] == [name]
+    assert lone["report"]["credential_choices"] == []
+    assert either["report"]["credential_choices"] == [
+        {
+            **_MODEL_PROVIDER_CHOICE,
+            "satisfied": False,
+            "options": sorted([[name], ["OPENAI_API_KEY"]]),
+        }
+    ]
+
+
+def test_a_google_key_is_asked_for_as_the_agents_llm_key():
+    from simulate.services.harness_credential_probes import CREDENTIAL_PURPOSES
+
+    assert CREDENTIAL_PURPOSES["GOOGLE_API_KEY"][:2] == (
+        "Google",
+        "Google key for the agent's LLM",
+    )
