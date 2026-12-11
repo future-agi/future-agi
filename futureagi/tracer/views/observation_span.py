@@ -3471,7 +3471,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 content = content_future.result(
                     timeout=read_deadline.remaining_ms() / 1000
                 )[0]
-                if not simulation_recordings.spans_name_a_link(
+                # A row whose resource paths hold a simulation mark starts the
+                # read as well (its flag is never served); the read decides.
+                if not any(
+                    row.get("has_resource_mark") for row in content or ()
+                ) and not simulation_recordings.spans_name_a_link(
                     (
                         (merged_row_span_attributes(row), row.get("metadata"))
                         for row in content or ()

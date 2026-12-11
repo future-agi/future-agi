@@ -246,11 +246,14 @@ def _inline_execute(chdb, sql, params, rows, remaps, *, as_driver=False):
     )
     # Ordinary, unnamed spans retain the existing literal total/cost oracles;
     # the native member projection also reads these schema-default components.
+    # The page hydration reads the resource attribute paths for its mark flag,
+    # so the relation carries an empty ``resource_attrs`` of the schema's type.
     spans = f"""SELECT *, start_time + INTERVAL 1 SECOND AS end_time, toInt64(1) AS total_tokens,
         '' AS name, toInt32(0) AS prompt_tokens, toInt32(0) AS completion_tokens,
         lengthUTF8(input) AS input_length,
         map('state', input) AS attrs_string, map('amount', cost) AS attrs_number,
-        map('ok', true) AS attrs_bool, '{{}}' AS attributes_extra
+        map('ok', true) AS attrs_bool, '{{}}' AS attributes_extra,
+        CAST('{{}}', 'JSON(max_dynamic_paths=0)') AS resource_attrs
         FROM values({literals["columns"]}, {literals["rows"][1:-1]})"""
     maps = (
         f"SELECT * FROM values('old_id UUID, new_id UUID', {literals['remaps'][1:-1]})"
