@@ -280,8 +280,7 @@ class TestBoundedContractReadAndValuesAPI:
         )
         client = password_sign_in(user, workspace)
         url = (
-            f"/simulate/agent-definitions/{definition.id}"
-            f"/versions/{version.id}/values/"
+            f"/simulate/agent-definitions/{definition.id}/versions/{version.id}/values/"
         )
 
         # A 1 MiB contract stored through the build path surfaces local_auth names.
