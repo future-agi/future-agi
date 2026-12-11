@@ -111,11 +111,16 @@ def test_library_preflight_export_omits_search_query(settings):
 
 
 @pytest.mark.parametrize("status", [200, 400])
-def test_file_search_never_records_query_or_response(settings, monkeypatch, status):
+# Any parameter name: a misspelled one is refused with a 400, but its value is
+# still the phrase the caller typed.
+@pytest.mark.parametrize("name", ["content_search", "contentsearch", "Content_Search"])
+def test_file_search_never_records_query_or_response(
+    settings, monkeypatch, status, name
+):
     settings.OTEL_CAPTURE_RESPONSE_BODY = True
     settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
     marker = "synthetic-file-search-marker"
-    request = RequestFactory().get("/model-hub/skills/", {"content_search": marker})
+    request = RequestFactory().get("/model-hub/skills/", {name: marker})
     response = JsonResponse({"snippet": marker}, status=status)
     span = MagicMock()
     span.is_recording.return_value = True

@@ -3,7 +3,7 @@
 import structlog
 from django_structlog.middlewares import RequestMiddleware
 
-from tfc.telemetry.middleware import is_skill_content_search, recorded_path
+from tfc.telemetry.middleware import is_skill_library_query, recorded_path
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 
@@ -31,7 +31,7 @@ class CallbackRequestMiddleware(RequestMiddleware):
             path = request.get_full_path()
             if request.path_info.startswith(
                 _QUERY_DROPPED_PREFIXES
-            ) or is_skill_content_search(request):
+            ) or is_skill_library_query(request):
                 path = path.partition("?")[0]
         return f"{request.method} {redact_token_path(path)}"
 

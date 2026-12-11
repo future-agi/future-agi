@@ -181,8 +181,12 @@ def is_skill_library_path(path: str) -> bool:
     return path.rstrip("/") == "/model-hub/skills"
 
 
-def is_skill_content_search(request: HttpRequest) -> bool:
-    return is_skill_library_path(request.path_info) and "content_search" in request.GET
+def is_skill_library_query(request: HttpRequest) -> bool:
+    """A query on the skills collection, whatever its parameter names: any of
+    them may carry a private file-search phrase, so none is recorded."""
+    return is_skill_library_path(request.path_info) and bool(
+        request.META.get("QUERY_STRING")
+    )
 
 
 def _is_private_search_key(key: object) -> bool:
@@ -400,7 +404,7 @@ class OTelContextMiddleware:
 
             # A file-search phrase and the excerpts it finds are private text.
             # Also overwrite URL attributes populated by HTTP instrumentation.
-            file_search = is_skill_content_search(request)
+            file_search = is_skill_library_query(request)
             # An MCP tool call's phrase is in its body: decide now, while the body
             # can still be read, so the response check below does not depend on it.
             is_private_tool_search(request)
@@ -492,7 +496,7 @@ class OTelContextMiddleware:
                     or (is_error and self.capture_response_on_error)
                 )
                 and not is_sensitive_body_path(request.path_info, request.method)
-                and not is_skill_content_search(request)
+                and not is_skill_library_query(request)
                 and not is_private_tool_search(request)
             )
 
