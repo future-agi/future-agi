@@ -3093,8 +3093,61 @@ class WorkflowTest(unittest.TestCase):
         at = [e2e.index(f"      - name: {name}\n") for name in order]
         self.assertEqual(at, sorted(at))
         download = self.step(e2e, order[1])
-        self.assertIn(f"if: ${{{{ {self.MINE}.found == true }}}}\n", download)
+        self.assertIn(
+            f"if: ${{{{ {self.MINE}.found == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
+        )
         self.assertIn("continue-on-error: true\n", download)
+        stage = self.step(e2e, "Stage prefetched database dump")
+        self.assertLess(
+            e2e.index("      - name: Download the images built once for this run\n"),
+            e2e.index(stage),
+        )
+        self.assertLess(
+            e2e.index(stage),
+            e2e.index("      - name: Build the stack images from PR code\n"),
+        )
+        self.assertIn(
+            "if: ${{ steps.download-images.outcome == 'success' && "
+            f"{self.MINE}.found == true && "
+            "needs.changes.outputs.db_artifact != '' }}\n",
+            stage,
+        )
+        self.assertNotRegex(stage, r"secrets\.|github\.token|TOKEN")
+        # Staging moves the prefetched DB dump into $RUNNER_TEMP/e2e-db-record
+        # and reports staged=true; if absent, it leaves staged unset so the
+        # fallback download step still fetches the dump.
+        for present in (True, False):
+            with self.subTest(prefetched=present):
+                work = pathlib.Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+                out = work / "github_output"
+                out.write_text("")
+                if present:
+                    src = work / "e2e-images" / "e2e-db-42-1" / "distributed"
+                    src.mkdir(parents=True)
+                    (src / "dump.sql").write_text("-- ok\n")
+                run = subprocess.run(
+                    ["bash", "-e", "-c", self.run_block(stage)],
+                    env={
+                        **os.environ,
+                        "RUNNER_TEMP": str(work),
+                        "DB_ARTIFACT": "e2e-db-42-1",
+                        "GITHUB_OUTPUT": str(out),
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                if present:
+                    self.assertEqual(out.read_text(), "staged=true\n")
+                    staged_dump = work / "e2e-db-record" / "distributed" / "dump.sql"
+                    self.assertEqual(staged_dump.read_text(), "-- ok\n")
+                    self.assertFalse((work / "e2e-images" / "e2e-db-42-1").exists())
+                else:
+                    self.assertEqual(out.read_text(), "")
+                    self.assertFalse((work / "e2e-db-record").exists())
         restore = self.step(e2e, order[2])
         self.assertIn(f"if: ${{{{ {self.MINE}.restore == true }}}}\n", restore)
         self.assertIn(
@@ -3411,7 +3464,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("retention-days: 7\n", save)
         self.assertIn("overwrite: true\n", save)
         self.assertNotRegex(save, r"secrets\.|github\.token|TOKEN")
-        self.assertEqual(e2e.count("db_artifact"), 1)
+        # Referenced in the combined download pattern (2), stage step (2), and
+        # fallback download step (1).
+        self.assertEqual(e2e.count("db_artifact"), 5)
         # Every read of the plan's answer survives a run without one.
         for job in ("e2e", "db-reuse"):
             reads = re.findall(
@@ -3490,7 +3545,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(at, sorted(at))
         download = self.step(skills, order[2])
         self.assertIn(
-            f"if: ${{{{ {self.COHORTS} && {self.MINE}.found == true }}}}\n", download
+            f"if: ${{{{ {self.COHORTS} && {self.MINE}.found == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
         )
         self.assertIn("continue-on-error: true\n", download)
         # The same artifact, into the same place, as the ordinary legs.
@@ -3542,7 +3599,7 @@ class WorkflowTest(unittest.TestCase):
             if "upload-artifact" in step:
                 self.assertNotIn("e2e-db", step)
         self.assertNotIn("e2e-db-control.sh", skills)
-        self.assertEqual(skills.count("db_artifact"), 1)
+        self.assertEqual(skills.count("db_artifact"), 5)
 
     def test_a_skills_leg_of_a_restoring_run_checks_temporals_attributes(self):
         e2e, skills = self.job("e2e"), self.job("skills")
@@ -3627,8 +3684,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(
             job.index("Generate a one-day profile licence"), job.index(restore)
         )
-        for step in (download, restore):
-            self.assertIn(f"if: ${{{{ {self.EF}.restore == true }}}}\n", step)
+        self.assertIn(
+            f"if: ${{{{ {self.EF}.restore == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
+        )
+        self.assertIn(f"if: ${{{{ {self.EF}.restore == true }}}}\n", restore)
         # No zero leg: every leg, whatever its number.
         self.assertNotIn("matrix.leg", restore)
         for line in (
