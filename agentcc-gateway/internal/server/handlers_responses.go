@@ -233,7 +233,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				shouldStore = *parsed.Store
 			}
 			if shouldStore {
-				h.responsesStore.Put(parsed.ID, orgID, respBody)
+				if err := h.responsesStore.PutErr(parsed.ID, orgID, respBody); err != nil {
+					slog.Warn("responses store put failed", "error", err)
+				}
 			}
 		}
 	}
@@ -862,7 +864,11 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 	// Extract org ID for scoping.
 	orgID := extractOrgID(r, h)
 
-	stored := h.responsesStore.Get(responseID, orgID)
+	stored, err := h.responsesStore.GetErr(responseID, orgID)
+	if err != nil {
+		writeStoreUnavailable(w, "responses", err)
+		return
+	}
 	if stored == nil {
 		models.WriteError(w, models.ErrNotFound("response_not_found", "Response not found"))
 		return
@@ -893,7 +899,11 @@ func (h *Handlers) DeleteResponse(w http.ResponseWriter, r *http.Request) {
 
 	orgID := extractOrgID(r, h)
 
-	deleted := h.responsesStore.Delete(responseID, orgID)
+	deleted, err := h.responsesStore.DeleteErr(responseID, orgID)
+	if err != nil {
+		writeStoreUnavailable(w, "responses", err)
+		return
+	}
 	if !deleted {
 		models.WriteError(w, models.ErrNotFound("response_not_found", "Response not found"))
 		return

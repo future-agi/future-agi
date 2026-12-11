@@ -74,6 +74,7 @@ type Server struct {
 	shadowFlusher       *routing.ShadowFlusher
 	scheduler           *scheduled.Scheduler
 	closeMCP            func()
+	a2aServer           *a2a.Server
 	onCloseStep         func(name string) // tests: called after each close step of Shutdown
 	router              *Router
 	internalInspections []RouteInspection
@@ -300,12 +301,27 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handlers.trustedProxies = cfg.IPACL.TrustedProxies
 	s.handlers = handlers
 
+	redisPrefix := cfg.Redis.Prefix
+	if redisPrefix == "" {
+		redisPrefix = "agentcc:"
+	}
+
 	// Set up Files API store.
-	fileStore := files.NewStore()
+	var fileStore *files.Store
+	if redisClient != nil {
+		fileStore = files.NewRedisStore(redisClient, redisPrefix+"files:v1:")
+	} else {
+		fileStore = files.NewStore()
+	}
 	handlers.fileStore = fileStore
 
 	// Set up Responses API store.
-	responsesStore := responses.NewStore(responses.DefaultResponseTTL)
+	var responsesStore *responses.Store
+	if redisClient != nil {
+		responsesStore = responses.NewRedisStore(redisClient, redisPrefix+"responses:v1:", responses.DefaultResponseTTL)
+	} else {
+		responsesStore = responses.NewStore(responses.DefaultResponseTTL)
+	}
 	handlers.responsesStore = responsesStore
 
 	// Video routes stay unconfigured when disabled (pin N2).
@@ -321,7 +337,12 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	// Set up async inference support.
-	asyncStore := async.NewStore()
+	var asyncStore *async.Store
+	if redisClient != nil {
+		asyncStore = async.NewRedisStore(redisClient, redisPrefix+"async:v1:")
+	} else {
+		asyncStore = async.NewStore()
+	}
 	handlers.asyncStore = asyncStore
 	handlers.asyncKeyRequired = !authEnabled && cfg.LicenseAuth.Enabled
 	handlers.resultIPACL = cfg.IPACL
@@ -337,6 +358,20 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		rc.IsStream = false
 		for k, v := range metadata {
 			rc.Metadata[k] = v
+		}
+		if keyID, subOrgID, keyHash, ok := async.SubmitterFromContext(ctx); ok && authKeyStore != nil {
+			ident := (&auth.APIKey{
+				ID:       keyID,
+				KeyHash:  keyHash,
+				Metadata: map[string]string{"org_id": subOrgID},
+			}).ScheduledIdentity()
+			var bound bool
+			ctx, bound = authKeyStore.BindScheduledKey(ctx, ident)
+			if !bound {
+				rc.Release()
+				return nil, nil, models.ErrUnauthorized("Invalid or missing API key")
+			}
+			delete(rc.Metadata, "authorization")
 		}
 
 		var provider providers.Provider
@@ -752,12 +787,17 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if endpoint == "" {
 			endpoint = "/mcp"
 		}
-		mcpServer := mcp.NewServer(mcp.ServerConfig{
+		mcpCfg := mcp.ServerConfig{
 			MaxAgentDepth:   cfg.MCP.MaxAgentDepth,
 			ToolCallTimeout: cfg.MCP.ToolCallTimeout,
 			SessionTTL:      cfg.MCP.SessionTTL,
 			Separator:       cfg.MCP.Separator,
-		})
+		}
+		if redisClient != nil {
+			mcpCfg.RedisClient = redisClient
+			mcpCfg.RedisPrefix = redisPrefix + "mcp:v1:"
+		}
+		mcpServer := mcp.NewServer(mcpCfg)
 
 		s.closeMCP = sync.OnceFunc(mcpServer.Close)
 
@@ -975,11 +1015,19 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return &resp, nil
 		}
 
+		a2aOpts := []a2a.ServerOption{
+			a2a.WithPipeline(engine, registry),
+			a2a.WithChatCompletionExecutor(a2aExecutor),
+		}
+		if redisClient != nil {
+			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(redisClient, redisPrefix+"a2a:v1:"))
+		}
 		a2aServer := a2a.NewServer(a2a.CardConfig{
 			Name:        cfg.A2A.Card.Name,
 			Description: cfg.A2A.Card.Description,
 			Version:     cfg.A2A.Card.Version,
-		}, a2aRegistry, a2a.WithPipeline(engine, registry), a2a.WithChatCompletionExecutor(a2aExecutor))
+		}, a2aRegistry, a2aOpts...)
+		s.a2aServer = a2aServer
 
 		// Fetch agent cards in background.
 		go a2aRegistry.FetchCards(context.Background())
@@ -1233,14 +1281,26 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 		return s.batchProcessor.Drain(ctx)
 	}
+	drainAsync := func() error {
+		if s.asyncWorker == nil {
+			return nil
+		}
+		return s.asyncWorker.Drain(ctx)
+	}
+	drainA2A := func() error {
+		if s.a2aServer == nil {
+			return nil
+		}
+		return s.a2aServer.Drain(ctx)
+	}
 
 	// Stop video calls and release leases before closing shared Redis.
 	if s.videoWorker != nil {
 		if err := s.videoWorker.Stop(ctx); err != nil {
-			return errors.Join(err, drainBatches())
+			return errors.Join(err, drainBatches(), drainAsync(), drainA2A())
 		}
 	}
-	// Stop async workers.
+	// Stop async workers from claiming new jobs while listeners shut down.
 	if s.asyncWorker != nil {
 		s.asyncWorker.Stop()
 	}
@@ -1258,9 +1318,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.shadowFlusher != nil {
 		s.shadowFlusher.Close(ctx)
 	}
-	// A listener or batch drain that ran out of time is reported, but never
+	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A())
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
