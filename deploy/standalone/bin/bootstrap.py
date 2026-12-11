@@ -517,7 +517,6 @@ def configure_django() -> None:
     from here on; main() sets Django up once the datastores answer."""
     os.environ["NO_STARTUP_DB_MUTATIONS"] = "false"
     os.environ["SERVICE_TYPE"] = "bootstrap"
-    os.environ.setdefault("STARTUP_DB_MUTATION_MODE", "operator")
     # Django's historical 0078 migration must never replay the ClickHouse SQL glob.
     os.environ.setdefault("FI_SKIP_CH25_MIGRATION", "1")
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")

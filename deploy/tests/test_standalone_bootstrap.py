@@ -874,7 +874,6 @@ class ConfigureDjangoTest(StackTest):
         env = self.stack.setup_env
         self.assertEqual(env["NO_STARTUP_DB_MUTATIONS"], "false")
         self.assertEqual(env["SERVICE_TYPE"], "bootstrap")
-        self.assertEqual(env["STARTUP_DB_MUTATION_MODE"], "operator")
         self.assertEqual(env["FI_SKIP_CH25_MIGRATION"], "1")
         self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "tfc.settings.settings")
         self.assertEqual(sys.path[0], str(BACKEND))
@@ -882,14 +881,11 @@ class ConfigureDjangoTest(StackTest):
 
     def test_explicit_settings_are_kept(self):
         os.environ.update(
-            STARTUP_DB_MUTATION_MODE="disabled",
-            FI_SKIP_CH25_MIGRATION="0",
-            DJANGO_SETTINGS_MODULE="tfc.settings.test",
+            FI_SKIP_CH25_MIGRATION="0", DJANGO_SETTINGS_MODULE="tfc.settings.test"
         )
 
         bootstrap.configure_django()
 
-        self.assertEqual(os.environ["STARTUP_DB_MUTATION_MODE"], "disabled")
         self.assertEqual(os.environ["FI_SKIP_CH25_MIGRATION"], "0")
         self.assertEqual(os.environ["DJANGO_SETTINGS_MODULE"], "tfc.settings.test")
 
