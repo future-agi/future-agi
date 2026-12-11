@@ -995,8 +995,8 @@ Distributed's `backend` read them too.
     [[part.section.row]]
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
-    setups = ["D", "H"]
-    text = "Bearer the runner uses to report results to the platform."
+    setups = ["S", "D", "H"]
+    text = "Shared secret for the platform's internal service routes. The simulation worker passes it to hosted runs, which send it when they report run results. The API accepts it from the LiveKit agent worker on the worker's call routes while `VOICE_INTERNAL_LEGACY_SECRET` is `true`, and on phone number resolution while `VOICE_PHONE_RESOLUTION_LEGACY_SECRET` is `true`. Callers send it as a Bearer token. While the API's value is empty, no request is accepted with it. Set the same value for the API, the simulation worker (Distributed's `worker-simulation-runner`) and any LiveKit agent worker that sends it. Standalone's `app` does not run the simulation worker. `VOICE_CALL_TOKEN_KEY`, `VOICE_CALL_TOKEN_KEY_FALLBACKS` and `VOICE_PHONE_RESOLUTION_SECRET` must differ from it, or the API refuses to start. Generate it once with `openssl rand -hex 32`, which gives a printable ASCII value that fits an HTTP header."
 
     [[part.section.row]]
     keys = ["VOICE_CALL_TOKEN_KEY"]
