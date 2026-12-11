@@ -145,10 +145,13 @@ from simulate.services.hosted_harness import (
     run_max_duration_seconds,
 )
 from simulate.services.hosted_harness_ingestion import (
+    PROOF_EXCUSED_KEY,
     SUB_GOAL_PASSED,
     UNVERIFIED_KEY,
     graded_call_receipt,
     sub_goal_result,
+    unverified_checks_for_run,
+    unverified_checks_for_versions,
 )
 from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
@@ -209,48 +212,199 @@ def written_variations(suite_version: HarnessSuiteVersion | None) -> dict[str, s
     return dict((suite_version.documents or {}).get("variations") or {})
 
 
+def _excused_for_key(
+    frozen_excused: Mapping[str, Sequence[str]] | None,
+    key: str,
+    variation_parents: Mapping[str, str] | None = None,
+) -> Sequence[str] | None:
+    """Frozen proof-excused sub-goals for ``key``, inheriting its parent case's excused
+    checks when ``key`` is a variation (private variation suites copy their parent's
+    sub-goals and carry no suite-proof rows of their own); ``None`` when no frozen map
+    was recorded on the request."""
+    if frozen_excused is None:
+        return None
+    if key in frozen_excused:
+        return frozen_excused[key]
+    if variation_parents and (parent := variation_parents.get(key)):
+        return frozen_excused.get(parent, ())
+    return ()
+
+
+def suite_excused_sub_goals(
+    source_run: HostedHarnessJob,
+    *,
+    base_agent_version_id: Any = None,
+    scan: "SourceRunScan | None" = None,
+) -> dict[str, list[str]]:
+    """Proof-excused sub-goals per scenario to freeze on a fix run at launch: union of
+    ``UNVERIFIED_KEY`` stored on ``source_run``'s calls and the current suite proof on
+    ``source_run``'s pinned suite and environment versions for the base agent version."""
+    merged: dict[str, set[str]] = {}
+    scanned_keys: set[str] = set()
+    if scan is not None:
+        scanned_keys.update(one.key for one in scan.scenarios)
+        for key, scanned_names in scan.excused_by_key.items():
+            if scanned_names:
+                merged.setdefault(key, set()).update(scanned_names)
+    else:
+        for key, unverified in (
+            HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
+            .annotate(
+                _unverified=KeyTransform(
+                    UNVERIFIED_KEY, F("call_execution__call_metadata")
+                )
+            )
+            .values_list("source_scenario__scenario_key", "_unverified")
+        ):
+            if key:
+                scanned_keys.add(key)
+            if key and isinstance(unverified, list):
+                stored_names = [str(one) for one in unverified if one]
+                if stored_names:
+                    merged.setdefault(key, set()).update(stored_names)
+    keys_to_query: set[str] = set() if scan is not None else set(scanned_keys)
+    if source_run.suite_version_id:
+        suite_keys = set(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id=source_run.suite_version_id
+            ).values_list("scenario_key", flat=True)
+        )
+        keys_to_query.update(
+            suite_keys - scanned_keys if scan is not None else suite_keys
+        )
+    if (
+        keys_to_query
+        and source_run.suite_version_id
+        and source_run.environment_version_id
+    ):
+        agent_version_id = base_agent_version_id or source_run.agent_version_id
+        for key, live_names in unverified_checks_for_versions(
+            source_run.suite_version_id,
+            source_run.environment_version_id,
+            keys_to_query,
+            agent_version_id=agent_version_id,
+        ).items():
+            merged.setdefault(key, set()).update(live_names)
+    return {key: sorted(names) for key, names in sorted(merged.items()) if names}
+
+
+def _fix_run_excused_sub_goals(
+    fix_run: AgentFixRun,
+    scenario_keys: Collection[str],
+    *,
+    request: FixRequest | None = None,
+) -> dict[str, frozenset[str]]:
+    """Proof-excused sub-goals per scenario for ``fix_run``: uses the map frozen on the
+    fix's request (inheriting parent excusals for variations) when present, else falls
+    back to the live proof on ``source_run``'s versions."""
+    req = request if request is not None else FixRequest.model_validate(fix_run.request)
+    keys = list(dict.fromkeys(scenario_keys))
+    if not keys:
+        return {}
+    if req.excused_sub_goals is not None:
+        out: dict[str, frozenset[str]] = {}
+        for key in keys:
+            excused = _excused_for_key(
+                req.excused_sub_goals, key, req.variation_parents
+            )
+            if excused:
+                out[key] = frozenset(excused)
+        return out
+    source_run = fix_run.source_run
+    if source_run is None or not (
+        source_run.suite_version_id and source_run.environment_version_id
+    ):
+        return {}
+    lookup_keys = list(dict.fromkeys([*keys, *req.variation_parents.values()]))
+    live = unverified_checks_for_versions(
+        source_run.suite_version_id,
+        source_run.environment_version_id,
+        lookup_keys,
+        agent_version_id=fix_run.base_agent_version_id,
+    )
+    out = {}
+    for key in keys:
+        excused = _excused_for_key(live, key, req.variation_parents)
+        if excused:
+            out[key] = frozenset(excused)
+    return out
+
+
 def inventory(fix_run: AgentFixRun) -> list[InventoryScenario]:
     """Every scenario a check run may select: the fix's suite (the source run's pinned
     suite, or the fix's own when it wrote variations), or the environment's own
     scenarios when the source run was not pinned. A variation the base version passed is
-    not a case of the fix, so it is left out."""
+    not a case of the fix, so it is left out. Sub-goals excused by the suite proof are
+    omitted so the engine scores each scenario only on its verified checks (and leaves
+    all-excused scenarios unscorable instead of running them into guaranteed errors)."""
+    request = FixRequest.model_validate(fix_run.request)
     suite_version_id = fix_run.suite_version_id or (
         fix_run.source_run.suite_version_id if fix_run.source_run else None
     )
     if suite_version_id:
-        kept = FixRequest.model_validate(fix_run.request).variation_parents
+        kept = request.variation_parents
         dropped = set(written_variations(fix_run.suite_version)) - set(kept)
-        members = (
+        members = list(
             HarnessSuiteMember.no_workspace_objects.filter(
                 suite_version_id=suite_version_id
             )
             .exclude(scenario_key__in=dropped)
             .select_related("scenario")
+            .order_by("number")
+        )
+        excused_by_key = _fix_run_excused_sub_goals(
+            fix_run,
+            [member.scenario_key for member in members],
+            request=request,
         )
         return [
-            _scenario(member.scenario_key, member.content or {}, member.scenario)
-            for member in members.order_by("number")
+            _scenario(
+                member.scenario_key,
+                member.content or {},
+                member.scenario,
+                excused=excused_by_key.get(member.scenario_key, ()),
+            )
+            for member in members
         ]
-    rows = HostedHarnessScenario.no_workspace_objects.filter(
-        job_id=fix_run.environment_id
-    ).order_by("number", "created_at")
-    return [_scenario(row.scenario_key, {}, row) for row in rows]
+    rows = list(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job_id=fix_run.environment_id
+        ).order_by("number", "created_at")
+    )
+    return [
+        _scenario(
+            row.scenario_key,
+            {},
+            row,
+            excused=_excused_for_key(
+                request.excused_sub_goals, row.scenario_key, request.variation_parents
+            )
+            or (),
+        )
+        for row in rows
+    ]
 
 
 def _scenario(
-    key: str, content: Mapping[str, Any], row: HostedHarnessScenario | None
+    key: str,
+    content: Mapping[str, Any],
+    row: HostedHarnessScenario | None,
+    *,
+    excused: Collection[str] = (),
 ) -> InventoryScenario:
     def field(name: str) -> Any:
         return content.get(name) or (getattr(row, name, None) if row else None) or ""
 
+    names = sub_goal_names(content.get("sub_goals") or getattr(row, "sub_goals", None))
+    if excused:
+        excused_set = set(excused)
+        names = [name for name in names if name not in excused_set]
     return InventoryScenario(
         key=key,
         name=str(field("name")),
         tests=str(field("tests")),
         use_case=str(field("use_case")),
-        sub_goals=sub_goal_names(
-            content.get("sub_goals") or getattr(row, "sub_goals", None)
-        ),
+        sub_goals=names,
     )
 
 
@@ -445,17 +599,49 @@ def source_failures(
     runs = Q(job=source_run, source_scenario__scenario_key__in=searched - variations)
     if variations_run is not None:
         runs |= Q(job=variations_run, source_scenario__scenario_key__in=variations)
-    found: dict[str, tuple[Any, CheckRecord]] = {}
-    for execution in (
+    executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(runs)
         .select_related("source_scenario", "call_execution")
         .order_by("trial_index", "execution_key")
-    ):
+    )
+    frozen_excused = request.excused_sub_goals
+    live_source_excused: dict[str, list[str]] = (
+        {}
+        if frozen_excused is not None
+        else unverified_checks_for_run(
+            source_run,
+            (
+                request.variation_parents.get(
+                    execution.source_scenario.scenario_key,
+                    execution.source_scenario.scenario_key,
+                )
+                for execution in executions
+            ),
+        )
+    )
+    found: dict[str, tuple[Any, CheckRecord]] = {}
+    for execution in executions:
         key = execution.source_scenario.scenario_key
-        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        if frozen_excused is not None:
+            allowed = _excused_for_key(frozen_excused, key, request.variation_parents)
+            extra: Sequence[str] = allowed or ()
+        else:
+            allowed = None
+            extra = (
+                _excused_for_key(live_source_excused, key, request.variation_parents)
+                or ()
+            )
+        receipt = _effective_receipt(execution.call_execution.call_metadata, extra)
         if key in found or not isinstance(receipt, Mapping):
             continue
-        record = _record(key, execution.trial_index, receipt, "")
+        record = _record(
+            key,
+            execution.trial_index,
+            receipt,
+            "",
+            allowed_excused=allowed,
+            required_sub_goals=request.failing_sub_goals,
+        )
         if record.status == "ok" and False in record.sub_goals.values():
             found[key] = (execution.call_execution_id, record)
     transcripts = _transcripts(call_id for call_id, _ in found.values())
@@ -500,19 +686,26 @@ def check_run_status(
             logger.warning("agent_fix_span_read_failed", run=str(run.id), exc_info=True)
             unreadable = True
     latencies = _reply_latencies(calls) if finished else {}
+    frozen_excused = request.excused_sub_goals
     records = []
     for execution in executions:
-        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        key = execution.source_scenario.scenario_key
+        allowed = _excused_for_key(frozen_excused, key, request.variation_parents)
+        receipt = _effective_receipt(
+            execution.call_execution.call_metadata, allowed or ()
+        )
         if not isinstance(receipt, Mapping):
             continue
         records.append(
             _record(
-                execution.source_scenario.scenario_key,
+                key,
                 execution.trial_index,
                 receipt,
                 transcripts.get(execution.call_execution_id, ""),
                 usage=usage.get(str(execution.call_execution_id)),
                 reply_latency_ms=latencies.get(execution.call_execution_id),
+                allowed_excused=allowed,
+                required_sub_goals=request.failing_sub_goals,
             )
         )
     return CheckRunStatus(
@@ -630,14 +823,114 @@ def judged_sub_goals(receipt: Mapping[str, Any]) -> dict[str, bool | None]:
     }
 
 
-def _record_error(receipt: Mapping[str, Any], judged: Mapping[str, bool | None]) -> str:
-    """Why a trial's receipt is unusable as a judged check record, else ``""``."""
-    undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
+_SYNTHETIC_JUDGED_KEYS = frozenset({REPEATED_WRITE, FAILED_BEYOND_CHECKS})
+
+UNVERIFIED_SOURCE_MESSAGE = (
+    "Scenario checks in this run were not verified by the suite proof, so there are no"
+    " verified failing checks for an epoch to fix. Validate the suite's checks and run"
+    " it again."
+)
+
+
+def _has_verified_sub_goal(judged: Mapping[str, bool | None]) -> bool:
+    """Whether ``judged`` contains at least one decided authored sub-goal (excluding
+    synthetic failure markers that cannot produce a passing verdict on a fixed agent)."""
+    return any(
+        isinstance(held, bool) and name not in _SYNTHETIC_JUDGED_KEYS
+        for name, held in judged.items()
+    )
+
+
+def _proof_excused_sub_goals(receipt: Mapping[str, Any]) -> set[str]:
+    """Task sub-goals structurally marked ``proof_excused`` by ``graded_sub_goals`` from
+    the suite proof's ``excused`` list."""
+    by_name = {
+        str(one["name"]): one
+        for one in receipt.get("sub_goals") or []
+        if isinstance(one, Mapping)
+        and one.get("name")
+        and not is_worker_subject(one.get("subject"))
+    }
+    return {
+        name
+        for name, goal in by_name.items()
+        if sub_goal_result(dict(goal)) == "unmeasured"
+        and goal.get(PROOF_EXCUSED_KEY) is True
+    }
+
+
+def _all_checks_proof_excused(
+    receipt: Mapping[str, Any], judged: Mapping[str, bool | None]
+) -> bool:
+    """Whether every authored judged check on ``receipt`` was masked by the suite proof's
+    ``excused`` list, leaving zero verified authored checks to grade."""
+    authored = {
+        name: held
+        for name, held in judged.items()
+        if name not in _SYNTHETIC_JUDGED_KEYS
+    }
+    if not authored or any(isinstance(held, bool) for held in authored.values()):
+        return False
+    excused = _proof_excused_sub_goals(receipt)
+    return bool(excused) and all(name in excused for name in authored)
+
+
+def _record_error(
+    receipt: Mapping[str, Any],
+    judged: Mapping[str, bool | None],
+    *,
+    allowed_excused: Collection[str] | None = None,
+    required_sub_goals: Collection[str] = (),
+) -> str:
+    """Why a trial's receipt is unusable as a judged check record, else ``""``.
+
+    Sub-goals masked by the suite proof's ``excused`` list are dropped when at least one
+    verified authored check decided the trial, so Epoch can grade scenarios whose remaining
+    checks are verified (while run-level scoring still reads them ``no_score``). Any
+    non-proof undecided check, any check newly excused beyond the epoch's frozen set (or
+    named in ``required_sub_goals``), any non-agent failure, or an agent failure with no
+    failing verified check fails closed.
+    """
     if not judged:
         return f"the trial ended {receipt.get('status') or 'without a result'}"
-    if undecided:
-        return f"the judge decided nothing on {', '.join(undecided)}"
-    return ""
+    undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
+    if not undecided:
+        return ""
+    excused = _proof_excused_sub_goals(receipt)
+    unexcused = [name for name in undecided if name not in excused]
+    if unexcused:
+        return f"the judge decided nothing on {', '.join(unexcused)}"
+    if allowed_excused is not None:
+        allowed_set = set(allowed_excused)
+        unexpected = [name for name in undecided if name not in allowed_set]
+        if unexpected:
+            return (
+                "checks required by this epoch are unverified by the suite proof: "
+                f"{', '.join(unexpected)}"
+            )
+    elif required_sub_goals:
+        required_set = set(required_sub_goals)
+        unexpected = [name for name in undecided if name in required_set]
+        if unexpected:
+            return (
+                "checks required by this epoch are unverified by the suite proof: "
+                f"{', '.join(unexpected)}"
+            )
+    failure = receipt.get("failure")
+    if isinstance(failure, Mapping) and failure:
+        if failure.get("domain") != "agent":
+            return f"the trial ended {receipt.get('status') or 'without a result'}"
+        if False not in judged.values():
+            return (
+                "the trial ended on an agent failure with unverified checks: "
+                f"{', '.join(undecided)}"
+            )
+    if _has_verified_sub_goal(judged):
+        return ""
+    return (
+        "all checks on this scenario are unverified by the suite proof: "
+        f"{', '.join(undecided)}"
+    )
 
 
 def _record(
@@ -648,10 +941,17 @@ def _record(
     *,
     usage: CallUsage | None = None,
     reply_latency_ms: float | None = None,
+    allowed_excused: Collection[str] | None = None,
+    required_sub_goals: Collection[str] = (),
 ) -> CheckRecord:
     checks = [one for one in receipt.get("sub_goals") or [] if isinstance(one, Mapping)]
     judged = judged_sub_goals(receipt)
-    error = _record_error(receipt, judged)
+    error = _record_error(
+        receipt,
+        judged,
+        allowed_excused=allowed_excused,
+        required_sub_goals=required_sub_goals,
+    )
     failure = receipt.get("failure")
     # An agent that broke the conversation is judged, not excused.
     agent_broke_it = isinstance(failure, Mapping) and failure.get("domain") == "agent"
@@ -941,31 +1241,53 @@ def _execution_errored(execution: HostedHarnessExecution, receipt: Any) -> bool:
     return receipt_status in HARNESS_ERROR and not agent_failed
 
 
-def _run_has_errored_executions(source_run: HostedHarnessJob) -> bool:
-    """Whether any trial of ``source_run`` ended on a non-agent error before grading."""
-    executions = HostedHarnessExecution.no_workspace_objects.filter(
-        job=source_run
-    ).select_related("call_execution")
-    return any(
-        _execution_errored(
-            execution,
-            graded_call_receipt(execution.call_execution.call_metadata),
-        )
-        for execution in executions
-    )
+@dataclass(frozen=True)
+class SourceRunScan:
+    """Single-pass summary of a finished source run's scenario results, execution errors,
+    and suite-proof excusal state."""
+
+    scenarios: list[LaunchScenario]
+    has_errored: bool
+    all_excused_keys: frozenset[str]
+    proof_unjudged_keys: frozenset[str]
+    excused_by_key: dict[str, tuple[str, ...]]
 
 
-def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
-    """Each scenario of a finished run with its failing sub-goals and overall verdict
-    (incorporating governing platform evals and unmeasured/errored trials), in the
-    suite's order. ``passed`` is the scenario's result over its trials
-    (``scenario_result``): None when nothing of it was judged."""
+def _effective_receipt(
+    metadata: Any,
+    extra_unverified: Sequence[str] = (),
+) -> Any:
+    """A call's receipt graded with both its stored unverified checks and any additional
+    proof-excused checks (from a live suite proof or the epoch's frozen excused set)."""
+    if not extra_unverified or not isinstance(metadata, dict):
+        return graded_call_receipt(metadata)
+    stored = metadata.get(UNVERIFIED_KEY)
+    stored_list = list(stored) if isinstance(stored, (list, tuple)) else []
+    merged = list(dict.fromkeys([*stored_list, *extra_unverified]))
+    return graded_call_receipt({**metadata, UNVERIFIED_KEY: merged})
+
+
+def source_run_scan(
+    source_run: HostedHarnessJob,
+    *,
+    agent_version_id: Any = None,
+) -> SourceRunScan:
+    """Scan ``source_run``'s executions once to derive per-scenario launch verdicts,
+    error presence, all-excused scenarios, proof-only unjudged scenarios, and effective
+    excused checks per scenario."""
     from simulate.services.run_reliability_v3 import scenario_result
 
-    executions = (
+    executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
         .select_related("call_execution", "source_scenario")
         .order_by("source_scenario__number", "source_scenario__scenario_key")
+    )
+    current_unverified = unverified_checks_for_versions(
+        source_run.suite_version_id,
+        source_run.environment_version_id,
+        (execution.source_scenario.scenario_key for execution in executions),
+        agent_version_id=agent_version_id
+        or getattr(source_run, "agent_version_id", None),
     )
     live_evals = (
         live_eval_specs(source_run.run_test_id)
@@ -976,29 +1298,65 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     use_required_evals = judged_by_required_evals(required_eval_ids)
     results: dict[str, LaunchScenario] = {}
     outcomes: dict[str, list[str | None]] = defaultdict(list)
+    excused_sets: dict[str, set[str]] = {}
+    has_errored = False
+    saw_decided: set[str] = set()
+    saw_all_excused: set[str] = set()
+    saw_unexcused_undecided: set[str] = set()
+    saw_proof_excused: set[str] = set()
+    disqualified_proof_unjudged: set[str] = set()
     for execution in executions:
         scenario = execution.source_scenario
+        key = scenario.scenario_key
         result = results.setdefault(
-            scenario.scenario_key,
+            key,
             LaunchScenario(
-                key=scenario.scenario_key,
-                name=scenario.name or scenario.scenario_key,
+                key=key,
+                name=scenario.name or key,
                 passed=None,
                 failing_sub_goals=[],
             ),
         )
-        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        metadata = execution.call_execution.call_metadata
+        current_for_key = current_unverified.get(key, ())
+        if current_for_key:
+            excused_sets.setdefault(key, set()).update(current_for_key)
+        if isinstance(metadata, Mapping):
+            stored_unverified = metadata.get(UNVERIFIED_KEY)
+            if isinstance(stored_unverified, (list, tuple)):
+                stored_names = [str(one) for one in stored_unverified if one]
+                if stored_names:
+                    excused_sets.setdefault(key, set()).update(stored_names)
+        receipt = _effective_receipt(metadata, current_for_key)
         judged = judged_sub_goals(receipt) if isinstance(receipt, Mapping) else {}
         for name, held in judged.items():
             if held is False and name not in result.failing_sub_goals:
                 result.failing_sub_goals.append(name)
         errored = _execution_errored(execution, receipt)
+        has_errored = has_errored or errored
         eval_outcome = _eval_outcome(
             execution.call_execution.eval_outputs,
             live_evals,
             required_ids=required_eval_ids,
             use_required=use_required_evals,
         )
+        if not isinstance(receipt, Mapping) or not judged:
+            disqualified_proof_unjudged.add(key)
+        else:
+            undecided = [
+                name for name, held in judged.items() if not isinstance(held, bool)
+            ]
+            excused = _proof_excused_sub_goals(receipt) if undecided else set()
+            has_unexcused = any(name not in excused for name in undecided)
+            if has_unexcused:
+                saw_unexcused_undecided.add(key)
+                disqualified_proof_unjudged.add(key)
+            elif undecided:
+                saw_proof_excused.add(key)
+            if _has_verified_sub_goal(judged):
+                saw_decided.add(key)
+            elif _all_checks_proof_excused(receipt, judged):
+                saw_all_excused.add(key)
         receipt_status = (
             str(receipt.get("status") or "").strip().lower()
             if isinstance(receipt, Mapping)
@@ -1017,15 +1375,58 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
             trial_outcome = None
         else:
             trial_outcome = "passed"
-        outcomes[scenario.scenario_key].append(trial_outcome)
+        outcomes[key].append(trial_outcome)
+    all_excused_keys = frozenset(
+        saw_all_excused - saw_decided - saw_unexcused_undecided
+    )
     for key, result in results.items():
         verdict = scenario_result(outcomes[key])
         result.passed = None if verdict == "not_scored" else verdict == "passed"
-    return list(results.values())
+        if key in all_excused_keys:
+            # All authored checks are proof-excused; synthetic markers like
+            # duplicate_commits cannot be verified on a fixed agent, so never suggest
+            # this scenario as a target.
+            result.failing_sub_goals = []
+    return SourceRunScan(
+        scenarios=list(results.values()),
+        has_errored=has_errored,
+        all_excused_keys=all_excused_keys,
+        proof_unjudged_keys=frozenset(saw_proof_excused - disqualified_proof_unjudged),
+        excused_by_key={
+            key: tuple(sorted(names))
+            for key, names in sorted(excused_sets.items())
+            if names
+        },
+    )
+
+
+def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
+    """Each scenario of a finished run with its failing sub-goals and overall verdict
+    (incorporating governing platform evals and unmeasured/errored trials), in the
+    suite's order. ``passed`` is the scenario's result over its trials
+    (``scenario_result``): None when nothing of it was judged."""
+    return source_run_scan(source_run).scenarios
+
+
+def unverified_only_scenario_keys(
+    source_run: HostedHarnessJob,
+    scenario_keys: Collection[str] | None = None,
+) -> set[str]:
+    """Scenarios in ``source_run`` whose graded checks are all masked by the suite
+    proof's ``excused`` list, leaving zero verified checks for an Epoch check run."""
+    if scenario_keys is not None and not scenario_keys:
+        return set()
+    all_excused = source_run_scan(source_run).all_excused_keys
+    if scenario_keys is None:
+        return set(all_excused)
+    wanted = set(scenario_keys)
+    return {key for key in all_excused if key in wanted}
 
 
 def _source_run_result_blocker(
-    scenarios: Sequence[LaunchScenario], *, source_run: HostedHarnessJob
+    scenarios: Sequence[LaunchScenario],
+    *,
+    source_run: HostedHarnessJob,
 ) -> HostedHarnessError | None:
     """When a finished run has no failing scenario checks to target, explain why if
     scenarios failed only on platform evals, errored, or went unjudged; None when every
@@ -1034,7 +1435,14 @@ def _source_run_result_blocker(
         return None
     if all(one.passed is True for one in scenarios):
         return None
-    has_errored = _run_has_errored_executions(source_run)
+    scan = source_run_scan(source_run)
+    has_errored = scan.has_errored
+    if all(one.key in scan.all_excused_keys for one in scenarios):
+        return HostedHarnessError(
+            "fix_source_unverified_checks",
+            UNVERIFIED_SOURCE_MESSAGE,
+            status_code=422,
+        )
     if any(one.passed is False for one in scenarios):
         message = (
             "Scenarios in this run failed only on platform evals (and some errored"
@@ -1059,6 +1467,13 @@ def _source_run_result_blocker(
             " be graded. Check the run's errors and run it again."
         )
         return HostedHarnessError("fix_source_errored", message, status_code=422)
+    unjudged_keys = {one.key for one in scenarios if one.passed is None}
+    if unjudged_keys and unjudged_keys <= scan.proof_unjudged_keys:
+        return HostedHarnessError(
+            "fix_source_unverified_checks",
+            UNVERIFIED_SOURCE_MESSAGE,
+            status_code=422,
+        )
     return HostedHarnessError(
         "fix_source_unjudged",
         "No scenarios in this run were graded with a pass or fail, so there are no"
@@ -2187,7 +2602,15 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
     if not ids:
         return set()
     counts: dict[Any, list[int]] = {}
-    for job_id, raw_receipt, unverified in (
+    for (
+        job_id,
+        scenario_key,
+        raw_receipt,
+        unverified,
+        raw_excused,
+        raw_failing,
+        raw_variation_parents,
+    ) in (
         HostedHarnessExecution.no_workspace_objects.filter(job_id__in=ids)
         .annotate(
             _receipt=KeyTransform(
@@ -2196,16 +2619,49 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             _unverified=KeyTransform(
                 UNVERIFIED_KEY, F("call_execution__call_metadata")
             ),
+            _excused=KeyTransform("excused_sub_goals", F("job__fix_run__request")),
+            _failing=KeyTransform("failing_sub_goals", F("job__fix_run__request")),
+            _variation_parents=KeyTransform(
+                "variation_parents", F("job__fix_run__request")
+            ),
         )
-        .values_list("job_id", "_receipt", "_unverified")
+        .values_list(
+            "job_id",
+            "source_scenario__scenario_key",
+            "_receipt",
+            "_unverified",
+            "_excused",
+            "_failing",
+            "_variation_parents",
+        )
     ):
         pair = counts.setdefault(job_id, [0, 0])
         pair[0] += 1
-        receipt = graded_call_receipt(
-            {"hosted_harness_receipt": raw_receipt, UNVERIFIED_KEY: unverified}
+        frozen_excused = raw_excused if isinstance(raw_excused, Mapping) else None
+        variation_parents = (
+            raw_variation_parents
+            if isinstance(raw_variation_parents, Mapping)
+            else None
+        )
+        required_sub_goals = (
+            [str(one) for one in raw_failing if one]
+            if isinstance(raw_failing, list)
+            else ()
+        )
+        allowed = (
+            _excused_for_key(frozen_excused, scenario_key, variation_parents)
+            if scenario_key
+            else None
+        )
+        receipt = _effective_receipt(
+            {"hosted_harness_receipt": raw_receipt, UNVERIFIED_KEY: unverified},
+            allowed or (),
         )
         if not isinstance(receipt, Mapping) or _record_error(
-            receipt, judged_sub_goals(receipt)
+            receipt,
+            judged_sub_goals(receipt),
+            allowed_excused=allowed,
+            required_sub_goals=required_sub_goals,
         ):
             pair[1] += 1
     return {
