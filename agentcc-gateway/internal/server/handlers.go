@@ -2194,6 +2194,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				outcome := closedStreamOutcome(ctx, errCh)
 				finish(outcome.err)
 				if outcome.err != nil {
+					if errors.Is(outcome.err, context.Canceled) {
+						rc.SetMetadata("outcome", "cancelled")
+					}
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
 						rc.AddError(apiErr)
@@ -2293,6 +2296,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		case <-ctx.Done():
 			outcome := closedStreamOutcome(ctx, errCh)
 			finish(outcome.err)
+			if errors.Is(outcome.err, context.Canceled) {
+				rc.SetMetadata("outcome", "cancelled")
+			}
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. streamCancel() in defer stops the
 			// guardrail goroutines. Drain remaining chunks to unblock the

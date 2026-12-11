@@ -890,6 +890,12 @@ URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
 must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 `127.0.0.1`. The consent page stays on `FRONTEND_URL`.
 
+> **MCP tool naming across Gateway vs Omega CLI:** The AI Gateway `/mcp`
+> endpoint exposes tools as `<server>__<tool>` (double underscore), while the
+> local Omega CLI (`omega mcp`) registers tools as `<server>_<tool>` (single
+> underscore). Adjust the separator when copying tool names between a gateway
+> client and a local Omega agent spec.
+
 ---
 
 ## Telemetry and outbound connections
@@ -960,20 +966,34 @@ catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
 
 ## Configuring LLM providers
 
-Set a provider key in `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
-`GOOGLE_API_KEY` or the AWS pair) and run `docker compose up -d`; one provider
-is enough to start. Workspaces can also add their own keys in the UI.
+There are two separate provider paths on a self-hosted install — pick the one
+that matches how requests are authenticated:
+
+- **Workspace / organization gateway keys (keys created in AI Gateway > Gateway keys):**
+  Add your providers in the UI under **AI Gateway > Providers** (BYOK). Organization
+  gateway keys are scoped to that organization's configured providers (and managed
+  models when enabled); operator providers in `config.yaml` are isolated from
+  organization keys and will not appear in an organization key's `/v1/models` list.
+- **Operator / file-level providers (`config.yaml` + `.env`):**
+  Used for operator/internal gateway keys and platform-level backend tasks. Set a
+  provider key in `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`,
+  `OPENROUTER_API_KEY`, or the AWS pair) and run `docker compose up -d`; one
+  provider is enough to start. For any other `*_API_KEY` variable referenced in
+  `config.yaml`, forward it to the `app` (Standalone) or `agentcc-gateway`
+  (Distributed) service in a `docker-compose.override.yml`.
 
 The LLM gateway ships with `agentcc-gateway/config.example.yaml`, which routes
-OpenAI. To route more providers through it:
+OpenAI. To route more operator-level providers through it:
 
 1. Copy the example:
    ```bash
    cp agentcc-gateway/config.example.yaml agentcc-gateway/config.yaml
    ```
-2. Uncomment the providers you want (Anthropic, Gemini, Bedrock, Vertex, ...).
+2. Uncomment the providers you want (Anthropic, Gemini, OpenRouter, Bedrock, Vertex, ...).
 3. Set `AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml` in `.env`.
-4. Set the matching `*_API_KEY` variables in `.env`.
+4. Set the matching `*_API_KEY` variables in `.env` (Compose forwards
+   `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`,
+   and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`; add an override for others).
 5. Run `docker compose up -d`, which recreates `app` in Standalone and
    `agentcc-gateway` in Distributed. Later edits to `config.yaml` alone need a
    restart: `docker compose restart app` (Distributed: `agentcc-gateway`).

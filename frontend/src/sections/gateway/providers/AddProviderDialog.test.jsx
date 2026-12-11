@@ -2659,4 +2659,28 @@ describe("AddProviderDialog provider names", () => {
       ).toBe(option.textContent);
     });
   });
+
+  it("splits comma-separated model IDs on Enter and blur instead of saving one combined ID", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "OpenAI" }));
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-key" },
+    });
+
+    const modelInput = screen.getByPlaceholderText(/model/i);
+    await userEvent.type(modelInput, "gpt-5.2, gpt-5.2-mini{enter}");
+    await userEvent.type(modelInput, "o4-mini, gpt-4.1");
+    fireEvent.blur(modelInput);
+
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const savedModels = updateMutate.mock.calls[0][0].config.models;
+    expect(savedModels).toEqual(
+      expect.arrayContaining(["gpt-5.2", "gpt-5.2-mini", "o4-mini", "gpt-4.1"]),
+    );
+    expect(savedModels).not.toContain("gpt-5.2, gpt-5.2-mini");
+    expect(savedModels).not.toContain("o4-mini, gpt-4.1");
+  });
 });
