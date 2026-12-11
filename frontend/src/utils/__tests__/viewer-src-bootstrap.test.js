@@ -377,6 +377,72 @@ describe("addresses the document preview does not record", () => {
   });
 });
 
+describe("a value the address filter cannot read in full", () => {
+  const marker = linkEvents.FILTERED_URL_MARKER;
+  const address = "https://files.example.test/doc/unread.pdf?version=x1";
+  // An object holding the address beside a field that throws when read. The
+  // earlier scrubbers copy only the levels above it, so the throw happens in
+  // the address filter.
+  const unreadable = () => ({
+    note: address,
+    get broken() {
+      throw new Error("unreadable");
+    },
+  });
+
+  it("fails closed in each hook: no recorded address, and a value back", () => {
+    const close = linkEvents.notePreviewedDocument(address);
+    const options = sentryOptions();
+
+    const span = options.beforeSendSpan({
+      op: "http.client",
+      description: `GET ${address}`,
+      data: { url: address, meta: unreadable() },
+    });
+    expect(span.description).toBe(`GET ${marker}`);
+    expect(span).toEqual({
+      op: "http.client",
+      description: `GET ${marker}`,
+      data: { url: marker, meta: { note: marker } },
+    });
+
+    const transaction = options.beforeSendTransaction({
+      type: "transaction",
+      transaction: "/dashboard/datasets",
+      spans: [{ description: address, data: { meta: unreadable() } }],
+    });
+    expect(transaction.spans[0].description).toBe(marker);
+    expect(transaction).toEqual({
+      type: "transaction",
+      transaction: "/dashboard/datasets",
+      spans: [{ description: marker, data: { meta: { note: marker } } }],
+    });
+
+    const event = options.beforeSend({
+      message: `Preview failed: ${address}`,
+      extra: { preview: unreadable() },
+    });
+    expect(event.message).toBe(`Preview failed: ${marker}`);
+    expect(event).toEqual({
+      message: `Preview failed: ${marker}`,
+      extra: { preview: { note: marker } },
+    });
+    close();
+  });
+
+  it("returns an empty object for a value it cannot read at all", () => {
+    const value = new Proxy(
+      { note: address },
+      {
+        ownKeys() {
+          throw new Error("unreadable");
+        },
+      },
+    );
+    expect(linkEvents.withoutDocumentAddresses(value)).toEqual({});
+  });
+});
+
 describe("core click breadcrumbs inside a replay block", () => {
   afterEach(() => document.body.replaceChildren());
 

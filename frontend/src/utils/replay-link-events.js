@@ -345,23 +345,47 @@ const filterText = (text) => {
 // included) to a few levels before these hooks see them.
 const MAX_DEPTH = 10;
 
-function filterStrings(value, depth) {
-  if (typeof value === "string") return filterText(value);
-  if (!value || typeof value !== "object" || depth >= MAX_DEPTH) return value;
-  if (Array.isArray(value)) {
-    const items = value.map((item) => filterStrings(item, depth + 1));
-    return items.some((item, index) => item !== value[index]) ? items : value;
-  }
-  if (!isPlainObject(value)) return value;
-  let result = value;
-  for (const [key, item] of Object.entries(value)) {
-    const scrubbed = filterStrings(item, depth + 1);
-    if (scrubbed !== item) {
-      if (result === value) result = { ...value };
-      result[key] = scrubbed;
+// Stands for a field, item or value that could not be read or filtered; it
+// is left out of the result.
+const UNREADABLE = Symbol("unreadable");
+
+// Every string in the value filtered (filterText): the same value when
+// nothing changes, otherwise a copy. Walks plain objects and arrays; other
+// values are kept as they are. When failClosed is set, an error never lets
+// a value through unfiltered: a string that cannot be filtered becomes the
+// marker, and a field, item or value that cannot be read or filtered is
+// UNREADABLE (left out by its container). Otherwise the error is thrown.
+function filterStrings(value, depth, failClosed) {
+  try {
+    if (typeof value === "string") return filterText(value);
+    if (!value || typeof value !== "object" || depth >= MAX_DEPTH) {
+      return value;
     }
+    const isArray = Array.isArray(value);
+    if (!isArray && !isPlainObject(value)) return value;
+    // Each field is read once, on its own, so one that cannot be read does
+    // not keep the others from being filtered.
+    const kept = [];
+    let changed = false;
+    for (const key of Object.keys(value)) {
+      let item;
+      let filtered;
+      try {
+        item = value[key];
+        filtered = filterStrings(item, depth + 1, failClosed);
+      } catch (error) {
+        if (!failClosed) throw error;
+        filtered = UNREADABLE;
+      }
+      if (filtered !== item) changed = true;
+      if (filtered !== UNREADABLE) kept.push([key, filtered]);
+    }
+    if (!changed) return value;
+    return isArray ? kept.map(([, item]) => item) : Object.fromEntries(kept);
+  } catch (error) {
+    if (!failClosed) throw error;
+    return typeof value === "string" ? FILTERED_URL_MARKER : UNREADABLE;
   }
-  return result;
 }
 
 /**
@@ -372,15 +396,20 @@ function filterStrings(value, depth) {
  * arrays; other values are kept as they are. Breadcrumbs are filtered inside
  * the events and Replay events that carry them rather than when they are
  * recorded, since a recorded breadcrumb can still hold values exactly as the
- * app logged them. Never throws: beforeSend, beforeSendSpan and
- * beforeSendTransaction must always get a value back, so if filtering fails
- * the value is returned as it came.
+ * app logged them.
+ *
+ * Fails closed and never throws, since beforeSend, beforeSendSpan and
+ * beforeSendTransaction must always get an event or span back: a string
+ * that cannot be filtered becomes the marker, a field or item that cannot be
+ * read or filtered is left out, and a value that cannot be read at all
+ * becomes an empty object.
  */
 export function withoutDocumentAddresses(value) {
   try {
-    return filterStrings(value, 0);
+    const result = filterStrings(value, 0, true);
+    return result === UNREADABLE ? {} : result;
   } catch {
-    return value;
+    return {};
   }
 }
 
@@ -399,7 +428,7 @@ export function scrubReplayLinkEvent(event) {
     return event;
   }
   try {
-    let payload = filterStrings(event.data.payload, 0);
+    let payload = filterStrings(event.data.payload, 0, false);
     if (event.data.tag === "breadcrumb") {
       payload = scrubBlockedBreadcrumb(payload);
     }

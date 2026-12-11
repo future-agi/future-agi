@@ -306,6 +306,22 @@ describe("previewed document addresses in Replay events", () => {
     expect(payload.data.arguments).toEqual([{ url: FILTERED_URL_MARKER }]);
   });
 
+  it("drops a Replay event it cannot read in full", () => {
+    const close = notePreviewedDocument(previewed);
+    const event = fetchSpan(previewed);
+    // A field that throws when read, below the levels the earlier filters
+    // copy.
+    event.data.payload.data.meta = {
+      note: previewed,
+      get broken() {
+        throw new Error("unreadable");
+      },
+    };
+    const recorded = record(event);
+    close();
+    expect(recorded).toBeNull();
+  });
+
   it("keeps a signed previewed address's signature out", () => {
     const signature = "sigval-replay-9";
     const signed = `https://files.example.test/doc/signed.pdf?X-Amz-Signature=${signature}&version=s9`;
