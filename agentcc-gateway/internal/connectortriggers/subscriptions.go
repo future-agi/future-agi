@@ -106,8 +106,21 @@ type State struct {
 	Endpoints     map[string]Endpoint
 	Replays       map[string]string
 	ReplayAt      map[string]time.Time `json:"ReplayAt,omitempty"`
+	StickyReplays map[string]bool      `json:"StickyReplays,omitempty"`
 	Jobs          map[string]Job
 	Receipts      map[string][]Delivery
+}
+
+// isReplayKeyActiveEpoch reports whether replay key k belongs to a currently
+// active endpoint signing key epoch. Keys without signed timestamp freshness
+// (StickyReplays) must never be pruned while their signing key is still active.
+func isReplayKeyActiveEpoch(endpoints map[string]Endpoint, k string) bool {
+	var parts []string
+	if err := json.Unmarshal([]byte(k), &parts); err != nil || len(parts) != 5 {
+		return false
+	}
+	ep, ok := endpoints[parts[2]]
+	return ok && ep.Account == parts[1] && ep.KeyEpoch == parts[3]
 }
 type jobPayload struct {
 	Org, SubscriptionID, DeliveryID string
@@ -197,18 +210,25 @@ func (s *Service) Update(ctx context.Context, org string, apply func(*State) err
 		}
 		// Prune expired replay tombstones past ReplayTTL so orgs are never
 		// permanently locked out after 10,000 lifetime keys (DJ-005).
+		// Formats without signed timestamp freshness (StickyReplays) are kept
+		// until their signing key epoch is retired or the endpoint is deleted.
 		if len(state.ReplayAt) > 0 {
 			replayCutoff := now.Add(-s.replayTTL())
 			for k, recordedAt := range state.ReplayAt {
+				if state.StickyReplays[k] && isReplayKeyActiveEpoch(state.Endpoints, k) {
+					continue
+				}
 				if !recordedAt.After(replayCutoff) {
 					delete(state.Replays, k)
 					delete(state.ReplayAt, k)
+					delete(state.StickyReplays, k)
 				}
 			}
 		}
 		// Under sustained high volume (>10k keys within ReplayTTL), evict the
-		// oldest timestamped tombstones past the vendor replay window (10m)
-		// before refusing with trigger_queue_full.
+		// oldest evictable tombstones past the vendor replay window (10m)
+		// before refusing with trigger_queue_full. Active-key StickyReplays are
+		// never evicted while their signing key remains active.
 		if len(state.Replays) > 10000 && len(state.ReplayAt) > 0 {
 			minRetentionCutoff := now.Add(-minReplayRetentionWindow)
 			type replayEntry struct {
@@ -217,6 +237,9 @@ func (s *Service) Update(ctx context.Context, org string, apply func(*State) err
 			}
 			evictable := make([]replayEntry, 0)
 			for k, recordedAt := range state.ReplayAt {
+				if state.StickyReplays[k] && isReplayKeyActiveEpoch(state.Endpoints, k) {
+					continue
+				}
 				if !recordedAt.After(minRetentionCutoff) {
 					evictable = append(evictable, replayEntry{key: k, at: recordedAt})
 				}
@@ -232,6 +255,7 @@ func (s *Service) Update(ctx context.Context, org string, apply func(*State) err
 				for i := 0; i < len(evictable) && i < need; i++ {
 					delete(state.Replays, evictable[i].key)
 					delete(state.ReplayAt, evictable[i].key)
+					delete(state.StickyReplays, evictable[i].key)
 				}
 			}
 		}
@@ -682,8 +706,13 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 		state.Replays[key] = event.Digest
 		state.ReplayAt[key] = at
 		if event.DigestReplay {
+			if state.StickyReplays == nil {
+				state.StickyReplays = map[string]bool{}
+			}
+			state.StickyReplays[key] = true
 			state.Replays[bodyKey] = event.Digest
 			state.ReplayAt[bodyKey] = at
+			state.StickyReplays[bodyKey] = true
 		}
 		return nil
 	})

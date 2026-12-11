@@ -53,10 +53,12 @@ local function expireIndex(key)
   if #last == 0 then redis.call('DEL',key)
   else redis.call('PEXPIREAT',key,math.floor(tonumber(last[2]))) end
 end
+local RETENTION_MS = 86400000
 if op == 'release' then
   if state == 'closed' or state == 'denied' then return {'OK'} end
   begin()
   redis.call('HSET',KEYS[1],'directory',directory,'state','closed')
+  redis.call('PEXPIRE',KEYS[1],RETENTION_MS)
   redis.call('DEL',KEYS[2])
   for _, key in ipairs(indexes) do redis.call('ZREM',key,id);expireIndex(key) end
   finish()
@@ -102,7 +104,7 @@ else
   local counts = {oc,wc,sc}
   for i,key in ipairs(indexes) do
     if redis.call('ZCOUNT',key,'('..now,'+inf') >= counts[i] then
-      begin();redis.call('HSET',KEYS[1],'directory',directory,'state','denied');finish()
+      begin();redis.call('HSET',KEYS[1],'directory',directory,'state','denied');redis.call('PEXPIRE',KEYS[1],RETENTION_MS);finish()
       return {'CAPACITY'}
     end
   end
@@ -112,6 +114,7 @@ end
 expires = math.min(now+ttl,idle,absolute)
 begin()
 redis.call('HSET',KEYS[1],'directory',directory,'state','active','ttl',ttl,'idleSpan',idleSpan,'absolute',absolute,'idle',idle,'expires',expires,'last',now)
+redis.call('PEXPIREAT',KEYS[1],absolute+RETENTION_MS)
 redis.call('SET',KEYS[2],parts[7],'PXAT',expires)
 for _,key in ipairs(indexes) do
   redis.call('ZREMRANGEBYSCORE',key,'-inf',now)
