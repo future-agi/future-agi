@@ -3,6 +3,7 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"slices"
 	"strings"
@@ -68,18 +69,36 @@ func (l *loader) visit(path string, d fs.DirEntry, err error) error {
 	if d.IsDir() || d.Name() == ".DS_Store" {
 		return nil
 	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		l.fail("%s: symlinks are not allowed in catalog inputs", path)
+		return nil
+	}
 	info, err := d.Info()
 	if err != nil {
 		l.fail("%s: %v", path, err)
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		l.fail("%s: must be a regular file", path)
 		return nil
 	}
 	if info.Size() > maxFileBytes {
 		l.fail("%s: is larger than %d bytes", path, maxFileBytes)
 		return nil
 	}
-	data, err := fs.ReadFile(l.fsys, path)
+	f, err := l.fsys.Open(path)
 	if err != nil {
 		l.fail("%s: %v", path, err)
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	_ = f.Close()
+	if err != nil {
+		l.fail("%s: %v", path, err)
+		return nil
+	}
+	if len(data) > maxFileBytes {
+		l.fail("%s: is larger than %d bytes", path, maxFileBytes)
 		return nil
 	}
 	secrets := scanFile(path, data)
