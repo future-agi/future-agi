@@ -87,7 +87,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             qs = qs.filter(resource_type=resource_type)
         if resource_id:
             qs = qs.filter(resource_id=resource_id)
-        return qs
+        return _scope_shared_links_for_caller(qs, self.request)
 
     def list(self, request, *args, **kwargs):
         qs = self.filter_queryset(self.get_queryset())
@@ -136,7 +136,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             expires_at=data.get("expires_at"),
             created_by=request.user,
             organization=organization,
-            workspace=workspace,
+            workspace=_resolve_link_workspace(
+                workspace, data["resource_type"], data["resource_id"], organization
+            ),
         )
 
         # Add ACL entries if provided
@@ -1116,3 +1118,203 @@ def _shared_project_url_path(project):
     if project.trace_type == "observe":
         return f"/dashboard/observe/{project.id}/llm-tracing"
     return f"/dashboard/prototype/{project.id}"
+
+
+def _resolve_link_workspace(workspace, resource_type, resource_id, organization):
+    if workspace is not None:
+        return workspace
+    _, resolved = _shared_resource_workspace(resource_type, resource_id, organization)
+    return resolved
+
+
+def _shared_resource_workspace(
+    resource_type, resource_id, organization, *, allow_clickhouse=True
+):
+    """Return ``(found, workspace)`` for a shared link's target resource.
+
+    ``found`` is True only when the resource is located inside ``organization``
+    so callers can distinguish a resource that legitimately has ``workspace=None``
+    from an unresolvable or missing resource.
+    """
+    from django.db.utils import ProgrammingError
+
+    from tracer.models.project import Project
+
+    if organization is None:
+        return False, None
+    try:
+        if resource_type == ResourceType.PROJECT.value:
+            project = (
+                Project.no_workspace_objects.filter(
+                    id=resource_id, organization=organization, deleted=False
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if project is None:
+                return False, None
+            return True, project.workspace
+        if resource_type == ResourceType.DASHBOARD.value:
+            from tracer.models.dashboard import Dashboard
+
+            dashboard = (
+                Dashboard.no_workspace_objects.filter(
+                    id=resource_id,
+                    workspace__organization=organization,
+                    deleted=False,
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if dashboard is None:
+                return False, None
+            return True, dashboard.workspace
+        if resource_type == ResourceType.CALL_EXECUTION.value:
+            from simulate.models import CallExecution
+
+            call = (
+                CallExecution.no_workspace_objects.filter(
+                    id=resource_id,
+                    test_execution__deleted=False,
+                    test_execution__run_test__organization=organization,
+                    test_execution__run_test__deleted=False,
+                )
+                .select_related("test_execution__run_test__workspace")
+                .first()
+            )
+            if call is None:
+                return False, None
+            return True, call.test_execution.run_test.workspace
+        if resource_type == ResourceType.ERROR_FEED_ISSUE.value:
+            from tracer.models.trace_error_analysis import TraceErrorGroup
+
+            group_qs = TraceErrorGroup.no_workspace_objects.filter(
+                cluster_id=resource_id,
+                project__organization=organization,
+                deleted=False,
+                target_type="error_feed",
+            ).select_related("project__workspace")
+            groups = list(group_qs[:2])
+            if len(groups) != 1:
+                return False, None
+            return True, groups[0].project.workspace
+        if resource_type == ResourceType.TRACE.value:
+            from tracer.models.trace import Trace
+
+            trace_id = str(uuid.UUID(str(resource_id)))
+            try:
+                trace = (
+                    Trace.no_workspace_objects.filter(
+                        id=trace_id, project__organization=organization
+                    )
+                    .select_related("project__workspace")
+                    .first()
+                )
+            except ProgrammingError:
+                trace = None
+            if trace is not None:
+                return True, trace.project.workspace
+            if not allow_clickhouse:
+                return False, None
+            project_id = _get_shared_trace_project_id(trace_id, organization, None)
+            if not project_id:
+                return False, None
+            project = (
+                Project.no_workspace_objects.filter(
+                    id=project_id, organization=organization
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if project is None:
+                return False, None
+            return True, project.workspace
+    except (TypeError, ValueError, ValidationError):
+        return False, None
+    return False, None
+
+
+def _null_workspace_link_in_default_workspace(link, organization, default_workspace):
+    """True only when a workspace=None link's resource is in the default workspace."""
+    found, resource_workspace = _shared_resource_workspace(
+        link.resource_type,
+        link.resource_id,
+        organization,
+        allow_clickhouse=False,
+    )
+    if not found:
+        return False
+    if resource_workspace is None:
+        return True
+    return resource_workspace.id == default_workspace.id or (
+        getattr(resource_workspace, "is_default", False)
+        and resource_workspace.organization_id == organization.id
+    )
+
+
+def _scope_shared_links_for_caller(queryset, request):
+    """Restrict shared-link reads to workspaces the caller can access.
+
+    Organization Admins and Owners keep the organization-wide view when no
+    workspace is selected, and stay inside the selected workspace otherwise.
+    Every other caller must have access to the request's workspace and never
+    sees links from another workspace, including legacy ``workspace=None``
+    links whose target resource belongs to an inaccessible workspace.
+    """
+    from tfc.utils.base_viewset import reads_no_workspace_rows
+
+    if request is None:
+        return queryset.none()
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return queryset.none()
+
+    organization = get_request_organization(request)
+    if organization is None:
+        return queryset.none()
+    queryset = queryset.filter(organization=organization)
+
+    has_global_access_fn = getattr(user, "has_global_workspace_access", None)
+    has_global = bool(has_global_access_fn and has_global_access_fn(organization))
+    workspace = getattr(request, "workspace", None)
+
+    if has_global:
+        if workspace is not None and (
+            workspace.organization_id != organization.id
+            or workspace.deleted
+            or not workspace.is_active
+        ):
+            return queryset.none()
+        return queryset
+
+    if reads_no_workspace_rows(request) or workspace is None:
+        return queryset.none()
+
+    can_access_fn = getattr(user, "can_access_workspace", None)
+    if (
+        workspace.organization_id != organization.id
+        or workspace.deleted
+        or not workspace.is_active
+        or not can_access_fn
+        or not can_access_fn(workspace)
+    ):
+        return queryset.none()
+
+    if not getattr(workspace, "is_default", False):
+        return queryset.filter(workspace=workspace)
+
+    default_ws_q = models.Q(workspace=workspace) | models.Q(
+        workspace__is_default=True, workspace__organization=organization
+    )
+    # Default-workspace reads may encounter legacy links stored with
+    # workspace=None. Keep those only when the linked resource itself lives in
+    # the default workspace (or has no workspace), never another workspace.
+    null_ws_links = list(queryset.filter(workspace__isnull=True))
+    allowed_null_ids = [
+        link.id
+        for link in null_ws_links
+        if _null_workspace_link_in_default_workspace(link, organization, workspace)
+    ]
+    if allowed_null_ids:
+        return queryset.filter(default_ws_q | models.Q(id__in=allowed_null_ids))
+    return queryset.filter(default_ws_q)
