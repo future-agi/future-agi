@@ -49,8 +49,8 @@ UPDATE_SAFETY = {
         "plaintext or base64 is never restored, so 1.58.0 code cannot read the "
         "converted OAuth values."
     ),
-    "reviewer": "<actual-github-login>",
-    "review": "<actual-PR-review-discussion-permalink>",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/8985#discussion_r4891655918",
     "large_volume_rehearsal": True,
 }
 
@@ -151,7 +151,7 @@ def encrypt_connector_credentials(apps, schema_editor):
 class Migration(migrations.Migration):
     atomic = True
     dependencies = [
-        ('falcon_ai', '0009_resync_builtin_skills'),
+        ("falcon_ai", "0009_resync_builtin_skills"),
     ]
     # No reverse_code: never restore base64/plaintext, even on rollback.
     operations = [migrations.RunPython(encrypt_connector_credentials)]
