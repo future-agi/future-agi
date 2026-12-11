@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { paths } from 'src/routes/paths';
+import { maskReplayInput } from 'src/utils/sessionReplayPolicy';
 import SkillsWorkspaceLayout from 'src/sections/skills/components/SkillsWorkspaceLayout';
 import SkillsWebhooksPage, { webhookErrorMessage } from './SkillsWebhooksPage';
 
@@ -78,7 +79,13 @@ it('shows the signing secret once and forgets it when the dialog closes', async 
   expect(within(dialog).getByRole('button', { name: 'Add webhook' })).toBeDisabled();
   fireEvent.change(within(dialog).getByLabelText(/Endpoint URL/), { target: { value: ' https://receiver.invalid/hook ' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add webhook' }));
-  expect(await screen.findByDisplayValue('whsec_synthetic-secret')).toBeVisible();
+  const secret = await screen.findByDisplayValue('whsec_synthetic-secret');
+  expect(secret).toBeVisible();
+  // Shown only as the field's value, which PostHog replay masks with the same
+  // check its recorder runs.
+  expect(screen.queryByText('whsec_synthetic-secret')).not.toBeInTheDocument();
+  expect(secret).toHaveClass('ph-mask');
+  expect(maskReplayInput(secret.value, secret)).toBe('*'.repeat('whsec_synthetic-secret'.length));
   expect(api.create).toHaveBeenCalledWith({ url: 'https://receiver.invalid/hook', description: '', idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -103,10 +110,11 @@ it('cannot be dismissed while a create is pending, and the late secret never rea
   mount(paths.dashboard.skills.webhooks);
   fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
   const dialog = screen.getByRole('dialog');
-  // Session replay never records the portalled dialog or its URL field.
-  expect(dialog.closest('.ph-no-capture')).not.toBeNull();
-  expect(within(dialog).getByLabelText(/Endpoint URL/)).toHaveClass('ph-no-capture');
-  fireEvent.change(within(dialog).getByLabelText(/Endpoint URL/), { target: { value: 'https://receiver.invalid/hook' } });
+  const urlField = within(dialog).getByLabelText(/Endpoint URL/);
+  fireEvent.change(urlField, { target: { value: 'https://receiver.invalid/hook' } });
+  // PostHog replay masks the typed URL with the same check its recorder runs.
+  expect(urlField).toHaveClass('ph-mask');
+  expect(maskReplayInput(urlField.value, urlField)).toBe('*'.repeat('https://receiver.invalid/hook'.length));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add webhook' }));
   await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled());
   // Escape and backdrop clicks are refused while the request is in flight.
@@ -223,20 +231,28 @@ it('mounts no settings control while the role is still unknown', () => {
   expect(api.listCalls).toHaveLength(0);
 });
 
-it('marks the page and the portalled dialog for every replay recorder', () => {
+it('blocks the page and the portalled dialog in Sentry Replay and keeps PostHog autocapture', () => {
   mount(paths.dashboard.skills.webhooks);
   const heading = screen.getByRole('heading', { name: 'Webhooks' });
   const root = heading.closest('[data-sentry-block]');
   expect(root).not.toBeNull();
-  expect(root).toHaveClass('ph-no-capture');
-  // The switch's accessible name carries the endpoint origin; it sits under the block.
-  expect(root.contains(screen.getByLabelText('Send events to https://receiver.invalid'))).toBe(true);
+  // PostHog autocapture skips everything under .ph-no-capture.
+  expect(root.closest('.ph-no-capture')).toBeNull();
+  expect(root.querySelector('.ph-no-capture')).toBeNull();
+  // The switch's accessible name carries the endpoint origin; it sits under the Sentry block.
+  const toggleInput = screen.getByLabelText('Send events to https://receiver.invalid');
+  expect(root.contains(toggleInput)).toBe(true);
+  // Autocapture records input attributes, so the origin is referenced by id, never held on the input.
+  expect(toggleInput).not.toHaveAttribute('aria-label');
+  expect(toggleInput.getAttribute('aria-labelledby')).toMatch(/^skills-webhook-.+-switch-label$/);
   fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
   const dialog = screen.getByRole('dialog');
   // Portalled outside the page root, so it carries its own block.
   expect(root.contains(dialog)).toBe(false);
-  expect(dialog.closest('[data-sentry-block]')).not.toBeNull();
-  expect(dialog.closest('.ph-no-capture')).not.toBeNull();
+  const dialogRoot = dialog.closest('[data-sentry-block]');
+  expect(dialogRoot).not.toBeNull();
+  expect(dialogRoot.closest('.ph-no-capture')).toBeNull();
+  expect(dialogRoot.querySelector('.ph-no-capture')).toBeNull();
 });
 
 it('hides the page from members and shows them who can manage it', () => {

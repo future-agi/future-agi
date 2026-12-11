@@ -185,10 +185,7 @@ describe("Replay after the committed frame", () => {
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
-      // Elements marked for no replay (the webhook settings page and its
-      // portalled dialog) and Insights page roots are recorded only as empty
-      // placeholders.
-      block: [".ph-no-capture", "[data-sentry-block]"],
+      block: ["[data-sentry-block]"],
       beforeAddRecordingEvent: expect.any(Function),
     });
     const clean = historyFrame("/dashboard?keep=1");
@@ -252,9 +249,9 @@ describe("Replay after the committed frame", () => {
     });
   });
 
-  it("drops recording events on the webhook settings route and resumes after leaving it", () => {
-    // The hook is typed for Sentry custom (type 5) frames; the DOM snapshot
-    // (type 2) below is passed through the same hook.
+  it("drops custom events on the webhook settings route and keeps them after leaving it", () => {
+    // Only custom (type 5) events reach this hook; the page's DOM is covered
+    // by its data-sentry-block elements, not by this filter.
     const filterReplayRecordingEvent = recordingHook() as unknown as (
       event: unknown,
     ) => unknown;
@@ -266,7 +263,6 @@ describe("Replay after the committed frame", () => {
         payload: { timestamp: 0, type: "default", category: "ui.click" },
       },
     };
-    const snapshot = { type: 2, timestamp: 0, data: { node: {} } };
     try {
       window.history.pushState(null, "", "/dashboard/skills");
       expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
@@ -277,12 +273,10 @@ describe("Replay after the committed frame", () => {
       ]) {
         window.history.pushState(null, "", path);
         expect(filterReplayRecordingEvent(breadcrumb)).toBeNull();
-        expect(filterReplayRecordingEvent(snapshot)).toBeNull();
       }
-      // Leaving the page resumes recording.
+      // Leaving the page keeps custom events again.
       window.history.pushState(null, "", "/dashboard/skills");
       expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
-      expect(filterReplayRecordingEvent(snapshot)).toEqual(snapshot);
       // A performance-only PostHog pause is not a Sentry privacy rule.
       window.history.pushState(null, "", "/dashboard/observe");
       expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);

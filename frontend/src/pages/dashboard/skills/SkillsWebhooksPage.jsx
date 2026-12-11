@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Pagination, Stack, Switch,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Pagination, Stack, Switch,
   Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
+import { visuallyHidden } from '@mui/utils';
 import { useSkillV11Scope } from 'src/api/skills/testing';
 import { getSkillErrorCode, operationStatus } from 'src/api/skills/operation-errors';
 import {
@@ -17,7 +18,7 @@ import { paths } from 'src/routes/paths';
 import ObjectHeader from 'src/sections/skills/components/ObjectHeader';
 import CapabilityNotice from 'src/sections/skills/components/CapabilityNotice';
 import { skillsRouteSx } from 'src/sections/skills/components/routeGutter';
-import { NO_REPLAY_CLASS, NO_REPLAY_PROPS } from 'src/utils/sessionReplayPolicy';
+import { AUTH_REPLAY_MASK_CLASS } from 'src/utils/sessionReplayPolicy';
 
 const ERRORS = {
   invalid_webhook_url: 'Use a public HTTPS URL without a user name, password or #fragment.',
@@ -39,11 +40,13 @@ const DELIVERY_ERRORS = {
   network_error: 'Network error', secret_unavailable: 'Signing secret unavailable', interrupted: 'Send interrupted',
 };
 const when = (value) => (value ? new Date(value).toLocaleString() : '—');
-// PostHog and Sentry Replay are both configured to skip an element carrying
-// these props, including the portalled dialog. The route is also on PostHog's
-// replay blocklist and Sentry's recording-event filter; the element block
-// covers the dialog even if it were opened elsewhere.
-const NO_REPLAY = NO_REPLAY_CLASS;
+// Sentry Replay records an element with this attribute as an empty box, and
+// nothing inside it; the page root and the portalled dialog carry it.
+const SENTRY_BLOCK = { 'data-sentry-block': '' };
+// PostHog replay is paused on this route (sessionReplayPolicy.js). The URL and
+// secret inputs also carry its mask class, so their values are masked if it
+// records them.
+const MASKED_INPUT = AUTH_REPLAY_MASK_CLASS;
 
 function CreateWebhookDialog({ open, onClose }) {
   const create = useCreateSkillWebhook();
@@ -84,20 +87,20 @@ function CreateWebhookDialog({ open, onClose }) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(created.secret); setCopied(true); } catch { setCopied(false); }
   };
-  return <Dialog open={open} onClose={close} disableEscapeKeyDown={submitting} {...NO_REPLAY_PROPS} fullWidth maxWidth="sm" aria-labelledby="skills-webhook-create">
+  return <Dialog open={open} onClose={close} disableEscapeKeyDown={submitting} {...SENTRY_BLOCK} fullWidth maxWidth="sm" aria-labelledby="skills-webhook-create">
     <DialogTitle id="skills-webhook-create">{created ? 'Webhook added' : 'Add webhook'}</DialogTitle>
-    <DialogContent className={NO_REPLAY}>
+    <DialogContent>
       {created ? <Stack spacing={1.5}>
         {created.secretAvailable ? <>
           <Typography variant="body2">Copy this signing secret now. It won&apos;t be shown again.</Typography>
-          <TextField label="Signing secret" value={created.secret} InputProps={{ readOnly: true }} inputProps={{ className: NO_REPLAY }} size="small" fullWidth />
+          <TextField label="Signing secret" value={created.secret} InputProps={{ readOnly: true }} inputProps={{ className: MASKED_INPUT }} size="small" fullWidth />
           <Button variant="outlined" size="small" onClick={copy} sx={{ alignSelf: 'flex-start' }}>{copied ? 'Copied' : 'Copy secret'}</Button>
         </> : <Typography variant="body2">This webhook was already added. Its secret was shown when it was first created.</Typography>}
         <Typography variant="body2" color="text.secondary">
           Each request carries X-FutureAGI-Signature: v1=HMAC-SHA256(secret, timestamp + &quot;.&quot; + raw body). Verify it first, then deduplicate on the id inside the signed body. The X-FutureAGI-Event-Id and X-FutureAGI-Event-Type headers are not signed: reject a request whose headers differ from the body&apos;s id and type.
         </Typography>
       </Stack> : <Stack spacing={1.5} sx={{ pt: 1 }}>
-        <TextField label="Endpoint URL" value={url} onChange={(event) => setUrl(event.target.value)} size="small" fullWidth required disabled={submitting} inputProps={{ maxLength: 2048, className: NO_REPLAY }} helperText="A public HTTPS URL that receives label-move events. Stored encrypted; only its origin is shown afterwards." />
+        <TextField label="Endpoint URL" value={url} onChange={(event) => setUrl(event.target.value)} size="small" fullWidth required disabled={submitting} inputProps={{ maxLength: 2048, className: MASKED_INPUT }} helperText="A public HTTPS URL that receives label-move events. Stored encrypted; only its origin is shown afterwards." />
         <TextField label="Description" value={description} onChange={(event) => setDescription(event.target.value)} size="small" fullWidth disabled={submitting} inputProps={{ maxLength: 200 }} />
         {error && <Alert severity="error">{error}</Alert>}
       </Stack>}
@@ -136,6 +139,7 @@ function EndpointRow({ endpoint }) {
   const update = useUpdateSkillWebhook();
   const [error, setError] = useState(null);
   const [showDeliveries, setShowDeliveries] = useState(false);
+  const switchLabelId = `skills-webhook-${endpoint.id}-switch-label`;
   const toggle = async (enabled) => {
     setError(null);
     try { await update.mutateAsync({ id: endpoint.id, enabled, revision: endpoint.revision }); } catch (failure) { setError(webhookErrorMessage(failure)); }
@@ -151,7 +155,9 @@ function EndpointRow({ endpoint }) {
         </Stack>
       </Stack>
       <Stack direction="row" spacing={1} alignItems="center">
-        <FormControlLabel control={<Switch checked={endpoint.enabled} disabled={update.isPending} onChange={(event) => toggle(event.target.checked)} inputProps={{ 'aria-label': `Send events to ${endpoint.urlDisplay}` }} />} label={endpoint.enabled ? 'On' : 'Off'} />
+        {/* Named by id so the input's own attributes never hold the receiver origin. */}
+        <Box component="span" id={switchLabelId} sx={visuallyHidden}>{`Send events to ${endpoint.urlDisplay}`}</Box>
+        <FormControlLabel control={<Switch checked={endpoint.enabled} disabled={update.isPending} onChange={(event) => toggle(event.target.checked)} inputProps={{ 'aria-labelledby': switchLabelId }} />} label={endpoint.enabled ? 'On' : 'Off'} />
         <Button size="small" variant="outlined" aria-expanded={showDeliveries} onClick={() => setShowDeliveries((value) => !value)}>Recent deliveries</Button>
       </Stack>
     </Stack>
@@ -213,9 +219,9 @@ export default function SkillsWebhooksPage() {
   } else {
     content = <ScopedWebhooks key={access.identity} />;
   }
-  // Both replay recorders are told to skip every element under this root, as
-  // they are for the portalled create dialog.
-  return <Stack sx={skillsRouteSx} spacing={1.5} {...NO_REPLAY_PROPS}>
+  // Sentry Replay skips everything under this root, as it does for the
+  // portalled create dialog.
+  return <Stack sx={skillsRouteSx} spacing={1.5} {...SENTRY_BLOCK}>
     <Helmet><title>Webhooks · Skills</title></Helmet>
     <ObjectHeader crumbs={[{ label: 'Skills', to: paths.dashboard.skills.root }, { label: 'Webhooks' }]} title="Webhooks" purpose="Signed notifications to your systems when a skill label moves." />
     {content}

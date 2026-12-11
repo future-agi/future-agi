@@ -14,7 +14,7 @@ const DEFAULT_BLOCKED_PATH_PREFIXES = [
 
 // Routes that show one-time secrets or credential-bearing URLs. Always blocked:
 // a runtime or build-time list can add routes but never remove these.
-export const SENSITIVE_REPLAY_PATH_PREFIXES = ["/dashboard/skills/webhooks"];
+const SENSITIVE_REPLAY_PATH_PREFIXES = ["/dashboard/skills/webhooks"];
 
 const runtimeBlockedPrefixes =
   typeof window === "undefined"
@@ -64,21 +64,6 @@ export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
 // performance pause, not a privacy rule, and other recorders keep it.
 export const isSensitiveReplayPath = (pathname) =>
   matchesPrefix(SENSITIVE_REPLAY_PATH_PREFIXES, pathname);
-
-// Elements every session replay recorder skips. PostHog never records
-// `.ph-no-capture`; Sentry Replay records an element matching its `block`
-// selectors (see sentry-replay.ts) only as a same-size placeholder with no
-// child content, so text, input values and labels such as aria-label inside
-// it are not recorded.
-export const NO_REPLAY_CLASS = "ph-no-capture";
-export const NO_REPLAY_PROPS = {
-  className: NO_REPLAY_CLASS,
-  "data-sentry-block": "true",
-};
-export const NO_REPLAY_SELECTORS = [
-  `.${NO_REPLAY_CLASS}`,
-  "[data-sentry-block]",
-];
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
