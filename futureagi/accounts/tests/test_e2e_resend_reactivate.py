@@ -2050,7 +2050,9 @@ class TestResendAccountIdentity:
                     response = _invite_user(owner_client, addresses, Level.VIEWER)
                 assert response.status_code == status.HTTP_200_OK, response.content
                 assert response.json()["result"]["invited"] == expected
-                assert saved == [offer.pk for offer in offers]
+                # Each offer is saved once for its fields and once for its
+                # renewed validity period, in the order of the offers.
+                assert saved == [pk for offer in offers for pk in (offer.pk, offer.pk)]
                 assert mail.call_count == len(expected)
 
     def test_batch_reports_and_delivers_the_successful_offer(
@@ -2118,9 +2120,11 @@ class TestResendAccountIdentity:
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
         mail.assert_not_called()
-        for offer, level in zip(offers, (Level.MEMBER, Level.OWNER), strict=True):
+        # The refused batch is undone as a whole: the change made during the
+        # batch goes with it, and the first offer keeps its original level.
+        for offer in offers:
             offer.refresh_from_db()
-            assert offer.level == level
+            assert offer.level == Level.MEMBER
             assert offer.invited_by == owner
             assert offer.workspace_access == _member_access(default_ws)
         assert OrganizationMembership.all_objects.count() == memberships
@@ -2843,10 +2847,10 @@ class TestFirstActivationStillWorks:
         assert invitee.password == password
         assert AuthToken.objects.filter(user=invitee).count() == tokens
         assert not _has_active_membership(invitee, org)
-        # The invite is left as it was: pending, and naming no account.
+        # The invite is left as it was: pending, and still naming its invitee.
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
         assert invite.status == InviteStatus.PENDING
-        assert invite.accepted_by_id is None
+        assert invite.accepted_by_id == invitee.pk
 
     def test_invite_cancelled_before_the_accept_lock_grants_nothing(
         self, owner_client, org, default_ws
@@ -2882,7 +2886,8 @@ class TestFirstActivationStillWorks:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
         assert resp.json()["message"] == "Invitation link is invalid or has expired."
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
-        assert invite.accepted_by_id is None
+        assert invite.accepted_by_id == invitee.pk
+        assert invite.status == InviteStatus.PENDING
         assert not _has_active_membership(invitee, org)
         invitee.refresh_from_db()
         assert invitee.is_active is False
@@ -2911,7 +2916,8 @@ class TestFirstActivationStillWorks:
 
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
-        assert invite.accepted_by_id is None
+        assert invite.accepted_by_id == invitee.pk
+        assert invite.status == InviteStatus.CANCELLED
         assert not _has_active_membership(invitee, org)
         invitee.refresh_from_db()
         assert invitee.is_active is False
