@@ -147,6 +147,10 @@ class RenderWidgetTool(BaseTool):
         "- Sidebar + main: col=0,colSpan=4 and col=4,colSpan=8"
     )
     category = "visualization"
+    # Draws on the Imagine canvas in the browser; saves nothing.
+    is_read_only = True
+    # Returns only the widget configuration the model sent (ai_tools.content_free).
+    returns_stored_content = False
     input_model = RenderWidgetInput
 
     def execute(self, params: RenderWidgetInput, context: ToolContext) -> ToolResult:

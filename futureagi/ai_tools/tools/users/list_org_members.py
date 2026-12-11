@@ -25,6 +25,7 @@ class ListOrgMembersTool(BaseTool):
         "status, and last login time."
     )
     category = "users"
+    is_read_only = True
     input_model = ListOrgMembersInput
 
     def execute(self, params: ListOrgMembersInput, context: ToolContext) -> ToolResult:

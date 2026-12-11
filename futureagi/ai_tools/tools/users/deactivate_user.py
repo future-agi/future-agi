@@ -22,6 +22,7 @@ class DeactivateUserTool(BaseTool):
         "have no other active organization. Requires admin permissions."
     )
     category = "users"
+    is_read_only = False
     input_model = DeactivateUserInput
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:

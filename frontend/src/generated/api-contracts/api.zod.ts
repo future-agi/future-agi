@@ -11979,6 +11979,56 @@ export const FalconAiMcpConnectorsCreateBody = zod.object({
 });
 
 /**
+ * Within the request's workspace, each connector no current approval covers
+as it is now (never approved, changed since, or approved by someone no
+longer an active Admin or Owner), newest change first, at most
+``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash of its current
+content that ``approve/`` must receive, and the tools it would offer.
+ * @summary The connectors an organization Admin or Owner should review.
+ */
+export const falconAiMcpConnectorsReviewListResponseResultsItemNameMax = 100;
+
+export const falconAiMcpConnectorsReviewListResponseResultsItemServerUrlMax = 200;
+
+export const falconAiMcpConnectorsReviewListResponseResultsItemAuthHeaderNameMax = 100;
+
+export const FalconAiMcpConnectorsReviewListResponse = zod.object({
+  status: zod.boolean(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      name: zod
+        .string()
+        .min(1)
+        .max(falconAiMcpConnectorsReviewListResponseResultsItemNameMax),
+      server_url: zod
+        .string()
+        .url()
+        .min(1)
+        .max(falconAiMcpConnectorsReviewListResponseResultsItemServerUrlMax),
+      transport: zod.enum(["sse", "streamable_http"]).optional(),
+      auth_type: zod.enum(["none", "api_key", "bearer", "oauth"]).optional(),
+      auth_header_name: zod
+        .string()
+        .max(
+          falconAiMcpConnectorsReviewListResponseResultsItemAuthHeaderNameMax,
+        )
+        .optional(),
+      is_active: zod.boolean().optional(),
+      is_verified: zod.boolean().optional(),
+      discovered_tools: zod.object({}).passthrough().optional(),
+      enabled_tool_names: zod.object({}).passthrough().optional(),
+      last_discovery_at: zod.string().datetime({ offset: true }).optional(),
+      last_error: zod.string().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      needs_admin_review: zod.boolean().optional(),
+      version: zod.string().optional(),
+    }),
+  ),
+});
+
+/**
  * Get, update, or delete an MCP connector.
  */
 export const FalconAiMcpConnectorsReadParams = zod.object({
@@ -12018,6 +12068,8 @@ export const FalconAiMcpConnectorsReadResponse = zod.object({
     last_error: zod.string().optional(),
     created_at: zod.string().datetime({ offset: true }).optional(),
     updated_at: zod.string().datetime({ offset: true }).optional(),
+    needs_admin_review: zod.boolean().optional(),
+    version: zod.string().optional(),
   }),
 });
 
@@ -12081,6 +12133,8 @@ export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
     last_error: zod.string().optional(),
     created_at: zod.string().datetime({ offset: true }).optional(),
     updated_at: zod.string().datetime({ offset: true }).optional(),
+    needs_admin_review: zod.boolean().optional(),
+    version: zod.string().optional(),
   }),
 });
 
@@ -12089,6 +12143,68 @@ export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
  */
 export const FalconAiMcpConnectorsDeleteParams = zod.object({
   connector_id: zod.string(),
+});
+
+/**
+ * The request carries the connector's ``version`` (the hash of its
+model-visible content) as the detail response returned it. The row is
+locked and approved only if its content still has that hash; otherwise
+the answer is 409 and nothing changes. The approval always records the
+requester and the time, also for content approved before. The connector
+is then trusted while its content keeps that hash and the approver stays
+an Admin or Owner. Only from a person's own sign-in: an API key is
+refused.
+ * @summary An organization Admin or Owner approves the connector content they saw.
+ */
+export const FalconAiMcpConnectorsApproveCreateParams = zod.object({
+  connector_id: zod.string(),
+});
+
+export const falconAiMcpConnectorsApproveCreateBodyVersionMax = 64;
+
+export const FalconAiMcpConnectorsApproveCreateBody = zod.object({
+  version: zod
+    .string()
+    .min(1)
+    .max(falconAiMcpConnectorsApproveCreateBodyVersionMax),
+});
+
+export const falconAiMcpConnectorsApproveCreateResponseResultNameMax = 100;
+
+export const falconAiMcpConnectorsApproveCreateResponseResultServerUrlMax = 200;
+
+export const falconAiMcpConnectorsApproveCreateResponseResultAuthHeaderNameMax = 100;
+
+export const FalconAiMcpConnectorsApproveCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.string().uuid().optional(),
+    name: zod
+      .string()
+      .min(1)
+      .max(falconAiMcpConnectorsApproveCreateResponseResultNameMax),
+    server_url: zod
+      .string()
+      .url()
+      .min(1)
+      .max(falconAiMcpConnectorsApproveCreateResponseResultServerUrlMax),
+    transport: zod.enum(["sse", "streamable_http"]).optional(),
+    auth_type: zod.enum(["none", "api_key", "bearer", "oauth"]).optional(),
+    auth_header_name: zod
+      .string()
+      .max(falconAiMcpConnectorsApproveCreateResponseResultAuthHeaderNameMax)
+      .optional(),
+    is_active: zod.boolean().optional(),
+    is_verified: zod.boolean().optional(),
+    discovered_tools: zod.object({}).passthrough().optional(),
+    enabled_tool_names: zod.object({}).passthrough().optional(),
+    last_discovery_at: zod.string().datetime({ offset: true }).optional(),
+    last_error: zod.string().optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+    updated_at: zod.string().datetime({ offset: true }).optional(),
+    needs_admin_review: zod.boolean().optional(),
+    version: zod.string().optional(),
+  }),
 });
 
 /**
@@ -12140,6 +12256,8 @@ export const FalconAiMcpConnectorsAuthenticateCreateResponse = zod.object({
       last_error: zod.string().optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
+      needs_admin_review: zod.boolean().optional(),
+      version: zod.string().optional(),
     })
     .optional(),
   auth_type: zod.string().optional(),
@@ -12191,6 +12309,8 @@ export const FalconAiMcpConnectorsDiscoverCreateResponse = zod.object({
     last_error: zod.string().optional(),
     created_at: zod.string().datetime({ offset: true }).optional(),
     updated_at: zod.string().datetime({ offset: true }).optional(),
+    needs_admin_review: zod.boolean().optional(),
+    version: zod.string().optional(),
   }),
   discovered_count: zod.number(),
 });
@@ -12284,6 +12404,8 @@ export const FalconAiMcpConnectorsToolsPartialUpdateResponse = zod.object({
     last_error: zod.string().optional(),
     created_at: zod.string().datetime({ offset: true }).optional(),
     updated_at: zod.string().datetime({ offset: true }).optional(),
+    needs_admin_review: zod.boolean().optional(),
+    version: zod.string().optional(),
   }),
 });
 
@@ -12301,6 +12423,8 @@ export const FalconAiMemoryListResponse = zod.object({
       value: zod.string().min(1),
       source: zod.enum(["user", "agent", "init"]).optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
+      needs_review: zod.boolean().optional(),
+      version: zod.string().optional(),
     }),
   ),
 });
@@ -12325,7 +12449,68 @@ export const FalconAiMemoryCreateResponse = zod.object({
     value: zod.string().min(1),
     source: zod.enum(["user", "agent", "init"]).optional(),
     created_at: zod.string().datetime({ offset: true }).optional(),
+    needs_review: zod.boolean().optional(),
+    version: zod.string().optional(),
   }),
+});
+
+/**
+ * The request lists each memory id with the ``version`` the approver saw.
+Within the request's workspace, each memory whose text still has that
+version is approved, also one approved before (the approval then records
+this approver and time); one whose text changed, or that is outside the
+workspace, is skipped. Nothing else is approved, and each approval is
+logged. Only from a person's own sign-in: an API key is refused.
+ * @summary An organization Admin or Owner approves the memories they reviewed.
+ */
+export const falconAiMemoryApproveAllCreateBodyMemoriesItemVersionMax = 64;
+
+export const FalconAiMemoryApproveAllCreateBody = zod.object({
+  memories: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      version: zod
+        .string()
+        .min(1)
+        .max(falconAiMemoryApproveAllCreateBodyMemoriesItemVersionMax),
+    }),
+  ),
+});
+
+export const FalconAiMemoryApproveAllCreateResponse = zod.object({
+  status: zod.boolean(),
+  approved: zod.number(),
+  approved_ids: zod.array(zod.string().min(1)),
+  skipped: zod.number(),
+  skipped_ids: zod.array(zod.string().min(1)),
+});
+
+/**
+ * Within the request's workspace, each memory that is not trusted for a
+reader who wrote none of it (marked for review, text changed outside
+tracked writes, an unclean write, or an approval or writer that is no
+longer an active Admin or Owner), newest first, at most
+``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash an approval
+must send to ``approve/`` or ``approve-all/``. Only from a person's own
+sign-in: an API key is refused.
+ * @summary The memories an organization Admin or Owner should review.
+ */
+
+export const FalconAiMemoryReviewListResponse = zod.object({
+  status: zod.boolean(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      key: zod.string().min(1).optional(),
+      value: zod.string().min(1).optional(),
+      source: zod.enum(["user", "agent", "init"]).optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      needs_review: zod.boolean().optional(),
+      version: zod.string().optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      written_by: zod.string().optional(),
+    }),
+  ),
 });
 
 /**
@@ -12333,6 +12518,45 @@ export const FalconAiMemoryCreateResponse = zod.object({
  */
 export const FalconAiMemoryDeleteParams = zod.object({
   memory_id: zod.string(),
+});
+
+/**
+ * The request carries the memory's ``version`` as the list returned it. The
+row is locked and approved only if its text still has that version;
+otherwise the answer is 409 and nothing changes. Approval clears
+needs_review and always records this approver and time, so the memory is
+trusted while the approver stays an Admin or Owner and nobody below
+Admin, or from unclean input, writes to it again (see
+ee.falcon_ai.memory_access). Only from a person's own sign-in: an API key
+is refused.
+ * @summary An organization Admin or Owner approves the text of a memory they saw.
+ */
+export const FalconAiMemoryApproveCreateParams = zod.object({
+  memory_id: zod.string(),
+});
+
+export const falconAiMemoryApproveCreateBodyVersionMax = 64;
+
+export const FalconAiMemoryApproveCreateBody = zod.object({
+  version: zod.string().min(1).max(falconAiMemoryApproveCreateBodyVersionMax),
+});
+
+export const falconAiMemoryApproveCreateResponseResultKeyMax = 200;
+
+export const FalconAiMemoryApproveCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.string().uuid().optional(),
+    key: zod
+      .string()
+      .min(1)
+      .max(falconAiMemoryApproveCreateResponseResultKeyMax),
+    value: zod.string().min(1),
+    source: zod.enum(["user", "agent", "init"]).optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+    needs_review: zod.boolean().optional(),
+    version: zod.string().optional(),
+  }),
 });
 
 /**

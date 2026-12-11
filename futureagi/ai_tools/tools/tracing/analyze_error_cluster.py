@@ -68,6 +68,9 @@ class AnalyzeErrorClusterTool(BaseTool):
         "to understand WHY errors are happening across traces."
     )
     category = "error_feed"
+    is_read_only = True
+    # Carries evidence snippets quoted from the cluster's traces.
+    returns_stored_content = True
     input_model = AnalyzeErrorClusterInput
 
     def execute(

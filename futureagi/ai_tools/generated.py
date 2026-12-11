@@ -16,6 +16,7 @@ from pydantic import BaseModel as PydanticBaseModel
 
 from ai_tools import error_codes
 from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
+from ai_tools.content_free import CONTENT_FREE_TOOLS
 from ai_tools.registry import registry as tool_registry
 from mcp_server.api_executor import (
     APIExecutionError,
@@ -48,6 +49,88 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
+# Which catalog results carry content from stored records (span and trace
+# input/output, sessions, error-cluster evidence, annotation previews, gateway
+# request logs, call transcripts, dataset rows, SQL results, dashboard values,
+# and the names and notes members write). The Falcon loop treats that content
+# as data (see ai_tools.base).
+#
+# Fail closed: every catalog tool, read or write, counts as returning stored
+# content unless it is on ai_tools.content_free.CONTENT_FREE_TOOLS, the one
+# list shared with native tools. A new catalog tool therefore arms the hold
+# until someone reviews its output and adds it there.
+def catalog_returns_stored_content(name: str) -> bool:
+    """Whether a catalog tool's result counts as content from stored records."""
+    return name not in CONTENT_FREE_TOOLS
+
+
+# Catalog tools hinted as writes whose only side effect is part of reading:
+# get_prompt_template opens the workbench draft, and get_annotation_item_detail
+# can hold an editing reservation. They may still run after stored content was
+# read in a turn.
+READS_WITH_SIDE_EFFECTS = frozenset(
+    {
+        "get_prompt_template",
+        "get_annotation_item_detail",
+    }
+)
+
+# Catalog writes that only create or update data inside the caller's own
+# workspace: datasets, dataset evaluation setup, annotations and dashboards.
+# Skill flows read stored records and then write these in the same turn, so
+# they may still run after stored content was read. Nothing here touches
+# users, members, roles, keys, memory, alerts, integrations or anything
+# outside the workspace, nothing changes a prompt that an application may be
+# serving, and nothing is marked openWorldHint (calls models or services
+# outside the platform): run_dataset_evals, create_experiment and
+# create_optimization_run are held like other writes. GeneratedAPITool also
+# refuses the tier to any openWorldHint tool, whatever this list says. A call
+# that sets one of the tool's HELD_WHEN_SET arguments, or carries an http or
+# https URL under one of its HELD_WHEN_URL arguments, is held all the same.
+IN_WORKSPACE_WRITES = frozenset(
+    {
+        # build-dataset
+        "create_dataset",
+        "create_dataset_column",
+        "add_dataset_rows",
+        # run-evaluations: setup may still run; setup with run set is held
+        # like running them (HELD_WHEN_SET)
+        "configure_dataset_evaluation",
+        # annotations
+        "submit_annotation",
+        "complete_annotation_item",
+        # dashboards: the documented flow queries metrics (stored content,
+        # since breakdowns carry attribute values) and then saves the dashboard
+        "create_dashboard",
+        "create_dashboard_widget",
+        "update_dashboard",
+        "update_dashboard_widget",
+    }
+)
+
+# Tools in IN_WORKSPACE_WRITES that do more than in-workspace setup when one
+# of these arguments is set. configure_dataset_evaluation with run set also
+# starts the evaluation run, which calls models, so after stored content was
+# read that call is held like run_dataset_evals. The tool keeps the tier for
+# calls that leave every listed argument out, None or False; any other value,
+# "false", 0 and "" included, holds the call (ee.falcon_ai.tool_guard.
+# changes_data).
+HELD_WHEN_SET: dict[str, tuple[str, ...]] = {
+    "configure_dataset_evaluation": ("run",),
+}
+
+# Tools in IN_WORKSPACE_WRITES whose server fetches http and https URLs it is
+# given: add_dataset_rows downloads an image, audio or document cell value
+# that is such a URL into storage, from whichever host it names. The argument
+# names under which any string that is, as a whole, an http or https URL (at
+# any depth of lists and object values) makes the call hold after stored
+# content was read. Text that only mentions a URL, data: URIs and other
+# values keep the tier (ee.falcon_ai.tool_guard.changes_data).
+HELD_WHEN_URL: dict[str, tuple[str, ...]] = {
+    "add_dataset_rows": ("rows",),
+}
+
+
 class GeneratedAPITool(BaseTool):
     """A catalog tool executed through ``DjangoAPIExecutor``.
 
@@ -63,6 +146,19 @@ class GeneratedAPITool(BaseTool):
         self.name = generated.name
         self.description = generated.description
         self.category = category_for_group(generated.group)
+        annotations = getattr(generated, "annotations", None) or {}
+        self.is_read_only = bool(annotations.get("readOnlyHint"))
+        self.returns_stored_content = catalog_returns_stored_content(generated.name)
+        # A tool that reaches models or services outside the platform never
+        # runs after stored content was read, whichever list names it.
+        open_world = annotations.get("openWorldHint") is True
+        self.allowed_after_stored_content = not open_world and (
+            generated.name in READS_WITH_SIDE_EFFECTS
+            or generated.name in IN_WORKSPACE_WRITES
+        )
+        # Arguments that make one call of a tool in that tier hold anyway.
+        self.held_when_set = HELD_WHEN_SET.get(generated.name, ())
+        self.held_when_url = HELD_WHEN_URL.get(generated.name, ())
 
     @property
     def input_schema(self) -> dict:
@@ -71,10 +167,6 @@ class GeneratedAPITool(BaseTool):
     @property
     def annotations(self) -> dict:
         return self.generated.annotations
-
-    @property
-    def is_read_only(self) -> bool:
-        return bool(self.generated.annotations.get("readOnlyHint"))
 
     def run(self, raw_params: dict | None, context: ToolContext) -> ToolResult:
         refusal = ToolResult.background_refusal(context)
@@ -184,6 +276,9 @@ def _expects_structure(schema: dict | None) -> bool:
 # mid-record, so the model silently receives a partial list and has no way to
 # tell. Stay just inside that cap instead, dropping whole items and saying how
 # many were dropped, so what arrives is both complete and self-describing.
+# Falcon wraps these results as content from stored records; if a page plus
+# the wrapper still exceeds the cap, ee.falcon_ai.tool_guard.wrap_stored_content
+# cuts it at a record boundary and says so inside the block.
 RENDER_BUDGET_CHARS = 5500
 
 

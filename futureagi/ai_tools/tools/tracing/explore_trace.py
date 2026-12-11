@@ -46,6 +46,8 @@ class ExploreTraceTool(BaseTool):
         "the one-shot summary."
     )
     category = "tracing"
+    is_read_only = True
+    returns_stored_content = True
     input_model = ExploreTraceInput
 
     def execute(self, params: ExploreTraceInput, context: ToolContext) -> ToolResult:

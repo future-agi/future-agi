@@ -16,6 +16,7 @@ class ListOrganizationsTool(BaseTool):
         "primary organization and any organizations they have been invited to."
     )
     category = "users"
+    is_read_only = True
     input_model = EmptyInput
 
     def execute(self, params: EmptyInput, context: ToolContext) -> ToolResult:

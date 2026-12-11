@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import json
 import re
 import traceback
@@ -10,15 +11,27 @@ import structlog
 from channels.db import database_sync_to_async
 
 from ai_tools.base import ToolContext, ToolResult
-from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
+from ee.falcon_ai.memory_access import review_gate_on
 from ee.falcon_ai.modes import (
     detect_mode,
     filter_tools_for_message,
     load_tools_for_mode,
 )
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.tool_guard import (
+    changes_data,
+    held_back_message,
+    history_has_stored_content,
+    not_offered_message,
+    offers_stored_content,
+    reads_stored_content,
+    skill_is_platform_authored,
+    summary_is_clean,
+    summary_read_stored_content,
+    wrap_stored_content,
+)
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
 from tfc.middleware.workspace_context import workspace_context
@@ -87,6 +100,36 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        # Set once a tool result carrying stored records entered this turn;
+        # from then on tools that change data are not run (see tool_guard).
+        self.stored_content_read = False
+        # The hold comes from something present in every turn of this chat (a
+        # skill members can edit, an unapproved connector or unapproved memory
+        # with the review gate on, a summary built from stored content), so
+        # the held message does not tell the user to send the request again.
+        self.hold_is_persistent = False
+        # Set by _load_memories when a loaded memory is not trusted. It makes
+        # what the assistant writes unclean whatever the review gate says.
+        self.untrusted_memory_loaded = False
+        # A tool of a connector no current approval covers is offered, which
+        # happens only with the review gate on (off, such tools are left out
+        # of the turn): its names and descriptions are in front of the model,
+        # so what the assistant writes is unclean and the turn is held.
+        self.untrusted_connector_offered = False
+        # A summary recorded as built from stored content holds this turn
+        # (review gate on): the held message then names it.
+        self.hold_from_summary = False
+        # The conversation's compacted summary is not recorded as clean (built
+        # from turns that read stored content, or of unknown origin). Text the
+        # assistant writes then is not clean input
+        # (ToolContext.assistant_input_trusted).
+        self.summary_untrusted = False
+        # A message replayed in this turn carries stored content: its turn
+        # read some, or it shows a saved summary of a stored-content tool's
+        # result (tool_guard.history_has_stored_content). Text the assistant
+        # writes is then not clean input, and the turn is recorded as having
+        # read stored content, so the taint outlives the replayed message.
+        self.replay_untrusted = False
 
     @staticmethod
     def _apply_precontent_to_last_user_message(
@@ -135,23 +178,49 @@ class AgentLoop:
 
         Memories belong to one workspace. None are loaded without a workspace
         or when the user cannot access it.
+
+        Sets ``untrusted_memory_loaded`` when any loaded memory is not trusted
+        for this user (ee.falcon_ai.memory_access); the turn then starts with
+        tools that change data held. If provenance cannot be read, the
+        memories count as untrusted.
         """
+        from ee.falcon_ai.memory_access import untrusted_memory_loaded
         from ee.falcon_ai.models import FalconMemory
 
         user = self.tool_context.user
         workspace = self.tool_context.workspace
+        organization = self.tool_context.organization
+        self.untrusted_memory_loaded = False
         try:
             if user is None or workspace is None:
                 return []
             if not user.can_access_workspace(workspace):
                 return []
-            memories = FalconMemory.no_workspace_objects.filter(
-                organization=self.tool_context.organization,
-                workspace=workspace,
-            ).values("key", "value")[:20]
-            return list(memories)
+            fields = (
+                "key",
+                "value",
+                "needs_review",
+                "contributions",
+                "approved_by",
+                "value_sha256",
+            )
+            memories = list(
+                FalconMemory.no_workspace_objects.filter(
+                    organization=organization,
+                    workspace=workspace,
+                ).only(*fields)[:20]
+            )
         except Exception:
             return []
+        loaded = [{"key": m.key, "value": m.value} for m in memories]
+        try:
+            self.untrusted_memory_loaded = untrusted_memory_loaded(
+                memories, user, organization
+            )
+        except Exception:  # noqa: BLE001 - fail closed: counted as untrusted
+            logger.warning("falcon_memory_provenance_unreadable")
+            self.untrusted_memory_loaded = bool(loaded)
+        return loaded
 
     @database_sync_to_async
     def _load_mcp_tools_sync(self):
@@ -186,6 +255,7 @@ class AgentLoop:
         raise_on_stream_error: bool = False,
         one_time_callback=None,
         pending_updates=None,
+        stored_content_in_prompt: bool = False,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
@@ -200,6 +270,12 @@ class AgentLoop:
                 returning partial content. Chat keeps its error callback behavior.
             tools_override: If provided, only these tools may run. An empty list
                 permits no tool calls.
+            stored_content_in_prompt: The user message already carries content
+                from stored records (attached files, fetched web pages, or the
+                data an agent eval judges), so the turn starts with tools that
+                change data held, as if a stored-content tool had already run.
+                Offering a tool of a connector a member below Admin added or
+                edited without a later Admin approval has the same effect.
         """
 
         self.tool_context.require_foreground_execution()
@@ -233,9 +309,32 @@ class AgentLoop:
             if rca_result is not None:
                 if rca_result.get("workspace_unavailable") is True:
                     self.workspace_ended = True
+                # The cluster analysis reads stored traces.
+                rca_result["stored_content"] = True
                 return rca_result
 
-        # 1. Detect mode and load tools
+        # Each run is one turn; stored content read in an earlier turn does not
+        # hold back the tools of this one, unless a summary recorded as built
+        # from such turns is in context (set after compaction below). Content
+        # the message itself brings in (attachments, fetched pages, judged
+        # eval data) does.
+        self.stored_content_read = bool(stored_content_in_prompt)
+        self.untrusted_memory_loaded = False
+        self.untrusted_connector_offered = False
+        self.hold_from_summary = False
+        # Earlier turns reach this one through the replayed messages and the
+        # summary; both are read after compaction below.
+        self.summary_untrusted = not summary_is_clean(self.conversation)
+        self.replay_untrusted = False
+        # A skill that members can create or edit brings their text into the
+        # system prompt and their tool list into the turn (ee.falcon_ai.modes).
+        self.hold_is_persistent = False
+        if skill is not None and not skill_is_platform_authored(skill):
+            self.stored_content_read = True
+            self.hold_is_persistent = True
+
+        # 1. Detect mode and load tools. These, with any connector tools added
+        # below, are the only tools this turn can run.
         self.mode = detect_mode(context_page, user_message)
         if tools_override is not None:
             self.tools = list(tools_override)
@@ -252,11 +351,35 @@ class AgentLoop:
                         self.tools.append(mt)
                         seen.add(mt.name)
 
+        # A connector whose current content no Admin approved brings tool
+        # names and descriptions that members or its server chose. With the
+        # review gate off its tools are not offered at all, from whichever
+        # list they came: that text never reaches the model, a call by name is
+        # refused as not offered, and nothing is held or made unclean because
+        # of it. With the gate on they are offered and hold changes (below).
+        if not review_gate_on():
+            self.tools = [
+                t
+                for t in self.tools
+                if getattr(t, "description_is_stored_content", False) is not True
+            ]
+
         # Two-tier tool system (like Claude Code):
         # Tier 1: Always-loaded tools — sent to API in every request
         # Tier 2: Deferred tools — only names in system prompt, loaded via tool_search
         total_tools_available = len(self.tools)
         self._all_tools = list(self.tools)  # Keep full list for tool_search
+
+        # Only with the review gate on can a tool of a connector whose current
+        # content no Admin approved still be here. Its names and descriptions
+        # are content from stored records: what the assistant writes is
+        # unclean, and the turn starts with tools that change data held, in
+        # every turn while it is offered. (What a connector tool returns arms
+        # the hold when it runs, whatever the gate says.)
+        self.untrusted_connector_offered = offers_stored_content(self._all_tools)
+        if self.untrusted_connector_offered and review_gate_on():
+            self.stored_content_read = True
+            self.hold_is_persistent = True
 
         # Extract recent tool names for continuity
         recent_tool_names = set()
@@ -289,6 +412,14 @@ class AgentLoop:
         else:
             # Default: use PromptBuilder
             memories = await self._load_memories()
+            # The prompt carries memories as content from stored records.
+            # Unless every loaded memory is trusted for this user (written
+            # only by active Admins or Owners, approved by one, or written by
+            # this user), what the assistant writes is unclean, and with the
+            # review gate on the turn starts held (ee.falcon_ai.memory_access).
+            if self.untrusted_memory_loaded and review_gate_on():
+                self.stored_content_read = True
+                self.hold_is_persistent = True
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
@@ -330,6 +461,22 @@ class AgentLoop:
             self.llm_client,
             pending_updates=pending_updates,
         )
+        # Compaction may have replaced the summary.
+        self.summary_untrusted = not summary_is_clean(self.conversation)
+        # A summary recorded as built from stored content is in front of the
+        # model in this and every later turn: with the review gate on, the
+        # turn starts held. Its hashes are recorded either way (compaction),
+        # and it makes what the assistant writes unclean either way
+        # (summary_untrusted).
+        self.hold_from_summary = bool(
+            summary_read_stored_content(self.conversation) and review_gate_on()
+        )
+        if self.hold_from_summary:
+            self.stored_content_read = True
+            self.hold_is_persistent = True
+        # The messages replayed below (the light-compacted ones keep their
+        # mark) decide whether earlier turns' stored content is in context.
+        self.replay_untrusted = history_has_stored_content(history_messages, "")
 
         # 4. Build messages with context management
         messages = self.context_manager.prepare_messages(
@@ -553,6 +700,9 @@ class AgentLoop:
             # Execute tool calls in parallel
             tool_call_items = list(tool_calls_accumulator.items())
             tool_executions = []
+            # Calls the model made in this batch were chosen before it saw the
+            # results of this batch, so only earlier results hold tools back.
+            stored_content_before_batch = self.stored_content_read
 
             for idx, tc in tool_call_items:
                 tool_name = tc["name"]
@@ -561,13 +711,11 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                # With an override, both active and deferred tools come from
-                # the caller. Only ordinary runs consult the shared registry.
-                tool = tool_registry.get(tool_name) if tools_override is None else None
-                # Fall back to agent's own tool list (for MCP tools not in registry)
-                if not tool:
-                    tool = next((t for t in self.tools if t.name == tool_name), None)
-                # Deferred tool loading: if not in active tools, check full list
+                # Only tools offered for this turn run: the active list, then
+                # the deferred rest of this mode's list (with an override, both
+                # come from the caller). A name registered elsewhere but not
+                # offered here is not run.
+                tool = next((t for t in self.tools if t.name == tool_name), None)
                 if not tool and hasattr(self, "_all_tools"):
                     tool = next(
                         (t for t in self._all_tools if t.name == tool_name), None
@@ -584,6 +732,31 @@ class AgentLoop:
                         "tool": tool,
                         "args": args,
                     }
+                )
+            # Tools that change data wait for a new message once stored content
+            # has been read in this turn (see ee.falcon_ai.tool_guard). The
+            # call's arguments count: an evaluation setup that also starts the
+            # run is held, setup alone is not.
+            held_back = [
+                bool(
+                    exec_info["tool"]
+                    and stored_content_before_batch
+                    and changes_data(exec_info["tool"], exec_info["args"])
+                )
+                for exec_info in tool_executions
+            ]
+            # Another call in this batch that reads stored content turns the
+            # hold on for the rest of the turn. A write that still runs beside
+            # it was chosen before that result, but what it writes is not
+            # clean input for provenance (ee.falcon_ai.memory_access).
+            for exec_info in tool_executions:
+                exec_info["batch_reads_stored"] = any(
+                    other is not exec_info
+                    and not other_hold
+                    and reads_stored_content(other["tool"])
+                    for other, other_hold in zip(
+                        tool_executions, held_back, strict=True
+                    )
                 )
 
             # Send tool_call_start events for all tools
@@ -612,8 +785,26 @@ class AgentLoop:
                     }
                 )
 
-            # Execute all tool calls in parallel
-            async def _run_tool(exec_info):
+            # Execute all tool calls in parallel. ``stored_before`` is this
+            # batch's value, bound here (the calls are awaited below, within
+            # this iteration).
+            async def _run_tool(
+                exec_info, hold, stored_before=stored_content_before_batch
+            ):
+                if hold:
+                    logger.info(
+                        "falcon_tool_held_after_stored_content",
+                        tool=exec_info["tool_name"],
+                        conversation_id=str(getattr(self.conversation, "id", "")),
+                    )
+                    return (
+                        held_back_message(
+                            exec_info["tool_name"],
+                            persistent=self.hold_is_persistent,
+                            summary_cause=self.hold_from_summary,
+                        ),
+                        True,
+                    )
                 if exec_info["tool"]:
                     refusal = await self._workspace_refusal()
                     if refusal is not None:
@@ -636,9 +827,26 @@ class AgentLoop:
                                 timeout=45,  # MCP tools get more time (network calls)
                             )
                         else:
-                            # Built-in tools: run in thread pool
+                            # Built-in tools: run in thread pool. Text the
+                            # assistant writes counts as clean only when this
+                            # turn has read no stored content (nothing held,
+                            # no stored read in this batch), no replayed
+                            # message carries any, every loaded memory and
+                            # offered connector is trusted, and the summary
+                            # of earlier turns, if any, is clean.
                             result = await asyncio.wait_for(
-                                self._execute_tool(tool, exec_info["args"]),
+                                self._execute_tool(
+                                    tool,
+                                    exec_info["args"],
+                                    input_trusted=not (
+                                        stored_before
+                                        or self.summary_untrusted
+                                        or self.replay_untrusted
+                                        or self.untrusted_memory_loaded
+                                        or self.untrusted_connector_offered
+                                        or exec_info["batch_reads_stored"]
+                                    ),
+                                ),
                                 timeout=30,
                             )
                     except asyncio.TimeoutError:
@@ -662,19 +870,24 @@ class AgentLoop:
                 else:
                     # Suggest similar tools to help the model self-correct
                     suggestions = self._find_similar_tools(exec_info["tool_name"])
-                    hint = f"Tool '{exec_info['tool_name']}' not found."
-                    if suggestions:
-                        hint += f" Did you mean: {', '.join(suggestions)}?"
-                    return hint, True
+                    return (
+                        not_offered_message(exec_info["tool_name"], suggestions),
+                        True,
+                    )
 
             results = await asyncio.gather(
-                *[_run_tool(ei) for ei in tool_executions],
+                *[
+                    _run_tool(ei, hold)
+                    for ei, hold in zip(tool_executions, held_back, strict=True)
+                ],
                 return_exceptions=True,
             )
 
             # Process results and send tool_call_result events
             iteration_errors = 0
-            for exec_info, result in zip(tool_executions, results):
+            for exec_info, result, hold in zip(
+                tool_executions, results, held_back, strict=True
+            ):
                 if isinstance(result, Exception):
                     logger.error(
                         "tool_execution_exception",
@@ -774,7 +987,23 @@ class AgentLoop:
                 content_for_llm = result_text
                 if is_error:
                     content_for_llm = self._clean_error_message(result_text)
-                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                if not hold and reads_stored_content(exec_info["tool"]):
+                    # Content from stored records is treated as data: wrap it,
+                    # and hold back tools that change data for the rest of the
+                    # turn. The wrapped text fits the result limit, cut at a
+                    # record or line boundary with a marker inside the block.
+                    # Every tool off the content-free list counts, errors
+                    # included, since an error can quote what the tool read.
+                    self.stored_content_read = True
+                    truncated_result = wrap_stored_content(
+                        str(exec_info["tool_name"]),
+                        content_for_llm,
+                        max_chars=self.context_manager.MAX_RESULT_CHARS,
+                    )
+                else:
+                    truncated_result = self.context_manager.truncate_result(
+                        content_for_llm
+                    )
                 messages.append(
                     {
                         "role": "tool",
@@ -900,7 +1129,21 @@ class AgentLoop:
             "output_tokens": self.total_output_tokens,
             "title": title,
             "finish_reason": finish_reason,
+            "stored_content": self.turn_read_stored_content(),
         }
+
+    def turn_read_stored_content(self):
+        """Whether this turn had content from stored records in front of the
+        model: anything that held changes (a summary recorded as built from
+        stored content included), or a replayed message that carried such
+        content. Saved on the assistant message (Message.stored_content), so
+        a later turn that replays this one, and a summary of it, count it.
+
+        A summary of unknown origin does not count here: it holds nothing,
+        and it stays in context (unclean) until replaced, so it is checked in
+        each turn instead.
+        """
+        return bool(self.stored_content_read or self.replay_untrusted)
 
     async def _maybe_generate_title(
         self, user_message, assistant_response, send_callback, *, pending_updates=None
@@ -1044,15 +1287,20 @@ class AgentLoop:
         )
 
     @database_sync_to_async
-    def _execute_tool(self, tool, params):
+    def _execute_tool(self, tool, params, input_trusted=False):
         """Execute a tool synchronously (tools use Django ORM)."""
+        context = self.tool_context
+        if dataclasses.is_dataclass(context) and not isinstance(context, type):
+            context = dataclasses.replace(
+                context, assistant_input_trusted=bool(input_trusted)
+            )
         try:
             with workspace_context(
                 self.tool_context.workspace,
                 organization=self.tool_context.organization,
                 user=self.tool_context.user,
             ):
-                return tool.run(params, self.tool_context)
+                return tool.run(params, context)
         except Exception as e:
             logger.error("tool_execution_error", tool=tool.name, error=str(e))
             return ToolResult.error(str(e))

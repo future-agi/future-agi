@@ -82,6 +82,23 @@ class RefuseOrgApiKeyChanges(BasePermission):
         return True
 
 
+class RefuseOrgApiKeyReview(BasePermission):
+    """List and approve what waits for an Admin's review only from a person's
+    own sign-in.
+
+    An organization API key, the organization's system key included, acts for
+    a person without being that person's own sign-in, so it may neither list
+    the content waiting for review nor approve it, whatever the method.
+    """
+
+    message = "Sign in to review or approve this"
+
+    def has_permission(self, request, view):
+        if getattr(request, "org_api_key", None) is not None:
+            raise PermissionDenied(self.message, code="api_key_session")
+        return True
+
+
 def refuse_org_api_key_change(request):
     """Raise for a change to members, invitations or roles made with an API key.
 

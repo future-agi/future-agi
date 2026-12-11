@@ -28,6 +28,7 @@ class CreateApiKeyTool(BaseTool):
         "Requires Owner or Admin permissions."
     )
     category = "users"
+    is_read_only = False
     input_model = CreateApiKeyInput
 
     def execute(self, params: CreateApiKeyInput, context: ToolContext) -> ToolResult:

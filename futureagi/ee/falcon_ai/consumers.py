@@ -16,6 +16,11 @@ from django.db import DatabaseError, transaction
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.stream_buffer import StreamBuffer
+from ee.falcon_ai.tool_guard import (
+    ATTACHED_FILES,
+    FETCHED_PAGES,
+    wrap_stored_content,
+)
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import UsageEvent
 from ee.usage.services.config import BillingConfig
@@ -435,12 +440,31 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             except Exception as e:
                 logger.warning("url_fetch_error", error=str(e))
 
-        # Combine file context and URL context
-        combined_context = "\n\n".join(filter(None, [file_context, url_context]))
+        # Combine file context and URL context. Content from stored records is
+        # treated as data: attachments and fetched pages go in delimited blocks
+        # their text cannot close, and a turn that carries them starts with
+        # tools that change data held (see ee.falcon_ai.tool_guard).
+        combined_context = "\n\n".join(
+            filter(
+                None,
+                [
+                    wrap_stored_content(ATTACHED_FILES, file_context)
+                    if file_context
+                    else "",
+                    wrap_stored_content(FETCHED_PAGES, url_context)
+                    if url_context
+                    else "",
+                ],
+            )
+        )
+        stored_content_in_message = bool(file_context or url_context or file_images)
 
         # Save user message to DB (clean message + file metadata, no file content dump)
         user_message = await self._save_user_message(
-            conversation_id, message_content, files_metadata
+            conversation_id,
+            message_content,
+            files_metadata,
+            stored_content=stored_content_in_message,
         )
         if user_message is None:
             await self.send_json(
@@ -464,6 +488,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 context_info,
                 file_images,
                 skill_id=skill_id,
+                stored_content_in_message=stored_content_in_message,
             )
         )
 
@@ -950,6 +975,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         context_info=None,
         file_images=None,
         skill_id=None,
+        stored_content_in_message=False,
     ):
         # A cluster-analysis run bills its spend from its worker thread, under
         # this conversation (see ee.agenthub.cluster_rca.falcon_bridge).
@@ -1103,6 +1129,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     skill=skill,
                     one_time_callback=live_only_send,
                     pending_updates=pending_updates,
+                    stored_content_in_prompt=bool(
+                        stored_content_in_message or file_context
+                    ),
                 )
             except asyncio.CancelledError:
                 if not run_task.cancelling() and self._run_was_refused():
@@ -1171,6 +1200,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                         "mode": agent.mode,
                         "input_tokens": agent.total_input_tokens,
                         "output_tokens": agent.total_output_tokens,
+                        # The turn read content from stored records (AgentLoop).
+                        "stored_content": agent.turn_read_stored_content(),
                     }
                 if save_task is not None:
                     await save_task
@@ -1520,7 +1551,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return False
 
     @database_sync_to_async
-    def _save_user_message(self, conversation_id, content, files_metadata=None):
+    def _save_user_message(
+        self, conversation_id, content, files_metadata=None, stored_content=False
+    ):
+        """``stored_content``: the message brought attached files, images or
+        fetched pages into the chat (see Message.stored_content)."""
         from ee.falcon_ai.models import Conversation, Message
 
         filters = self._conversation_filters(conversation_id)
@@ -1531,6 +1566,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 role="user",
                 content=content,
                 files=files_metadata or [],
+                stored_content=bool(stored_content),
             )
             message.save()
             return message
@@ -1568,6 +1604,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     model_used=result.get("model_used", ""),
                     input_tokens=result.get("input_tokens", 0),
                     output_tokens=result.get("output_tokens", 0),
+                    # The turn read content from stored records (AgentLoop).
+                    stored_content=bool(result.get("stored_content", False)),
                 )
                 message.save()
                 updates = dict(pending_updates or {})
@@ -1592,10 +1630,14 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         try:
             conversation = Conversation.no_workspace_objects.get(**filters)
             # Get recent messages for context (last 30), include tool_calls
-            # so the agent remembers what tools it used in previous turns
+            # so the agent remembers what tools it used in previous turns.
+            # stored_content and files mark turns that brought content from
+            # stored records into the chat; compaction reads them to decide
+            # whether a summary of those turns is clean
+            # (ContextManager.compact_if_needed).
             messages = list(
                 conversation.messages.order_by("created_at").values(
-                    "role", "content", "tool_calls"
+                    "role", "content", "tool_calls", "stored_content", "files"
                 )[:30]
             )
             return conversation, messages
@@ -1654,9 +1696,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         for f in files:
             if f.text_content:
+                # No code fence: the caller puts all attachment text inside one
+                # stored-content block, which the text cannot close.
                 text_parts.append(
                     f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)]\n"
-                    f"```\n{f.text_content[:20000]}\n```"
+                    f"{f.text_content[:20000]}"
                 )
             elif f.content_type and f.content_type.startswith("image/"):
                 # Read image from MinIO and convert to base64 for vision

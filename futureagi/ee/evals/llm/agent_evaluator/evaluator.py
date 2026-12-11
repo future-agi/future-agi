@@ -2336,7 +2336,9 @@ class AgentEvaluator:
                 try:
                     from accounts.models.organization import Organization
                     from accounts.models.workspace import Workspace
-                    from ee.falcon_ai.mcp_tools import load_mcp_tools
+                    from ee.falcon_ai.mcp_tools import (
+                        read_only_connector_tool_wrappers,
+                    )
 
                     org = Organization.objects.get(id=self.organization_id)
                     ws = None
@@ -2344,12 +2346,19 @@ class AgentEvaluator:
                         ws = Workspace.objects.filter(
                             id=self.workspace_id, organization=org
                         ).first()
-                    mcp_tools = load_mcp_tools(organization=org, workspace=ws)
+                    # The prompt carries the judged span or row, and content
+                    # from stored records is treated as data, so evals get only
+                    # read-only tools of approved connectors, whatever the
+                    # review gate says (the same helper the eval orchestrator
+                    # uses).
                     requested_ids = {str(cid) for cid in connector_ids}
-                    for mcp_tool in mcp_tools:
-                        connector_id = str(mcp_tool._connector.id)
-                        if connector_id in requested_ids and mcp_tool not in eval_tools:
+                    offered = {t.name for t in eval_tools}
+                    for mcp_tool in read_only_connector_tool_wrappers(org, ws):
+                        if str(mcp_tool._connector.id) not in requested_ids:
+                            continue
+                        if mcp_tool.name not in offered:
                             eval_tools.append(mcp_tool)
+                            offered.add(mcp_tool.name)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
 
@@ -2487,6 +2496,9 @@ class AgentEvaluator:
                 file_images=file_images if file_images else None,
                 precontent_blocks=gt_blocks if gt_blocks else None,
                 raise_on_stream_error=True,
+                # The prompt carries the judged record: hold any tool that
+                # changes data from the first batch on.
+                stored_content_in_prompt=True,
             )
             # Grade the final answer only. The loop's content joins every
             # turn, and an earlier turn can hold an interim verdict that the

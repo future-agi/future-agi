@@ -233,6 +233,7 @@ def gather_available_resources(
     organization_id: str,
     eval_template_id: str | None = None,
     kb_id: str | None = None,
+    workspace: Any = None,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -242,6 +243,15 @@ def gather_available_resources(
         eval_template_id: UUID of the EvalTemplate (for feedback count).
         organization_id:  Org UUID from request context.
         kb_id:            KnowledgeBaseFile UUID, or None.
+        workspace:        The caller's workspace. Connector tools come from the
+                          same connectors the caller's Falcon turn loads
+                          (ee.falcon_ai.mcp_tools.connectors_in_scope).
+
+    Only read-only tools of approved connectors are listed, whatever the
+    review gate says (ee.falcon_ai.mcp_tools.read_only_connector_tools): the
+    orchestrator reads the judged span, trace, session or row, and content
+    from stored records is treated as data, so nothing it reads may lead to a
+    connector write.
 
     Returns:
         {
@@ -298,31 +308,19 @@ def gather_available_resources(
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 
-    # MCP tools — fetch from Falcon AI connectors for this org
+    # MCP tools — read-only tools of the connectors this workspace may use
     try:
-        from ee.falcon_ai.models import MCPConnector
+        from ee.falcon_ai.mcp_tools import read_only_connector_tools
 
-        connectors = MCPConnector.objects.filter(
-            organization_id=organization_id,
-            is_active=True,
-            is_verified=True,
-        )
-        mcp_tools = []
-        for connector in connectors:
-            discovered = connector.discovered_tools or []
-            enabled = connector.enabled_tool_names or []
-            for tool_schema in discovered:
-                tool_name = tool_schema.get("name", "")
-                # If enabled list is set, only include enabled tools
-                if enabled and tool_name not in enabled:
-                    continue
-                mcp_tools.append(
-                    {
-                        "name": tool_name,
-                        "description": tool_schema.get("description", ""),
-                    }
-                )
-        resources["mcp_tools"] = mcp_tools
+        resources["mcp_tools"] = [
+            {
+                "name": tool_schema.get("name", ""),
+                "description": tool_schema.get("description", ""),
+            }
+            for _connector, tool_schema in read_only_connector_tools(
+                organization_id, workspace
+            )
+        ]
     except Exception as e:
         logger.debug("Could not fetch MCP tools", error=str(e))
 

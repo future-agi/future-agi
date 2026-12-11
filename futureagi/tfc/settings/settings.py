@@ -2078,6 +2078,15 @@ ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
     "ACCOUNT_REACTIVATE_UNSOURCED", "false"
 ).lower() in ("true", "1", "yes")
 
+# Falcon AI: workspace memory marked for Admin review, and connectors whose
+# current content no Admin approved, hold changes in Falcon chats only while
+# this is on. While it is off, Falcon chats do not offer an unapproved
+# connector's tools at all. Off until the Admin review screen ships; memory
+# provenance and connector approvals are recorded either way
+# (ee.falcon_ai.memory_access.review_gate_on), so turning it on needs no
+# backfill. Agent evals leave unapproved connectors out whatever this says.
+FALCON_MEMORY_REVIEW_GATE = _env_switch("FALCON_MEMORY_REVIEW_GATE", False)
+
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
 if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":

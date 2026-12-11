@@ -100,11 +100,28 @@ def test_annotation_pages_route_to_datasets_mode():
 
 
 def test_skill_tool_names_are_loaded():
+    """A builtin skill shipped with the platform adds the tools it declares."""
+
     class Skill:
-        tool_names = ["evaluate_with_agent", "get_dashboard"]
+        is_builtin = True
+        tool_names = ["evaluate_with_agent", "get_dashboard", "no_such_tool"]
 
     names = _names(load_tools_for_mode("prompts", active_skill=Skill()))
     assert {"evaluate_with_agent", "get_dashboard"} <= names
+    assert "no_such_tool" not in names
+
+
+def test_custom_skill_cannot_widen_the_mode_tool_set():
+    """A skill row members can edit only names tools the mode already has."""
+
+    class Skill:
+        is_builtin = False
+        tool_names = ["update_user_role", "revoke_api_key", "list_prompt_templates"]
+
+    plain = _names(load_tools_for_mode("prompts"))
+    names = _names(load_tools_for_mode("prompts", active_skill=Skill()))
+    assert "update_user_role" not in plain
+    assert names == plain
 
 
 def test_simulation_can_actually_be_executed():

@@ -1,3 +1,4 @@
+import re
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -30,6 +31,18 @@ class ReadTraceSpanInput(PydanticBaseModel):
     )
 
 
+def _fenced(text: str) -> str:
+    """Put text in a code fence that the text itself cannot close.
+
+    The fence is one backtick longer than the longest backtick run in the
+    text (at least three), so a run of backticks inside span content stays
+    part of the content.
+    """
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}\n{text}\n{fence}"
+
+
 def _format_content(raw, max_len: int) -> str:
     """Format span content (input/output/metadata) with truncation."""
     if raw is None:
@@ -53,6 +66,10 @@ class ReadTraceSpanTool(BaseTool):
         "verbatim quotes for evidence in submit_trace_finding."
     )
     category = "tracing"
+    is_read_only = True
+    # Span input, output, metadata and events are stored as the traced
+    # application received them, often from that application's own users.
+    returns_stored_content = True
     input_model = ReadTraceSpanInput
 
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
@@ -135,22 +152,22 @@ class ReadTraceSpanTool(BaseTool):
         # Input
         if span.input:
             formatted = _format_content(span.input, max_len)
-            content += f"\n\n### Input\n\n```\n{formatted}\n```"
+            content += f"\n\n### Input\n\n{_fenced(formatted)}"
 
         # Output
         if span.output:
             formatted = _format_content(span.output, max_len)
-            content += f"\n\n### Output\n\n```\n{formatted}\n```"
+            content += f"\n\n### Output\n\n{_fenced(formatted)}"
 
         # Metadata
         if span.metadata and str(span.metadata) != "{}":
             formatted = _format_content(span.metadata, min(max_len, 1000))
-            content += f"\n\n### Metadata\n\n```\n{formatted}\n```"
+            content += f"\n\n### Metadata\n\n{_fenced(formatted)}"
 
         # Span events (errors, logs, etc.)
         if span.span_events and str(span.span_events) != "[]":
             formatted = _format_content(span.span_events, min(max_len, 1000))
-            content += f"\n\n### Events\n\n```\n{formatted}\n```"
+            content += f"\n\n### Events\n\n{_fenced(formatted)}"
 
         data = {
             "span_id": str(span.id),

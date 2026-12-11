@@ -5,6 +5,7 @@ import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
+from django.utils import timezone
 from django.utils.html import escape
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -14,14 +15,27 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.workspace import WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyReview
 from agentcc.services.credential_manager import encrypt_token
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+from ee.falcon_ai.mcp_tools import (
+    ConnectorVersionChanged,
+    approve_connector_content,
+    connector_content_hash,
+    connector_is_trusted,
+    connectors_for_review,
+)
+from ee.falcon_ai.memory_access import is_active_admin
 from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged, MCPConnector
 from ee.falcon_ai.serializers_connectors import (
+    STORED_FORM_REFUSED,
+    MCPConnectorApproveSerializer,
     MCPConnectorCreateSerializer,
     MCPConnectorDetailSerializer,
     MCPConnectorListSerializer,
+    MCPConnectorReviewListResponseSerializer,
     MCPConnectorToolsSerializer,
+    is_stored_form,
 )
 from ee.falcon_ai.serializers_contracts import (
     FalconEmptyRequestSerializer,
@@ -44,6 +58,9 @@ _gm = GeneralMethods()
 
 CONNECTOR_MANAGE_DENIED = (
     "Only the person who added this connector or a workspace admin can manage it."
+)
+CONNECTOR_APPROVE_DENIED = (
+    "Only an organization Admin or Owner can approve a connector."
 )
 
 
@@ -104,6 +121,107 @@ def _can_manage_connector(request, connector):
     if is_creator and user.can_access_workspace(connector.workspace):
         return True
     return _is_workspace_admin(user, connector.workspace_id)
+
+
+def _mark_edit(connector, user):
+    """Record an edit by ``user`` on ``connector`` (not saved here).
+
+    Returns the fields changed, for ``save(update_fields=...)``.
+
+    - ``last_edited_by`` is set (audit only). Trust does not depend on it: a
+      change to any model-visible field leaves the content without an
+      approval (ee.falcon_ai.mcp_tools.connector_is_trusted).
+    - When the editor differs from the previous one, any pending OAuth state
+      and PKCE verifier are cleared, so an authorization another user started
+      cannot be completed after this edit.
+
+    Who may edit is unchanged.
+    """
+    fields = ["last_edited_by"]
+    previous = connector.last_edited_by_id
+    # Every caller requires an authenticated user (IsAuthenticated).
+    connector.last_edited_by = user
+    if previous is None or str(previous) != str(user.id):
+        connector.oauth_state = ""
+        connector.oauth_code_verifier = ""
+        fields.extend(["oauth_state", "oauth_code_verifier"])
+    return fields
+
+
+def _record_editor(connector, user):
+    """``_mark_edit`` and save. Called by every path that changes the
+    connector's URL, auth, headers or tool list."""
+    fields = _mark_edit(connector, user)
+    connector.save(update_fields=[*fields, "updated_at"])
+
+
+# An Admin or Owner's own API action approves the content it saves, and only
+# content the Admin sent:
+# - create by an active Admin or Owner: the connector starts trusted, with
+#   no tools yet; the tool list its first discovery brings needs an approval;
+# - PATCH and tool selection: only when the connector was trusted
+#   immediately before the action, so an incidental Admin edit never
+#   approves content someone else wrote that nobody reviewed, and only for
+#   exactly the content this request saved (a concurrent write leaves it
+#   untrusted).
+# Discovery approves nothing, whoever starts it (discover, authenticate
+# without OAuth, the OAuth callback): the server chose the tool list. An
+# existing approval still covers the connector only if the server returned
+# exactly the content it was approved at; otherwise the connector waits on
+# the review list for an explicit approve. Writes below Admin, and anything
+# done with an API key, never approve.
+
+
+def _signed_in_admin(request, organization):
+    """Whether the requester is an active Admin or Owner of ``organization``
+    acting from their own sign-in. A call made with an API key (the
+    organization's system key included) never approves."""
+    if getattr(request, "org_api_key", None) is not None:
+        return False
+    return is_active_admin(request.user, organization)
+
+
+def _record_admin_approval(connector, user):
+    """Approve the content ``connector`` holds now, as ``user`` (not saved).
+
+    For a save that already holds the row (a new row, or one read under a
+    lock). Returns the fields set, for ``save(update_fields=...)``.
+    """
+    connector.approved_hash = connector_content_hash(connector)
+    connector.approved_by = user
+    connector.approved_at = timezone.now()
+    return ["approved_hash", "approved_by", "approved_at"]
+
+
+def _keep_admin_approval(connector, request, trusted_before):
+    """After an Admin or Owner's own tool selection on a connector that was
+    trusted just before it, approve exactly the content that save wrote
+    (``connector`` as this request holds it).
+
+    Called in the transaction of the save, so the row lock that save took is
+    still held. The row is approved only if its content still has the hash of
+    what this request wrote; after a concurrent write it stays untrusted until
+    an Admin or Owner approves it.
+    """
+    if not trusted_before or not _signed_in_admin(request, connector.organization):
+        return
+    try:
+        approved = approve_connector_content(
+            connector_id=connector.id,
+            content_hash=connector_content_hash(connector),
+            user=request.user,
+        )
+    except ConnectorVersionChanged:
+        logger.info(
+            "falcon_connector_admin_edit_left_unapproved",
+            connector_id=str(connector.id),
+        )
+        return
+    if approved is not None:
+        # Keep the caller's copy in step for its response.
+        connector.approved_hash = approved.approved_hash
+        connector.approved_by = approved.approved_by
+        connector.approved_at = approved.approved_at
 
 
 def _get_connector_for_request(request, connector_id, *, for_update=False):
@@ -222,7 +340,7 @@ class MCPConnectorListView(APIView):
         try:
             with transaction.atomic():
                 _release_deleted_name(workspace.id, data["name"])
-                connector = MCPConnector.objects.create(
+                connector = MCPConnector(
                     organization=organization,
                     workspace=workspace,
                     name=data["name"],
@@ -233,6 +351,11 @@ class MCPConnectorListView(APIView):
                     auth_header_value=encrypt_token(data.get("auth_header_value", "")),
                     created_by=request.user,
                 )
+                if _signed_in_admin(request, organization):
+                    # An Admin or Owner's own connector starts trusted, at the
+                    # content saved here (no tools yet).
+                    _record_admin_approval(connector, request.user)
+                connector.save(force_insert=True)
         except IntegrityError:
             # A concurrent request took the name between the check and insert.
             return _name_conflict(data["name"])
@@ -283,6 +406,8 @@ class MCPConnectorDetailView(APIView):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         data = request.validated_data
+        if is_stored_form(data.get("auth_header_value")):
+            return _gm.bad_request(STORED_FORM_REFUSED)
         new_name = data.get("name")
         if new_name is not None and new_name != connector.name:
             taken = MCPConnector.objects.filter(
@@ -311,6 +436,8 @@ class MCPConnectorDetailView(APIView):
             if not _can_manage_connector(request, connector):
                 return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
+            # Read under the lock, so "immediately before this edit".
+            trusted_before = connector_is_trusted(connector)
             previous_target = (connector.server_url, connector.transport)
             renaming = new_name is not None and new_name != connector.name
             update_fields = []
@@ -336,6 +463,12 @@ class MCPConnectorDetailView(APIView):
                 update_fields += [f for f in cleared if f not in update_fields]
 
             if update_fields:
+                edited = _mark_edit(connector, request.user)
+                if trusted_before and _signed_in_admin(request, connector.organization):
+                    # The row is locked: this save writes exactly the content
+                    # approved here.
+                    edited += _record_admin_approval(connector, request.user)
+                update_fields += [f for f in edited if f not in update_fields]
                 update_fields.append("updated_at")
                 try:
                     with transaction.atomic():
@@ -391,6 +524,10 @@ class MCPConnectorDiscoverView(APIView):
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
+        # Discovery replaces the tool list and its descriptions. It approves
+        # nothing: an approval from before still covers the connector only if
+        # the server returned exactly the content it was approved at.
+        _record_editor(connector, request.user)
         proxy = MCPConnectorProxy()
         result = proxy.discover_tools_sync(connector)
         if result.get("error") == CONNECTOR_CHANGED:
@@ -477,6 +614,11 @@ class MCPConnectorAuthenticateView(APIView):
         # server while a call to this one runs.
         loaded_target = (connector.server_url, connector.transport)
 
+        # Authenticating can change the auth type, starts the OAuth flow whose
+        # callback stores this user's tokens (the callback itself has no
+        # signed-in user), and re-discovers the tool list.
+        _record_editor(connector, request.user)
+
         # If auth_type is not set or "none", try to auto-detect by connecting
         if connector.auth_type in ("none", ""):
             from ee.falcon_ai import outbound
@@ -550,6 +692,7 @@ class MCPConnectorAuthenticateView(APIView):
             if discover_result.get("error") == CONNECTOR_CHANGED:
                 return _connector_changed_response()
             if discover_result.get("success"):
+                # Approves nothing, as discover does (the server chose it).
                 connector.discovered_tools = discover_result.get("tools", [])
                 if not connector.save_if_target_unchanged(
                     loaded_target, ["discovered_tools"]
@@ -601,6 +744,7 @@ class MCPConnectorToolsView(APIView):
         # The tools below were discovered from this server: the selection is
         # saved only while the connector still points at it.
         loaded_target = (connector.server_url, connector.transport)
+        trusted_before = connector_is_trusted(connector)
         serializer = MCPConnectorToolsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -615,13 +759,118 @@ class MCPConnectorToolsView(APIView):
             return _gm.bad_request(f"Unknown tools: {', '.join(sorted(invalid_names))}")
 
         connector.enabled_tool_names = list(requested_names)
-        if not connector.save_if_target_unchanged(
-            loaded_target, ["enabled_tool_names"]
-        ):
-            return _connector_changed_response()
+        fields = _mark_edit(connector, request.user)
+        with transaction.atomic():
+            if not connector.save_if_target_unchanged(
+                loaded_target, ["enabled_tool_names", *fields]
+            ):
+                return _connector_changed_response()
+            # The row lock this save took is held until commit.
+            _keep_admin_approval(connector, request, trusted_before)
 
         result_serializer = MCPConnectorDetailSerializer(connector)
         return Response({"status": True, "result": result_serializer.data})
+
+
+class MCPConnectorReviewListView(APIView):
+    """The connectors an organization Admin or Owner should review.
+
+    Within the request's workspace, each connector no current approval covers
+    as it is now (never approved, changed since, or approved by someone no
+    longer an active Admin or Owner), newest change first, at most
+    ``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash of its current
+    content that ``approve/`` must receive, and the tools it would offer.
+    """
+
+    # Only from a person's own sign-in: an API key is refused.
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyReview]
+
+    REVIEW_LIST_LIMIT = 500
+
+    @swagger_auto_schema(
+        responses={
+            200: MCPConnectorReviewListResponseSerializer,
+            403: FalconErrorResponseSerializer,
+        }
+    )
+    def get(self, request):
+        organization = getattr(request, "organization", None)
+        workspace = getattr(request, "workspace", None)
+        if not organization or not workspace:
+            return _gm.forbidden_response("Organization and workspace context required")
+        if not is_active_admin(request.user, organization):
+            return _gm.forbidden_response(CONNECTOR_APPROVE_DENIED)
+
+        connectors = (
+            MCPConnector.objects.filter(organization=organization, workspace=workspace)
+            .select_related("organization")
+            .order_by("-updated_at")
+        )
+        waiting = connectors_for_review(connectors, organization)
+        serializer = MCPConnectorDetailSerializer(
+            waiting[: self.REVIEW_LIST_LIMIT], many=True
+        )
+        return Response({"status": True, "results": serializer.data})
+
+
+class MCPConnectorApproveView(APIView):
+    """An organization Admin or Owner approves the connector content they saw.
+
+    The request carries the connector's ``version`` (the hash of its
+    model-visible content) as the detail response returned it. The row is
+    locked and approved only if its content still has that hash; otherwise
+    the answer is 409 and nothing changes. The approval always records the
+    requester and the time, also for content approved before. The connector
+    is then trusted while its content keeps that hash and the approver stays
+    an Admin or Owner. Only from a person's own sign-in: an API key is
+    refused.
+    """
+
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyReview]
+
+    @swagger_auto_schema(
+        request_body=MCPConnectorApproveSerializer,
+        responses={
+            200: MCPConnectorDetailResponseSerializer,
+            400: FalconErrorResponseSerializer,
+            403: FalconErrorResponseSerializer,
+            404: FalconErrorResponseSerializer,
+            409: FalconErrorResponseSerializer,
+        },
+    )
+    def post(self, request, connector_id):
+        organization = getattr(request, "organization", None)
+        workspace = getattr(request, "workspace", None)
+        if not organization:
+            return _gm.forbidden_response("No organization context")
+        if not is_active_admin(request.user, organization):
+            return _gm.forbidden_response(CONNECTOR_APPROVE_DENIED)
+
+        serializer = MCPConnectorApproveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        filters = {"organization": organization}
+        if workspace:
+            filters["workspace"] = workspace
+        try:
+            connector = approve_connector_content(
+                connector_id=connector_id,
+                content_hash=serializer.validated_data["version"],
+                user=request.user,
+                **filters,
+            )
+        except ConnectorVersionChanged:
+            return _gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "This connector changed after it was loaded. Reload it, review "
+                "the current settings and tools and approve again.",
+            )
+        if connector is None:
+            return _gm.not_found("Connector not found")
+
+        return Response(
+            {"status": True, "result": MCPConnectorDetailSerializer(connector).data}
+        )
 
 
 class MCPConnectorOAuthCallbackView(APIView):

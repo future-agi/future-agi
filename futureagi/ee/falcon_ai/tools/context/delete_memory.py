@@ -14,6 +14,7 @@ class DeleteMemoryTool(BaseTool):
     name = "delete_memory"
     description = "Delete a workspace memory by key."
     category = "context"
+    is_read_only = False
     input_model = DeleteMemoryInput
 
     def execute(self, params: DeleteMemoryInput, context: ToolContext) -> ToolResult:

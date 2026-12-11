@@ -176,6 +176,9 @@ class BraveSearchTool(BaseTool):
         "claims, pass a freshness filter such as 'pm' or 'py'."
     )
     category = "web"
+    is_read_only = True
+    # Snippets from public web pages.
+    returns_stored_content = True
     input_model = BraveSearchInput
 
     def execute(self, params: BraveSearchInput, context: ToolContext) -> ToolResult:

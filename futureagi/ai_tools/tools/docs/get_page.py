@@ -26,6 +26,9 @@ class GetPageTool(BaseTool):
         "the exact page the user needs."
     )
     category = "docs"
+    is_read_only = True
+    # A page of the platform's own documentation (ai_tools.content_free).
+    returns_stored_content = False
     input_model = GetPageInput
 
     def execute(self, params: GetPageInput, context: ToolContext) -> ToolResult:

@@ -68,6 +68,9 @@ class SearchDocsTool(BaseTool):
         "product question."
     )
     category = "docs"
+    is_read_only = True
+    # Results from the platform's own documentation (ai_tools.content_free).
+    returns_stored_content = False
     input_model = SearchDocsInput
 
     def execute(self, params: SearchDocsInput, context: ToolContext) -> ToolResult:

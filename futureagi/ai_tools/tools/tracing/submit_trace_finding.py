@@ -74,6 +74,11 @@ class SubmitTraceFindingTool(BaseTool):
         "group findings together."
     )
     category = "error_feed"
+    # Saves a finding on a trace in the caller's project; nothing leaves the
+    # workspace. It follows read_trace_span in the same turn in the
+    # analyze-trace-errors skill.
+    is_read_only = False
+    allowed_after_stored_content = True
     input_model = SubmitTraceFindingInput
 
     def execute(

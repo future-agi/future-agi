@@ -11,6 +11,7 @@ class GetOrganizationTool(BaseTool):
         "member count, workspace count, and creation date."
     )
     category = "users"
+    is_read_only = True
     input_model = EmptyInput
 
     def execute(self, params: EmptyInput, context: ToolContext) -> ToolResult:

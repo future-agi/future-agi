@@ -26,6 +26,7 @@ class ReadTaxonomyTool(BaseTool):
         "Use this to understand what options exist before querying or creating entities."
     )
     category = "context"
+    is_read_only = True
     input_model = ReadTaxonomyInput
 
     def execute(self, params: ReadTaxonomyInput, context: ToolContext) -> ToolResult:

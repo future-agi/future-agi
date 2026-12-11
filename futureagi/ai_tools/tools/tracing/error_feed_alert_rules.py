@@ -200,6 +200,7 @@ class ListErrorFeedAlertRulesTool(BaseTool):
     name = "list_error_feed_alert_rules"
     description = "Lists Error Feed alert rules and their Slack destinations in the current workspace."
     category = "error_feed"
+    is_read_only = True
     input_model = ListErrorFeedAlertRulesInput
 
     def execute(
@@ -249,6 +250,7 @@ class GetErrorFeedAlertRuleTool(BaseTool):
     name = "get_error_feed_alert_rule"
     description = "Gets an Error Feed alert rule, including its trigger, filters, and Slack destination."
     category = "error_feed"
+    is_read_only = True
     input_model = GetErrorFeedAlertRuleInput
 
     def execute(
@@ -275,6 +277,7 @@ class CreateErrorFeedAlertRuleTool(BaseTool):
     name = "create_error_feed_alert_rule"
     description = "Creates an Error Feed alert rule that sends matching issues to a connected Slack channel."
     category = "error_feed"
+    is_read_only = False
     input_model = CreateErrorFeedAlertRuleInput
 
     def execute(
@@ -305,6 +308,7 @@ class UpdateErrorFeedAlertRuleTool(BaseTool):
     name = "update_error_feed_alert_rule"
     description = "Updates an Error Feed alert rule, including pausing it or changing its Slack channel."
     category = "error_feed"
+    is_read_only = False
     input_model = UpdateErrorFeedAlertRuleInput
 
     def execute(
@@ -339,6 +343,7 @@ class DeleteErrorFeedAlertRuleTool(BaseTool):
     name = "delete_error_feed_alert_rule"
     description = "Deletes an Error Feed alert rule. Ask for confirmation before using this destructive action."
     category = "error_feed"
+    is_read_only = False
     input_model = DeleteErrorFeedAlertRuleInput
 
     def execute(
@@ -373,6 +378,8 @@ class TestErrorFeedAlertRuleTool(BaseTool):
     name = "test_error_feed_alert_rule"
     description = "Sends a clearly labelled Slack test message for an Error Feed alert rule without changing its cooldown."
     category = "error_feed"
+    # Posts a message to the rule's Slack channel.
+    is_read_only = False
     input_model = TestErrorFeedAlertRuleInput
 
     def execute(
@@ -410,6 +417,7 @@ class ListSlackAlertIntegrationsTool(BaseTool):
         "Lists active Slack workspaces available as Error Feed alert destinations."
     )
     category = "error_feed"
+    is_read_only = True
     input_model = EmptyInput
 
     def execute(self, params: EmptyInput, context: ToolContext) -> ToolResult:
@@ -451,6 +459,7 @@ class ListSlackAlertChannelsTool(BaseTool):
     name = "list_slack_alert_channels"
     description = "Lists Slack channels available to a selected connected Slack workspace for Error Feed alerts."
     category = "error_feed"
+    is_read_only = True
     input_model = ListSlackAlertChannelsInput
 
     def execute(
@@ -519,6 +528,8 @@ class StartSlackAlertInstallTool(BaseTool):
         "Error Feed alerts. It does not start the connection itself."
     )
     category = "error_feed"
+    # Starts a Slack connection flow.
+    is_read_only = False
     input_model = StartSlackAlertInstallInput
 
     def execute(

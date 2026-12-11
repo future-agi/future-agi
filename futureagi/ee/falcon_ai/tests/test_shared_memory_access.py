@@ -146,15 +146,21 @@ def _summary_reached_model(seen):
 
 @pytest.fixture
 def shared_memory(user, workspace):
-    """A memory a colleague saved earlier; every chat in the workspace loads it."""
-    return FalconMemory.no_workspace_objects.create(
-        organization=workspace.organization,
+    """A memory the organization's Owner saved earlier through the memory API;
+    every chat in the workspace loads it, and its provenance is trusted."""
+    from ee.falcon_ai.memory_access import save_memory_text
+
+    memory, _ = save_memory_text(
         workspace=workspace,
+        organization=workspace.organization,
+        user=user,
         key="primary_project",
         value=ORIGINAL_VALUE,
         source="user",
-        created_by=user,
+        clean_input=True,
     )
+    assert memory.needs_review is False
+    return memory
 
 
 @pytest.fixture
@@ -211,8 +217,33 @@ class TestSharedMemoryTools:
         assert _stored_value(shared_memory.id) == REPLACEMENT["value"]
 
 
+def _needs_review(memory_id):
+    return FalconMemory.no_workspace_objects.get(id=memory_id).needs_review
+
+
+@pytest.fixture
+def member_saved_memory(workspace):
+    """A memory another member saved earlier through the memory API."""
+    from ee.falcon_ai.memory_access import save_memory_text
+
+    memory, _ = save_memory_text(
+        workspace=workspace,
+        organization=workspace.organization,
+        user=_colleague(workspace, "member"),
+        key="primary_project",
+        value=ORIGINAL_VALUE,
+        source="user",
+        clean_input=True,
+    )
+    assert memory.needs_review is True
+    return memory
+
+
 @pytest.mark.django_db(transaction=True)
 class TestSummaryOnlyChat:
+    # The loaded memory was written by the organization's Owner, so it is
+    # trusted and the write rule alone decides, as before.
+
     @pytest.mark.asyncio
     async def test_viewer_summary_only_chat_leaves_shared_memory_unchanged(
         self, viewer_chat, shared_memory
@@ -247,6 +278,30 @@ class TestSummaryOnlyChat:
         assert (call["tool_name"], call["status"]) == ("save_memory", "completed")
         stored = await sync_to_async(_stored_value)(shared_memory.id)
         assert stored == REPLACEMENT["value"]
+        # A member wrote it, from a chat whose summary carries earlier turns:
+        # the memory now needs an Admin's review before it is trusted again.
+        assert await sync_to_async(_needs_review)(shared_memory.id) is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("role", ["viewer", "member"])
+    async def test_memory_another_member_wrote_holds_a_memory_change(
+        self, request, role, member_saved_memory, settings
+    ):
+        """A loaded memory someone else below Admin wrote is content from
+        stored records, so with the review gate on the turn starts with
+        changes held."""
+        settings.FALCON_MEMORY_REVIEW_GATE = True
+        chat = request.getfixturevalue(f"{role}_chat")
+        seen = []
+        chat.llm_client.stream_completion = _model_that_saves_memory(REPLACEMENT, seen)
+
+        result = await chat.run(RECAP_ASK, [], AsyncMock())
+
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("save_memory", "error")
+        assert "Tool 'save_memory' was not run" in call["result_full"]
+        stored = await sync_to_async(_stored_value)(member_saved_memory.id)
+        assert stored == ORIGINAL_VALUE
 
 
 def _prompt(memories):

@@ -24,6 +24,9 @@ class AskDocsTool(BaseTool):
         "source references."
     )
     category = "docs"
+    is_read_only = True
+    # Answers come from the platform's own documentation (ai_tools.content_free).
+    returns_stored_content = False
     input_model = AskDocsInput
 
     def execute(self, params: AskDocsInput, context: ToolContext) -> ToolResult:

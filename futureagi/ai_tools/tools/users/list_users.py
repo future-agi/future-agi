@@ -44,6 +44,7 @@ class ListUsersTool(BaseTool):
         "role, status, and search. Shows email, name, role, status, and last login."
     )
     category = "users"
+    is_read_only = True
     input_model = ListUsersInput
 
     def execute(self, params: ListUsersInput, context: ToolContext) -> ToolResult:

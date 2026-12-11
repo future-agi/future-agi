@@ -24,6 +24,7 @@ class RemoveUserTool(BaseTool):
         "Admin permissions."
     )
     category = "users"
+    is_read_only = False
     input_model = RemoveUserInput
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:

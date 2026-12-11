@@ -167,6 +167,7 @@ class UpdateUserRoleTool(BaseTool):
         "Requires admin permissions. For workspace-level changes, a workspace_id must be provided."
     )
     category = "users"
+    is_read_only = False
     input_model = UpdateUserRoleInput
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
