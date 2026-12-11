@@ -3659,10 +3659,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             org_id = str(
-                (
-                    getattr(request, "organization", None)
-                    or request.user.organization
-                ).id
+                (getattr(request, "organization", None) or request.user.organization).id
             )
             ws_id = (
                 str(request.workspace.id)
@@ -3808,10 +3805,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             org_id = str(
-                (
-                    getattr(request, "organization", None)
-                    or request.user.organization
-                ).id
+                (getattr(request, "organization", None) or request.user.organization).id
             )
             ws_id = (
                 str(request.workspace.id)
@@ -4022,9 +4016,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 configure_prompt_generator_llm,
             )
 
-            org_obj = (
-                getattr(request, "organization", None)
-                or getattr(request.user, "organization", None)
+            org_obj = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
             )
             org_id = str(org_obj.id) if org_obj is not None else None
             ws_id = (

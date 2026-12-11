@@ -155,12 +155,12 @@ def _lookup_org_byok_key(
         if not gw_candidates:
             gw_candidates.extend(list(gw_qs.order_by("-updated_at")[:2]))
 
-        for row in gw_candidates:
+        for gw_row in gw_candidates:
             try:
-                raw_blob = row.encrypted_credentials
+                raw_blob = gw_row.encrypted_credentials
                 if isinstance(raw_blob, memoryview):
                     raw_blob = raw_blob.tobytes()
-                decrypted = CredentialManager.decrypt(raw_blob)
+                decrypted: Any = CredentialManager.decrypt(raw_blob)
                 if isinstance(decrypted, dict):
                     plain_key = (
                         decrypted.get("api_key")
@@ -230,10 +230,9 @@ def resolve_prompt_generate_llm_config(
         )
 
     # 2. Hosted Bedrock ARN (check runtime env too in case env changed after import)
-    bedrock_arn = (
-        (default_model_name or "").strip()
-        or (os.getenv("BEDROCK_SONNET_ARN") or "").strip()
-    )
+    bedrock_arn = (default_model_name or "").strip() or (
+        os.getenv("BEDROCK_SONNET_ARN") or ""
+    ).strip()
     if bedrock_arn:
         return ResolvedPromptGenerateLLM(
             provider=default_provider or "aws_bedrock_anthropic",
@@ -291,7 +290,8 @@ def configure_prompt_generator_llm(
     base_config = getattr(generator, "_config", None)
     resolved = resolve_prompt_generate_llm_config(
         default_model_name=getattr(base_config, "model_name", "") or "",
-        default_provider=getattr(base_config, "provider", "") or "aws_bedrock_anthropic",
+        default_provider=getattr(base_config, "provider", "")
+        or "aws_bedrock_anthropic",
         temperature=getattr(base_config, "temperature", 0.2),
         max_tokens=getattr(base_config, "max_tokens", 8100),
         organization_id=organization_id,
