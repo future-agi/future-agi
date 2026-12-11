@@ -785,11 +785,18 @@ def _start_engine(sandbox, capability: EngineCapability) -> str:
     sandbox.process.create_session(ENGINE_SESSION)
     # Only the template's PATH (node lives under /opt): every process in the sandbox
     # sees the environment, so credentials stay in the capability file.
+    engine_env = {"PATH": _CHAT_RUNTIME_PATH}
+    pack_mode = settings.AGENT_FIX_PACK_REPEATS.strip().lower()
+    if pack_mode:
+        if pack_mode in settings.AGENT_FIX_PACK_REPEATS_MODES:
+            engine_env["OMEGA_PACK_REPEATS"] = pack_mode
+        else:
+            logger.warning("agent_fix_invalid_pack_repeats_mode", mode=pack_mode)
     command = sandbox.process.execute_session_command(
         ENGINE_SESSION,
         SandboxCommandRequest(
             command=settings.AGENT_FIX_ENGINE_COMMAND,
-            env={"PATH": _CHAT_RUNTIME_PATH},
+            env=engine_env,
             run_async=True,
         ),
     )

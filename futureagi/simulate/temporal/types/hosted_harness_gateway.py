@@ -1,5 +1,10 @@
 from dataclasses import dataclass
 
+DEFAULT_POLL_INTERVAL_SECONDS = 15.0
+DEFAULT_STEADY_POLL_MAX_SECONDS = 60.0
+MAX_POLL_INITIAL_SECONDS = 60.0
+MAX_POLL_CAP_SECONDS = 300.0
+
 
 @dataclass(frozen=True)
 class HostedHarnessGatewayCheckpoint:
@@ -10,6 +15,10 @@ class HostedHarnessGatewayCheckpoint:
     cancel_requested: bool = False
     rate_limit_retries: int = 0
     pre_attempt_failures: int = 0
+    steady_poll_step: int = 0
+    terminal_seen: bool = False
+    terminal_poll_step: int = 0
+    terminal_signaled: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,3 +103,7 @@ class HostedHarnessPollOutput:
     done: bool
     state: str
     retryable: bool = False
+    steady_state: bool = False
+    terminal_pending: bool = False
+    poll_initial_seconds: float | None = None
+    poll_max_seconds: float | None = None
