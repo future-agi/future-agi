@@ -39,14 +39,20 @@ def _is_endpoint_copy(message):
     return prefixed is not None and prefixed.group("copy") in _ENDPOINT_ERROR_COPY
 
 
-def classify_safe_provider_error(error):
-    """Return fixed, backend-authored copy for known typed provider/key errors.
+def _iter_exception_chain(error):
+    """Yield ``error`` followed by its ``__cause__`` / ``__context__`` chain."""
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = getattr(current, "__cause__", None) or getattr(
+            current, "__context__", None
+        )
 
-    Never echoes raw provider bodies, URLs, keys, or arbitrary internal
-    exceptions (ValueError, RuntimeError, OperationalError, etc.) so privacy
-    invariants stay intact while giving users actionable guidance on auth,
-    quota, context-length, or retired-model failures.
-    """
+
+def _classify_single_provider_error(error):
+    """Classify a single exception instance into safe backend-authored copy."""
     from agentic_eval.core_evals.run_prompt.litellm_models import (
         InvalidCustomModelKeyError,
         MissingProviderKeyError,
@@ -122,6 +128,26 @@ def classify_safe_provider_error(error):
                 "Please select a current model from the model picker."
             )
 
+    return None
+
+
+def classify_safe_provider_error(error):
+    """Return fixed, backend-authored copy for known typed provider/key errors.
+
+    Walks ``__cause__`` / ``__context__`` so wrappers (such as
+    ``litellm_response`` and ``LLMHandler`` re-raising ``Exception(concise)
+    from e``) still surface the safe provider guidance instead of falling back
+    to generic ``"Failed to run prompt"``.
+
+    Never echoes raw provider bodies, URLs, keys, or arbitrary internal
+    exceptions (ValueError, RuntimeError, OperationalError, etc.) so privacy
+    invariants stay intact while giving users actionable guidance on auth,
+    quota, context-length, or retired-model failures.
+    """
+    for candidate in _iter_exception_chain(error):
+        classified = _classify_single_provider_error(candidate)
+        if classified is not None:
+            return classified
     return None
 
 

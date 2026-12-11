@@ -2556,6 +2556,11 @@ class _NativeGraphRecorder:
                     except (RunWriteError, DatabaseError):
                         raise
                     except Exception:
+                        logger.exception(
+                            "native_graph_evaluator_failed",
+                            row_id=str(self.row_id),
+                            metric_id=str(pin["metric_id"]),
+                        )
                         outcome = {
                             **evaluator.record_execution_failure(self.row_id),
                             **pair,
@@ -3330,6 +3335,11 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                 # Adapter refusals outside its preflight still owe both classic
                 # cells a terminal write before canonical evidence can be sealed.
                 # Persistence errors must escape, never become a receipt by itself.
+                logger.exception(
+                    "native_prompt_evaluator_failed",
+                    row_id=str(row_id),
+                    metric_id=str(pin["metric_id"]),
+                )
                 score_refs.append(
                     evaluators[pin["metric_id"]].record_execution_failure(row_id)
                 )

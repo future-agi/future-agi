@@ -61,6 +61,25 @@ ProviderLogo.propTypes = {
   data: PropTypes.object,
 };
 
+const extractApiKeySaveError = (error) => {
+  const payload = error?.response?.data;
+  if (typeof payload === "string" && payload.trim()) {
+    return payload.trim();
+  }
+  const candidate =
+    payload?.result ?? payload?.message ?? payload?.error ?? payload?.detail;
+  if (typeof candidate === "string" && candidate.trim()) {
+    return candidate.trim();
+  }
+  if (typeof candidate?.message === "string" && candidate.message.trim()) {
+    return candidate.message.trim();
+  }
+  if (typeof error?.message === "string" && error.message.trim()) {
+    return error.message.trim();
+  }
+  return "Failed to validate API key. Please check your key and try again.";
+};
+
 const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
   const theme = useTheme();
   // The server's sentence when it marks the stored key as not valid: shown
@@ -76,6 +95,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
     reset,
     watch,
     clearErrors,
+    setError,
     handleSubmit,
     setValue,
     formState: { isDirty },
@@ -133,6 +153,12 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
     hasClearedOnceRef.current = false;
   }, [data, reset]);
 
+  const handleSaveError = (error) => {
+    const message = extractApiKeySaveError(error);
+    setError("key", { type: "server", message });
+    enqueueSnackbar(message, { variant: "error" });
+  };
+
   const { mutate: createApiKey, isPending } = useMutation({
     mutationFn: (d) => axios.post(endpoints.develop.apiKey.create, d),
     onSuccess: () => {
@@ -147,6 +173,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
       hasClearedOnceRef.current = false;
       onKeySaved?.(data.provider);
     },
+    onError: handleSaveError,
   });
 
   const { mutate: updateApiKey, isPending: isUpdatingApiKey } = useMutation({
@@ -162,6 +189,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
       hasClearedOnceRef.current = false;
       onKeySaved?.(data.provider);
     },
+    onError: handleSaveError,
   });
   const handleFormSubmit = async (formData) => {
     // trackEvent(Events.saveApiClicked, {

@@ -514,27 +514,32 @@ def get_mcp_oauth_app():
 
         from mcp_server.constants import TOOL_GROUPS
         from mcp_server.oauth_provider import FutureAGIOAuthProvider
-        from mcp_server.oauth_routes import revocation_route
+        from mcp_server.oauth_routes import registration_route, revocation_route
 
         # The same base the dashboard shows as "<base>/mcp", so the issuer and
         # the protected resource match the URL an IDE was given.
         base_url = mcp_public_base_url() or "http://localhost:8000"
 
         provider = FutureAGIOAuthProvider()
+        client_registration_options = ClientRegistrationOptions(
+            enabled=True,
+            valid_scopes=list(TOOL_GROUPS.keys()),
+            default_scopes=list(TOOL_GROUPS.keys()),
+        )
 
         auth_routes = create_auth_routes(
             provider=provider,
             issuer_url=AnyHttpUrl(base_url),
-            client_registration_options=ClientRegistrationOptions(
-                enabled=True,
-                valid_scopes=list(TOOL_GROUPS.keys()),
-                default_scopes=list(TOOL_GROUPS.keys()),
-            ),
+            client_registration_options=client_registration_options,
             revocation_options=RevocationOptions(enabled=True),
         )
 
         auth_routes = [
-            revocation_route(provider) if route.path == "/revoke" else route
+            revocation_route(provider)
+            if route.path == "/revoke"
+            else registration_route(provider, client_registration_options)
+            if route.path == "/register"
+            else route
             for route in auth_routes
         ]
 

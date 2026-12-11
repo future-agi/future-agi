@@ -2252,7 +2252,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         except Exception as e:
             logger.exception(f"Error in run method: {e}")
-            return run_error_result("Failed to run prompt")
+            from model_hub.utils.run_prompt_errors import (
+                classify_safe_provider_error,
+            )
+
+            return run_error_result(
+                classify_safe_provider_error(e) or "Failed to run prompt"
+            )
         finally:
             close_old_connections()
 

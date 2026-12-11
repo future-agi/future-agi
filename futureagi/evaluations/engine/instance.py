@@ -1587,6 +1587,8 @@ def create_eval_instance(
         model = effective_model
     elif pinned_model:
         model = pinned_model
+    elif binding_model and not model_override and not keep_model:
+        model = binding_model
     elif model is _DEFAULT_MODEL:
         model = "turing_large"
 

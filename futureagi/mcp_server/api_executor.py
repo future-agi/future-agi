@@ -209,6 +209,10 @@ class MCPRequestContext:
     api_key: Any = None
     granted_tool_groups: frozenset[str] | None = None
 
+    @property
+    def oauth_scopes(self) -> frozenset[str] | None:
+        return self.granted_tool_groups
+
 
 class DjangoAPIExecutor:
     """Map generated arguments to a Django route and execute its DRF view.
@@ -320,7 +324,7 @@ class DjangoAPIExecutor:
         request.mcp_response = True
         # The tool groups an OAuth token was granted (None for any other credential):
         # a view reads less for a token that holds only a coding agent's tools.
-        cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
+        cast(Any, request).mcp_oauth_scopes = context.granted_tool_groups
 
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.

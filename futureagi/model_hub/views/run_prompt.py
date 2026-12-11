@@ -129,6 +129,10 @@ from model_hub.utils.prompt_rendering import (
     render_template as render_template,
 )
 from model_hub.utils.run_prompt_cell_status import fail_running_run_prompt_cells
+from model_hub.utils.provider_key_probe import (
+    ProviderKeyValidationError,
+    validate_provider_api_key,
+)
 from model_hub.utils.run_prompt_errors import (
     RunPromptValidationError,
     get_run_prompt_error_message,
@@ -498,6 +502,13 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                try:
+                    validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
 
             # First try to get the existing key saved at exactly this scope. A
             # workspace save never touches the organization-level key (NULL
@@ -555,6 +566,14 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
+        validated_data = serializer.validated_data
+        provider = validated_data.get("provider") or instance.provider
+        if (
+            not self._provider_uses_json_config(provider)
+            and "key" in validated_data
+            and validated_data.get("key")
+        ):
+            validate_provider_api_key(provider, validated_data["key"])
         self.perform_update(serializer)
         return Response(serializer.data)
 
@@ -577,7 +596,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=False)
-        except ModelConfigurationRefused as error:
+        except (ModelConfigurationRefused, ProviderKeyValidationError) as error:
             return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
@@ -590,7 +609,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=True)
-        except ModelConfigurationRefused as error:
+        except (ModelConfigurationRefused, ProviderKeyValidationError) as error:
             return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))

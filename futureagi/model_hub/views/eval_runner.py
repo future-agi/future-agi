@@ -5319,10 +5319,15 @@ class NativeEvaluationRunner(EvaluationRunner):
                 "status": CellStatus.ERROR.value,
                 "value_infos": json.dumps(response),
             }
+            reason_text = (
+                message
+                if unavailable_reason
+                else (outcome.get("explanation") or message)
+            )
             reason_error = {
-                "value": message,
+                "value": reason_text,
                 "status": CellStatus.ERROR.value,
-                "value_infos": json.dumps({"reason": message}),
+                "value_infos": json.dumps({"reason": reason_text}),
             }
             # Preserve any inner refusal code/result while settling both cells.
             # Both writes share the experiment lock and its atomic transaction.
@@ -5417,6 +5422,11 @@ class NativeEvaluationRunner(EvaluationRunner):
         except RunWriteError:
             raise  # Identity/cancellation refusals are never execution scores.
         except Exception:
+            logger.exception(
+                "evaluate_native_row_failed",
+                row_id=str(row_id),
+                metric_id=str(self.user_eval_metric_id),
+            )
             return self.record_execution_failure(row_id)
         # A call already sent when the experiment is stopped was charged: its
         # result is saved, for a graph row as for a prompt row.
