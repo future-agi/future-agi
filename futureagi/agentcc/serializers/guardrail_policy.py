@@ -48,11 +48,19 @@ def _extract_secrets(checks):
         cfg = check.get("config")
         if isinstance(cfg, dict):
             for key in list(cfg.keys()):
-                if key in SENSITIVE_KEYS and cfg[key] and cfg[key] != ENCRYPTED_SENTINEL:
+                if (
+                    key in SENSITIVE_KEYS
+                    and cfg[key]
+                    and cfg[key] != ENCRYPTED_SENTINEL
+                ):
                     check_secrets[key] = cfg[key]
                     cfg[key] = ENCRYPTED_SENTINEL
         for key in list(check.keys()):
-            if key in SENSITIVE_KEYS and check[key] and check[key] != ENCRYPTED_SENTINEL:
+            if (
+                key in SENSITIVE_KEYS
+                and check[key]
+                and check[key] != ENCRYPTED_SENTINEL
+            ):
                 check_secrets[key] = check[key]
                 check[key] = ENCRYPTED_SENTINEL
         if check_secrets:

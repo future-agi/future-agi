@@ -793,9 +793,8 @@ class AgentccGatewayViewSet(ViewSet):
                     probe_sources.append(health)
                 for src in probe_sources:
                     enforced = src.get("org_sections_enforced")
-                    if (
-                        gateway_org_sections_enforced is None
-                        and isinstance(enforced, list)
+                    if gateway_org_sections_enforced is None and isinstance(
+                        enforced, list
                     ):
                         gateway_org_sections_enforced = list(enforced)
                     not_enforced = src.get("org_sections_not_enforced")
@@ -818,7 +817,7 @@ class AgentccGatewayViewSet(ViewSet):
 
             result = {**org_data}
             result["providers"] = providers_map
-            gateway_info = {"status": gateway_status}
+            gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:

@@ -353,7 +353,9 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
         mock_client.get_config.return_value = {
             "org_sections_enforced": ["guardrails", "budgets"],
         }
-        with patch("agentcc.views.gateway.get_gateway_client", return_value=mock_client):
+        with patch(
+            "agentcc.views.gateway.get_gateway_client", return_value=mock_client
+        ):
             resp = auth_client.get("/agentcc/gateways/default/config/")
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         gw = resp.json()["result"]["gateway"]
@@ -365,7 +367,9 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
         mock_client.get_config.return_value = {
             "org_sections_enforced": ["cache", "guardrails"],
         }
-        with patch("agentcc.views.gateway.get_gateway_client", return_value=mock_client):
+        with patch(
+            "agentcc.views.gateway.get_gateway_client", return_value=mock_client
+        ):
             resp2 = auth_client.get("/agentcc/gateways/default/config/")
         assert resp2.status_code == status.HTTP_200_OK
         assert resp2.json()["result"]["gateway"]["cache_enabled"] is True
@@ -375,7 +379,9 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
             "org_sections_enforced": ["cache"],
             "org_sections_not_enforced": {"cache": "disabled"},
         }
-        with patch("agentcc.views.gateway.get_gateway_client", return_value=mock_client):
+        with patch(
+            "agentcc.views.gateway.get_gateway_client", return_value=mock_client
+        ):
             resp3 = auth_client.get("/agentcc/gateways/default/config/")
         assert resp3.status_code == status.HTTP_200_OK
         assert resp3.json()["result"]["gateway"]["cache_enabled"] is False
@@ -491,7 +497,10 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
         assert summary["rows_scrubbed"] == 1
         assert summary["secrets_migrated"] >= 2
         legacy_row.refresh_from_db()
-        assert legacy_row.guardrails["checks"]["zscaler-guard"]["api_key"] == ENCRYPTED_SENTINEL
+        assert (
+            legacy_row.guardrails["checks"]["zscaler-guard"]["api_key"]
+            == ENCRYPTED_SENTINEL
+        )
         assert (
             legacy_row.guardrails["checks"]["zscaler-guard"]["config"]["client_secret"]
             == ENCRYPTED_SENTINEL
@@ -499,4 +508,6 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
         policy.refresh_from_db()
         decrypted_after = _decrypt_secrets(policy.encrypted_check_configs)
         assert decrypted_after["zscaler-guard"]["api_key"] == "legacy-top-level-key"
-        assert decrypted_after["zscaler-guard"]["client_secret"] == "legacy-nested-secret"
+        assert (
+            decrypted_after["zscaler-guard"]["client_secret"] == "legacy-nested-secret"
+        )
