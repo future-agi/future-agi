@@ -924,7 +924,7 @@ def test_workspace_members_view_stays_in_the_keys_workspace(level):
 
     assert own.status_code == status.HTTP_200_OK, own.data
     assert own.data["result"]["workspace"]["id"] == str(key.workspace_id)
-    _refused(elsewhere)
+    _selection_denied(elsewhere, other)
     assert only_other.email not in str(elsewhere.data)
     assert session.status_code == status.HTTP_200_OK, session.data
     session_emails = {row["email"] for row in session.data["result"]["members"]}
@@ -1045,7 +1045,7 @@ def test_workspace_admin_key_reads_its_workspace_and_changes_nothing():
     sibling_users = client.get(
         "/accounts/user/list/", {"workspace_id": str(sibling.id)}
     )
-    _refused(sibling_members)
+    _selection_denied(sibling_members, sibling)
     _refused(sibling_users)
     assert target.email not in str(sibling_members.data)
     assert target.email not in str(sibling_users.data)
