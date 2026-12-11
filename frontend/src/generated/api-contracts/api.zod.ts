@@ -6657,7 +6657,9 @@ export const AgentccOrgConfigsActiveResponse = zod.object({
 /**
  * Bulk endpoint for gateway startup sync.
 Returns all active org configs keyed by org ID, plus the ids of orgs whose
-payload could not be built, so the gateway keeps their last good config.
+payload cannot be built (any error but a transient one), or has no room in
+the response budget. A transient error (database, timeout, connection)
+fails the request (503) instead.
 Authenticated by admin token (not user JWT).
  */
 
@@ -63501,6 +63503,14 @@ export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsCostMar
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneRunningMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneQueuedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlyRunsUsedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlySpendCreditsMin = 0;
+
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneTotalMin = 0;
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneRerunWithCandidateMin = 0;
@@ -63715,6 +63725,42 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
           simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMax,
         ),
     })
+    .optional(),
+  quotas: zod
+    .union([
+      zod
+        .object({
+          running: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneRunningMin,
+            ),
+          max_running: zod.number(),
+          queued: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneQueuedMin,
+            ),
+          max_queued: zod.number(),
+          monthly_runs_used: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlyRunsUsedMin,
+            ),
+          monthly_runs_limit: zod.number(),
+          monthly_spend_credits: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlySpendCreditsMin,
+            ),
+          monthly_spend_limit_credits: zod.number(),
+          remaining_spend_credits: zod.union([zod.number(), zod.null()]),
+        })
+        .describe(
+          "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+        ),
+      zod.null(),
+    ])
     .optional(),
   must_pass_summary: zod
     .union([

@@ -23,6 +23,9 @@ from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS,
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
     ExactRefreshBusy,
     activate_exact_refresh,
     exact_payload_is_complete,
@@ -322,7 +325,12 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
             identity.get("metric_id"),
             _observe_payload(namespace, identity),
         )
-    if namespace == "dashboard-query":
+    if namespace in (
+        "dashboard-query",
+        GROUPED_FILTER_DASHBOARD_NAMESPACE,
+        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+        ORDERED_DASHBOARD_NAMESPACE,
+    ):
         return _dashboard_payload(identity)
     if namespace == "eval-usage":
         return _eval_usage_payload(identity)
