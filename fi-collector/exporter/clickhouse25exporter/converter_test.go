@@ -89,21 +89,18 @@ func TestConvertFileReadEvidence(t *testing.T) {
 	}
 }
 
-// Resource and event attributes keep no file evidence nested in a container
-// (fi or fi.skill, a map or JSON text, matched with NUL characters removed);
-// the rest of the container is stored.
+// Resource attributes keep no file evidence nested in a container (fi or
+// fi.skill, a map or JSON text, matched with NUL characters removed); the rest
+// of the container is stored. Event attributes reach storage only through the
+// registry's event keys (normalization), so they are checked directly below.
 func TestConvertFileReadEvidenceNestedInContainers(t *testing.T) {
 	traces := buildOTLPSpan()
 	rs := traces.ResourceSpans().At(0)
-	span := rs.ScopeSpans().At(0).Spans().At(0)
 	resource := rs.Resource().Attributes()
 	skill := resource.PutEmptyMap("fi").PutEmptyMap("skill")
 	skill.PutEmptyMap("files_read").PutStr("path", "private-value")
 	skill.PutStr("load", "resource-kept")
 	resource.PutStr("fi.sk\x00ill", `{"files_read": {"path": "private-value"}, "other": "text-kept"}`)
-	event := span.Events().AppendEmpty().Attributes().PutEmptyMap("fi.skill")
-	event.PutEmptyMap("files_read").PutStr("path", "private-value")
-	event.PutStr("load", "event-kept")
 	rows, err := Convert(traces)
 	if err != nil {
 		t.Fatal(err)
@@ -115,9 +112,29 @@ func TestConvertFileReadEvidenceNestedInContainers(t *testing.T) {
 	if strings.Contains(string(wire), "private-value") {
 		t.Fatalf("file evidence nested in a container reached storage: %s", wire)
 	}
-	for _, kept := range []string{"resource-kept", "text-kept", "event-kept"} {
+	for _, kept := range []string{"resource-kept", "text-kept"} {
 		if !strings.Contains(string(wire), kept) {
 			t.Errorf("%s was not stored", kept)
+		}
+	}
+}
+
+// Event attributes keep no file evidence nested in a container either, as a
+// map or as JSON text; the rest of the container is stored.
+func TestSpanEventsJSONChecksContainers(t *testing.T) {
+	events := ptrace.NewSpanEventSlice()
+	attrs := events.AppendEmpty().Attributes()
+	held := attrs.PutEmptyMap("fi.skill")
+	held.PutEmptyMap("files_read").PutStr("path", "private-value")
+	held.PutStr("load", "map-kept")
+	attrs.PutStr("fi", `{"skill": {"files_read": {"path": "private-value"}}, "other": "text-kept"}`)
+	got := spanEventsJSON(events)
+	if strings.Contains(got, "private-value") {
+		t.Fatalf("file evidence nested in an event container was stored: %s", got)
+	}
+	for _, kept := range []string{"map-kept", "text-kept"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%s was not stored: %s", kept, got)
 		}
 	}
 }
