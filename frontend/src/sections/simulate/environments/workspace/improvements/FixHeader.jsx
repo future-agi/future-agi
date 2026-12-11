@@ -209,7 +209,7 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
       spacing={2}
       sx={{
         px: 3,
-        py: 2,
+        py: 1.25,
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
