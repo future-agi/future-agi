@@ -1742,12 +1742,12 @@ def collect_execution_eval_outputs(
 def repair_execution_column_order(
     test_execution: Any,
     *,
-    all_eval_configs: list[Any] | None = None,
-    eval_configs: list[Any] | None = None,
-    scenarios: list[Any] | None = None,
-    agent_type: str | None = None,
-    evaluated_eval_ids: set[str] | None = None,
-    harness_eval_outputs: dict[str, dict[str, Any]] | None = None,
+    all_eval_configs: list[Any],
+    eval_configs: list[Any],
+    scenarios: list[Any],
+    agent_type: str,
+    evaluated_eval_ids: set[str],
+    harness_eval_outputs: dict[str, dict[str, Any]],
 ) -> bool:
     """Repair ``test_execution.execution_metadata["column_order"]`` in memory.
 
@@ -1755,12 +1755,7 @@ def repair_execution_column_order(
     ``test_execution.execution_metadata`` themselves. Returns whether any step
     mutated ``execution_metadata``.
     """
-    from simulate.models import (
-        CallExecution,
-        Scenarios,
-        SimulateEvalConfig,
-        TestExecution,
-    )
+    from simulate.models import CallExecution, TestExecution
     from simulate.utils.test_execution import (
         DEFAULT_CHAT_SIM_COL,
         DEFAULT_VOICE_SIM_COL,
@@ -1769,28 +1764,6 @@ def repair_execution_column_order(
 
     if not isinstance(test_execution.execution_metadata, dict):
         test_execution.execution_metadata = {}
-
-    if all_eval_configs is None:
-        all_eval_configs = list(
-            SimulateEvalConfig.all_objects.filter(
-                run_test=test_execution.run_test
-            ).select_related("eval_template")
-        )
-    if eval_configs is None:
-        eval_configs = [config for config in all_eval_configs if not config.deleted]
-    if scenarios is None:
-        scenario_ids = test_execution.scenario_ids or []
-        scenarios = (
-            list(
-                Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
-                .select_related("dataset")
-                .order_by("name")
-            )
-            if scenario_ids
-            else []
-        )
-    if agent_type is None:
-        agent_type = resolve_execution_agent_type(test_execution)
 
     changed = False
     column_order = test_execution.execution_metadata.get("column_order") or []
@@ -1813,6 +1786,7 @@ def repair_execution_column_order(
         changed = True
 
     # Step 2: Default columns + "Provider" flag
+    preserved_tool_columns: list[dict[str, Any]] = []
     if not column_order or not test_execution.execution_metadata.get("Provider", False):
         previous_column_order = column_order
         if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
@@ -1835,7 +1809,7 @@ def repair_execution_column_order(
             col_id = col.get("id")
             if col_id is not None and col_id in default_column_ids:
                 continue
-            default_columns.append(col)
+            preserved_tool_columns.append(col)
             if col_id is not None:
                 default_column_ids.add(col_id)
 
@@ -1859,14 +1833,26 @@ def repair_execution_column_order(
         test_execution.execution_metadata["column_order"] = column_order
         changed = True
 
-    # Step 4: Reconcile evaluation columns
-    if evaluated_eval_ids is None or harness_eval_outputs is None:
-        loaded_eval_ids, loaded_harness = collect_execution_eval_outputs(test_execution)
-        if evaluated_eval_ids is None:
-            evaluated_eval_ids = loaded_eval_ids
-        if harness_eval_outputs is None:
-            harness_eval_outputs = loaded_harness
+    if preserved_tool_columns:
+        existing_ids = {
+            col.get("id")
+            for col in column_order
+            if isinstance(col, dict) and col.get("id") is not None
+        }
+        appended_tool_columns = []
+        for col in preserved_tool_columns:
+            col_id = col.get("id")
+            if col_id is not None and col_id in existing_ids:
+                continue
+            appended_tool_columns.append(col)
+            if col_id is not None:
+                existing_ids.add(col_id)
+        if appended_tool_columns:
+            column_order = [*column_order, *appended_tool_columns]
+            test_execution.execution_metadata["column_order"] = column_order
+            changed = True
 
+    # Step 4: Reconcile evaluation columns
     column_order, eval_columns_changed = reconcile_eval_column_order(
         column_order=column_order,
         eval_configs=all_eval_configs,

@@ -505,6 +505,7 @@ def test_detail_get_keeps_worker_tool_columns_without_provider(
         num_calls=1,
         enable_tool_evaluation=True,
         with_eval_localizer=False,
+        with_dataset=True,
         execution_status=SimTestExecution.ExecutionStatus.RUNNING,
         execution_metadata={"column_order": [tool_col]},
     )
@@ -517,7 +518,8 @@ def test_detail_get_keeps_worker_tool_columns_without_provider(
     assert resp.status_code == status.HTTP_200_OK, resp.data
     assert _write_queries(captured) == []
 
-    col_by_id = {col["id"]: col for col in resp.data["column_order"]}
+    col_order = resp.data["column_order"]
+    col_by_id = {col["id"]: col for col in col_order}
     for default_id in (
         "timestamp",
         "call_details",
@@ -528,6 +530,17 @@ def test_detail_get_keeps_worker_tool_columns_without_provider(
         assert default_id in col_by_id
     assert tool_col_id in col_by_id
     assert col_by_id[tool_col_id]["column_name"] == "lookup_order #1"
+
+    scenario_indices = [
+        idx
+        for idx, col in enumerate(col_order)
+        if col.get("type") == "scenario_dataset_column"
+    ]
+    assert scenario_indices, "expected at least one scenario column"
+    tool_idx = next(
+        idx for idx, col in enumerate(col_order) if col.get("id") == tool_col_id
+    )
+    assert tool_idx > max(scenario_indices)
 
     test_execution.refresh_from_db()
     assert test_execution.execution_metadata == persisted_before
@@ -972,7 +985,16 @@ def test_run_test_executions_duration_matches_property(
 
     assert te.duration_seconds == 75
 
-    resp = auth_client.get(f"/simulate/run-tests/{fx['run_test'].id}/executions/")
+    with CaptureQueriesContext(connection) as captured:
+        resp = auth_client.get(f"/simulate/run-tests/{fx['run_test'].id}/executions/")
     assert resp.status_code == status.HTTP_200_OK, resp.data
     rows = {str(r["id"]): r for r in resp.data["results"]}
     assert rows[str(te.id)]["duration"] == te.duration_seconds
+    prefetch_calls_queries = [
+        q["sql"]
+        for q in captured.captured_queries
+        if 'FROM "simulate_call_execution"' in q["sql"]
+        and '"test_execution_id" IN (' in q["sql"]
+        and "GROUP BY" not in q["sql"]
+    ]
+    assert prefetch_calls_queries == []
