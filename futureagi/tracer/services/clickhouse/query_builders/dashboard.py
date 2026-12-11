@@ -3433,16 +3433,16 @@ class DashboardQueryBuilder:
                     metric_incomplete = True
 
             filtered_rows: list[dict] = []
-            for row, is_url_row, parts in parsed_rows:
+            for row, is_url_row, row_parts in parsed_rows:
                 if not is_url_row:
                     filtered_rows.append(row)
                     continue
-                if parts is None:
+                if row_parts is None:
                     continue
                 if all(
                     (not value_holds_a_url(part))
                     or part in served_by_slot.get(slot_idx, frozenset())
-                    for slot_idx, part in enumerate(parts)
+                    for slot_idx, part in enumerate(row_parts)
                 ):
                     filtered_rows.append(row)
 

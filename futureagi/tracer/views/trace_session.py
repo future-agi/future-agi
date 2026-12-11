@@ -1885,7 +1885,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             has_more = len(result.data) > page_size
             page_rows = result.data[:page_size]
-            values = [
+            user_values = [
                 str(row.get("val", "") if isinstance(row, dict) else row[0])
                 for row in page_rows
                 if (row.get("val") if isinstance(row, dict) else row[0])
@@ -1893,7 +1893,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             if ch_column == "user_id":
                 gated_values, complete = gate_end_user_filter_values(
                     analytics,
-                    values,
+                    user_values,
                     project_ids=[project_id],
                     source_column="user_id",
                     organization=request_organization(request),
@@ -1910,8 +1910,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         "Please retry.",
                         code="service_unavailable",
                     )
-                values = list(gated_values)
-            return self._gm.success_response({"values": values, "next": has_more})
+                user_values = list(gated_values)
+            return self._gm.success_response({"values": user_values, "next": has_more})
 
         except Exception as exc:
             if is_read_budget_error(exc):

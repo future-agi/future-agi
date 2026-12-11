@@ -7032,12 +7032,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         if trace_metrics and not dataset_metrics and not simulation_metrics:
             project_ids = query_config.get("project_ids", [])
-            project_name_map = dict(
+            project_names = dict(
                 Project.objects.filter(
                     id__in=project_ids if project_ids else [],
                 ).values_list("id", "name")
             )
-            project_name_map = {str(k): v for k, v in project_name_map.items()}
+            project_name_map = {str(k): v for k, v in project_names.items()}
             if trace_breakdowns_gated:
                 formatted = DashboardQueryBuilderV2(query_config).format_results(
                     metric_results,
