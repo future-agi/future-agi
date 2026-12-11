@@ -959,7 +959,11 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         }
     )
     def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+        # partial_update comes through here too.
+        try:
+            return super().update(request, *args, **kwargs)
+        except HostedHarnessError as exc:
+            return _conflict(exc)
 
     @swagger_auto_schema(
         responses={

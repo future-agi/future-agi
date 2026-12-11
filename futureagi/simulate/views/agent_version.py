@@ -30,7 +30,7 @@ from simulate.serializers.response.run_test_evals import (
 from simulate.serializers.test_execution import CallExecutionSerializer
 from simulate.services.agent_definition import CredentialsNeedReentry
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.harness_agent_versions import connected_agent, environment_owned
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -74,9 +74,21 @@ def _error_response(message, status_code, *, code=None):
     )
 
 
+def _managed_by_environment(agent):
+    # Its environment decides which version is in use; a change here would move or
+    # rewrite the environment's checked version.
+    if not environment_owned(agent.id):
+        return None
+    return _error_response(
+        "An environment manages this agent; change it from there",
+        status.HTTP_409_CONFLICT,
+        code="managed_by_environment",
+    )
+
+
 def _agents_page_only(agent):
     if not connected_agent(agent.id):
-        return None
+        return _managed_by_environment(agent)
     return Response(
         build_error_envelope(
             "This agent's versions are managed on its agent page",
@@ -432,6 +444,9 @@ class RestoreAgentVersionView(APIView):
         try:
             with transaction.atomic():
                 agent, workspace = lock_request_agent(request, agent_id)
+                refused = _managed_by_environment(agent)
+                if refused is not None:
+                    return refused
                 version = AgentVersion.objects.get(
                     id=version_id, agent_definition=agent
                 )
