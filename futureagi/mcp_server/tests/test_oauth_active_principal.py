@@ -713,6 +713,145 @@ class TestRegistrationLimit:
 
         assert response.status_code == 200
 
+    def test_rollover_race_counts_against_winning_window_on_source_limit(
+        self, monkeypatch
+    ):
+        source_key = f"{oauth_registration_limit._SOURCE_KEY}source-a"
+        fake_cache = _RolloverCache(race_key=source_key, peer_wins=True)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+
+        assert not oauth_registration_limit.admit("source-a")
+        assert fake_cache.counts[source_key] == 2
+        assert oauth_registration_limit._TOTAL_KEY not in fake_cache.counts
+
+        # With quota 2, the racing attempt takes slot 2 so the next is denied.
+        fake_cache_two = _RolloverCache(race_key=source_key, peer_wins=True)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache_two)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 2)
+
+        assert oauth_registration_limit.admit("source-a")
+        assert fake_cache_two.counts[source_key] == 2
+        assert not oauth_registration_limit.admit("source-a")
+        assert fake_cache_two.counts[source_key] == 3
+
+    def test_rollover_race_counts_against_winning_window_on_total_limit(
+        self, monkeypatch
+    ):
+        fake_cache = _RolloverCache(
+            race_key=oauth_registration_limit._TOTAL_KEY, peer_wins=True
+        )
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 10)
+        monkeypatch.setattr(oauth_registration_limit, "TOTAL_LIMIT", 1)
+
+        with capture_logs() as logs:
+            assert not oauth_registration_limit.admit("source-b")
+
+        assert fake_cache.counts[oauth_registration_limit._TOTAL_KEY] == 2
+        limited = [e for e in logs if e["event"] == "mcp_oauth_registration_limited"]
+        assert [(e["limit"], e["log_level"]) for e in limited] == [("total", "error")]
+
+    def test_rollover_without_peer_claims_replacement_window(self, monkeypatch):
+        source_key = f"{oauth_registration_limit._SOURCE_KEY}source-a"
+        fake_cache = _RolloverCache(race_key=source_key, peer_wins=False)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+
+        assert oauth_registration_limit.admit("source-a")
+        assert fake_cache.counts[source_key] == 1
+        assert not oauth_registration_limit.admit("source-a")
+        assert fake_cache.counts[source_key] == 2
+
+    def test_rollover_fails_closed_when_counter_cannot_be_established(
+        self, monkeypatch
+    ):
+        evicting = _AlwaysEvictingCache()
+        monkeypatch.setattr(oauth_registration_limit, "cache", evicting)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 10)
+
+        with capture_logs() as logs:
+            assert not oauth_registration_limit.admit("source-a")
+
+        assert evicting.add_calls == oauth_registration_limit._TAKE_MAX_ATTEMPTS
+        assert evicting.incr_calls == oauth_registration_limit._TAKE_MAX_ATTEMPTS
+        unavailable = [
+            e
+            for e in logs
+            if e["event"] == "mcp_oauth_registration_counter_unavailable"
+        ]
+        assert [(e["bucket"], e["log_level"]) for e in unavailable] == [
+            ("source", "warning")
+        ]
+
+    async def test_rollover_race_returns_429_over_asgi(self, monkeypatch):
+        source = oauth_registration_limit._source_hash(
+            {"client": _PROXY, "headers": [(b"x-forwarded-for", b"203.0.113.7")]}
+        )
+        source_key = f"{oauth_registration_limit._SOURCE_KEY}{source}"
+        fake_cache = _RolloverCache(race_key=source_key, peer_wins=True)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+
+        transport = _proxied_transport(monkeypatch)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            response = await _register(http, "203.0.113.7")
+
+        assert response.status_code == 429
+        assert response.json()["error"] == "too_many_requests"
+        assert fake_cache.counts[source_key] == 2
+
+
+class _RolloverCache:
+    """Fake cache modelling a window expiring between add() and incr()."""
+
+    def __init__(self, *, race_key: str, peer_wins: bool) -> None:
+        self._race_key = race_key
+        self._peer_wins = peer_wins
+        self._phase = "stale"
+        self.counts: dict[str, int] = {}
+        self.add_calls = 0
+        self.incr_calls = 0
+
+    def add(self, key: str, value: int, timeout: int | None = None) -> bool:
+        self.add_calls += 1
+        if key == self._race_key and self._phase == "stale":
+            return False
+        if key in self.counts:
+            return False
+        self.counts[key] = value
+        return True
+
+    def incr(self, key: str, delta: int = 1) -> int:
+        self.incr_calls += 1
+        if key == self._race_key and self._phase == "stale":
+            self._phase = "active"
+            if self._peer_wins:
+                self.counts[key] = 1
+            raise ValueError(f"Key '{key}' not found")
+        if key not in self.counts:
+            raise ValueError(f"Key '{key}' not found")
+        self.counts[key] += delta
+        return self.counts[key]
+
+
+class _AlwaysEvictingCache:
+    """Fake cache where every add fails and every increment misses."""
+
+    def __init__(self) -> None:
+        self.add_calls = 0
+        self.incr_calls = 0
+
+    def add(self, key: str, value: int, timeout: int | None = None) -> bool:
+        self.add_calls += 1
+        return False
+
+    def incr(self, key: str, delta: int = 1) -> int:
+        self.incr_calls += 1
+        raise ValueError(f"Key '{key}' not found")
+
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("code_day", [0, 29], ids=["rotation", "code-exchange"])
