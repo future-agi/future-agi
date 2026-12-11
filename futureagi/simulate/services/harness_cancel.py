@@ -20,6 +20,7 @@ from simulate.models import (
     HostedHarnessReceipt,
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, LIVEKIT_ALIASES
+from tfc.utils.ssrf_guard import SsrfBlocked
 
 logger = structlog.get_logger(__name__)
 
@@ -450,6 +451,9 @@ def _livekit_rooms(job: HostedHarnessJob, config: Mapping[str, Any]) -> Provider
             error=type(error).__name__,
         )
         return ProviderCalls.ACTIVE
+    except SsrfBlocked as error:
+        _log_unreachable(job, _LIVEKIT, error)
+        return ProviderCalls.UNKNOWN
     except (requests.RequestException, ValueError) as error:
         _log_unreachable(job, _LIVEKIT, error)
         return ProviderCalls.UNREACHABLE

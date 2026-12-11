@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import jwt
@@ -9,6 +10,7 @@ from simulate.services.phone_telephony import (
     platform_phone_telephony,
     uses_platform_phone_telephony,
 )
+from tfc.utils.ssrf_guard import SsrfResponse
 
 
 def test_alk_phone_uses_existing_agent_definition_telephony(settings, monkeypatch):
@@ -93,20 +95,31 @@ def test_cancel_cleanup_deletes_only_execution_rooms_and_verifies(
 
     requests_seen = []
 
-    def post(url, *, headers, json, timeout):
-        requests_seen.append((url, headers, json, timeout))
+    def fetch(
+        url,
+        *,
+        method,
+        headers,
+        body,
+        timeout,
+        total_timeout,
+        max_bytes,
+        follow_redirects,
+    ):
+        assert method == "POST"
+        assert follow_redirects is False
+        assert total_timeout == 10
+        assert max_bytes > 0
+        parsed_body = json.loads(body.decode())
+        requests_seen.append((url, headers, parsed_body, timeout))
         if url.endswith("/DeleteRoom"):
-            active_rooms.remove(json["room"])
-            payload = {}
+            active_rooms.remove(parsed_body["room"])
+            payload: dict = {}
         else:
             payload = {"rooms": [{"name": name} for name in sorted(active_rooms)]}
-        return SimpleNamespace(
-            content=b"{}",
-            json=lambda: payload,
-            raise_for_status=lambda: None,
-        )
+        return SsrfResponse(200, {}, json.dumps(payload).encode(), url)
 
-    monkeypatch.setattr("simulate.services.phone_telephony.requests.post", post)
+    monkeypatch.setattr("simulate.services.phone_telephony.safe_fetch", fetch)
     job = SimpleNamespace(
         payload={
             "agent": {
@@ -164,17 +177,13 @@ def test_cancel_cleanup_fails_until_room_absence_is_verified(settings, monkeypat
     settings.LIVEKIT_API_SECRET = "test-secret"
     room_name = "hosted-execution-1-case-a"
 
-    def post(url, *, headers, json, timeout):
-        del headers, json, timeout
+    def fetch(url, **_kwargs):
         if url.endswith("/DeleteRoom"):
             raise RuntimeError("LiveKit temporarily unavailable")
-        return SimpleNamespace(
-            content=b"{}",
-            json=lambda: {"rooms": [{"name": room_name}]},
-            raise_for_status=lambda: None,
-        )
+        payload = {"rooms": [{"name": room_name}]}
+        return SsrfResponse(200, {}, json.dumps(payload).encode(), url)
 
-    monkeypatch.setattr("simulate.services.phone_telephony.requests.post", post)
+    monkeypatch.setattr("simulate.services.phone_telephony.safe_fetch", fetch)
     job = SimpleNamespace(
         payload={"agent": {"connector": "phone", "config": {}}},
         id="12345678-1234-1234-1234-123456789abc",

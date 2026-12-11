@@ -8,6 +8,7 @@ for another trunk or caller ID.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Mapping
@@ -17,6 +18,13 @@ from typing import Any
 import jwt
 import requests
 from django.conf import settings
+
+from tfc.utils.ssrf_guard import (
+    BodyTooLarge,
+    HostNotResolved,
+    SsrfBlocked,
+    safe_fetch,
+)
 
 _LIVEKIT_CLEANUP_TIMEOUT_SECONDS = 10
 # The platform LiveKit project's address and signing pair. The simulated caller of a
@@ -154,10 +162,6 @@ class HostedPhoneRoomCleanupError(RuntimeError):
     """Raised while a cancelled phone run still owns a LiveKit room."""
 
 
-def _livekit_http_url(url: str) -> str:
-    return url.replace("wss://", "https://").replace("ws://", "http://").rstrip("/")
-
-
 def _livekit_room_token(*, api_key: str, api_secret: str, method: str) -> str:
     now = int(time.time())
     # LiveKit authorizes room deletion with ``roomCreate``. ``roomAdmin`` is
@@ -186,25 +190,52 @@ def _livekit_room_request(
     method: str,
     body: Mapping[str, Any],
 ) -> dict[str, Any]:
-    response = requests.post(
-        f"{_livekit_http_url(url)}/twirp/livekit.RoomService/{method}",
-        headers={
-            "Authorization": (
-                "Bearer "
-                + _livekit_room_token(
-                    api_key=api_key,
-                    api_secret=api_secret,
-                    method=method,
-                )
-            ),
-            "Content-Type": "application/json",
-        },
-        json=dict(body),
-        timeout=_LIVEKIT_CLEANUP_TIMEOUT_SECONDS,
+    from simulate.services.harness_credential_probes import (
+        LIVEKIT_MAX_RESPONSE_BYTES,
+        livekit_https_origin,
     )
-    response.raise_for_status()
-    payload = response.json() if response.content else {}
-    return payload if isinstance(payload, dict) else {}
+
+    origin = livekit_https_origin(url)
+    try:
+        response = safe_fetch(
+            f"{origin}/twirp/livekit.RoomService/{method}",
+            method="POST",
+            timeout=_LIVEKIT_CLEANUP_TIMEOUT_SECONDS,
+            total_timeout=_LIVEKIT_CLEANUP_TIMEOUT_SECONDS,
+            max_bytes=LIVEKIT_MAX_RESPONSE_BYTES,
+            headers={
+                "Authorization": (
+                    "Bearer "
+                    + _livekit_room_token(
+                        api_key=api_key,
+                        api_secret=api_secret,
+                        method=method,
+                    )
+                ),
+                "Content-Type": "application/json",
+            },
+            body=json.dumps(dict(body)).encode(),
+            follow_redirects=False,
+        )
+    except TimeoutError:
+        raise requests.Timeout("LiveKit room request timed out") from None
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
+    except (BodyTooLarge, SsrfBlocked):
+        raise
+    except ValueError as exc:
+        raise requests.ConnectionError(str(exc)) from None
+    if response.status_code >= 300:
+        answered = requests.Response()
+        answered.status_code = response.status_code
+        what = "redirected" if response.status_code < 400 else "returned an error"
+        raise requests.HTTPError(
+            f"LiveKit {what} (HTTP {response.status_code})", response=answered
+        )
+    payload = json.loads(response.content) if response.content else {}
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a LiveKit response object.")
+    return payload
 
 
 def cleanup_livekit_rooms(
@@ -236,6 +267,8 @@ def cleanup_livekit_rooms(
                 body={"room": room_name},
             )
             deleted.append(room_name)
+        except SsrfBlocked:
+            raise
         except Exception as exc:  # verified below; a concurrent delete is success
             deletion_errors[room_name] = exc
 
