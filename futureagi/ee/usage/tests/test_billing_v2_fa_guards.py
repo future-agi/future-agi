@@ -51,18 +51,36 @@ def test_checkout_ee_action_pins_sha_and_fails_closed_on_release_branch(tmp_path
     subprocess.run(["git", "init", "-b", "dev", str(seed)], check=True, env=env_git)
     (seed / "f.txt").write_text("dev-commit\n")
     subprocess.run(["git", "-C", str(seed), "add", "."], check=True, env=env_git)
-    subprocess.run(["git", "-C", str(seed), "commit", "-m", "dev"], check=True, env=env_git)
-    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(remote)], check=True, env=env_git)
-    subprocess.run(["git", "-C", str(seed), "push", "origin", "dev"], check=True, env=env_git)
+    subprocess.run(
+        ["git", "-C", str(seed), "commit", "-m", "dev"], check=True, env=env_git
+    )
+    subprocess.run(
+        ["git", "-C", str(seed), "remote", "add", "origin", str(remote)],
+        check=True,
+        env=env_git,
+    )
+    subprocess.run(
+        ["git", "-C", str(seed), "push", "origin", "dev"], check=True, env=env_git
+    )
 
     # Create a separate billing branch with a distinct commit SHA
-    subprocess.run(["git", "-C", str(seed), "checkout", "-b", "feat/billing-v2"], check=True, env=env_git)
+    subprocess.run(
+        ["git", "-C", str(seed), "checkout", "-b", "feat/billing-v2"],
+        check=True,
+        env=env_git,
+    )
     (seed / "f.txt").write_text("billing-v2\n")
-    subprocess.run(["git", "-C", str(seed), "commit", "-am", "billing"], check=True, env=env_git)
+    subprocess.run(
+        ["git", "-C", str(seed), "commit", "-am", "billing"], check=True, env=env_git
+    )
     billing_sha = subprocess.check_output(
         ["git", "-C", str(seed), "rev-parse", "HEAD"], text=True, env=env_git
     ).strip()
-    subprocess.run(["git", "-C", str(seed), "push", "origin", "feat/billing-v2"], check=True, env=env_git)
+    subprocess.run(
+        ["git", "-C", str(seed), "push", "origin", "feat/billing-v2"],
+        check=True,
+        env=env_git,
+    )
 
     subprocess.run(["git", "clone", str(remote), str(work)], check=True, env=env_git)
 
@@ -92,7 +110,9 @@ def test_checkout_ee_action_pins_sha_and_fails_closed_on_release_branch(tmp_path
     res, out_txt = run_resolve({"EE_INPUT_SHA": billing_sha})
     assert res.returncode == 0, res.stderr
     assert f"resolved-sha={billing_sha}" in out_txt
-    head = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
+    head = subprocess.check_output(
+        ["git", "-C", str(work), "rev-parse", "HEAD"], text=True
+    ).strip()
     assert head == billing_sha
 
     # 2. Unavailable SHA pin fails closed (never falls back to dev)
@@ -100,7 +120,9 @@ def test_checkout_ee_action_pins_sha_and_fails_closed_on_release_branch(tmp_path
     assert res_bad.returncode != 0
 
     # 3. Release branch with no EE counterpart fails closed even if dev exists
-    res_rel, _ = run_resolve({"EE_REPO_BRANCH": "release/no-ee-match", "EE_BASE_REF": "release/no-ee-match"})
+    res_rel, _ = run_resolve(
+        {"EE_REPO_BRANCH": "release/no-ee-match", "EE_BASE_REF": "release/no-ee-match"}
+    )
     assert res_rel.returncode != 0
 
 
@@ -137,18 +159,34 @@ def test_model_pricing_list_rates_exact_version_and_gateway_parity():
         "deepseek-v4",
         "totally-unknown-model-x1",
     ):
-        assert get_model_pricing(unknown) is None, f"{unknown} unexpectedly matched a price"
+        assert get_model_pricing(unknown) is None, (
+            f"{unknown} unexpectedly matched a price"
+        )
 
     # Parity check (<= 1% drift) against bundled gateway litellm.json
     gw_db = json.loads(
-        (REPO_ROOT / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json").read_text()
+        (
+            REPO_ROOT / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json"
+        ).read_text()
     )
-    for key in ("gpt-4o-mini", "gpt-4o", "o3", "claude-sonnet-5", "command-r-plus", "gpt-6.2-sol", "gemini-4-neon"):
+    for key in (
+        "gpt-4o-mini",
+        "gpt-4o",
+        "o3",
+        "claude-sonnet-5",
+        "command-r-plus",
+        "gpt-6.2-sol",
+        "gemini-4-neon",
+    ):
         fa_p = get_model_pricing(key)
         gw_p = gw_db[key]
         assert fa_p is not None
-        assert fa_p["input_per_1M_tokens"] == pytest.approx(gw_p["input_cost_per_token"] * 1e6, rel=0.01)
-        assert fa_p["output_per_1M_tokens"] == pytest.approx(gw_p["output_cost_per_token"] * 1e6, rel=0.01)
+        assert fa_p["input_per_1M_tokens"] == pytest.approx(
+            gw_p["input_cost_per_token"] * 1e6, rel=0.01
+        )
+        assert fa_p["output_per_1M_tokens"] == pytest.approx(
+            gw_p["output_cost_per_token"] * 1e6, rel=0.01
+        )
 
 
 def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatch):
@@ -206,7 +244,9 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     monkeypatch.setattr(metering.BillingConfig, "get", staticmethod(lambda: fake_cfg))
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
     monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
-    monkeypatch.setattr(metering, "get_redis", lambda: SimpleNamespace(get=lambda k: None))
+    monkeypatch.setattr(
+        metering, "get_redis", lambda: SimpleNamespace(get=lambda k: None)
+    )
 
     # With no wallet balance, 0 free allowance MUST block (never unlimited)
     res = metering.check_usage("org-zero", "turing_large_evaluator")
@@ -226,7 +266,11 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
     fake_cat = SimpleNamespace(
         usage_rates={
             "voice_sim_minutes": SimpleNamespace(
-                plan_usd={"developer": Decimal("0.25"), "team": Decimal("0.25"), "business": Decimal("0.20")},
+                plan_usd={
+                    "developer": Decimal("0.25"),
+                    "team": Decimal("0.25"),
+                    "business": Decimal("0.20"),
+                },
                 usd=Decimal("0.25"),
                 tiers=(),
             )
@@ -254,7 +298,12 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
         created_at=now,
         cleanup_verified_at=now,
         expires_at=now,
-        sandbox_runtime={"seconds": 1800, "vcpu": 2, "ram_gib": 4, "ended_at": now.isoformat()},
+        sandbox_runtime={
+            "seconds": 1800,
+            "vcpu": 2,
+            "ram_gib": 4,
+            "ended_at": now.isoformat(),
+        },
         job=SimpleNamespace(
             id=uuid4(),
             organization_id=uuid4(),
@@ -274,11 +323,32 @@ def test_log_ingestion_zdr_fail_closed_and_semantic_only_cache_hits(monkeypatch)
     from agentcc.services import log_ingestion
 
     # 1. Semantic vs exact/304 cache hit classification
-    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "semantic"}) is True
-    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "metadata": {"cache_tier": "l2"}}) is True
-    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "exact"}) is False
-    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "l1"}) is False
-    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "status_code": 304, "cache_type": "semantic"}) is False
+    assert (
+        log_ingestion._is_semantic_cache_hit(
+            {"cache_hit": True, "cache_type": "semantic"}
+        )
+        is True
+    )
+    assert (
+        log_ingestion._is_semantic_cache_hit(
+            {"cache_hit": True, "metadata": {"cache_tier": "l2"}}
+        )
+        is True
+    )
+    assert (
+        log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "exact"})
+        is False
+    )
+    assert (
+        log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "l1"})
+        is False
+    )
+    assert (
+        log_ingestion._is_semantic_cache_hit(
+            {"cache_hit": True, "status_code": 304, "cache_type": "semantic"}
+        )
+        is False
+    )
     assert log_ingestion._is_semantic_cache_hit({"cache_hit": True}) is False
 
     # 2. _gateway_log_storage_mode fails closed ("off") on DB lookup failure
@@ -289,4 +359,6 @@ def test_log_ingestion_zdr_fail_closed_and_semantic_only_cache_hits(monkeypatch)
     ret_mod.OrganizationRetentionPolicy = SimpleNamespace(objects=broken_qs)
     monkeypatch.setitem(sys.modules, "ee.usage.models.retention_policy", ret_mod)
 
-    assert log_ingestion._gateway_log_storage_mode(SimpleNamespace(id="org-zdr")) == "off"
+    assert (
+        log_ingestion._gateway_log_storage_mode(SimpleNamespace(id="org-zdr")) == "off"
+    )

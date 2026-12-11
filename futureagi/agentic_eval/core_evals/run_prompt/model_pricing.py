@@ -13,11 +13,11 @@ _MATCH_BOUNDARY_CHARS = {"-", "/", ".", "@", ":"}
 _SAFE_PRICING_SUFFIX_RE = re.compile(
     r"^(?:"
     r"-\d{4}-\d{2}-\d{2}(?:-[a-z0-9]+)*"  # -2025-08-07
-    r"|[-@]\d{8}(?:-[a-z0-9]+)*"          # -20240307 or @20240307
-    r"|-\d{2}-\d{4}"                      # -08-2024
-    r"|-\d{4}"                            # -0125 / -1017 snapshot
-    r"|-v\d+(?::\d+)?"                    # -v1:0
-    r"|@\d{3}"                            # @001
+    r"|[-@]\d{8}(?:-[a-z0-9]+)*"  # -20240307 or @20240307
+    r"|-\d{2}-\d{4}"  # -08-2024
+    r"|-\d{4}"  # -0125 / -1017 snapshot
+    r"|-v\d+(?::\d+)?"  # -v1:0
+    r"|@\d{3}"  # @001
     r"|-(?:latest|preview(?:-[a-z0-9-]+)?|exp(?:-[a-z0-9-]+)?|beta)"
     r"|:(?:free|beta|exacto|nitro|floor|thinking|extended)"
     r")$"
@@ -26,6 +26,8 @@ _SAFE_PRICING_SUFFIX_RE = re.compile(
 
 def _is_safe_pricing_suffix(suffix: str) -> bool:
     return bool(suffix and _SAFE_PRICING_SUFFIX_RE.match(suffix))
+
+
 _ROUTER_PROVIDERS = {"openrouter"}
 _PROVIDER_PRIORITY = (
     "openai",

@@ -117,7 +117,9 @@ def _check_workspace_plan_limit(organization) -> dict | None:
         if isinstance(result, dict) and result.get("allowed", False):
             return None
     except Exception:
-        logger.debug("workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True)
+        logger.debug(
+            "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
+        )
 
     # 2. Fallback to Entitlements.get_limit("workspaces") when ee.cloud is absent.
     try:
@@ -139,7 +141,11 @@ def _check_workspace_plan_limit(organization) -> dict | None:
                 "upgrade_url": "/settings/pricing",
             }
     except Exception:
-        logger.debug("workspace_entitlement_limit_check_unavailable", org_id=org_id, exc_info=True)
+        logger.debug(
+            "workspace_entitlement_limit_check_unavailable",
+            org_id=org_id,
+            exc_info=True,
+        )
 
     return None
 

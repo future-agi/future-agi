@@ -998,11 +998,11 @@ def emit_harness_usage(
         if seconds > 0:
             hours = seconds / Decimal(3600)
             vcpu = Decimal(str(runtime_obs.get("vcpu") or _DEFAULT_SANDBOX_VCPU))
-            ram_gib = Decimal(str(runtime_obs.get("ram_gib") or _DEFAULT_SANDBOX_RAM_GIB))
+            ram_gib = Decimal(
+                str(runtime_obs.get("ram_gib") or _DEFAULT_SANDBOX_RAM_GIB)
+            )
             ts_str = str(
-                runtime_obs.get("ended_at")
-                or runtime_obs.get("observed_at")
-                or ""
+                runtime_obs.get("ended_at") or runtime_obs.get("observed_at") or ""
             )
             sandbox_ts = _bounded_usage_timestamp(attempt, ts_str)
             from ee.usage.schemas.event_types import V2BillingEventType
@@ -1018,7 +1018,10 @@ def emit_harness_usage(
             }
             for ev_type, qty in (
                 (V2BillingEventType.SANDBOX_VCPU_HOURS.value, float(hours * vcpu)),
-                (V2BillingEventType.SANDBOX_RAM_GIB_HOURS.value, float(hours * ram_gib)),
+                (
+                    V2BillingEventType.SANDBOX_RAM_GIB_HOURS.value,
+                    float(hours * ram_gib),
+                ),
             ):
                 if qty <= 0:
                     continue

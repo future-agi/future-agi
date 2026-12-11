@@ -7606,7 +7606,6 @@ OSS_AVAILABLE_MODELS = [
 ]
 
 
-
 def _merge_model_catalog(base_models, extra_models=()):
     merged = {model["model_name"]: deepcopy(model) for model in base_models}
 

@@ -148,14 +148,24 @@ runs:
         fi
 
         # EE's default branch trails its own dev, so never settle for whatever
-        # the checkout landed on: try matching branches first. Release branches
-        # and explicit allow-fallback=false runs fail closed instead of silently
-        # falling back to dev/main.
-        candidates=("${EE_REPO_BRANCH}" "${EE_BASE_REF}")
-        if [ "${EE_ALLOW_FALLBACK}" = "true" ] && ! is_release_branch "${EE_REPO_BRANCH}"; then
-          candidates+=(dev main)
+        # the checkout landed on. Release branches and explicit
+        # allow-fallback=false runs only accept matching branch/base refs and
+        # fail closed instead of falling back to dev/main.
+        if [ "${EE_ALLOW_FALLBACK:-true}" != "true" ] || is_release_branch "${EE_REPO_BRANCH}"; then
+          for candidate in "${EE_REPO_BRANCH}" "${EE_BASE_REF}"; do
+            if [ -z "${candidate}" ] || is_release_head "${candidate}"; then
+              continue
+            fi
+            if git ls-remote --exit-code --heads origin "${candidate}" >/dev/null 2>&1; then
+              use "refs/heads/${candidate}" "branch ${candidate}"
+            fi
+          done
+          echo "::error::No matching EE branch found (branch=${EE_REPO_BRANCH}, base=${EE_BASE_REF}, allow-fallback=${EE_ALLOW_FALLBACK:-true})"
+          exit 1
         fi
-        for candidate in "${candidates[@]}"; do
+        # Walk the candidate chain the SDK compatibility workflow uses and take
+        # the first branch that exists.
+        for candidate in "${EE_REPO_BRANCH}" "${EE_BASE_REF}" dev main; do
           if [ -z "${candidate}" ] || is_release_head "${candidate}"; then
             continue
           fi
@@ -163,7 +173,7 @@ runs:
             use "refs/heads/${candidate}" "branch ${candidate}"
           fi
         done
-        echo "::error::No matching EE branch found (branch=${EE_REPO_BRANCH}, base=${EE_BASE_REF}, allow-fallback=${EE_ALLOW_FALLBACK})"
+        echo "::error::No EE branch found among ${EE_REPO_BRANCH}, ${EE_BASE_REF}, dev, main"
         exit 1
 
     - name: Drop EE checkout credentials

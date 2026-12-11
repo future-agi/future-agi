@@ -467,14 +467,19 @@ def _is_semantic_cache_hit(entry: dict) -> bool:
             return False
     except (TypeError, ValueError):
         pass
-    metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
-    cache_kind = str(
-        entry.get("cache_type")
-        or entry.get("cache_tier")
-        or metadata.get("cache_type")
-        or metadata.get("cache_tier")
-        or ""
-    ).strip().lower()
+    raw_meta = entry.get("metadata")
+    metadata: dict = raw_meta if isinstance(raw_meta, dict) else {}
+    cache_kind = (
+        str(
+            entry.get("cache_type")
+            or entry.get("cache_tier")
+            or metadata.get("cache_type")
+            or metadata.get("cache_tier")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
     if cache_kind in ("exact", "l1", "conditional", "304", "prompt", "provider_prompt"):
         return False
     if cache_kind in ("semantic", "l2", "vector", "semantic_vector"):
@@ -580,35 +585,19 @@ def _ingest_org_logs(org, logs):
         logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
     try:
-        try:
-            from ee.usage.deployment import DeploymentMode
-        except ImportError:
-            DeploymentMode = None
+        from ee.usage.deployment import DeploymentMode
+        from ee.usage.schemas.event_types import (
+            BillingEventType,
+            V2BillingEventType,
+        )
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
 
-        if DeploymentMode is not None and not DeploymentMode.is_oss():
-            try:
-                from ee.usage.schemas.event_types import (
-                    BillingEventType,
-                    V2BillingEventType,
-                )
-            except ImportError:
-                BillingEventType = None
-                V2BillingEventType = None
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-
-            semantic_cache_hits = sum(
-                1 for e in entries if _is_semantic_cache_hit(e)
-            )
+        if not DeploymentMode.is_oss():
+            semantic_cache_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
             regular_requests = len(entries) - semantic_cache_hits
 
-            if regular_requests > 0 and emit and UsageEvent and BillingEventType:
+            if regular_requests > 0:
                 emit(
                     UsageEvent(
                         org_id=str(org.id),
@@ -617,7 +606,7 @@ def _ingest_org_logs(org, logs):
                         properties={"batch_size": len(entries), "zdr": zdr_skip_store},
                     )
                 )
-            if semantic_cache_hits > 0 and emit and UsageEvent and BillingEventType:
+            if semantic_cache_hits > 0:
                 emit(
                     UsageEvent(
                         org_id=str(org.id),
@@ -629,9 +618,6 @@ def _ingest_org_logs(org, logs):
                 not zdr_skip_store
                 and storage_mode in ("raw_050", "observe_100")
                 and entries
-                and emit
-                and UsageEvent
-                and V2BillingEventType
             ):
                 stored_bytes = _estimate_log_entries_bytes(entries)
                 if stored_bytes > 0:
