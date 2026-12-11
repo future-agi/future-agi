@@ -31,7 +31,9 @@ class DataConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         # A vanished template must not become an organization-scoped UUID.
         self._known_templates: set[UUID] = set()
         self.user = None
-        self._organization_id = None
+        self.organization_id = None
+        self.user_group_name = None
+        self.room_group_name = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
         self._pending_subscription_frames: list[dict] = []
@@ -69,7 +71,8 @@ class DataConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             self.user_group_name = user_socket_group(self.user.id)
             await self.channel_layer.group_add(self.user_group_name, self.channel_name)
             await self.channel_layer.group_add(self.room_group_name, self.channel_name)
-            await self.join_member_group(self._organization_id)
+            self._membership.mark_validated(resolved_at)
+            await self.join_member_group(self.organization_id)
             await self.accept()
 
         except Exception as e:
@@ -506,5 +509,5 @@ class DataConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         org_id = await resolve_socket_organization(self.scope, self.user)
         if org_id is None:
             return None
-        self._organization_id = org_id
-        return f"org_{org_id}"
+        self.organization_id = str(org_id)
+        return relay_group(org_id)

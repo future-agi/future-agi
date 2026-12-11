@@ -426,7 +426,15 @@ def _standalone_error_response(gm, error):
     else:
         # A failed Jev run carries its typed code (JEV_MODEL_UNKNOWN,
         # JEV_KEY_INVALID, ...) and fixed text, not the generic "invalid".
-        response = jev_error_response(error) or gm.bad_request(str(error))
+        jev_error = jev_error_response(error)
+        if jev_error is not None:
+            response = jev_error
+        else:
+            setup_error = code_eval_setup_error(error)
+            if setup_error is not None:
+                response = code_eval_setup_error_response(setup_error)
+            else:
+                response = gm.bad_request(str(error))
     if error.completed_results is not None:
         response.data.update(
             completed_results=error.completed_results,
@@ -841,17 +849,7 @@ class StandaloneEvalView_v2(APIView):
             return self._gm.success_response(output_entries)
 
         except StandaloneEvaluationError as e:
-            from model_hub.utils.jev_templates import jev_error_response
-
-            # A failed Jev run carries its typed code (JEV_MODEL_UNKNOWN,
-            # JEV_KEY_INVALID, ...) and fixed text, not the generic "invalid".
-            jev_error = jev_error_response(e)
-            if jev_error is not None:
-                return jev_error
-            setup_error = code_eval_setup_error(e)
-            if setup_error is not None:
-                return code_eval_setup_error_response(setup_error)
-            return self._gm.bad_request(str(e))
+            return _standalone_error_response(self._gm, e)
 
         except EvaluationDenied as denial:
             # A usage refusal (sdk.utils.evaluations.SDKUsageDenied answers with

@@ -15,6 +15,55 @@ NO_SAVED_MODEL = (
 )
 
 
+def _composite_accepted_keys(eval_template):
+    """Collect the union of accepted input keys across a composite's active children.
+
+    Returns ``(has_children, accepted, named, accepts_any)``.
+    """
+    from model_hub.models.evals_metric import CompositeEvalChild
+
+    links = list(
+        CompositeEvalChild.objects.filter(parent_id=eval_template.id, deleted=False)
+        .select_related("child")
+        .order_by("order")
+    )
+    if not links:
+        return False, [], [], False
+
+    accepted: list[str] = []
+    named: list[str] = []
+    for link in links:
+        child = link.child
+        child_config = child.config or {}
+        child_declared = list(child_config.get("required_keys") or [])
+        child_optional = list(child_config.get("optional_keys") or [])
+        child_keys = [*child_declared, *child_optional]
+        child_named = [
+            key for key in child_keys if isinstance(key, str) and key.strip()
+        ]
+        child_code = child_config.get("code")
+        if (
+            child_config.get("eval_type_id") == "CustomCodeEval"
+            and child.owner == OwnerChoices.USER.value
+            and isinstance(child_code, str)
+            and child_code.strip()
+        ):
+            child_entry = code_eval_entry(child_code)
+            if child_entry is None:
+                return True, [], [], True
+            child_keys = [*child_entry.parameters, *child_keys]
+            child_named = [*child_entry.parameters, *child_named]
+        accepted.extend(child_keys)
+        named.extend(child_named)
+
+    return (
+        True,
+        list(dict.fromkeys(accepted)),
+        list(dict.fromkeys(named)),
+        False,
+    )
+
+
 def unexpected_input_keys_message(eval_template, inputs, *, empty_inputs_allowed=True):
     """Why ``inputs`` holds keys ``eval_template`` does not take, or None.
 
@@ -22,10 +71,30 @@ def unexpected_input_keys_message(eval_template, inputs, *, empty_inputs_allowed
     with code also takes the parameters of its code's entry function, as the
     app's variable-mapping form offers them next to the declared keys
     (frontend/src/utils/codeEvalParams.js), or any key when that function
-    takes **kwargs or cannot be read. Other templates, the built-in code evals
+    takes **kwargs or cannot be read. A composite eval takes the union of its
+    active children's accepted keys. Other templates, the built-in code evals
     included, take only the keys they declare.
     ``empty_inputs_allowed`` is False on a route that needs at least one input.
     """
+    if getattr(eval_template, "template_type", None) == "composite":
+        has_children, accepted, named, accepts_any = _composite_accepted_keys(
+            eval_template
+        )
+        if not has_children:
+            return "Composite eval has no children."
+        if accepts_any:
+            return None
+        unexpected = sorted(set(inputs) - set(accepted))
+        if not unexpected:
+            return None
+        provided = f"Unexpected keys provided: {', '.join(unexpected)}."
+        if named:
+            return f"{provided} Accepted keys are: {', '.join(named)}"
+        return (
+            f"{provided} Composite evaluation '{eval_template.name}' declares no "
+            "input keys."
+        )
+
     config = eval_template.config or {}
     declared = list(config.get("required_keys") or [])
     # "{{ }}" in instructions declares a blank key: still accepted, never named.

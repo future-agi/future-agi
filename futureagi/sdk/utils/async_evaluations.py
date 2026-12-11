@@ -29,6 +29,7 @@ def _handle_async_eval(
     eval_config=None,
     error_localizer_enabled: bool = False,
     start_workflow=None,
+    on_evaluation_created=None,
 ):
     try:
         if is_batched:
@@ -44,6 +45,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 start_workflow,
+                on_evaluation_created=on_evaluation_created,
             )
         else:
             result = _handle_single_async_eval(
@@ -58,6 +60,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 start_workflow,
+                on_evaluation_created=on_evaluation_created,
             )
             result = [result]
 
@@ -79,6 +82,7 @@ def _handle_batched_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     start_workflow=None,
+    on_evaluation_created=None,
 ):
     results = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -101,6 +105,7 @@ def _handle_batched_async_eval(
             eval_config,
             error_localizer_enabled,
             start_workflow,
+            on_evaluation_created=on_evaluation_created,
         )
         results.append(result)
 
