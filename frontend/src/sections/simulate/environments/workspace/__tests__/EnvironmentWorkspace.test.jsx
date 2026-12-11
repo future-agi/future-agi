@@ -273,7 +273,7 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(
       screen.queryByRole("button", { name: "Approve and build" }),
     ).toBeNull();
-    expect(screen.getAllByText("Starting")[0]).toBeVisible();
+    expect(screen.getAllByText("Starting")).toHaveLength(2);
     expect(screen.getByRole("tab", { name: /Runs/ })).toBeVisible();
     expect(screen.getByRole("tab", { name: /Overview/ })).toBeDisabled();
     expect(
