@@ -2807,7 +2807,7 @@ def waiting_run(organization, workspace, run_test, agent, environment, scenario,
     CallExecution.objects.create(
         test_execution=execution,
         scenario=scenario,
-        status=CallExecution.CallStatus.QUEUED,
+        status=CallExecution.CallStatus.REGISTERED,
         simulation_call_type=CallExecution.SimulationCallType.TEXT,
     )
     slot = SandboxSlot.no_workspace_objects.create(

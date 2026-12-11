@@ -5675,13 +5675,30 @@ class HostedHarnessGateway:
                     status_code=503,
                 )
             # Phase A: Handle pre-sandbox refusal errors before creating any provider sandbox.
-            prelaunch_error = (
+            certify_egress_error: HostedHarnessError | None = None
+            if certify and not (
                 connector_error or assembly_error or seed_error or install_egress_error
+            ):
+                try:
+                    allowed_domains = _with_certify_egress(
+                        allowed_domains,
+                        simulator_env,
+                        max_domains=self.client.max_egress_domains,
+                    )
+                except HostedHarnessError as exc:
+                    certify_egress_error = exc
+            prelaunch_error = (
+                connector_error
+                or assembly_error
+                or seed_error
+                or install_egress_error
+                or certify_egress_error
             )
             if prelaunch_error is not None:
                 if slot_id:
                     release_slot(slot_id, reason="prelaunch_error")
                     slot_state["handled"] = True
+                bundle_cache.release_certify_claim_best_effort(job)
                 try:
                     prelaunch_capability = register_attempt(
                         job.id,
@@ -5760,12 +5777,6 @@ class HostedHarnessGateway:
             )
             allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
 
-            if certify:
-                allowed_domains = _with_certify_egress(
-                    allowed_domains,
-                    simulator_env,
-                    max_domains=self.client.max_egress_domains,
-                )
             if not unrestricted:
                 agent_allowed_domains = allowed_domains - simulator_only_hosts
                 provider_hosts = _remote_browser_provider_hosts(
@@ -7185,8 +7196,11 @@ class HostedHarnessGateway:
         conversation: HostedHarnessConversation,
         claim_ref: str | None,
         provider_ref: str,
+        *,
+        slot_id: Any = None,
     ) -> None:
         """Hand a late sandbox back to cleanup without changing a newer claim."""
+        db_unavailable = False
         if claim_ref is not None:
             retired = HostedHarnessConversationLease._base_manager.filter(
                 conversation_id=conversation.id,
@@ -7201,15 +7215,34 @@ class HostedHarnessGateway:
                 # The lease may be unavailable; cleanup by provider ID needs no DB.
                 logger.exception("Could not return sandbox to its retired lease")
                 handed_back = 0
+                db_unavailable = True
             if handed_back:
                 if self._delete_chat_sandbox(provider_ref, conversation.id):
                     retired.filter(provider_ref=provider_ref).update(provider_ref="")
+                    if slot_id is not None:
+                        try:
+                            release_slot(slot_id, reason="unclaimed_chat_sandbox")
+                        except (DatabaseError, InterfaceError):
+                            structlog_logger.warning(
+                                "unclaimed_chat_slot_release_deferred",
+                                slot_id=str(slot_id),
+                                exc_info=True,
+                            )
                 return  # Otherwise the draft sweep still owns this retired lease.
         stop_detached_sandbox(
             conversation.id,
             provider_ref,
             delete_now=lambda: self._delete_chat_sandbox(provider_ref, conversation.id),
         )
+        if slot_id is not None and not db_unavailable:
+            try:
+                release_slot(slot_id, reason="unclaimed_chat_sandbox")
+            except (DatabaseError, InterfaceError):
+                structlog_logger.warning(
+                    "unclaimed_chat_slot_release_deferred",
+                    slot_id=str(slot_id),
+                    exc_info=True,
+                )
 
     def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
@@ -7232,7 +7265,14 @@ class HostedHarnessGateway:
             )
             return False
         if deleted:
-            release_slot_by_provider_ref(provider_ref, reason="deleted")
+            try:
+                release_slot_by_provider_ref(provider_ref, reason="deleted")
+            except (DatabaseError, InterfaceError):
+                structlog_logger.warning(
+                    "conversation_sandbox_slot_release_deferred",
+                    provider_ref=provider_ref,
+                    exc_info=True,
+                )
         return deleted
 
     def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
@@ -7388,7 +7428,6 @@ class HostedHarnessGateway:
         )
         if chat_slot is None:
             raise SandboxCapacityDeferred("chat sandbox waiting for platform capacity")
-        refresh_acquiring_lease(chat_slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
         try:
             with slot_lease_heartbeat(
                 chat_slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
@@ -7427,14 +7466,6 @@ class HostedHarnessGateway:
             else:
                 release_slot(chat_slot.id, reason="create_failed")
             raise
-        activate_slot(
-            chat_slot.id,
-            provider_ref=str(sandbox.id),
-            ttl_seconds=ttl_seconds,
-            kind=SandboxSlot.Kind.CHAT,
-            owner_id=chat_owner,
-            organization_id=job.organization_id,
-        )
         capability = None
         started = False
         try:
@@ -7453,6 +7484,14 @@ class HostedHarnessGateway:
             )
             if capability is None:
                 return None
+            activate_slot(
+                chat_slot.id,
+                provider_ref=str(sandbox.id),
+                ttl_seconds=ttl_seconds,
+                kind=SandboxSlot.Kind.CHAT,
+                owner_id=chat_owner,
+                organization_id=job.organization_id,
+            )
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             provider_hosts = _remote_browser_provider_hosts(
@@ -7563,7 +7602,10 @@ class HostedHarnessGateway:
             if not started:
                 if capability is None:
                     self._discard_unclaimed_sandbox(
-                        conversation, claim_ref, str(sandbox.id)
+                        conversation,
+                        claim_ref,
+                        str(sandbox.id),
+                        slot_id=chat_slot.id,
                     )
                 else:
                     self._discard_failed_chat_sandbox(sandbox, conversation.id)

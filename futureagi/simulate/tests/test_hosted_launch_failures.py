@@ -26,7 +26,10 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessGatewayInput,
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
+    HostedHarnessLaunchRecoveryInput,
     HostedHarnessLaunchRecoveryOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
     HostedHarnessGatewayWorkflow,
@@ -134,7 +137,7 @@ def test_a_stalled_transfer_is_dropped_by_git_itself(tmp_path):
 
 def _launch_raising(error):
     class Gateway:
-        def launch(self, job, *, endpoint_base_url):
+        def launch(self, job, *, endpoint_base_url, **_kwargs):
             raise error
 
     return patch(
@@ -213,6 +216,18 @@ class RefusedSourceActivities:
         self.launch_calls = 0
         self.recorded = None
 
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-1")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
     @activity.defn(name="launch_hosted_harness_job")
     async def launch(
         self, _input: HostedHarnessGatewayInput
@@ -236,7 +251,12 @@ async def _run_gateway(activities_under_test, job_id, temporal_test_server_optio
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[activities_under_test.launch, activities_under_test.record],
+            activities=[
+                activities_under_test.acquire,
+                activities_under_test.recover,
+                activities_under_test.launch,
+                activities_under_test.record,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             return await env.client.execute_workflow(
@@ -274,7 +294,7 @@ async def test_a_refused_source_fails_on_its_first_launch_with_its_cause(
     assert result.state == "failed"
     assert refused.launch_calls == 1
     assert refused.recorded == HostedHarnessLaunchFailureInput(
-        job_id="job-refused", **cause
+        job_id="job-refused", slot_id="slot-1", **cause
     )
 
 
@@ -296,7 +316,7 @@ async def test_a_transient_launch_failure_is_retried_and_its_last_cause_kept(
 
     assert transient.launch_calls == 3
     assert transient.recorded == HostedHarnessLaunchFailureInput(
-        job_id="job-transient", **cause
+        job_id="job-transient", slot_id="slot-1", **cause
     )
 
 

@@ -554,7 +554,7 @@ def sweep_stale_readings() -> dict[str, int]:
             payload__metadata__design_review__status=READING,
         ).values_list("id", flat=True)
     )
-    counts = {"checked": 0, "failed": 0, "redispatched": 0}
+    counts = {"checked": 0, "failed": 0}
     for job_id in job_ids:
         counts["checked"] += 1
         redispatch = False
@@ -575,7 +575,7 @@ def sweep_stale_readings() -> dict[str, int]:
                         redispatch = True
             if redispatch:
                 schedule_design_reading(str(job_id))
-                counts["redispatched"] += 1
+                counts["redispatched"] = counts.get("redispatched", 0) + 1
         except Exception:
             logger.exception("design_reading_sweep_failed", environment_id=str(job_id))
     return counts

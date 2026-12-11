@@ -357,6 +357,7 @@ def test_admitted_parallelism_uses_clamped_e2b_capacity_for_voice_job(settings):
     assert _admitted_parallelism(payload) == 4
 
 
+@pytest.mark.django_db
 def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock

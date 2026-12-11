@@ -5645,7 +5645,10 @@ def record_cleanup(
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
-        if attempt.attempt_number < job.current_attempt_number:
+        if (
+            attempt.attempt_number < job.current_attempt_number
+            or attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        ):
             return job
         # An adaptation, copy, or benchmark worker job is settled from its own result, not by its sandbox's end.
         if (

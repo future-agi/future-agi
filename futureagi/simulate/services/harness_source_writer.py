@@ -152,14 +152,16 @@ def author_additions(owner, files, pin, cases):
                 release_slot(slot.id, reason="create_failed")
             raise
     assert sandbox is not None and slot is not None
-    activate_slot(
-        slot.id,
-        provider_ref=str(sandbox.id),
-        ttl_seconds=ttl,
-        kind=SandboxSlot.Kind.SOURCE_HELPER,
-        owner_id=owner_id,
-        organization_id=getattr(owner, "organization_id", None),
-    )
+    sandbox_ref = str(getattr(sandbox, "id", "") or "")
+    if sandbox_ref:
+        activate_slot(
+            slot.id,
+            provider_ref=sandbox_ref,
+            ttl_seconds=ttl,
+            kind=SandboxSlot.Kind.SOURCE_HELPER,
+            owner_id=owner_id,
+            organization_id=getattr(owner, "organization_id", None),
+        )
     try:
         with slot_lease_heartbeat(slot.id, acquiring=False):
             sandbox.fs.upload_file(
@@ -208,7 +210,8 @@ def author_additions(owner, files, pin, cases):
         # any original writer exception. The sandbox also has a bounded TTL.
         absent = False
         try:
-            absent = provider.delete(sandbox, timeout=120, wait=True) is not False
+            sandbox.delete()
+            absent = True
         except SandboxNotFoundError:
             absent = True
         except (RuntimeError, OSError, HTTPError) as error:
@@ -218,4 +221,7 @@ def author_additions(owner, files, pin, cases):
                 type(error).__name__,
             )
         if absent:
-            release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
+            if sandbox_ref:
+                release_slot_by_provider_ref(sandbox_ref, reason="deleted")
+            else:
+                release_slot(slot.id, reason="deleted")

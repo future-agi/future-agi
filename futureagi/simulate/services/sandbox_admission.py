@@ -116,11 +116,14 @@ def acquire_admission_advisory_lock() -> None:
 
 
 def _expire_stale_leases(now: datetime) -> int:
-    return SandboxSlot.no_workspace_objects.filter(
+    qs = SandboxSlot.no_workspace_objects.filter(
         state__in=_LIVE_SLOT_STATES,
         lease_expires_at__isnull=False,
         lease_expires_at__lte=now,
-    ).update(
+    )
+    if not qs.exists():
+        return 0
+    return qs.update(
         state=SandboxSlot.State.RELEASED,
         released_at=now,
         release_reason="lease_expired",
@@ -1224,11 +1227,14 @@ def release_slot_by_provider_ref(
 ) -> int:
     if not provider_ref:
         return 0
-    now = timezone.now()
-    return SandboxSlot.no_workspace_objects.filter(
+    qs = SandboxSlot.no_workspace_objects.filter(
         provider_ref=provider_ref,
         state__in=_LIVE_SLOT_STATES,
-    ).update(
+    )
+    if not qs.exists():
+        return 0
+    now = timezone.now()
+    return qs.update(
         state=SandboxSlot.State.RELEASED,
         released_at=now,
         release_reason=reason[:64],

@@ -179,13 +179,15 @@ def execute_source_request(payload: dict) -> dict:
                     release_slot(slot.id, reason="create_failed")
                 raise
         assert sandbox is not None and slot is not None
-        activate_slot(
-            slot.id,
-            provider_ref=str(sandbox.id),
-            ttl_seconds=spec.ttl_seconds,
-            kind=SandboxSlot.Kind.SOURCE_HELPER,
-            owner_id=owner_id,
-        )
+        sandbox_ref = str(getattr(sandbox, "id", "") or "")
+        if sandbox_ref:
+            activate_slot(
+                slot.id,
+                provider_ref=sandbox_ref,
+                ttl_seconds=spec.ttl_seconds,
+                kind=SandboxSlot.Kind.SOURCE_HELPER,
+                owner_id=owner_id,
+            )
         with slot_lease_heartbeat(slot.id, acquiring=False):
             sandbox.fs.upload_file(request, "/work/source-request.json")
             overlay = _alk_source_overlay()
@@ -237,7 +239,8 @@ def execute_source_request(payload: dict) -> dict:
         if sandbox is not None:
             absent = False
             try:
-                absent = client.delete(sandbox, timeout=120, wait=True) is not False
+                sandbox.delete()
+                absent = True
             except SandboxNotFoundError:
                 absent = True
             except (RuntimeError, OSError, HTTPError) as exc:
@@ -245,4 +248,8 @@ def execute_source_request(payload: dict) -> dict:
                     "Source processor sandbox cleanup failed (%s)", type(exc).__name__
                 )
             if absent:
-                release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
+                sandbox_ref = str(getattr(sandbox, "id", "") or "")
+                if sandbox_ref:
+                    release_slot_by_provider_ref(sandbox_ref, reason="deleted")
+                elif slot is not None:
+                    release_slot(slot.id, reason="deleted")
