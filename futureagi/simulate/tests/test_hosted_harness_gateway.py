@@ -11658,16 +11658,18 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
         URL_GYM_PROVENANCE_SANDBOX_PATH,
     )
 
-    class _SpyFS:
-        def __init__(self, files: dict[str, bytes]) -> None:
-            self._files = dict(files)
-            self.downloaded: list[str] = []
+    def _sandbox(files: dict[str, bytes], reads: list) -> SimpleNamespace:
+        # Stage files are read through bounded execs, recorded in ``reads``; the
+        # file system offers no download, so a whole-file read fails the test.
+        return SimpleNamespace(
+            fs=SimpleNamespace(),
+            process=SimpleNamespace(exec=reading_exec(files, reads=reads)),
+        )
 
-        def download_file(self, path: str, timeout: int = 30) -> bytes:
-            self.downloaded.append(path)
-            if path not in self._files:
-                raise FileNotFoundError(path)
-            return self._files[path]
+    def _provenance_reads(reads: list) -> list[str]:
+        return [
+            read.path for read in reads if URL_GYM_PROVENANCE_FILENAME in read.path
+        ]
 
     now = timezone.now()
 
@@ -11685,9 +11687,9 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
 
     # 1. Non-website job -> 0 provenance downloads
     _gh_job, gh_attempt = _make_job_and_attempt(_payload(), "prov-dl-github")
-    gh_fs = _SpyFS({})
-    HostedHarnessGateway._sync_authoring_progress(gh_attempt, SimpleNamespace(fs=gh_fs))
-    assert [p for p in gh_fs.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == []
+    gh_reads = []
+    HostedHarnessGateway._sync_authoring_progress(gh_attempt, _sandbox({}, gh_reads))
+    assert _provenance_reads(gh_reads) == []
 
     # 2. Website job (absent file) -> exactly 1 canonical download
     web_payload = _payload()
@@ -11701,13 +11703,11 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     }
     web_payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     _web_job, web_attempt = _make_job_and_attempt(web_payload, "prov-dl-website")
-    web_fs_empty = _SpyFS({})
+    empty_reads = []
     HostedHarnessGateway._sync_authoring_progress(
-        web_attempt, SimpleNamespace(fs=web_fs_empty)
+        web_attempt, _sandbox({}, empty_reads)
     )
-    assert [p for p in web_fs_empty.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == [
-        URL_GYM_PROVENANCE_SANDBOX_PATH
-    ]
+    assert _provenance_reads(empty_reads) == [URL_GYM_PROVENANCE_SANDBOX_PATH]
 
     # 3. Website job (present file) -> still exactly 1 canonical download
     prov_bytes = json.dumps(
@@ -11718,10 +11718,9 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
             "origins": ["docs.example.com"],
         }
     ).encode("utf-8")
-    web_fs_present = _SpyFS({URL_GYM_PROVENANCE_SANDBOX_PATH: prov_bytes})
+    present_reads = []
     HostedHarnessGateway._sync_authoring_progress(
-        web_attempt, SimpleNamespace(fs=web_fs_present)
+        web_attempt,
+        _sandbox({URL_GYM_PROVENANCE_SANDBOX_PATH: prov_bytes}, present_reads),
     )
-    assert [
-        p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
-    ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+    assert _provenance_reads(present_reads) == [URL_GYM_PROVENANCE_SANDBOX_PATH]
