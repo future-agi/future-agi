@@ -856,10 +856,11 @@ jobs:
   standalone-compose-default-smoke:
     name: standalone default compose smoke
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '23 4 * * *') ||
+      ((github.event_name == 'schedule' && github.event.schedule == '23 4 * * *') ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) ||
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft && startsWith(github.base_ref, 'release/'))
+      (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/')))
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
