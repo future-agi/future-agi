@@ -84,7 +84,9 @@ def test_composite_accepted_keys_unions_child_required_and_optional_keys():
     parent = _make_composite_template()
     links = [
         _make_child_link("child_a", ["text"], order=0),
-        _make_child_link("child_b", ["text", "context"], optional_keys=["reference"], order=1),
+        _make_child_link(
+            "child_b", ["text", "context"], optional_keys=["reference"], order=1
+        ),
     ]
 
     with patch(
@@ -251,7 +253,9 @@ def test_run_eval_composite_without_aggregation_uses_summary():
             return_value=outcome,
         ),
     ):
-        res = _run_eval(parent, {"text": "hello"}, None, user, workspace, organization=org)
+        res = _run_eval(
+            parent, {"text": "hello"}, None, user, workspace, organization=org
+        )
 
     assert res["value"] == "All good"
     assert res["output"] == "text"
@@ -269,7 +273,9 @@ def test_run_eval_composite_raises_on_no_children_and_propagates_denial():
         return_value=_mock_child_qs([]),
     ):
         with pytest.raises(StandaloneEvaluationError, match="no children"):
-            _run_eval(parent, {"text": "hello"}, None, user, workspace, organization=org)
+            _run_eval(
+                parent, {"text": "hello"}, None, user, workspace, organization=org
+            )
 
     links = [_make_child_link("child_a", ["text"], order=0)]
     denial = EvaluationDenied(code="RATE_LIMITED", message="Too many requests")
@@ -288,4 +294,6 @@ def test_run_eval_composite_raises_on_no_children_and_propagates_denial():
         ),
     ):
         with pytest.raises(EvaluationDenied):
-            _run_eval(parent, {"text": "hello"}, None, user, workspace, organization=org)
+            _run_eval(
+                parent, {"text": "hello"}, None, user, workspace, organization=org
+            )

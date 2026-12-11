@@ -65,9 +65,7 @@ async def test_connect_binds_organization_id_and_answers_ping_and_push():
             "sockets.consumer.refuse_marked_socket",
             new=AsyncMock(return_value=False),
         ),
-        patch.object(
-            consumer._guard, "ensure_live", new=AsyncMock(return_value=True)
-        ),
+        patch.object(consumer._guard, "ensure_live", new=AsyncMock(return_value=True)),
     ):
         await consumer.connect()
 

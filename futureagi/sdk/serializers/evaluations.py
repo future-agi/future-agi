@@ -118,9 +118,9 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"inputs": "Composite eval has no children."}
                 )
-            extra_keys = sorted(set(inputs.keys()) - set(accepted))
-            if extra_keys:
-                provided = f"Unexpected keys provided: {', '.join(extra_keys)}."
+            unexpected_keys = sorted(set(inputs.keys()) - set(accepted))
+            if unexpected_keys:
+                provided = f"Unexpected keys provided: {', '.join(unexpected_keys)}."
                 if named:
                     message = f"{provided} Accepted keys are: {', '.join(named)}"
                 else:
