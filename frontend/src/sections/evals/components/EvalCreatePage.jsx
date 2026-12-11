@@ -64,6 +64,7 @@ import {
   extractVariables,
   extractVariablesFromMessages,
 } from "src/utils/utils";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { buildDataInjection } from "src/sections/common/EvalPicker/evalPickerConfigUtils";
@@ -295,6 +296,14 @@ function EvalCreateForm() {
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   const [tags, setTags] = useState([]);
+  useEvalDrawerDirty(
+    Boolean(
+      name.trim() ||
+        description.trim() ||
+        instructions.trim() ||
+        tags.length > 0,
+    ),
+  );
   const [customTagInput, setCustomTagInput] = useState("");
   const [fewShotExamples, setFewShotExamples] = useState([]);
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);

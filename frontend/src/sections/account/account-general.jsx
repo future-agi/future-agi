@@ -25,6 +25,7 @@ import FormProvider, {
   RHFUploadAvatar,
   RHFAutocomplete,
 } from "src/components/hook-form";
+import axios, { endpoints } from "src/utils/axios";
 import logger from "src/utils/logger";
 
 // ----------------------------------------------------------------------
@@ -76,12 +77,19 @@ export default function AccountGeneral() {
     formState: { isSubmitting },
   } = methods;
 
-  const onSubmit = handleSubmit(async () => {
+  const onSubmit = handleSubmit(async (data) => {
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      enqueueSnackbar("Update success!");
+      const response = await axios.post(endpoints.stripe.updateUserFullName, {
+        name: data.displayName,
+      });
+      if (response.status === 200) {
+        enqueueSnackbar("Profile updated.", { variant: "success" });
+      } else {
+        enqueueSnackbar("Failed to update profile.", { variant: "error" });
+      }
     } catch (error) {
       logger.error("Failed to update user", error);
+      enqueueSnackbar("Failed to update profile.", { variant: "error" });
     }
   });
 
