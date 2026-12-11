@@ -65,6 +65,15 @@ class FoundAgentSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+    required_env_choices = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.RegexField(r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=128),
+            max_length=20,
+        ),
+        max_length=8,
+        required=False,
+        default=list,
+    )
     estimates = EstimatesSerializer()
 
 

@@ -48,6 +48,8 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ data: null, isLoading: false, isError: false }),
   useConnectAgent: () => ({ mutate: vi.fn(), isPending: false }),
+  useStopReplacedScan: () => vi.fn(),
+  useStopScan: () => vi.fn(),
 }));
 
 const mockCopy = vi.hoisted(() => vi.fn());
@@ -145,7 +147,7 @@ describe("ConnectAgentPage", () => {
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 3" }),
+      screen.getByRole("tab", { name: "Other ways 4" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();

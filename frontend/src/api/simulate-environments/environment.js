@@ -322,6 +322,7 @@ export function harnessJobToEnvironment(item) {
       designOf(job.metadata) || job.metadata?.adaptation
     ),
     name: environmentName(job),
+    source: job.source || null,
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
     status: jobStatus,
     buildStatus: buildStatusFor(status.stage),

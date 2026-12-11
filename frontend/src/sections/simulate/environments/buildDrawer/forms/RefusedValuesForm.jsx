@@ -151,8 +151,8 @@ ValuesForm.propTypes = {
   onSubmit: PropTypes.func.isRequired,
 };
 
-export default function RefusedValuesForm({ build, canEdit }) {
-  const rows = build.valuesToFix || [];
+export default function RefusedValuesForm({ build, canEdit, valuesInline }) {
+  const rows = valuesInline ? [] : build.valuesToFix || [];
   const agentRows = build.agentValuesToFix || [];
   const busy = build.status === "running" || build.committing;
   if (!canEdit || !build.updateValues) return null;
@@ -184,4 +184,5 @@ export default function RefusedValuesForm({ build, canEdit }) {
 RefusedValuesForm.propTypes = {
   build: PropTypes.object.isRequired,
   canEdit: PropTypes.bool,
+  valuesInline: PropTypes.bool,
 };
