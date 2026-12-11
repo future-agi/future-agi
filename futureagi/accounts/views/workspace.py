@@ -654,9 +654,9 @@ class WorkspaceManagementView(APIView):
             workspace.save()
 
             # Remove all workspace memberships
-            WorkspaceMembership.no_workspace_objects.filter(
-                workspace=workspace
-            ).update(is_active=False)
+            WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
+                is_active=False
+            )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
