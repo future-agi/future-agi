@@ -1755,14 +1755,14 @@ def case_key(allocation: Any) -> str:
     return str(source.scenario_key if source is not None else allocation.scenario_key)
 
 
-def unverified_checks_for_versions(
+def case_proofs_for_versions(
     suite_version_id: Any,
     environment_version_id: Any,
     scenario_keys: Iterable[str],
     *,
     agent_version_id: Any = None,
-) -> dict[str, list[str]]:
-    """Current proof-excused checks per scenario key for ``(suite_version_id,
+) -> dict[str, dict[str, Any]]:
+    """Current proof entry per scenario key for ``(suite_version_id,
     environment_version_id)`` in one query: ``agent_version_id``'s own entry when it has
     one, else the case's entry; none without a proof."""
     from simulate.services.harness_starting_records import scenario_token
@@ -1785,17 +1785,52 @@ def unverified_checks_for_versions(
     for key, entry in proofs.items():
         by_token.setdefault(scenario_token(key), entry)
     agent_id = str(agent_version_id)
-    out: dict[str, list[str]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for key in keys:
         entry = by_token.get(scenario_token(key))
         if not isinstance(entry, dict):
             continue
         own = (entry.get(OTHER_AGENTS) or {}).get(agent_id)
-        entry = own if isinstance(own, dict) else entry
-        excused = sorted(str(one) for one in entry.get("excused") or [])
-        if excused:
-            out[key] = excused
+        out[key] = own if isinstance(own, dict) else entry
     return out
+
+
+def never_verified(entry: Mapping[str, Any]) -> list[str]:
+    """A proof entry's `excused` checks, less each that reads the agent's calls alone (`evidence` is exactly
+    `tool_calls`): a run records those calls with their outcomes, so its verdict on such a check is the agent's. One
+    that reads the world, or whose evidence the proof does not name, stays unverified."""
+    evidence = entry.get("evidence")
+    reads = evidence if isinstance(evidence, Mapping) else {}
+    return sorted(
+        str(one)
+        for one in entry.get("excused") or []
+        if not (
+            isinstance(kinds := reads.get(one), list)
+            and {str(kind) for kind in kinds} == {"tool_calls"}
+        )
+    )
+
+
+def unverified_checks_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> dict[str, list[str]]:
+    """Current proof-excused checks per scenario key (`case_proofs_for_versions`): the proof's whole `excused` list,
+    which Epoch compares with what its source run stored. A run's own grading reads `unverified_checks`."""
+    entries = case_proofs_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    return {
+        key: excused
+        for key, entry in entries.items()
+        if (excused := sorted(str(one) for one in entry.get("excused") or []))
+    }
 
 
 def unverified_checks_for_run(
@@ -1813,11 +1848,16 @@ def unverified_checks_for_run(
 
 
 def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
-    """The checks the case's proof on the run's suite and environment versions could not verify (its `excused`, which a
-    step it could only assume would have decided): the run's agent version's own entry when it has one, else the
-    case's entry; none without a proof. A proof plays the reference, not the agent, so another version's still says
-    which checks it could verify."""
-    return unverified_checks_for_run(job, [scenario_key]).get(scenario_key, [])
+    """The checks the case's proof on the run's suite and environment versions could not verify (`never_verified`): the
+    run's agent version's own entry when it has one, else the case's entry; none without a proof. A proof plays the
+    reference, not the agent, so another version's still says which checks it could verify."""
+    entry = case_proofs_for_versions(
+        job.suite_version_id,
+        job.environment_version_id,
+        [scenario_key],
+        agent_version_id=getattr(job, "agent_version_id", None),
+    ).get(scenario_key)
+    return never_verified(entry) if entry else []
 
 
 def _strip_proof_excused_marker(body: dict[str, Any]) -> dict[str, Any]:
