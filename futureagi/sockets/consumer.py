@@ -508,7 +508,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if this_organization and not await self._membership.ensure_member(force=True):
             return
         # The notification may also mean the sign-in ended (logout, password
-        # reset, or a removal from another organization).
+        # reset, a removal from another organization, or a SAML IdP change).
         if not await self._guard.ensure_token_live():
             return
         if not this_organization:

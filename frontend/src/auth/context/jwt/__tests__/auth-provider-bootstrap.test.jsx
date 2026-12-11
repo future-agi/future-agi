@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { authProtocols } from "src/components/websocket/open-authenticated-socket";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
+
 import { AuthProvider } from "../auth-provider";
 import { AuthContext } from "../auth-context";
 
@@ -180,5 +183,57 @@ describe("AuthProvider start-up read", () => {
     expect(axios.get).toHaveBeenCalledTimes(1);
     expect(getAuth().authenticated).toBe(false);
     expect(localStorage.getItem("accessToken")).toBeNull();
+  });
+});
+
+describe("AuthProvider names the tab's account in socket offers", () => {
+  const ORG_LESS_USER = {
+    id: "user-org-less",
+    email: "org-less@example.com",
+    organization: null,
+    requires_org_setup: true,
+  };
+
+  beforeEach(() => {
+    axios.get.mockReset();
+    axios.post.mockReset();
+    axios.defaults.headers.common = {};
+    localStorage.clear();
+    sessionStorage.clear();
+    localStorage.setItem("accessToken", TOKEN);
+    // The tab was signed in to another account before.
+    sessionStorage.setItem(SS_KEY_USER_ID, "previous-user");
+  });
+
+  it.each([
+    ["with an organization", CURRENT_ORG_USER],
+    ["without an organization", ORG_LESS_USER],
+  ])(
+    "offers the signed-in account %s, never the earlier one",
+    async (_, user) => {
+      axios.get.mockResolvedValueOnce({ data: user });
+
+      const getAuth = renderProvider();
+      await waitFor(() => expect(getAuth().loading).toBe(false));
+
+      expect(getAuth().user.id).toBe(user.id);
+      expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBe(user.id);
+      expect(authProtocols("token")).toEqual([
+        "fi.auth.v1",
+        "bearer.token",
+        `uid.${user.id}`,
+      ]);
+    },
+  );
+
+  it("offers no account once the stored session is refused", async () => {
+    axios.get.mockRejectedValueOnce({ statusCode: 401 });
+
+    const getAuth = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+
+    expect(getAuth().authenticated).toBe(false);
+    expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBeNull();
+    expect(authProtocols("token")).toEqual(["fi.auth.v1", "bearer.token"]);
   });
 });

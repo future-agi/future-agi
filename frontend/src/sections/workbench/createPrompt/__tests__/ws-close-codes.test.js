@@ -29,6 +29,7 @@ vi.mock("src/utils/recaptchaService", () => ({
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 import { enqueueSnackbar } from "notistack";
+import { ACCOUNT_WAIT_INTERVAL_MS } from "src/components/websocket/open-authenticated-socket";
 import { WS_CLOSE_CODES } from "src/utils/constants";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
@@ -181,6 +182,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
     // The REST client refreshed storage; the auth context still holds the
     // previous token.
     localStorage.setItem("accessToken", "stored-token==");
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
 
     openRun("stale-context-token");
 
@@ -188,6 +190,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
     expect(sockets[0].protocols).toEqual([
       "fi.auth.v1",
       "bearer.stored-token%3D%3D",
+      "uid.user-a",
     ]);
     const url = new URL(sockets[0].url);
     expect(url.searchParams.has("token")).toBe(false);
@@ -195,12 +198,48 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
   });
 
   it("falls back to the given token when none is stored", () => {
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+
     openRun("context-token");
 
     expect(sockets[0].protocols).toEqual([
       "fi.auth.v1",
       "bearer.context-token",
+      "uid.user-a",
     ]);
+  });
+
+  it("waits for the tab's account before opening, then sends the run", () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem("accessToken", "stored-token");
+      const socket = openRun(undefined);
+
+      vi.advanceTimersByTime(10 * ACCOUNT_WAIT_INTERVAL_MS);
+      expect(sockets).toHaveLength(0);
+
+      sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+      vi.advanceTimersByTime(ACCOUNT_WAIT_INTERVAL_MS);
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0].protocols).toEqual([
+        "fi.auth.v1",
+        "bearer.stored-token",
+        "uid.user-a",
+      ]);
+
+      // The run is sent once the socket opens.
+      sockets[0].send = vi.fn();
+      sockets[0].onopen();
+      expect(sockets[0].send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "run_template" }),
+      );
+      // Closing the run closes the socket that opened.
+      sockets[0].close = vi.fn();
+      socket.close();
+      expect(sockets[0].close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens without an offer when there is no token, so the server refuses it", () => {

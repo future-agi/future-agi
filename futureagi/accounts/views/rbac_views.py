@@ -1456,9 +1456,12 @@ class MemberRemoveAPIView(APIView):
                 else OrganizationInvite.objects.none()
             )
 
-            if target_user:
+            if target_user and was_active:
                 from accounts.views.workspace_management import clear_user_redis_cache
 
+                # Only an active membership ends the user's sessions: removing
+                # an invite that was never accepted, or a membership already
+                # off, leaves the user's sign-ins in other organizations alone.
                 # A cache refill must see the committed membership changes.
                 # Registered before the membership save below, whose signal
                 # notifies the user's sockets on commit: commit hooks run in

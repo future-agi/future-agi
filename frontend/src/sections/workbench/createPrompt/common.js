@@ -2,7 +2,7 @@ import { enqueueSnackbar } from "notistack";
 import { PromptRoles, WS_CLOSE_CODES } from "src/utils/constants";
 import { normalizeModelOption } from "src/components/custom-model-dropdown/common";
 import { normalizeContentBlocks } from "src/components/PromptCards/common";
-import { authProtocols } from "src/components/websocket/open-authenticated-socket";
+import { openSocketWithToken } from "src/components/websocket/open-authenticated-socket";
 import {
   ACCOUNT_SWITCHED_CLOSE_CODE,
   ACCOUNT_SWITCHED_CLOSE_REASON,
@@ -265,7 +265,8 @@ export function normalizeConfigurationForLoad(configuration) {
  * socket opens without an offer and the server closes it with 4003.
  *
  * The offer is the protocol name, the bearer token and the account this tab
- * shows, built by `authProtocols`. When the stored token belongs to another
+ * shows, built by `authProtocols`; until the tab knows its account the socket
+ * waits (`openSocketWithToken`). When the stored token belongs to another
  * account (another tab signed in to it), the server closes with 4001 and
  * reason "account_switched" instead of running anything as that account. The
  * caller's `onClose` turns an auth-fail close into a message via
@@ -280,9 +281,7 @@ export function runPromptOverSocket({
   token,
 }) {
   const accessToken = getCurrentAccessToken(token);
-  const socket = accessToken
-    ? new WebSocket(url, authProtocols(accessToken))
-    : new WebSocket(url);
+  const socket = openSocketWithToken(url, accessToken);
 
   socket.onopen = () => {
     socket.send(JSON.stringify(payload));

@@ -310,6 +310,45 @@ def test_clearing_a_users_sessions_closes_their_open_sockets(settings):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("change", ["turn-off", "delete", "bulk-delete"])
+def test_token_row_turned_off_or_deleted_closes_its_sockets(settings, change):
+    # The row changes through the model, as the Django admin changes it: its
+    # form saves the row, its delete button calls ``delete()`` (which marks
+    # the row deleted), and its bulk action deletes a queryset. No client
+    # frame is sent and pushes reuse the connect-time check for the whole
+    # test, so only the notice can close the sockets.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = access_token(member)
+    row_id = decrypt_message(token)["id"]
+
+    def change_row():
+        row = AuthToken.objects.get(id=row_id)
+        if change == "turn-off":
+            row.is_active = False
+            row.save()
+        elif change == "delete":
+            row.delete()
+        else:
+            AuthToken.objects.filter(id=row_id).delete()
+
+    async def run():
+        sockets = [
+            await open_connect_socket(token, org),
+            await open_with_token(token, PROMPT_STREAM, f"workspace_id={workspace.pk}"),
+        ]
+        try:
+            await sync_to_async(change_row)()
+            for socket in sockets:
+                events = await outputs(socket, settle=0.5)
+                assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+        finally:
+            await disconnect(*sockets)
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("command", ["reset_password", "revoke_unscoped_tokens"])
 def test_token_command_closes_the_sockets_of_the_tokens_it_retires(settings, command):
     # No client frame is sent and pushes reuse the connect-time check for the
@@ -908,21 +947,50 @@ def test_socket_closed_for_membership_is_not_closed_again():
     consumer.close.assert_not_awaited()
 
 
-def test_forced_token_check_leaves_saml_sockets_to_their_own_checks():
+def test_forced_check_runs_the_saml_credential_check_now(settings):
+    from accounts.saml_credential import SamlCredentialInvalid
+
+    # A push would reuse the last check for the whole test.
+    settings.SAML_SOCKET_REVALIDATE_SECONDS = 3600
     consumer = token_consumer()
     consumer.scope["auth_scope"] = types.SimpleNamespace(org_id=uuid4())
     guard = SamlSocketGuard(consumer)
 
+    async def run():
+        # Admitted at connect.
+        assert await guard.ensure_live(inbound=True)
+        # A notification rechecks the credential at once, without waiting
+        # for the push interval, and refuses it.
+        assert not await guard.ensure_token_live()
+
     with (
-        patch.object(SamlSocketGuard, "_validate", new_callable=AsyncMock) as saml,
+        patch.object(
+            SamlSocketGuard,
+            "_validate",
+            new_callable=AsyncMock,
+            side_effect=[None, SamlCredentialInvalid("idp_generation")],
+        ) as saml,
         patch.object(
             SamlSocketGuard, "_token_is_active", new_callable=AsyncMock
         ) as token_check,
     ):
+        asyncio.run(run())
+
+    assert saml.await_count == 2
+    token_check.assert_not_awaited()
+    consumer.close.assert_awaited_once_with(code=SAML_CLOSE_CODE)
+    assert guard.revoked
+
+
+def test_forced_check_keeps_a_saml_socket_whose_credential_holds():
+    consumer = token_consumer()
+    consumer.scope["auth_scope"] = types.SimpleNamespace(org_id=uuid4())
+    guard = SamlSocketGuard(consumer)
+
+    with patch.object(SamlSocketGuard, "_validate", new_callable=AsyncMock) as saml:
         assert asyncio.run(guard.ensure_token_live())
 
-    saml.assert_not_awaited()
-    token_check.assert_not_awaited()
+    saml.assert_awaited_once()
     consumer.close.assert_not_awaited()
 
 

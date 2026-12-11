@@ -6,8 +6,10 @@ vi.mock("src/config-global", () => ({
 
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
+  ACCOUNT_WAIT_INTERVAL_MS,
   authProtocols,
   openAuthenticatedSocket,
+  openSocketWithToken,
 } from "src/components/websocket/open-authenticated-socket";
 
 describe("authProtocols", () => {
@@ -110,5 +112,127 @@ describe("openAuthenticatedSocket", () => {
     expect([...url.searchParams.keys()]).toEqual(["organization_id"]);
     expect(opened[0].url).not.toContain("token-a");
     expect(opened[0].url).not.toContain("user-a");
+  });
+});
+
+describe("a signed-in tab that does not know its account yet", () => {
+  const URL_ = "wss://api.example.test/ws/connect/";
+  let originalWebSocket;
+  let opened;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+    opened = [];
+    originalWebSocket = globalThis.WebSocket;
+    globalThis.WebSocket = class {
+      constructor(url, protocols) {
+        this.url = url;
+        this.protocols = protocols;
+        this.readyState = 0;
+        this.sent = [];
+        this.closedWith = null;
+        opened.push(this);
+      }
+
+      send(data) {
+        this.sent.push(data);
+      }
+
+      close(code) {
+        this.closedWith = code;
+        this.readyState = 3;
+      }
+    };
+  });
+
+  afterEach(() => {
+    globalThis.WebSocket = originalWebSocket;
+    vi.useRealTimers();
+    sessionStorage.clear();
+  });
+
+  const storeAccountAndWait = () => {
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+    vi.advanceTimersByTime(ACCOUNT_WAIT_INTERVAL_MS);
+  };
+
+  it("opens no socket until the account id is stored, then offers it", () => {
+    const socket = openAuthenticatedSocket("/ws/connect/", "token-a");
+
+    vi.advanceTimersByTime(10 * ACCOUNT_WAIT_INTERVAL_MS);
+    expect(opened).toHaveLength(0);
+    expect(socket.readyState).toBe(0);
+
+    storeAccountAndWait();
+    expect(opened).toHaveLength(1);
+    expect(opened[0].url).toBe(URL_);
+    expect(opened[0].protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-a",
+      "uid.user-a",
+    ]);
+
+    // It opens once, however long the page keeps running.
+    vi.advanceTimersByTime(10 * ACCOUNT_WAIT_INTERVAL_MS);
+    expect(opened).toHaveLength(1);
+  });
+
+  it("passes the socket's events to handlers attached while it waited", () => {
+    const socket = openSocketWithToken(URL_, "token-a");
+    const onopen = vi.fn();
+    const onmessage = vi.fn();
+    const onclose = vi.fn();
+    socket.onopen = onopen;
+    socket.onmessage = onmessage;
+    socket.addEventListener("close", onclose);
+
+    storeAccountAndWait();
+    const real = opened[0];
+    real.readyState = 1;
+    real.onopen({ type: "open" });
+    socket.send("hello");
+    real.onmessage({ data: "frame" });
+    real.readyState = 3;
+    real.onclose({ code: 4003 });
+
+    expect(onopen).toHaveBeenCalledTimes(1);
+    expect(onmessage).toHaveBeenCalledWith({ data: "frame" });
+    expect(onclose).toHaveBeenCalledWith({ code: 4003 });
+    expect(real.sent).toEqual(["hello"]);
+    expect(socket.readyState).toBe(3);
+
+    socket.close(1000);
+    expect(real.closedWith).toBe(1000);
+  });
+
+  it("never opens a socket closed while it waited", () => {
+    const socket = openSocketWithToken(URL_, "token-a");
+
+    socket.close();
+    storeAccountAndWait();
+
+    expect(opened).toHaveLength(0);
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("opens at once when the tab already knows its account", () => {
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+
+    openSocketWithToken(URL_, "token-a");
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0].protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-a",
+      "uid.user-a",
+    ]);
+  });
+
+  it("opens at once without an offer when there is no session", () => {
+    openSocketWithToken(URL_, undefined);
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0].protocols).toBeUndefined();
   });
 });

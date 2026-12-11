@@ -854,8 +854,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             if not await self._ensure_member(force=True):
                 return
         # The notification may also mean the sign-in ended (logout, password
-        # reset, or a removal from another organization); a refusal stops the
-        # runs through ``_on_saml_revoked``.
+        # reset, a removal from another organization, or a SAML IdP change); a
+        # refusal stops the runs through ``_on_saml_revoked``.
         await self._guard.ensure_token_live()
 
     async def _handle_feedback(self, content):

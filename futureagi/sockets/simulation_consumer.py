@@ -155,8 +155,12 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
                     await self._stop_subscriber()
                 return
         # The notification may also mean the sign-in ended (logout, password
-        # reset, or a removal from another organization).
-        if not await self._guard.ensure_token_live():
+        # reset, a removal from another organization, or a SAML IdP change).
+        # A SAML check that cannot complete leaves the socket open but pending;
+        # only a closed socket stops forwarding.
+        if not await self._guard.ensure_token_live() and (
+            self._guard.revoked or self._guard.closed
+        ):
             await self._stop_subscriber()
 
     async def receive_json(self, content: Any, **kwargs: Any) -> None:

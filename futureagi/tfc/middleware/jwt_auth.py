@@ -28,7 +28,7 @@ INVALID_TOKEN_CLOSE_CODE = 4003
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
 # The token is valid but belongs to another user than the browser tab shows
 # (another account signed in from a different tab). The browser client names
-# the tab's account in every offer once the tab knows it (authProtocols in
+# the tab's account in every offer (authProtocols and openSocketWithToken in
 # frontend/src/components/websocket/open-authenticated-socket.js), so this
 # applies to every route in AUTH_PATHS. Clients do not reconnect.
 ACCOUNT_SWITCHED_CLOSE_CODE = 4001
@@ -40,10 +40,10 @@ _AUTH_UNAVAILABLE = object()
 AUTH_PROTOCOL = "fi.auth.v1"
 BEARER_PREFIX = "bearer."
 # Third offer: the user id the browser tab shows, percent-encoded. The browser
-# client sends it whenever the tab knows its account and leaves it out
-# otherwise (for example before the account is known), so the offer stays
-# optional here. Sent in the offer rather than the query string, which is
-# access-logged.
+# client sends it on every socket that offers a token: a signed-in tab that
+# does not know its account yet waits before opening one. The offer stays
+# optional here for clients that do not send it. Sent in the offer rather than
+# the query string, which is access-logged.
 USER_ID_PREFIX = "uid."
 # Routes whose browser clients send the credential in the subprotocol offer.
 # Matched exactly against the path with root_path removed; the query string is

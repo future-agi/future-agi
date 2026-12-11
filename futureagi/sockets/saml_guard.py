@@ -171,14 +171,21 @@ class SamlSocketGuard:
         return True
 
     async def ensure_token_live(self) -> bool:
-        """Recheck a non-SAML socket's access token now, closing it if retired.
+        """Recheck the socket's sign-in now, closing it if it was refused.
 
-        Called when the user's sessions may have ended. SAML sockets keep their
-        own checks, so this returns True for them.
+        Called when the user's sessions may have ended. A non-SAML socket
+        rechecks its access token (4003 once retired). A SAML socket runs its
+        full credential check, as for an inbound frame: a retired token, or an
+        IdP that was turned off, edited or deleted, closes it with 4001 at once
+        instead of at the next frame or after the push interval. A check that
+        cannot complete leaves a SAML socket pending, as for a frame, so False
+        does not by itself mean the socket closed.
         """
 
+        if self._closed_for_membership():
+            return False
         if self.consumer.scope.get("auth_scope") is not None:
-            return True
+            return await self.ensure_live(inbound=True)
         return await self._ensure_token_active(inbound=True)
 
     async def _ensure_token_active(self, *, inbound: bool) -> bool:

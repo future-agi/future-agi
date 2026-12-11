@@ -28,7 +28,114 @@ export function authProtocols(token, accountId = tabAccountId()) {
   return protocols;
 }
 
-// The server selects the fixed protocol on both acceptance and auth rejection.
+// How often a socket waiting for the tab's account checks for it. Writes to
+// sessionStorage in the same tab send no event, so it checks on a timer.
+export const ACCOUNT_WAIT_INTERVAL_MS = 100;
+
+const CONNECTING = 0;
+const CLOSED = 3;
+const EVENT_TYPES = ["open", "message", "error", "close"];
+
+/**
+ * Stands in for a WebSocket while a signed-in tab does not know its account
+ * yet, so that no socket opens without the account entry. Once the account
+ * id is stored it opens the real socket and passes its events on. Callers use
+ * it like a WebSocket: `on*` handlers, add/removeEventListener, readyState,
+ * send and close. Closing it before it opens means it never opens.
+ */
+class SocketAwaitingAccount {
+  constructor(url, token) {
+    this.url = url;
+    this.onopen = null;
+    this.onmessage = null;
+    this.onerror = null;
+    this.onclose = null;
+    this._token = token;
+    this._socket = null;
+    this._closedBeforeOpen = false;
+    this._listeners = Object.fromEntries(
+      EVENT_TYPES.map((type) => [type, new Set()]),
+    );
+    this._timer = setInterval(
+      () => this._openOnceAccountKnown(),
+      ACCOUNT_WAIT_INTERVAL_MS,
+    );
+  }
+
+  get readyState() {
+    if (this._socket) return this._socket.readyState;
+    return this._closedBeforeOpen ? CLOSED : CONNECTING;
+  }
+
+  get protocol() {
+    return this._socket ? this._socket.protocol : "";
+  }
+
+  addEventListener(type, listener) {
+    this._listeners[type]?.add(listener);
+  }
+
+  removeEventListener(type, listener) {
+    this._listeners[type]?.delete(listener);
+  }
+
+  send(data) {
+    if (!this._socket) {
+      throw new Error("The socket has not opened yet.");
+    }
+    this._socket.send(data);
+  }
+
+  close(code, reason) {
+    if (this._socket) {
+      this._socket.close(code, reason);
+      return;
+    }
+    this._closedBeforeOpen = true;
+    clearInterval(this._timer);
+  }
+
+  _openOnceAccountKnown() {
+    if (this._closedBeforeOpen || !tabAccountId()) return;
+    clearInterval(this._timer);
+    const socket = new WebSocket(this.url, authProtocols(this._token));
+    this._socket = socket;
+    EVENT_TYPES.forEach((type) => {
+      const forward = (event) => this._dispatch(type, event);
+      if (typeof socket.addEventListener === "function") {
+        socket.addEventListener(type, forward);
+      } else {
+        socket[`on${type}`] = forward;
+      }
+    });
+  }
+
+  _dispatch(type, event) {
+    this[`on${type}`]?.call(this, event);
+    this._listeners[type].forEach((listener) => listener.call(this, event));
+  }
+}
+
+/**
+ * Open a socket that offers `token`. A tab that offers a token is signed in,
+ * and its offer must name its account: while the tab does not know its
+ * account id yet, the socket waits and opens as soon as the id is stored.
+ * Without a token the socket opens at once with no offer, and the server
+ * refuses it.
+ *
+ * @returns {WebSocket} a WebSocket, or a stand-in callers use the same way
+ */
+export function openSocketWithToken(url, token) {
+  if (!token) return new WebSocket(url);
+  if (!tabAccountId()) return new SocketAwaitingAccount(url, token);
+  return new WebSocket(url, authProtocols(token));
+}
+
+/**
+ * The server selects the fixed protocol on both acceptance and auth rejection.
+ *
+ * @returns {WebSocket} a WebSocket, or a stand-in callers use the same way
+ */
 export function openAuthenticatedSocket(path, token, query = {}) {
   const scheme = HOST_API.startsWith("https://") ? "wss" : "ws";
   const host = HOST_API.replace(/^https?:\/\//, "").replace(/\/+$/, "");
@@ -40,5 +147,5 @@ export function openAuthenticatedSocket(path, token, query = {}) {
     if (value) url.searchParams.set(key, value);
   });
 
-  return new WebSocket(url.href, authProtocols(token));
+  return openSocketWithToken(url.href, token);
 }

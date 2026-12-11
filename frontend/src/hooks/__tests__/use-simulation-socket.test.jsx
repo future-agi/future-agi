@@ -143,6 +143,8 @@ describe("useSimulationSocket", () => {
     localStorage.setItem("rememberMe", "true");
     localStorage.setItem("refreshToken", "refresh-1");
     localStorage.setItem("accessToken", "token-1");
+    // The signed-in tab knows its account, so its sockets open at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
     signIn("token-1");
   });
 
@@ -169,6 +171,24 @@ describe("useSimulationSocket", () => {
     expect(lastSocket().protocols).toEqual([
       "fi.auth.v1",
       "bearer.context-token%3D%3D",
+      "uid.u1",
+    ]);
+  });
+
+  it("opens no socket while the signed-in tab has no account id, then opens with it", async () => {
+    sessionStorage.removeItem(SS_KEY_USER_ID);
+    renderSocket("test-1");
+
+    await advance(5000);
+    expect(sockets()).toHaveLength(0);
+
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
+    await advance(1000);
+    expect(sockets()).toHaveLength(1);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-1",
+      "uid.u1",
     ]);
   });
 
@@ -291,13 +311,21 @@ describe("useSimulationSocket", () => {
   it("refreshes the token after a rejection, then reconnects with the new one", async () => {
     refreshStoresNewTokens();
     renderSocket("test-1");
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-1"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-1",
+      "uid.u1",
+    ]);
 
     await act(async () => lastSocket().acceptThenReject());
     expect(mocks.get).toHaveBeenCalledWith("/accounts/user-info/");
 
     await expectReconnectAfter(1000);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-2",
+      "uid.u1",
+    ]);
   });
 
   it("backs off between rejections and stops at the maximum with a warning", async () => {
@@ -352,12 +380,20 @@ describe("useSimulationSocket", () => {
     refreshStoresNewTokens();
     view.rerender({ testId: "test-1", onUpdate: vi.fn() });
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-new"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-new",
+      "uid.u1",
+    ]);
 
     // A rejection of the new token is refreshed and retried.
     await act(async () => lastSocket().acceptThenReject());
     await expectReconnectAfter(1000);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-2",
+      "uid.u1",
+    ]);
   });
 
   it("ignores a refresh for the old socket after a test switch", async () => {

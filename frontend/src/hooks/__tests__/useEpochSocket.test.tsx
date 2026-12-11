@@ -94,6 +94,8 @@ describe("useEpochSocket", () => {
     FakeWebSocket.instances = [];
     localStorage.clear();
     sessionStorage.clear();
+    // The signed-in tab knows its account, so its socket opens at once.
+    sessionStorage.setItem("currentUserId", "u1");
     mocks.get.mockReset();
     mocks.auth = {
       user: { id: "u1", accessToken: "tok-1==", organization: { id: "org-1" } },
@@ -122,7 +124,11 @@ describe("useEpochSocket", () => {
     expect(ws.url).toBe(
       "wss://api.example.test/ws/simulation-updates/?scope=epochs&workspace_id=ws-1&organization_id=org-1",
     );
-    expect(ws.protocols).toEqual(["fi.auth.v1", "bearer.tok-1%3D%3D"]);
+    expect(ws.protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.tok-1%3D%3D",
+      "uid.u1",
+    ]);
     expect(hookA.result.current.connected).toBe(false);
 
     act(() => ws.open());
@@ -212,6 +218,7 @@ describe("useEpochSocket", () => {
     expect(FakeWebSocket.instances[1].protocols).toEqual([
       "fi.auth.v1",
       "bearer.tok-2%3D%3D",
+      "uid.u1",
     ]);
   });
 
