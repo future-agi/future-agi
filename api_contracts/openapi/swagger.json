@@ -8625,6 +8625,429 @@
                 }
             ]
         },
+        "/agentcc/account-pools/": {
+            "get": {
+                "operationId": "agentcc_account-pools_list",
+                "description": "GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolsListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_account-pools_create",
+                "description": "GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolMutationResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/analytics/": {
+            "get": {
+                "operationId": "agentcc_account-pools_analytics_list",
+                "description": "GET /agentcc/account-pools/analytics[/]",
+                "parameters": [
+                    {
+                        "name": "range",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "7d",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "scope",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "all",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "account_pool_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "api_key_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "user_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolsAnalyticsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/health/": {
+            "get": {
+                "operationId": "agentcc_account-pools_health_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolsHealthResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/oauth/client-config/": {
+            "put": {
+                "operationId": "agentcc_account-pools_oauth_client-config_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthClientConfigRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthClientConfigResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/oauth/exchange/": {
+            "post": {
+                "operationId": "agentcc_account-pools_oauth_exchange_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthExchangeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolMutationResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/oauth/start/": {
+            "post": {
+                "operationId": "agentcc_account-pools_oauth_start_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthStartRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthStartResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/policy/": {
+            "get": {
+                "operationId": "agentcc_account-pools_policy_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolPolicyResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "agentcc_account-pools_policy_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolPolicyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolPolicyResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/{account_id}/": {
+            "patch": {
+                "operationId": "agentcc_account-pools_partial_update",
+                "description": "PATCH/DELETE /agentcc/account-pools/<account_id>[/]",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolMutationResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_account-pools_delete",
+                "description": "PATCH/DELETE /agentcc/account-pools/<account_id>[/]",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolMutationResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/account-pools/{account_id}/oauth/refresh/": {
+            "post": {
+                "operationId": "agentcc_account-pools_oauth_refresh_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolMutationResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/analytics/cost-breakdown/": {
             "get": {
                 "operationId": "agentcc_analytics_cost_breakdown",
@@ -12881,6 +13304,13 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 255
+                    },
+                    {
+                        "name": "account_pool_id",
+                        "in": "query",
+                        "description": "Comma-separated connected account pool IDs.",
+                        "required": false,
+                        "type": "string"
                     },
                     {
                         "name": "request_id",
@@ -124265,6 +124695,692 @@
                 }
             }
         },
+        "AccountPoolItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "auth_type": {
+                    "title": "Auth type",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string"
+                },
+                "owner_user_id": {
+                    "title": "Owner user id",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "oauth_provider": {
+                    "title": "Oauth provider",
+                    "type": "string"
+                }
+            },
+            "default": {
+                "models": []
+            }
+        },
+        "AccountPoolsListResponse": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolItem"
+                    },
+                    "default": []
+                },
+                "rehydrated": {
+                    "title": "Rehydrated",
+                    "type": "boolean"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolCreateRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "auth_type": {
+                    "title": "Auth type",
+                    "type": "string",
+                    "default": "oauth"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "default": "personal"
+                },
+                "owner_user_id": {
+                    "title": "Owner user id",
+                    "type": "string"
+                },
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "oauth_provider": {
+                    "title": "Oauth provider",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolMutationResponse": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "account": {
+                    "$ref": "#/definitions/AccountPoolItem"
+                }
+            }
+        },
+        "AccountPoolsAnalyticsSummary": {
+            "required": [
+                "total_requests",
+                "total_tokens",
+                "cached_tokens",
+                "total_cost_usd",
+                "error_count",
+                "error_rate_pct",
+                "avg_latency_ms",
+                "unique_users",
+                "unique_api_keys"
+            ],
+            "type": "object",
+            "properties": {
+                "total_requests": {
+                    "title": "Total requests",
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
+                "total_cost_usd": {
+                    "title": "Total cost usd",
+                    "type": "number"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
+                "error_rate_pct": {
+                    "title": "Error rate pct",
+                    "type": "number"
+                },
+                "avg_latency_ms": {
+                    "title": "Avg latency ms",
+                    "type": "number"
+                },
+                "unique_users": {
+                    "title": "Unique users",
+                    "type": "integer"
+                },
+                "unique_api_keys": {
+                    "title": "Unique api keys",
+                    "type": "integer"
+                }
+            }
+        },
+        "AccountPoolsAnalyticsByAccount": {
+            "required": [
+                "account_pool_id",
+                "label",
+                "provider",
+                "scope",
+                "requests",
+                "tokens",
+                "cost_usd",
+                "error_rate_pct",
+                "top_model"
+            ],
+            "type": "object",
+            "properties": {
+                "account_pool_id": {
+                    "title": "Account pool id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string"
+                },
+                "requests": {
+                    "title": "Requests",
+                    "type": "integer"
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer"
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number"
+                },
+                "error_rate_pct": {
+                    "title": "Error rate pct",
+                    "type": "number"
+                },
+                "top_model": {
+                    "title": "Top model",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolsAnalyticsByUser": {
+            "required": [
+                "user_id",
+                "email",
+                "name",
+                "requests",
+                "tokens",
+                "cost_usd",
+                "error_rate_pct",
+                "account_count"
+            ],
+            "type": "object",
+            "properties": {
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "requests": {
+                    "title": "Requests",
+                    "type": "integer"
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer"
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number"
+                },
+                "error_rate_pct": {
+                    "title": "Error rate pct",
+                    "type": "number"
+                },
+                "account_count": {
+                    "title": "Account count",
+                    "type": "integer"
+                }
+            }
+        },
+        "AccountPoolsAnalyticsByApiKey": {
+            "required": [
+                "api_key_id",
+                "name",
+                "key_prefix",
+                "requests",
+                "tokens",
+                "cost_usd",
+                "error_rate_pct",
+                "account_count"
+            ],
+            "type": "object",
+            "properties": {
+                "api_key_id": {
+                    "title": "Api key id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "key_prefix": {
+                    "title": "Key prefix",
+                    "type": "string"
+                },
+                "requests": {
+                    "title": "Requests",
+                    "type": "integer"
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer"
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number"
+                },
+                "error_rate_pct": {
+                    "title": "Error rate pct",
+                    "type": "number"
+                },
+                "account_count": {
+                    "title": "Account count",
+                    "type": "integer"
+                }
+            }
+        },
+        "AccountPoolsAnalyticsLog": {
+            "required": [
+                "id",
+                "timestamp",
+                "account_pool_id",
+                "account_label",
+                "provider",
+                "model",
+                "user_id",
+                "api_key_id",
+                "status_code",
+                "total_tokens",
+                "cost_usd",
+                "latency_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "timestamp": {
+                    "title": "Timestamp",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "account_pool_id": {
+                    "title": "Account pool id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "account_label": {
+                    "title": "Account label",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string"
+                },
+                "api_key_id": {
+                    "title": "Api key id",
+                    "type": "string"
+                },
+                "status_code": {
+                    "title": "Status code",
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number"
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer"
+                }
+            }
+        },
+        "AccountPoolsAnalyticsResponse": {
+            "required": [
+                "range",
+                "scope",
+                "summary",
+                "by_account",
+                "by_user",
+                "by_api_key",
+                "recent_logs"
+            ],
+            "type": "object",
+            "properties": {
+                "range": {
+                    "title": "Range",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "summary": {
+                    "$ref": "#/definitions/AccountPoolsAnalyticsSummary"
+                },
+                "by_account": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolsAnalyticsByAccount"
+                    }
+                },
+                "by_user": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolsAnalyticsByUser"
+                    }
+                },
+                "by_api_key": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolsAnalyticsByApiKey"
+                    }
+                },
+                "recent_logs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolsAnalyticsLog"
+                    }
+                }
+            }
+        },
+        "AccountPoolsHealthResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "accounts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolItem"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "AccountPoolOAuthClientConfigRequest": {
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string"
+                },
+                "client_secret": {
+                    "title": "Client secret",
+                    "type": "string"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                },
+                "auth_url": {
+                    "title": "Auth url",
+                    "type": "string"
+                },
+                "token_url": {
+                    "title": "Token url",
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "AccountPoolOAuthClientConfigResponse": {
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolOAuthExchangeRequest": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "default": "personal"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolOAuthStartRequest": {
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "default": "personal"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                },
+                "auth_url": {
+                    "title": "Auth url",
+                    "type": "string"
+                },
+                "token_url": {
+                    "title": "Token url",
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "AccountPoolOAuthStartResponse": {
+            "type": "object",
+            "properties": {
+                "authorization_url": {
+                    "title": "Authorization url",
+                    "type": "string"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolPolicyResponse": {
+            "type": "object",
+            "properties": {
+                "strategy": {
+                    "title": "Strategy",
+                    "type": "string"
+                },
+                "allow_personal_accounts": {
+                    "title": "Allow personal accounts",
+                    "type": "boolean"
+                },
+                "allow_workspace_accounts": {
+                    "title": "Allow workspace accounts",
+                    "type": "boolean"
+                },
+                "require_admin_approval": {
+                    "title": "Require admin approval",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AccountPoolPolicyRequest": {
+            "type": "object",
+            "properties": {
+                "strategy": {
+                    "title": "Strategy",
+                    "type": "string"
+                },
+                "allow_personal_accounts": {
+                    "title": "Allow personal accounts",
+                    "type": "boolean"
+                },
+                "allow_workspace_accounts": {
+                    "title": "Allow workspace accounts",
+                    "type": "boolean"
+                },
+                "require_admin_approval": {
+                    "title": "Require admin approval",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AccountPoolUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "auth_type": {
+                    "title": "Auth type",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "oauth_provider": {
+                    "title": "Oauth provider",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentccEmptyRequest": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        },
         "AgentccRequestLog": {
             "type": "object",
             "properties": {
@@ -125354,11 +126470,6 @@
                     "$ref": "#/definitions/GatewayBatchDetailResult"
                 }
             }
-        },
-        "AgentccEmptyRequest": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": false
         },
         "GatewayConfiguredProvider": {
             "required": [

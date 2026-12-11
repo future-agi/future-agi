@@ -28,6 +28,19 @@ import type {
   AWSMarketplaceSignupResponseApi,
   AcceptInvitationPreviewResponseApi,
   AcceptInvitationRequestApi,
+  AccountPoolCreateRequestApi,
+  AccountPoolMutationResponseApi,
+  AccountPoolOAuthClientConfigRequestApi,
+  AccountPoolOAuthClientConfigResponseApi,
+  AccountPoolOAuthExchangeRequestApi,
+  AccountPoolOAuthStartRequestApi,
+  AccountPoolOAuthStartResponseApi,
+  AccountPoolPolicyRequestApi,
+  AccountPoolPolicyResponseApi,
+  AccountPoolUpdateRequestApi,
+  AccountPoolsAnalyticsResponseApi,
+  AccountPoolsHealthResponseApi,
+  AccountPoolsListResponseApi,
   AccountsAccessTokenResponseApi,
   AccountsAwsMarketplaceLaunchSoftwareCreateBody,
   AccountsAwsMarketplaceVerifyTokenCreateBody,
@@ -161,6 +174,7 @@ import type {
   AgentVersionRestoreResponseApi,
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
+  AgentccAccountPoolsAnalyticsListParams,
   AgentccAnalyticsCostBreakdown200,
   AgentccAnalyticsCostBreakdownParams,
   AgentccAnalyticsErrorBreakdown200,
@@ -11799,6 +11813,534 @@ export const agentPlaygroundNodeTemplatesRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsListResponse200 = {
+  data: AccountPoolsListResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsListResponseSuccess =
+  agentccAccountPoolsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsListResponseError =
+  agentccAccountPoolsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsListResponse =
+  | agentccAccountPoolsListResponseSuccess
+  | agentccAccountPoolsListResponseError;
+
+export const getAgentccAccountPoolsListUrl = () => {
+  return `/agentcc/account-pools/`;
+};
+
+/**
+ * GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.
+ */
+export const agentccAccountPoolsList = async (
+  options?: RequestInit,
+): Promise<agentccAccountPoolsListResponse> => {
+  return apiMutator<agentccAccountPoolsListResponse>(
+    getAgentccAccountPoolsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsCreateResponse200 = {
+  data: AccountPoolMutationResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsCreateResponseSuccess =
+  agentccAccountPoolsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsCreateResponseError =
+  agentccAccountPoolsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsCreateResponse =
+  | agentccAccountPoolsCreateResponseSuccess
+  | agentccAccountPoolsCreateResponseError;
+
+export const getAgentccAccountPoolsCreateUrl = () => {
+  return `/agentcc/account-pools/`;
+};
+
+/**
+ * GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.
+ */
+export const agentccAccountPoolsCreate = async (
+  accountPoolCreateRequestApi: AccountPoolCreateRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsCreateResponse> => {
+  return apiMutator<agentccAccountPoolsCreateResponse>(
+    getAgentccAccountPoolsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolCreateRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsAnalyticsListResponse200 = {
+  data: AccountPoolsAnalyticsResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsAnalyticsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsAnalyticsListResponseSuccess =
+  agentccAccountPoolsAnalyticsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsAnalyticsListResponseError =
+  agentccAccountPoolsAnalyticsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsAnalyticsListResponse =
+  | agentccAccountPoolsAnalyticsListResponseSuccess
+  | agentccAccountPoolsAnalyticsListResponseError;
+
+export const getAgentccAccountPoolsAnalyticsListUrl = (
+  params?: AgentccAccountPoolsAnalyticsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/account-pools/analytics/?${stringifiedParams}`
+    : `/agentcc/account-pools/analytics/`;
+};
+
+/**
+ * GET /agentcc/account-pools/analytics[/]
+ */
+export const agentccAccountPoolsAnalyticsList = async (
+  params?: AgentccAccountPoolsAnalyticsListParams,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsAnalyticsListResponse> => {
+  return apiMutator<agentccAccountPoolsAnalyticsListResponse>(
+    getAgentccAccountPoolsAnalyticsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsHealthListResponse200 = {
+  data: AccountPoolsHealthResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsHealthListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsHealthListResponseSuccess =
+  agentccAccountPoolsHealthListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsHealthListResponseError =
+  agentccAccountPoolsHealthListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsHealthListResponse =
+  | agentccAccountPoolsHealthListResponseSuccess
+  | agentccAccountPoolsHealthListResponseError;
+
+export const getAgentccAccountPoolsHealthListUrl = () => {
+  return `/agentcc/account-pools/health/`;
+};
+
+export const agentccAccountPoolsHealthList = async (
+  options?: RequestInit,
+): Promise<agentccAccountPoolsHealthListResponse> => {
+  return apiMutator<agentccAccountPoolsHealthListResponse>(
+    getAgentccAccountPoolsHealthListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsOauthClientConfigUpdateResponse200 = {
+  data: AccountPoolOAuthClientConfigResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsOauthClientConfigUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsOauthClientConfigUpdateResponseSuccess =
+  agentccAccountPoolsOauthClientConfigUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsOauthClientConfigUpdateResponseError =
+  agentccAccountPoolsOauthClientConfigUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsOauthClientConfigUpdateResponse =
+  | agentccAccountPoolsOauthClientConfigUpdateResponseSuccess
+  | agentccAccountPoolsOauthClientConfigUpdateResponseError;
+
+export const getAgentccAccountPoolsOauthClientConfigUpdateUrl = () => {
+  return `/agentcc/account-pools/oauth/client-config/`;
+};
+
+export const agentccAccountPoolsOauthClientConfigUpdate = async (
+  accountPoolOAuthClientConfigRequestApi: AccountPoolOAuthClientConfigRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsOauthClientConfigUpdateResponse> => {
+  return apiMutator<agentccAccountPoolsOauthClientConfigUpdateResponse>(
+    getAgentccAccountPoolsOauthClientConfigUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolOAuthClientConfigRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsOauthExchangeCreateResponse200 = {
+  data: AccountPoolMutationResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsOauthExchangeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsOauthExchangeCreateResponseSuccess =
+  agentccAccountPoolsOauthExchangeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsOauthExchangeCreateResponseError =
+  agentccAccountPoolsOauthExchangeCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsOauthExchangeCreateResponse =
+  | agentccAccountPoolsOauthExchangeCreateResponseSuccess
+  | agentccAccountPoolsOauthExchangeCreateResponseError;
+
+export const getAgentccAccountPoolsOauthExchangeCreateUrl = () => {
+  return `/agentcc/account-pools/oauth/exchange/`;
+};
+
+export const agentccAccountPoolsOauthExchangeCreate = async (
+  accountPoolOAuthExchangeRequestApi: AccountPoolOAuthExchangeRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsOauthExchangeCreateResponse> => {
+  return apiMutator<agentccAccountPoolsOauthExchangeCreateResponse>(
+    getAgentccAccountPoolsOauthExchangeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolOAuthExchangeRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsOauthStartCreateResponse200 = {
+  data: AccountPoolOAuthStartResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsOauthStartCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsOauthStartCreateResponseSuccess =
+  agentccAccountPoolsOauthStartCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsOauthStartCreateResponseError =
+  agentccAccountPoolsOauthStartCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsOauthStartCreateResponse =
+  | agentccAccountPoolsOauthStartCreateResponseSuccess
+  | agentccAccountPoolsOauthStartCreateResponseError;
+
+export const getAgentccAccountPoolsOauthStartCreateUrl = () => {
+  return `/agentcc/account-pools/oauth/start/`;
+};
+
+export const agentccAccountPoolsOauthStartCreate = async (
+  accountPoolOAuthStartRequestApi: AccountPoolOAuthStartRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsOauthStartCreateResponse> => {
+  return apiMutator<agentccAccountPoolsOauthStartCreateResponse>(
+    getAgentccAccountPoolsOauthStartCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolOAuthStartRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsPolicyListResponse200 = {
+  data: AccountPoolPolicyResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsPolicyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsPolicyListResponseSuccess =
+  agentccAccountPoolsPolicyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsPolicyListResponseError =
+  agentccAccountPoolsPolicyListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsPolicyListResponse =
+  | agentccAccountPoolsPolicyListResponseSuccess
+  | agentccAccountPoolsPolicyListResponseError;
+
+export const getAgentccAccountPoolsPolicyListUrl = () => {
+  return `/agentcc/account-pools/policy/`;
+};
+
+export const agentccAccountPoolsPolicyList = async (
+  options?: RequestInit,
+): Promise<agentccAccountPoolsPolicyListResponse> => {
+  return apiMutator<agentccAccountPoolsPolicyListResponse>(
+    getAgentccAccountPoolsPolicyListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsPolicyUpdateResponse200 = {
+  data: AccountPoolPolicyResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsPolicyUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsPolicyUpdateResponseSuccess =
+  agentccAccountPoolsPolicyUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsPolicyUpdateResponseError =
+  agentccAccountPoolsPolicyUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsPolicyUpdateResponse =
+  | agentccAccountPoolsPolicyUpdateResponseSuccess
+  | agentccAccountPoolsPolicyUpdateResponseError;
+
+export const getAgentccAccountPoolsPolicyUpdateUrl = () => {
+  return `/agentcc/account-pools/policy/`;
+};
+
+export const agentccAccountPoolsPolicyUpdate = async (
+  accountPoolPolicyRequestApi: AccountPoolPolicyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsPolicyUpdateResponse> => {
+  return apiMutator<agentccAccountPoolsPolicyUpdateResponse>(
+    getAgentccAccountPoolsPolicyUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolPolicyRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsPartialUpdateResponse200 = {
+  data: AccountPoolMutationResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsPartialUpdateResponseSuccess =
+  agentccAccountPoolsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsPartialUpdateResponseError =
+  agentccAccountPoolsPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsPartialUpdateResponse =
+  | agentccAccountPoolsPartialUpdateResponseSuccess
+  | agentccAccountPoolsPartialUpdateResponseError;
+
+export const getAgentccAccountPoolsPartialUpdateUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/`;
+};
+
+/**
+ * PATCH/DELETE /agentcc/account-pools/<account_id>[/]
+ */
+export const agentccAccountPoolsPartialUpdate = async (
+  accountId: string,
+  accountPoolUpdateRequestApi: AccountPoolUpdateRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsPartialUpdateResponse> => {
+  return apiMutator<agentccAccountPoolsPartialUpdateResponse>(
+    getAgentccAccountPoolsPartialUpdateUrl(accountId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolUpdateRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsDeleteResponse200 = {
+  data: AccountPoolMutationResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsDeleteResponseSuccess =
+  agentccAccountPoolsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsDeleteResponseError =
+  agentccAccountPoolsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsDeleteResponse =
+  | agentccAccountPoolsDeleteResponseSuccess
+  | agentccAccountPoolsDeleteResponseError;
+
+export const getAgentccAccountPoolsDeleteUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/`;
+};
+
+/**
+ * PATCH/DELETE /agentcc/account-pools/<account_id>[/]
+ */
+export const agentccAccountPoolsDelete = async (
+  accountId: string,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsDeleteResponse> => {
+  return apiMutator<agentccAccountPoolsDeleteResponse>(
+    getAgentccAccountPoolsDeleteUrl(accountId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type agentccAccountPoolsOauthRefreshCreateResponse200 = {
+  data: AccountPoolMutationResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsOauthRefreshCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsOauthRefreshCreateResponseSuccess =
+  agentccAccountPoolsOauthRefreshCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsOauthRefreshCreateResponseError =
+  agentccAccountPoolsOauthRefreshCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsOauthRefreshCreateResponse =
+  | agentccAccountPoolsOauthRefreshCreateResponseSuccess
+  | agentccAccountPoolsOauthRefreshCreateResponseError;
+
+export const getAgentccAccountPoolsOauthRefreshCreateUrl = (
+  accountId: string,
+) => {
+  return `/agentcc/account-pools/${accountId}/oauth/refresh/`;
+};
+
+export const agentccAccountPoolsOauthRefreshCreate = async (
+  accountId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsOauthRefreshCreateResponse> => {
+  return apiMutator<agentccAccountPoolsOauthRefreshCreateResponse>(
+    getAgentccAccountPoolsOauthRefreshCreateUrl(accountId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
     },
   );
 };

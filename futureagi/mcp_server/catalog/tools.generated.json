@@ -20991,6 +20991,10 @@
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
           },
+          "account_pool_id": {
+            "type": "string",
+            "description": "Comma-separated connected account pool IDs."
+          },
           "request_id": {
             "type": "string"
           },
@@ -21082,6 +21086,7 @@
             "user_id",
             "session_id",
             "api_key_id",
+            "account_pool_id",
             "request_id",
             "model",
             "provider",
