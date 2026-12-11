@@ -10,6 +10,7 @@ import pytest
 from django.core.cache import cache
 from django.http import HttpRequest
 
+from integrations.services.github_app import GitHubAppError
 from simulate.tasks import harness_agent_changes as tasks
 from simulate.views.harness_github_webhook import _WebhookThrottle
 
