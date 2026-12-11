@@ -46,16 +46,14 @@ def test_start_graph_execution_marks_failed_when_temporal_start_raises(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("case", ["other-org", "deleted-version", "nested-other-org"])
 def test_start_refuses_a_version_whose_link_may_not_be_used(
-    active_graph_version, other_org_active_graph_version, store_reference
+    active_graph_version, hold_unusable_link, case
 ):
-    """No run is created or dispatched while a link of the version may not be
-    used, and the error is the fixed message only."""
-    node = Node(
-        graph_version=active_graph_version, type=NodeType.SUBGRAPH, name="Linked"
-    )
-    node.save(skip_validation=True)
-    store_reference(node, other_org_active_graph_version)
+    """No run is created or dispatched while a link of the version, at any
+    depth, may not be used or its version is gone; the error is the fixed
+    message only, the same in every case."""
+    hold_unusable_link(active_graph_version, case)
 
     with patch.object(client, "start_workflow_sync") as start:
         with pytest.raises(ValueError) as exc_info:
@@ -65,6 +63,26 @@ def test_start_refuses_a_version_whose_link_may_not_be_used(
     start.assert_not_called()
     runs = GraphExecution.all_objects.filter(graph_version=active_graph_version)
     assert not runs.exists()
+
+
+@pytest.mark.unit
+def test_start_dispatches_a_version_whose_links_may_be_used(
+    active_graph_version, active_referenced_graph_version, store_reference
+):
+    """A version whose links may all be used gets its run and dispatch."""
+    node = Node(
+        graph_version=active_graph_version, type=NodeType.SUBGRAPH, name="Linked"
+    )
+    node.save(skip_validation=True)
+    store_reference(node, active_referenced_graph_version)
+
+    with patch.object(client, "start_workflow_sync") as start:
+        execution_id = start_graph_execution(str(active_graph_version.id), {})
+
+    start.assert_called_once()
+    run = GraphExecution.no_workspace_objects.get(id=execution_id)
+    assert run.graph_version_id == active_graph_version.id
+    assert run.status == GraphExecutionStatus.PENDING
 
 
 @pytest.mark.django_db(transaction=True)

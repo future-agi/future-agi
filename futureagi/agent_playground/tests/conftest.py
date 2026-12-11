@@ -397,6 +397,37 @@ def store_reference(db):
     return _store
 
 
+@pytest.fixture
+def hold_unusable_link(
+    db,
+    active_referenced_graph_version,
+    other_org_active_graph_version,
+    store_reference,
+):
+    """Give a version a subgraph link that may not be used: straight to
+    another organization's version ("other-org"), to a version that is then
+    deleted ("deleted-version"), or to a usable version that itself links
+    another organization's version ("nested-other-org")."""
+
+    def _link(version, ref_version, name):
+        node = Node(graph_version=version, type=NodeType.SUBGRAPH, name=name)
+        node.save(skip_validation=True)
+        return store_reference(node, ref_version)
+
+    def _hold(version, case):
+        own, other = active_referenced_graph_version, other_org_active_graph_version
+        if case == "other-org":
+            _link(version, other, "Linked")
+        elif case == "deleted-version":
+            _link(version, own, "Linked")
+            GraphVersion.no_workspace_objects.filter(pk=own.pk).update(deleted=True)
+        else:
+            _link(own, other, "Nested Link")
+            _link(version, own, "Linked")
+
+    return _hold
+
+
 # =============================================================================
 # NodeTemplate fixtures
 # =============================================================================
