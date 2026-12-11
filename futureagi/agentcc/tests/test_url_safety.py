@@ -2,6 +2,7 @@
 AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS opt-in."""
 
 import json
+import socket
 from pathlib import Path
 
 import pytest
@@ -101,3 +102,21 @@ def test_opt_in_is_off_when_unset(monkeypatch):
 def test_opt_in_env_parsing(monkeypatch, case):
     monkeypatch.setenv(ALLOW_PRIVATE_PROVIDER_URLS_ENV, case["value"])
     assert private_provider_urls_allowed() is case["allowed"]
+
+
+def test_provider_dns_passes_through_localhost_service_port(provider_dns):
+    answered = provider_dns({})
+
+    rows = socket.getaddrinfo("localhost", 5432, socket.AF_UNSPEC, socket.SOCK_STREAM)
+
+    assert rows
+    assert all(sockaddr[1] == 5432 for *_, sockaddr in rows)
+    answered.assert_not_called()
+    with pytest.raises(ValueError):
+        ensure_public_http_url(
+            "http://localhost:11434", PROVIDER_URL_ERROR, allow_private=True
+        )
+    with pytest.raises(socket.gaierror):
+        socket.getaddrinfo(
+            "unknown.example.com", 443, socket.AF_UNSPEC, socket.SOCK_STREAM
+        )
