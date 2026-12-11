@@ -250,6 +250,16 @@ restart the age clock.
 Confirmed deletion alone does not trigger a retry. For a live hidden simulation
 project, the fallback read selects redaction if its source settings cannot be checked.
 
+**Stamped end-user id.** The session identity (`trace_session_id`) is always
+kept. In `enforce` mode, the collector stamps a span's `end_user_id` and
+writes its `end_users` row only when this request's reading of its project
+setting is fresh and off; for every other reading, including a stale or grace
+pass that keeps content as sent, the span is stored without a stamped end-user
+id. With `FI_PII_SCRUB=off`, redaction is off for every project, so the
+end-user id is stamped, as content is kept, and no project setting is read.
+The `user.id` span attribute itself is a non-content attribute and is stored
+as sent (see Scope below).
+
 **Redaction work limits.** The default 16 MiB body cap bounds the bytes to
 search, not the number of distinct strings. Separately, the collector admits
 up to 80,000 candidate findings per export attempt and 10,000 per text value, before

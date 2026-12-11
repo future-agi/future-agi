@@ -92,6 +92,12 @@ const (
 	piiRestart
 )
 
+// piiOff permits deriving an end-user identity only on a fresh off reading.
+// Stale and grace passes apply to span content, not to identity.
+func piiOff(r auth.PIIReading) bool {
+	return r.State == auth.PIIFresh && !r.Enabled
+}
+
 func piiActionFor(r auth.PIIReading, raceLimit, grace time.Duration) piiAction {
 	if r.State == auth.PIIOutOfScope {
 		return piiRestart // There is no authorised reading for this generation.
@@ -127,6 +133,9 @@ func piiActionFor(r auth.PIIReading, raceLimit, grace time.Duration) piiAction {
 type piiOutcome struct {
 	rejectedSpans int64
 	projects      map[string]*PIIScrubProjectStats
+	// Only these projects may keep end-user identities. With scrubbing off
+	// there are no readings, so the set stays empty.
+	knownOff map[string]struct{}
 }
 
 func (o *piiOutcome) project(id string) *PIIScrubProjectStats {
@@ -174,7 +183,16 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 	var unresolved, deleted int
 	var walk bool
 	for _, id := range ids {
-		action := piiActionFor(readings[id], raceLimit, grace)
+		// Use the same reading for identity and content, even if the settings
+		// refresh while the request waits for its final price.
+		reading := readings[id]
+		if piiOff(reading) {
+			if out.knownOff == nil {
+				out.knownOff = make(map[string]struct{}, len(ids))
+			}
+			out.knownOff[id] = struct{}{}
+		}
+		action := piiActionFor(reading, raceLimit, grace)
 		actions[id] = action
 		switch action {
 		case piiRestart:

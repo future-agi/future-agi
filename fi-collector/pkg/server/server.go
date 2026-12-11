@@ -693,7 +693,7 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
 		return h.s.acceptedExportResponse(&prepared), false, nil
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions(prepared))
 	if err != nil {
 		return ptraceotlp.NewExportResponse(), false, status.Error(status.Code(err), "could not convert OTLP request")
 	}
@@ -827,7 +827,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		writeExportResponse(w, ct, s.acceptedExportResponse(&prepared))
 		return
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions(prepared))
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
 		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "could not convert OTLP request"})
@@ -1411,13 +1411,27 @@ func unconfirmedRows(confirmed []bool) int {
 	return n
 }
 
-// convertOptions is the converter's view of the trajectory configuration.
-// The gate is passed only when one is installed, so a nil gate stays a nil
-// interface (closed).
-func (s *Server) convertOptions() chexp.ConvertOptions {
+// convertOptions is the converter's view of the trajectory configuration and
+// of the request's PII redaction settings. The gate is passed only when one
+// is installed, so a nil gate stays a nil interface (closed).
+func (s *Server) convertOptions(prepared preparedExport) chexp.ConvertOptions {
 	opts := chexp.ConvertOptions{Trajectory: s.trajCfg, Seen: s.trajSeen}
 	if s.trajGate != nil {
 		opts.Gate = s.trajGate
+	}
+	// With FI_PII_SCRUB=off the operator has turned redaction off for every
+	// project: identity is kept, as content is, and no setting is read.
+	if s.pii.cfg.Mode != PIIScrubEnforce {
+		opts.PIIRedacting = func(string) bool { return false }
+		return opts
+	}
+	// Always set in enforce mode: the nil default means no project redacts,
+	// which the server must never assume there. A project not known off from
+	// this attempt's fresh reading is converted as redacting.
+	off := prepared.pii.knownOff
+	opts.PIIRedacting = func(projectID string) bool {
+		_, known := off[projectID]
+		return !known
 	}
 	return opts
 }
