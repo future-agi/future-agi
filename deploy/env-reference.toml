@@ -2706,7 +2706,7 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     keys = ["PROPERTY_CATALOG_KAFKA_RETENTION_MS", "PROPERTY_CATALOG_KAFKA_RETENTION_HOURS"]
     default = "`259200000`, `72`"
     setups = ["D"]
-    text = "Topic retention and the broker's log retention."
+    text = "Topic retention and the broker's log retention. The catalog consumer reads the milliseconds value as `FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS` to log its lag as a share of retention (`0` or unset: unknown)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_CPUS", "PROPERTY_CATALOG_KAFKA_MEMORY", "PROPERTY_CATALOG_KAFKA_HEAP_OPTS"]
