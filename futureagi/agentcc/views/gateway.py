@@ -34,6 +34,7 @@ from agentcc.mcp_settings import (
     mcp_server_with_saved_credentials,
     mcp_with_saved_credentials,
 )
+from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
@@ -74,6 +75,7 @@ from agentcc.serializers.contracts import (
     GatewayProviderUpdateRequestSerializer,
     GatewayToggleGuardrailRequestSerializer,
 )
+from agentcc.serializers.guardrail_policy import _decrypt_secrets, _encrypt_secrets
 from agentcc.serializers.org_config import (
     MissingEvalId,
     futureagi_check_config,
@@ -139,6 +141,8 @@ from agentcc.services.org_config_secrets import (
 )
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
+    ENCRYPTED_SENTINEL,
+    SENSITIVE_KEYS,
     Lookups,
     alerting_settings_error,
     guardrail_secret_reference_error,
@@ -426,6 +430,162 @@ def _guardrail_check_fields(guardrail_config):
     if "threshold" in guardrail_config:
         fields["confidence_threshold"] = guardrail_config["threshold"]
     return fields
+
+
+_UI_GUARDRAILS_POLICY_NAME = "__ui_guardrails__"
+_GUARDRAIL_POLICY_META_KEYS = ("_policy", "_policy_name", "_mode", "_scope")
+
+
+def _has_guardrail_secret_value(value: Any) -> bool:
+    if value == ENCRYPTED_SENTINEL or value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return bool(value)
+
+
+def _submitted_guardrail_secret_keys(guardrail_config: Any) -> set[str]:
+    """Sensitive keys in a guardrail payload's config carrying plaintext values."""
+    if not isinstance(guardrail_config, dict):
+        return set()
+    inner = guardrail_config.get("config")
+    if not isinstance(inner, dict):
+        return set()
+    return {
+        key
+        for key, value in inner.items()
+        if key in SENSITIVE_KEYS and _has_guardrail_secret_value(value)
+    }
+
+
+def _lock_ui_guardrails_policy(
+    org: Any, *, create: bool = False
+) -> AgentccGuardrailPolicy | None:
+    """Lock ``__ui_guardrails__`` for ``org``, creating it when requested."""
+    qs = AgentccGuardrailPolicy.no_workspace_objects.select_for_update()
+    if create:
+        policy, _ = qs.get_or_create(
+            organization=org,
+            name=_UI_GUARDRAILS_POLICY_NAME,
+            deleted=False,
+            defaults={
+                "checks": [],
+                "scope": AgentccGuardrailPolicy.SCOPE_GLOBAL,
+                "is_active": True,
+            },
+        )
+        return policy
+    return qs.filter(
+        organization=org,
+        name=_UI_GUARDRAILS_POLICY_NAME,
+        deleted=False,
+    ).first()
+
+
+def _existing_policy_secrets(
+    org: Any,
+    existing: Any,
+    check_names: tuple[str, ...],
+    ui_policy: AgentccGuardrailPolicy,
+    ui_secrets: dict[str, Any],
+) -> dict[str, Any]:
+    """Decrypt existing secrets for a check's owning policy within ``org``."""
+    if not isinstance(existing, dict):
+        return {}
+    pid = existing.get("_policy")
+    if not isinstance(pid, str) or not pid:
+        return {}
+    if pid == str(ui_policy.id):
+        policy_secrets: dict[str, Any] = ui_secrets
+    else:
+        try:
+            uuid.UUID(pid)
+        except ValueError:
+            return {}
+        owner = (
+            AgentccGuardrailPolicy.no_workspace_objects.filter(
+                id=pid,
+                organization=org,
+                deleted=False,
+            )
+            .only("encrypted_check_configs")
+            .first()
+        )
+        if owner is None or not owner.encrypted_check_configs:
+            return {}
+        policy_secrets = _decrypt_secrets(owner.encrypted_check_configs)
+    for name in check_names:
+        secrets = policy_secrets.get(name)
+        if isinstance(secrets, dict) and secrets:
+            return dict(secrets)
+    return {}
+
+
+def _store_guardrail_entry_secrets(
+    org: Any,
+    stored_name: str,
+    entry: dict[str, Any],
+    *,
+    existing: Any,
+    submitted_keys: set[str],
+    ui_policy: AgentccGuardrailPolicy | None,
+) -> None:
+    """Encrypt submitted guardrail credentials into ``__ui_guardrails__``.
+
+    Replaces submitted sensitive values in ``entry["config"]`` with
+    ``ENCRYPTED_SENTINEL`` and sets ``entry["_policy"]`` to ``ui_policy`` so
+    stored org configs never keep raw credentials while gateway pushes still
+    decrypt and inject them.
+    """
+    if not submitted_keys or ui_policy is None:
+        return
+    cfg = entry.get("config")
+    if not isinstance(cfg, dict):
+        return
+    to_encrypt = {
+        key: cfg[key]
+        for key in submitted_keys
+        if key in SENSITIVE_KEYS and _has_guardrail_secret_value(cfg.get(key))
+    }
+    if not to_encrypt:
+        return
+
+    all_secrets: dict[str, Any] = dict(
+        _decrypt_secrets(ui_policy.encrypted_check_configs)
+    )
+    sentinel_keys = {
+        key
+        for key, value in cfg.items()
+        if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL
+    }
+    existing_name = ""
+    if isinstance(existing, dict) and isinstance(existing.get("name"), str):
+        existing_name = existing["name"]
+    lookup_names = tuple(
+        dict.fromkeys(name for name in (stored_name, existing_name) if name)
+    )
+    preserved: dict[str, Any] = {}
+    if sentinel_keys:
+        preserved = _existing_policy_secrets(
+            org, existing, lookup_names, ui_policy, all_secrets
+        )
+    stored_for_name = all_secrets.get(stored_name)
+    updated_for_check: dict[str, Any] = {}
+    for key in sentinel_keys:
+        if key in preserved:
+            updated_for_check[key] = preserved[key]
+        elif isinstance(stored_for_name, dict) and key in stored_for_name:
+            updated_for_check[key] = stored_for_name[key]
+    for key, value in to_encrypt.items():
+        updated_for_check[key] = value
+        cfg[key] = ENCRYPTED_SENTINEL
+
+    all_secrets[stored_name] = updated_for_check
+    ui_policy.encrypted_check_configs = _encrypt_secrets(all_secrets)
+    ui_policy.save(update_fields=["encrypted_check_configs", "updated_at"])
+    for meta_key in _GUARDRAIL_POLICY_META_KEYS:
+        entry.pop(meta_key, None)
+    entry["_policy"] = str(ui_policy.id)
 
 
 def _require_runnable_check(entry, path, name, lookups=None):
@@ -1602,6 +1762,7 @@ class AgentccGatewayViewSet(ViewSet):
             )
             if reason:
                 return self._gm.bad_request(reason)
+            submitted_secret_keys = _submitted_guardrail_secret_keys(guardrail_config)
 
             @_validate_guardrail_edit
             def updater(cfg: AgentccOrgConfig) -> None:
@@ -1610,40 +1771,74 @@ class AgentccGatewayViewSet(ViewSet):
                 # payload named keep their answers.
                 merged_lookups = Lookups(org, request.user)
                 merged_lookups.reasons.update(lookups.reasons)
-                guardrails = cfg.guardrails or {}
+                guardrails: dict[str, Any] = {}
+                if isinstance(cfg.guardrails, dict):
+                    guardrails = copy.deepcopy(cfg.guardrails)
+                ui_policy: AgentccGuardrailPolicy | None = None
+                if submitted_secret_keys:
+                    ui_policy = _lock_ui_guardrails_policy(org)
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Merge, so _policy and fields the payload leaves out stay.
                     # A new check is enabled unless the payload says otherwise,
                     # as a new rule is (rules default enabled when pushed).
                     key = _guardrail_check_key(checks, guardrail_name)
-                    checks[key] = {
-                        **checks.get(key, {"enabled": True}),
-                        **_guardrail_check_fields(guardrail_config),
-                    }
-                    _require_runnable_check(
-                        checks[key], f"guardrails.checks.{key}", key, merged_lookups
+                    existing_check = checks.get(key)
+                    updated_fields = copy.deepcopy(
+                        _guardrail_check_fields(guardrail_config)
                     )
+                    base_check: dict[str, Any] = {"enabled": True}
+                    if isinstance(existing_check, dict):
+                        base_check = existing_check
+                    merged = {**base_check, **updated_fields}
+                    _require_runnable_check(
+                        merged, f"guardrails.checks.{key}", key, merged_lookups
+                    )
+                    _store_guardrail_entry_secrets(
+                        org,
+                        key,
+                        merged,
+                        existing=existing_check,
+                        submitted_keys=submitted_secret_keys,
+                        ui_policy=ui_policy,
+                    )
+                    checks[key] = merged
                     cfg.guardrails = guardrails
                     return
 
                 field, rules, index = _guardrail_rule_slot(
                     guardrails, guardrail_name, guardrail_config
                 )
-                updated = {**guardrail_config, "name": guardrail_name}
+                existing_rule = rules[index] if index < len(rules) else None
+                payload = copy.deepcopy(guardrail_config)
+                clean = {k: v for k, v in payload.items() if not k.startswith("_")}
                 if field == "checks":
                     # Retain omitted fields and policy-owned metadata.
-                    existing = rules[index] if index < len(rules) else {}
-                    updated = {
-                        **existing,
-                        **{k: v for k, v in updated.items() if not k.startswith("_")},
-                    }
+                    base_rule: dict[str, Any] = {}
+                    if isinstance(existing_rule, dict):
+                        base_rule = existing_rule
+                    updated = {**base_rule, **clean, "name": guardrail_name}
                     _require_runnable_check(
                         updated,
                         f"guardrails.checks[{index}]",
                         guardrail_name,
                         merged_lookups,
                     )
+                else:
+                    meta: dict[str, Any] = {}
+                    if isinstance(existing_rule, dict):
+                        for k, v in existing_rule.items():
+                            if k.startswith("_"):
+                                meta[k] = v
+                    updated = {**meta, **clean, "name": guardrail_name}
+                _store_guardrail_entry_secrets(
+                    org,
+                    guardrail_name,
+                    updated,
+                    existing=existing_rule,
+                    submitted_keys=submitted_secret_keys,
+                    ui_policy=ui_policy,
+                )
                 if index < len(rules):
                     rules[index] = updated
                 else:
@@ -1656,6 +1851,7 @@ class AgentccGatewayViewSet(ViewSet):
                 updater,
                 user=request.user,
                 desc=f"Update guardrail {guardrail_name}",
+                lock_ui_guardrails=bool(submitted_secret_keys),
             )
             data = {
                 "guardrail": guardrail_name,
@@ -2338,8 +2534,13 @@ class AgentccGatewayViewSet(ViewSet):
     def _get_or_create_org_config(self, org):
         return get_or_create_org_config(org)
 
-    def _update_org_config(self, org, updater_fn, user=None, desc=""):
+    def _update_org_config(
+        self, org, updater_fn, user=None, desc="", *, lock_ui_guardrails=False
+    ):
         with transaction.atomic():
+            if lock_ui_guardrails:
+                # Keep the same lock order as policy saves: policy, then config.
+                _lock_ui_guardrails_policy(org, create=True)
             active_config = (
                 AgentccOrgConfig.no_workspace_objects.select_for_update()
                 .filter(
