@@ -8,10 +8,12 @@ import threading
 import uuid
 from contextlib import ExitStack
 from functools import partial
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import urllib3
 from django.db import connection
 from django.test import override_settings
 from rest_framework.test import APIClient
@@ -46,6 +48,7 @@ from simulate.services.harness_agent_versions import (
     ensure_environment_agent,
     submitted_credentials,
 )
+from simulate.services.harness_credential_probes import LIVEKIT_URL_REFUSED_MESSAGE
 from simulate.services.harness_credentials import AGENT_VERSION_FILE_KEY
 from simulate.services.harness_provider import _environment_agent_maker, serialize_job
 from simulate.services.harness_versioning import run_warnings
@@ -891,6 +894,76 @@ class TestPreflightParity:
         assert not found.is_valid()
         assert "credential_values" in found.errors
 
+    @pytest.mark.parametrize(
+        "url",
+        ["\twss://voice.example.invalid", "wss://voice.example.invalid\n"],
+    )
+    def test_livekit_checks_url_characters_before_lookup(self, client, workspace, url):
+        body = _livekit()
+        del body["agent"]["config"]["livekit_url"]
+        body["credential_values"]["LIVEKIT_URL"] = url
+        with (
+            patch("simulate.services.harness_provider._validate_known_hosted_egress"),
+            patch("tfc.utils.ssrf_guard._resolve_pinned_ip") as lookup,
+            patch.object(
+                urllib3.HTTPConnectionPool, "request", side_effect=AssertionError
+            ) as send,
+        ):
+            response = self._report(client, workspace, body)
+
+        assert response.status_code == 200, response.content
+        report = response.json()
+        assert report["ready_to_submit"] is False
+        assert {
+            item["provider"]: (item["ok"], item["message"])
+            for item in report["credentials"]["probe"]
+        } == {
+            "livekit": (False, LIVEKIT_URL_REFUSED_MESSAGE),
+            "livekit_target": (False, LIVEKIT_URL_REFUSED_MESSAGE),
+        }
+        lookup.assert_not_called()
+        send.assert_not_called()
+
+    def test_blank_livekit_url_uses_config_for_both_checks(self, client, workspace):
+        body = _livekit()
+        body["credential_values"]["LIVEKIT_URL"] = "   "
+        sent = []
+
+        def deny(pool, method, path, **kwargs):
+            sent.append(f"{pool.scheme}://{kwargs['headers']['Host']}{path}")
+            return urllib3.HTTPResponse(
+                status=401, body=BytesIO(), preload_content=False
+            )
+
+        with (
+            patch("simulate.services.harness_provider._validate_known_hosted_egress"),
+            patch("tfc.utils.ssrf_guard._resolve_pinned_ip", return_value="8.8.8.8"),
+            patch.object(urllib3.HTTPConnectionPool, "request", deny),
+        ):
+            response = self._report(client, workspace, body)
+
+        assert response.status_code == 200, response.content
+        assert set(sent) == {
+            "https://lk.example.test/twirp/livekit.RoomService/ListRooms",
+            "https://lk.example.test/twirp/livekit.RoomService/CreateRoom",
+        }
+        report = response.json()
+        assert report["ready_to_submit"] is False
+        assert {
+            item["provider"]: (item["ok"], item["reason_code"])
+            for item in report["credentials"]["probe"]
+        } == {
+            "livekit": (False, "auth_rejected"),
+            "livekit_target": (False, "auth_rejected"),
+        }
+
+    def test_preflight_trims_provider_keys_before_checking_length(self):
+        key = "x" * CREDENTIAL_VALUE_MAX_CHARS
+        found = HarnessPreflightSerializer(data=_vapi(key=f" {key} "))
+
+        assert found.is_valid(), list(found.errors)
+        assert found.validated_data["credential_values"] == {"VAPI_API_KEY": key}
+
     def test_preflight_takes_the_longest_value_create_takes(self):
         values = {"LONG": "x" * CREDENTIAL_VALUE_MAX_CHARS}
         for serializer in (HarnessPreflightSerializer, HarnessJobCreateSerializer):
@@ -1107,7 +1180,7 @@ class TestConnectedAgentCreationCheck:
     def maker(self, monkeypatch):
         calls = SimpleNamespace(asked=[], made=[])
 
-        def check(*args):
+        def check(*args, **_kwargs):
             calls.asked.append(args)
             return self.CHECKED
 
@@ -1144,7 +1217,7 @@ class TestConnectedAgentCreationCheck:
         self, monkeypatch, user, workspace, reused
     ):
         seen = []
-        monkeypatch.setattr(service, "check_creation_credentials", lambda *a: None)
+        monkeypatch.setattr(service, "check_creation_credentials", lambda *a, **k: None)
         monkeypatch.setattr(
             service,
             "ensure_environment_agent",
@@ -1493,6 +1566,108 @@ class TestOneAgentPerRepository:
         assert _definitions(user.organization).count() == 1
         assert AgentVersion.objects.count() == 1
         _no_values(json.dumps(other_values.payload))
+
+    def test_environment_created_repository_agent_does_not_require_found_check(
+        self, client, user, workspace, gates
+    ):
+        from simulate.services.agent_connect import found_check_required
+
+        job = _job(_post(client, workspace, _repo(values=VALUES, commit_sha=PINNED)))
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.CANCELED,
+            current_stage="reading_agent",
+        )
+        definition = AgentDefinition.no_workspace_objects.get(
+            id=job.agent_version.agent_definition_id
+        )
+        assert not AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition_id=definition.id
+        ).exists()
+        assert definition.found_checked_at is not None
+        assert not found_check_required(definition)
+
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        detail = client.get(f"/simulate/agent-definitions/{definition.id}/", **headers)
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["found_check"]["required"] is False
+
+        preflight = client.get(
+            f"/simulate/agent-definitions/{definition.id}/build-preflight/", **headers
+        )
+        assert preflight.status_code == 200, preflight.content
+        assert preflight.json()["ok"] is True
+        assert all(
+            check["name"] != "found_check" for check in preflight.json()["checks"]
+        )
+
+        confirm = client.post(
+            f"/simulate/agent-definitions/{definition.id}/found-check/",
+            {},
+            format="json",
+            **headers,
+        )
+        assert confirm.status_code == 200, confirm.content
+
+        named_body = _repo(commit_sha=PINNED)
+        named_body["metadata"]["agent_definition_id"] = str(definition.id)
+        rebuilt = _job(_post(client, workspace, named_body))
+        assert rebuilt.agent_version_id == job.agent_version_id
+
+    @pytest.mark.parametrize("soft_deleted", [False, True])
+    def test_preexisting_env_created_agent_without_found_checked_at_recovers(
+        self, client, user, workspace, gates, soft_deleted
+    ):
+        from simulate.services.agent_connect import found_check_required
+
+        job = _job(_post(client, workspace, _repo(values=VALUES, commit_sha=PINNED)))
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.CANCELED,
+            current_stage="reading_agent",
+            deleted=soft_deleted,
+        )
+        definition = AgentDefinition.no_workspace_objects.get(
+            id=job.agent_version.agent_definition_id
+        )
+        # Simulate an agent created from the Environments tab before found_checked_at
+        # was stamped at creation, with the build cancelled before storing a reading.
+        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+            found_checked_at=None
+        )
+        definition.refresh_from_db()
+        assert not AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition_id=definition.id
+        ).exists()
+        assert not found_check_required(definition)
+
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        detail = client.get(f"/simulate/agent-definitions/{definition.id}/", **headers)
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["found_check"]["required"] is False
+
+        preflight = client.get(
+            f"/simulate/agent-definitions/{definition.id}/build-preflight/", **headers
+        )
+        assert preflight.status_code == 200, preflight.content
+        assert preflight.json()["ok"] is True
+        assert all(
+            check["name"] != "found_check" for check in preflight.json()["checks"]
+        )
+
+        # Even if a stale tab posts to found-check/, it must not 409 reading_not_finished.
+        confirm = client.post(
+            f"/simulate/agent-definitions/{definition.id}/found-check/",
+            {},
+            format="json",
+            **headers,
+        )
+        assert confirm.status_code == 200, confirm.content
+        definition.refresh_from_db()
+        assert definition.found_checked_at is not None
+
+        named_body = _repo(commit_sha=PINNED)
+        named_body["metadata"]["agent_definition_id"] = str(definition.id)
+        rebuilt = _job(_post(client, workspace, named_body))
+        assert rebuilt.agent_version_id == job.agent_version_id
 
     @pytest.mark.parametrize("mode", ["connect_only", None])
     def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(

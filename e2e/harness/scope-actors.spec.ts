@@ -5,6 +5,13 @@ const PROJECTS = '/tracer/project/list_projects/';
 const PROJECT_QUERY = { project_type: 'observe', page_number: 0, page_size: 25 };
 interface ProjectList { result: { table: { id: string; name: string }[] } }
 interface WorkspaceList { result: { workspaces: { id: string }[] } }
+// accounts/services/scope_selection.py:selection_denied, rendered by
+// accounts/authentication.py:custom_exception_handler (tfc/utils/api_errors.py
+// build_error_envelope). The whole body is the refusal message; nothing else.
+const FOREIGN_ORGANIZATION = 'Access denied to this organization';
+const FOREIGN_ORGANIZATION_REFUSAL = { status: false, type: 'permission_error', code: 'tenant_selection_unavailable',
+  detail: FOREIGN_ORGANIZATION, message: FOREIGN_ORGANIZATION, error: FOREIGN_ORGANIZATION, result: FOREIGN_ORGANIZATION,
+  details: { detail: [FOREIGN_ORGANIZATION] } };
 const UI_READY = 60_000;
 
 test('H1 API: public scopes, roles, empty workspace and membership revocation',
@@ -67,33 +74,26 @@ test('H1 API: public scopes, roles, empty workspace and membership revocation',
     expect(await probe.pg('SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2',
       [`${name}-denied`, a.organizationId])).toEqual([]);
 
-    // accounts/authentication.py:314 falls back on invalid/foreign org headers.
-    // With a valid own workspace, require the exact OWN identity and project set.
+    // accounts/authentication.py refuses an organization header the user cannot use
+    // (accounts/services/scope_selection.py:selection_denied) instead of falling back
+    // to one of the user's own organizations. The organization is resolved first, so
+    // a foreign workspace header beside it is refused the same way.
     const foreignHeaders = { ...a, organizationId: b.organizationId };
-    const fallback = await scopes.send<ScopeUserInfo>(foreignHeaders, 'GET', '/accounts/user-info/');
-    expect(fallback.status).toBe(200);
-    expect(fallback.body).toMatchObject({ id: a.userId, organization: { id: a.organizationId } });
-    const fallbackProjects = await scopes.send<ProjectList>(foreignHeaders, 'GET', PROJECTS, undefined, PROJECT_QUERY);
-    expect(fallbackProjects.status).toBe(200);
-    expect(fallbackProjects.body.result.table.map(row => row.id)).toEqual([created[0]]);
-    // If BOTH headers are foreign, authentication.py:449 may choose either own
-    // workspace from the cached preference/first membership. Observed locally:
-    // own A1 rows OR empty A2, even after workspace/switch/ returns 200. This
-    // check qualifies non-disclosure, not deterministic invalid-header routing.
     const bothForeign = { ...foreignHeaders, workspaceId: b.workspaceId };
-    const bothInfo = await scopes.send<ScopeUserInfo>(bothForeign, 'GET', '/accounts/user-info/');
-    expect(bothInfo.status).toBe(200);
-    expect(bothInfo.body).toMatchObject({ id: a.userId, organization: { id: a.organizationId } });
-    const bothProjects = await scopes.send<ProjectList>(bothForeign, 'GET', PROJECTS, undefined, PROJECT_QUERY);
-    expect(bothProjects.status).toBe(200);
-    const fallbackIds = bothProjects.body.result.table.map(row => row.id);
-    expect([[], [created[0]]]).toContainEqual(fallbackIds);
-    expect(fallbackIds).not.toContain(created[1]);
-    await testInfo.attach('foreign-header-resolution', { contentType: 'application/json', body: JSON.stringify({
-      resolvedOrganizationId: bothInfo.body.organization.id, userInfoWorkspaceId: bothInfo.body.default_workspace_id,
-      projectIds: fallbackIds, allowedOwnProjectId: created[0], foreignProjectId: created[1],
-      limitation: 'Both invalid headers do not deterministically select a workspace; only non-disclosure is qualified',
-    }) });
+    const refusals = [];
+    for (const [label, actor] of [['foreign organization', foreignHeaders],
+      ['foreign organization and workspace', bothForeign]] as const) {
+      const info = await scopes.send<{ code: string }>(actor, 'GET', '/accounts/user-info/');
+      const projects = await scopes.send<{ code: string }>(actor, 'GET', PROJECTS, undefined, PROJECT_QUERY);
+      refusals.push({ label, userInfo: [info.status, info.body.code], projects: [projects.status, projects.body.code] });
+      for (const refused of [info, projects]) {
+        expect(refused.status).toBe(403);
+        // An exact match: neither A's identity nor any project row is in the body.
+        expect(refused.body).toEqual(FOREIGN_ORGANIZATION_REFUSAL);
+      }
+    }
+    await testInfo.attach('foreign-header-refusals', { contentType: 'application/json', body: JSON.stringify({
+      refusals, ownProjectId: created[0], foreignProjectId: created[1] }) });
     const noAccess = await scopes.send(scopes.withWorkspace(viewer, emptyWorkspace.id), 'GET', PROJECTS, undefined, PROJECT_QUERY);
     expect(noAccess.status).toBe(403);
 

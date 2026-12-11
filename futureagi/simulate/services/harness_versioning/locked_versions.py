@@ -60,6 +60,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     ResolvedPins,
     grades_nothing,
+    has_sub_goal_catalogue,
     resolve_run_pins,
     sub_goal_catalogue,
 )
@@ -171,11 +172,13 @@ def scorable_tasks(
     ones a run can't play: ``blocked`` holds their keys as the suite documents give
     them. Both versions are immutable, so neither is this. Only the keys read leave
     the database."""
-    catalogue = sub_goal_catalogue(
+    raw_sub_goals = (
         HarnessEnvironmentVersion._base_manager.filter(id=environment_version_id)
         .values_list("documents__sub_goals", flat=True)
         .first()
     )
+    catalogue = sub_goal_catalogue(raw_sub_goals)
+    has_catalogue = has_sub_goal_catalogue(raw_sub_goals)
     members = list(
         HarnessSuiteMember.no_workspace_objects.filter(
             suite_version_id=suite_version_id
@@ -193,7 +196,8 @@ def scorable_tasks(
     return [
         Task(scenario_id, key, _category(use_case))
         for scenario_id, key, _, use_case, sub_goals in members
-        if not grades_nothing(sub_goals, catalogue) and scenario_id not in excluded
+        if not grades_nothing(sub_goals, catalogue, has_catalogue=has_catalogue)
+        and scenario_id not in excluded
     ]
 
 

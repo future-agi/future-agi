@@ -1,12 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { isDeadTwoFactorSession } from "src/auth/two-factor-errors";
+import { passkeyCredentialBody } from "src/auth/passkey-requests";
 import { useLocation, useNavigate } from "react-router-dom";
-
-import Link from "@mui/material/Link";
-import Stack from "@mui/material/Stack";
-import TextField from "@mui/material/TextField";
-import Typography from "@mui/material/Typography";
-import LoadingButton from "@mui/lab/LoadingButton";
-import { Box } from "@mui/material";
 
 import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
@@ -20,7 +15,18 @@ import { useSnackbar } from "src/components/snackbar";
 
 import { startAuthentication } from "@simplewebauthn/browser";
 
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert,
+  BackLink,
+  Button,
+  CodeBoxes,
+  Field,
+  Head,
+  Ic,
+  LinkBtn,
+  Tile,
+} from "src/sections/auth/signal/parts";
 
 // ----------------------------------------------------------------------
 
@@ -99,14 +105,13 @@ export default function TwoFactorVerifyView() {
   // --------------- Shared helpers ---------------
 
   const handleExpiredOrInvalidError = (error) => {
-    if (
-      error?.error?.includes("expired") ||
-      error?.error?.includes("Invalid")
-    ) {
+    if (isDeadTwoFactorSession(error)) {
       sessionStorage.removeItem(TWO_FA_SESSION_KEY);
-      enqueueSnackbar("Verification session expired. Please log in again.", {
-        variant: "error",
-      });
+      // Shown on the log-in card, above the form.
+      sessionStorage.setItem(
+        "auth_error",
+        "Verification session expired. Please log in again.",
+      );
       navigate(paths.auth.jwt.login);
       return true;
     }
@@ -147,6 +152,7 @@ export default function TwoFactorVerifyView() {
     } catch (error) {
       if (!handleExpiredOrInvalidError(error)) {
         setErrorMsg("Invalid code. Please try again.");
+        setCode(""); // the boxes keep focus, so the user can type again
       }
     } finally {
       setIsSubmitting(false);
@@ -210,11 +216,10 @@ export default function TwoFactorVerifyView() {
       // Step 3: Send the credential back for verification
       const verifyResponse = await axiosInstance.post(
         endpoints.twoFactor.verify.passkey,
-        {
+        passkeyCredentialBody(assertionResponse, {
           challenge_token: challengeToken,
-          credential: JSON.stringify(assertionResponse),
           session_id: options.session_id,
-        },
+        }),
       );
 
       await handleLoginSuccess(verifyResponse.data);
@@ -242,258 +247,136 @@ export default function TwoFactorVerifyView() {
 
   // --------------- Render helpers ---------------
 
-  const renderHead = (title, subtitle) => (
-    <Stack sx={{ mb: 4 }}>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        {title}
-      </Typography>
-      <Typography
-        sx={{
-          fontSize: "12px",
-          color: "text.secondary",
-          fontFamily: "Inter",
-          mt: 1,
-        }}
-      >
-        {subtitle}
-      </Typography>
-    </Stack>
-  );
-
-  const renderErrorAlert = () =>
-    errorMsg ? (
-      <Typography
-        variant="body2"
-        sx={{
-          color: "error.main",
-          bgcolor: "error.lighter",
-          borderRadius: "4px",
-          px: 2,
-          py: 1,
-          border: "1px solid",
-          borderColor: "error.light",
-        }}
-      >
-        {errorMsg}
-      </Typography>
-    ) : null;
-
-  const renderBackToLogin = () => (
-    <Link
-      component="button"
-      type="button"
-      variant="body2"
-      color="text.secondary"
-      underline="hover"
-      onClick={() => {
-        sessionStorage.removeItem("2fa_challenge");
-        navigate(paths.auth.jwt.login);
-      }}
-      sx={{ cursor: "pointer" }}
+  const backToLogin = (
+    <BackLink
+      to={paths.auth.jwt.login}
+      onClick={() => sessionStorage.removeItem("2fa_challenge")}
     >
-      Back to login
-    </Link>
+      Back to log in
+    </BackLink>
   );
+
+  const link = (to, label, icon) =>
+    availableMethods?.includes(to) ? (
+      <LinkBtn key={to} disabled={isSubmitting} onClick={() => switchMode(to)}>
+        {icon}
+        {label}
+      </LinkBtn>
+    ) : null;
 
   // --------------- TOTP mode ---------------
 
   const renderTotpForm = () => (
-    <form onSubmit={handleTotpSubmit}>
-      <Stack spacing={2} sx={{ maxWidth: "440px" }}>
-        {renderHead(
-          "Two-factor authentication",
-          "Enter the 6-digit code from your authenticator app.",
-        )}
-
-        <TextField
-          name="totp-code"
-          label="Authentication code"
-          placeholder="Enter 6-digit code"
+    <form
+      onSubmit={handleTotpSubmit}
+      className="sg-body"
+      style={{ animation: "none" }}
+    >
+      {backToLogin}
+      <Tile>{Ic.shield(20)}</Tile>
+      <Head
+        title="Two-factor authentication"
+        sub="Enter the 6-digit code from your authenticator app."
+      />
+      <div className="sg-field">
+        <div className="sg-label">
+          <span>Authentication code</span>
+        </div>
+        <CodeBoxes
           value={code}
-          onChange={(e) => setCode(e.target.value)}
-          autoComplete="one-time-code"
-          inputProps={{ maxLength: 6 }}
-          sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-          size="medium"
+          onChange={setCode}
+          error={!!errorMsg}
+          dim={isSubmitting}
           autoFocus
         />
-
-        {renderErrorAlert()}
-
-        <LoadingButton
-          size="large"
-          fullWidth
-          color="primary"
-          type="submit"
-          variant="contained"
-          loading={isSubmitting}
-          disabled={code.length !== 6}
-        >
-          Verify
-        </LoadingButton>
-
-        <Stack spacing={1} alignItems="center">
-          {availableMethods?.includes("passkey") && (
-            <Link
-              component="button"
-              type="button"
-              variant="body2"
-              color="primary"
-              underline="hover"
-              onClick={() => switchMode("passkey")}
-              sx={{ cursor: "pointer" }}
-            >
-              Use a passkey instead
-            </Link>
-          )}
-          {availableMethods?.includes("recovery") && (
-            <Link
-              component="button"
-              type="button"
-              variant="body2"
-              color="primary"
-              underline="hover"
-              onClick={() => switchMode("recovery")}
-              sx={{ cursor: "pointer" }}
-            >
-              Use a recovery code
-            </Link>
-          )}
-          {renderBackToLogin()}
-        </Stack>
-      </Stack>
+        {errorMsg && (
+          <div className="sg-help err" role="alert">
+            {errorMsg}
+          </div>
+        )}
+      </div>
+      <Button
+        type="submit"
+        busy={isSubmitting}
+        busyLabel="Verifying"
+        disabled={code.length !== 6}
+      >
+        Verify
+      </Button>
+      <div className="sg-row">
+        {link("recovery", "Use a recovery code")}
+        {link("passkey", "Use a passkey instead", Ic.key(16))}
+      </div>
     </form>
   );
 
   // --------------- Recovery mode ---------------
 
   const renderRecoveryForm = () => (
-    <form onSubmit={handleRecoverySubmit}>
-      <Stack spacing={2} sx={{ maxWidth: "440px" }}>
-        {renderHead(
-          "Use a recovery code",
-          "Enter one of your recovery codes. Each code can only be used once.",
-        )}
-
-        <TextField
-          name="recovery-code"
-          label="Recovery code"
-          placeholder="Enter recovery code"
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          autoComplete="off"
-          sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-          size="medium"
-          autoFocus
-        />
-
-        {renderErrorAlert()}
-
-        <LoadingButton
-          size="large"
-          fullWidth
-          color="primary"
-          type="submit"
-          variant="contained"
-          loading={isSubmitting}
-          disabled={!code.trim()}
-        >
-          Verify
-        </LoadingButton>
-
-        <Stack spacing={1} alignItems="center">
-          {availableMethods?.includes("totp") && (
-            <Link
-              component="button"
-              type="button"
-              variant="body2"
-              color="primary"
-              underline="hover"
-              onClick={() => switchMode("totp")}
-              sx={{ cursor: "pointer" }}
-            >
-              Use authenticator app instead
-            </Link>
-          )}
-          {availableMethods?.includes("passkey") && (
-            <Link
-              component="button"
-              type="button"
-              variant="body2"
-              color="primary"
-              underline="hover"
-              onClick={() => switchMode("passkey")}
-              sx={{ cursor: "pointer" }}
-            >
-              Use a passkey instead
-            </Link>
-          )}
-          {renderBackToLogin()}
-        </Stack>
-      </Stack>
+    <form
+      onSubmit={handleRecoverySubmit}
+      className="sg-body"
+      style={{ animation: "none" }}
+    >
+      {backToLogin}
+      <Tile>{Ic.shield(20)}</Tile>
+      <Head
+        title="Use a recovery code"
+        sub="Enter one of your recovery codes. Each code can only be used once."
+      />
+      <Field
+        name="recovery-code"
+        label="Recovery code"
+        placeholder="Enter recovery code"
+        value={code}
+        onChange={(e) => setCode(e.target.value)}
+        autoComplete="off"
+        autoFocus
+        dim={isSubmitting}
+        error={errorMsg || undefined}
+      />
+      <Button
+        type="submit"
+        busy={isSubmitting}
+        busyLabel="Verifying"
+        disabled={!code.trim()}
+      >
+        Verify
+      </Button>
+      <div className="sg-row">
+        {link("totp", "Use authenticator app instead")}
+        {link("passkey", "Use a passkey instead", Ic.key(16))}
+      </div>
     </form>
   );
 
   // --------------- Passkey mode ---------------
 
   const renderPasskeyForm = () => (
-    <Stack spacing={2} sx={{ maxWidth: "440px" }}>
-      {renderHead(
-        "Verify with passkey",
-        "Use your passkey to complete sign in.",
+    <>
+      {backToLogin}
+      <Tile>{Ic.key(20)}</Tile>
+      <Head
+        title="Verify with passkey"
+        sub="Use your passkey to complete sign in."
+      />
+      {errorMsg && (
+        <Alert kind={/cancelled/i.test(errorMsg) ? "warn" : "bad"}>
+          {errorMsg}
+        </Alert>
       )}
-
-      {renderErrorAlert()}
-
-      <LoadingButton
-        size="large"
-        fullWidth
-        color="primary"
-        variant="contained"
-        loading={isSubmitting}
+      <Button
+        busy={isSubmitting}
+        busyLabel="Waiting for your passkey"
         onClick={handlePasskeySubmit}
       >
         Verify with passkey
-      </LoadingButton>
-
-      <Stack spacing={1} alignItems="center">
-        {availableMethods?.includes("totp") && (
-          <Link
-            component="button"
-            type="button"
-            variant="body2"
-            color="primary"
-            underline="hover"
-            onClick={() => switchMode("totp")}
-            sx={{ cursor: "pointer" }}
-          >
-            Use authenticator app instead
-          </Link>
-        )}
-        {availableMethods?.includes("recovery") && (
-          <Link
-            component="button"
-            type="button"
-            variant="body2"
-            color="primary"
-            underline="hover"
-            onClick={() => switchMode("recovery")}
-            sx={{ cursor: "pointer" }}
-          >
-            Use a recovery code
-          </Link>
-        )}
-        {renderBackToLogin()}
-      </Stack>
-    </Stack>
+      </Button>
+      <div className="sg-row">
+        {link("totp", "Use authenticator app instead")}
+        {link("recovery", "Use a recovery code")}
+      </div>
+    </>
   );
 
   // --------------- Main render ---------------
@@ -515,41 +398,8 @@ export default function TwoFactorVerifyView() {
   }
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      {/* Left Side - Form */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            paddingY: "100px",
-            width: "100%",
-            px: 10,
-            height: "fit-content",
-          }}
-        >
-          {renderContent()}
-        </Box>
-      </Box>
-
-      {/* Right Side - Image with Text Overlay */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthSignalLayout mode="login" stepKey={mode}>
+      {renderContent()}
+    </AuthSignalLayout>
   );
 }

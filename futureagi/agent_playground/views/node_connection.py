@@ -61,6 +61,13 @@ class NodeConnectionCrudViewSet(ModelViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             data = serializer.validated_data
+            node_ids = {data["source_node_id"], data["target_node_id"]}
+            # A node outside this version answers exactly like a missing one.
+            in_version = Node.no_workspace_objects.filter(
+                id__in=node_ids, graph_version=version
+            ).count()
+            if in_version != len(node_ids):
+                raise Node.DoesNotExist
 
             with transaction.atomic():
                 nc = NodeConnection(

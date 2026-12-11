@@ -66,13 +66,29 @@ describe("sdkUrlsFrom", () => {
     });
   });
 
-  // A hint then leaves the URL lines out rather than show half a pair or
-  // guess a host.
+  it("keeps apiUrl when traces_url is empty, as on DEV Cloud without a public collector", () => {
+    expect(
+      sdkUrlsFrom({
+        mode: "cloud",
+        sdk_urls: { api_url: "https://dev.api.futureagi.com/", traces_url: "" },
+      }),
+    ).toEqual({
+      apiUrl: "https://dev.api.futureagi.com",
+      tracesUrl: "",
+    });
+    expect(
+      sdkUrlsFrom({ sdk_urls: { api_url: "https://fi.acme.test" } }),
+    ).toEqual({
+      apiUrl: "https://fi.acme.test",
+      tracesUrl: "",
+    });
+  });
+
+  // A hint then leaves the URL lines out rather than guess a host.
   it.each([
     ["no answer yet", undefined],
     ["Future AGI Cloud", CLOUD],
     ["a server that predates the field", { mode: "oss" }],
-    ["no traces URL", { sdk_urls: { api_url: "https://fi.acme.test" } }],
     ["a blank API URL", { sdk_urls: { api_url: " / ", traces_url: "x" } }],
   ])("is null for %s", (_, info) => {
     expect(sdkUrlsFrom(info)).toBeNull();

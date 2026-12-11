@@ -586,8 +586,9 @@ export default function RunTraceTable({
     isLoading || error || Object.keys(serverFilters).length
       ? null
       : pageIds.length > 0;
-  // The header reads the run from this table's response on this tab, so a
-  // failed calls request is its failed load too.
+  // Unless a filter narrows its counts, the header reads the run from this
+  // table's response on this tab, so a failed calls request is its failed
+  // load too.
   useEffect(() => {
     onLoadErrorChange?.(error ?? null);
   }, [error, onLoadErrorChange]);
@@ -1084,7 +1085,8 @@ export default function RunTraceTable({
             flexWrap="wrap"
             useFlexGap
             justifyContent="space-between"
-            sx={{ columnGap: 2, rowGap: 1.25 }}
+            // The run's tabs above already leave a gap; no top padding on top of it.
+            sx={{ columnGap: 2, rowGap: 1.25, pt: 0 }}
           >
             {title}
             {action}

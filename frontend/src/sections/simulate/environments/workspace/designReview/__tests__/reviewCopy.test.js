@@ -20,12 +20,6 @@ describe("design review copy", () => {
     expect(REVIEW_COPY.writtenAfterApproval(scenarios, useCases)).toBe(text);
   });
 
-  it("says what happened to a removed item in a sentence", () => {
-    expect(REVIEW_COPY.removedFromPlan(REVIEW_COPY.theUseCase)).toBe(
-      "The use case was removed from the plan.",
-    );
-  });
-
   it("does not invite typing while the console waits on its questions", () => {
     expect(CONSOLE_COPY.empty).not.toMatch(/typing/);
   });

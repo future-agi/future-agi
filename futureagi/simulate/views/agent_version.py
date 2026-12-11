@@ -119,12 +119,18 @@ class AgentVersionListView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(versions, request)
 
+            page_number = getattr(getattr(paginator, "page", None), "number", None)
+            latest_version_id = (
+                result_page[0].id
+                if page_number == 1 and result_page
+                else versions.values_list("id", flat=True).first()
+            )
             serializer = AgentVersionListResponseSerializer(
                 result_page,
                 many=True,
                 context={
                     **version_list_context(result_page or []),
-                    "latest_version_id": versions.values_list("id", flat=True).first(),
+                    "latest_version_id": latest_version_id,
                 },
             )
             return paginator.get_paginated_response(serializer.data)
