@@ -132325,6 +132325,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Marked required on the environment: a failing score fails the call.",
           type: "boolean",
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     SimulateRunV3FunctionCall: {
@@ -145645,6 +145661,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["evaluation", "sub_goal"],
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     HarnessCompareGroup: {
@@ -149980,7 +150012,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reason: {
           title: "Reason",
           type: "string",
-          maxLength: 2000,
           "x-nullable": true,
         },
         judged: {
@@ -192589,6 +192620,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Grader reason from the first failing trial, else the first trial with a reason.",
           type: "string",
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
         },
         values: {
           title: "Values",

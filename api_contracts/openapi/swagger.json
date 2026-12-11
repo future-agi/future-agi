@@ -214831,6 +214831,25 @@
                         "evaluation",
                         "sub_goal"
                     ]
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_kind": {
+                    "title": "Subject kind",
+                    "type": "string",
+                    "enum": [
+                        "task",
+                        "worker"
+                    ]
+                },
+                "worker_id": {
+                    "title": "Worker id",
+                    "description": "The worker whose own check this is.",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -215429,6 +215448,25 @@
                     "title": "Required",
                     "description": "Marked required on the environment: a failing score fails the call.",
                     "type": "boolean"
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_kind": {
+                    "title": "Subject kind",
+                    "type": "string",
+                    "enum": [
+                        "task",
+                        "worker"
+                    ]
+                },
+                "worker_id": {
+                    "title": "Worker id",
+                    "description": "The worker whose own check this is.",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -229545,7 +229583,6 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string",
-                    "maxLength": 2000,
                     "x-nullable": true
                 },
                 "judged": {
@@ -245893,6 +245930,25 @@
                     "title": "Reason",
                     "description": "Grader reason from the first failing trial, else the first trial with a reason.",
                     "type": "string"
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_kind": {
+                    "title": "Subject kind",
+                    "type": "string",
+                    "enum": [
+                        "task",
+                        "worker"
+                    ]
+                },
+                "worker_id": {
+                    "title": "Worker id",
+                    "description": "The worker whose own check this is.",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "values": {
                     "title": "Values",
