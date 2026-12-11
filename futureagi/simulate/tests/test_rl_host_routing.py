@@ -7,7 +7,8 @@ from django.urls import resolve
 
 from accounts.tests.test_rbac_regressions import _make_workspace_user
 from simulate.tests.test_rl_front_door import _Client, published_lock, trainer_client
-from tfc.constants.roles import Level, OrganizationRoles
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.rl_host_routing import apply_rl_api_hosts, rl_api_base_url
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 
@@ -241,16 +242,21 @@ def test_rl_access_base_url_uses_rl_host_when_configured(
     from django.test import RequestFactory
 
     lock = published_lock(user, workspace, storage, monkeypatch)
-    authed = trainer_client(user, workspace)
+    authed = _Client()
+    authed.force_authenticate(user=user)
+    ws_header = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
 
     with override_settings(RL_API_HOSTS=[]):
         resp_default = authed.get(
             f"/simulate/api/rl-access/{lock.environment_id}/",
             HTTP_HOST="api.example.com",
+            **ws_header,
         )
         assert resp_default.status_code == 200
+        body_default = resp_default.json()
+        body_default = body_default.get("result", body_default)
         assert (
-            resp_default.json()["lock"]["base_url"]
+            body_default["lock"]["base_url"]
             == "http://api.example.com/simulate/api/rl/v1"
         )
 
@@ -258,9 +264,12 @@ def test_rl_access_base_url_uses_rl_host_when_configured(
         resp_rl = authed.get(
             f"/simulate/api/rl-access/{lock.environment_id}/",
             HTTP_HOST="api.example.com",
+            **ws_header,
         )
         assert resp_rl.status_code == 200
-        assert resp_rl.json()["lock"]["base_url"] == "http://rl.example.com"
+        body_rl = resp_rl.json()
+        body_rl = body_rl.get("result", body_rl)
+        assert body_rl["lock"]["base_url"] == "http://rl.example.com"
 
     with override_settings(RL_API_HOSTS=["rl.localhost"]):
         req = RequestFactory().get("/", HTTP_HOST="localhost:8000")
