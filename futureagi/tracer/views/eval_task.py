@@ -54,7 +54,7 @@ from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, withholds_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -90,6 +90,7 @@ from tracer.serializers.eval_task import (
     EvalTaskUsageQuerySerializer,
     EvalTaskUsageResponseSerializer,
 )
+from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
@@ -1878,6 +1879,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         workspace = getattr(self.request, "workspace", None)
         queryset = queryset.filter(organization_id=organization_id, deleted=False)
         if not workspace:
+            # A request that reads no workspace rows reads no project.
+            if withholds_workspace_rows(self.request):
+                return queryset.none()
             return queryset
         if getattr(workspace, "is_default", False):
             return queryset.filter(
@@ -2075,9 +2079,12 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         kwargs["partial"] = True
         return self._locked_detail_edit(request, *args, **kwargs)
 
+    @transaction.atomic
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
         # don't outlive the deleted task (mirrors mark_eval_tasks_deleted).
+        # Its Instant eval run ends with it; the workflow pauses on commit.
+        end_instant_runs([instance.id])
         now = timezone.now()
         EvalTaskLogger.objects.filter(eval_task_id=instance.id).update(
             deleted=True, deleted_at=now
@@ -3029,16 +3036,21 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 str(task_id) for task_id in eval_tasks.values_list("id", flat=True)
             ]
 
-            eval_tasks.update(
-                deleted=True, deleted_at=timezone.now(), status=EvalTaskStatus.DELETED
-            )
+            with transaction.atomic():
+                # Their Instant eval runs end with them; workflows pause on commit.
+                end_instant_runs(scoped_task_ids)
+                eval_tasks.update(
+                    deleted=True,
+                    deleted_at=timezone.now(),
+                    status=EvalTaskStatus.DELETED,
+                )
 
-            EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
-                deleted=True, deleted_at=timezone.now()
-            )
-            soft_delete_eval_results(
-                EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
-            )
+                EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
+                    deleted=True, deleted_at=timezone.now()
+                )
+                soft_delete_eval_results(
+                    EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
+                )
 
             return self._gm.success_response(
                 {"message": "Eval tasks marked as deleted successfully"}

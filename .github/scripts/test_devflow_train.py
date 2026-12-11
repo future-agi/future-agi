@@ -3032,6 +3032,49 @@ class UnmergeableInTheQueue(unittest.TestCase):
             train.tick(Slow(self.payload(), []), REQUIRED, cfg(conflict_check="on"), live)
         self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
 
+    def test_unmergeable_with_head_commit_is_not_tracked_or_rebuilt(self):
+        payload = self.payload()
+        payload["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            second = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [{"action": "wait", "rollup": 70}])
+        self.assertEqual(live.unmergeable, {})
+        self.assertEqual(app.log, [])
+
+    def test_head_commit_dropping_to_none_starts_timer_on_none_sighting(self):
+        with_commit = self.payload()
+        with_commit["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        without_commit = self.payload()
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            t0 = train.tick(RedReader(with_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t0["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            t1_at = clock[0]
+            t1 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t1["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: t1_at})
+            clock[0] += train.UNMERGEABLE_SECONDS - 1
+            t2 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t2["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            clock[0] += 1
+            t3 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(t3["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 3 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
     def test_a_failed_rollup_write_does_not_stop_the_next_rollup_or_the_batches(self):
         nodes = [rollup_node(70, [(1, sha(1))], in_queue=True), rollup_node(71, [(2, sha(2))], in_queue=True)]
         now = 1_800_000_000
@@ -5705,10 +5748,19 @@ class ConflictCheck(unittest.TestCase):
         self.assertIn("would rebuild", logged["why"])
 
     def test_track_unmergeable_keeps_the_first_sighting_and_forgets_a_recovery(self):
-        entries = [{"state": "UNMERGEABLE", "pullRequest": {"number": 70}},
-                   {"state": "QUEUED", "pullRequest": {"number": 71}}]
-        self.assertEqual(train.track_unmergeable({70: 5.0, 71: 5.0}, entries, 9.0), {70: 5.0})
-        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0})
+        entries = [{"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 70}},
+                   {"state": "QUEUED", "pullRequest": {"number": 71}},
+                   {"state": "UNMERGEABLE", "headCommit": {"oid": "g72"}, "pullRequest": {"number": 72}},
+                   {"state": "UNMERGEABLE", "pullRequest": {"number": 73}}]
+        self.assertEqual(
+            train.track_unmergeable({70: 5.0, 71: 5.0, 72: 5.0}, entries, 9.0),
+            {70: 5.0, 73: 9.0},
+        )
+        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0, 73: 9.0})
+        transitioned = [
+            {"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 72}},
+        ]
+        self.assertEqual(train.track_unmergeable({}, transitioned, 20.0), {72: 20.0})
 
     def test_a_deferred_member_waits_until_dev_or_its_head_moves(self):
         payload = data([pr_node(n) for n in (1, 2, 3)])

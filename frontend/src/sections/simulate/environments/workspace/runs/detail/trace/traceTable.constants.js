@@ -17,12 +17,15 @@ import {
   evaluations aren't listed here: they come from the calls API, and the picker
   offers each one on its own.
 */
+export const CHECKBOX_COL_WIDTH = 44;
+export const CALL_DETAILS_COL_WIDTH = 360;
+
 export const TRACE_COLUMNS = [
   {
     key: "callDetails",
     label: "Run details",
     defaultOn: true,
-    width: 200,
+    width: CALL_DETAILS_COL_WIDTH,
     group: "Run details",
   },
   {
@@ -249,6 +252,19 @@ export const pinnedLeftSx = {
   bgcolor: "background.paper",
 };
 
+// Right hairline on the last sticky-left column, drawn as a shadow so it
+// overlaps the next column's left divider rather than doubling it.
+export const pinnedEdgeSx = {
+  boxShadow: (theme) => `1px 0 0 ${theme.palette.divider}`,
+};
+
+// Fixed width for the Run details column across band, header, group and call rows.
+export const callDetailsWidthSx = {
+  width: CALL_DETAILS_COL_WIDTH,
+  minWidth: CALL_DETAILS_COL_WIDTH,
+  maxWidth: CALL_DETAILS_COL_WIDTH,
+};
+
 export const bandCellSx = {
   typography: "s3",
   fontWeight: 500,
@@ -384,7 +400,7 @@ export const TEXT_COL_WIDTH = { long: 260, short: 200 };
 
 // The head width of each fixed column.
 export const TRACE_HEAD_WIDTH = {
-  callDetails: 200,
+  callDetails: CALL_DETAILS_COL_WIDTH,
   persona: 200,
   scenario: TEXT_COL_WIDTH.long,
   situation: TEXT_COL_WIDTH.long,
