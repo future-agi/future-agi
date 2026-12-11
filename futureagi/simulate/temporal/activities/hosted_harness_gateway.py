@@ -155,9 +155,15 @@ async def record_hosted_harness_launch_failure(
                 "no call was attempted."
             ),
         }
+        checkpoint_fields: list[str] = []
         if input.code and not input.retryable:
             # A refusal reads in its own words, not as a stop to run again.
             job.failure["retryable"] = False
+            from simulate.services.harness_build_checkpoint import (
+                clear_build_checkpoint_on_commit,
+            )
+
+            checkpoint_fields = clear_build_checkpoint_on_commit(job)
         job.terminal_at = timezone.now()
         job.save(
             update_fields=[
@@ -166,6 +172,7 @@ async def record_hosted_harness_launch_failure(
                 "failure",
                 "terminal_at",
                 "updated_at",
+                *checkpoint_fields,
             ]
         )
         # Keep the launch diagnostic on a person's open calls, independently
@@ -315,11 +322,25 @@ async def cancel_hosted_harness_attempt(
         attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
             "job", "job__organization"
         ).get(id=input.attempt_id)
-        reason = attempt.job.cancel_reason or "user_canceled"
+        job = attempt.job
+        ended_states = {
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+        }
+        if attempt.attempt_number < job.current_attempt_number or (
+            attempt.cleanup_verified_at is not None
+            and job.cancel_requested_at is None
+            and job.state not in ended_states
+        ):
+            # A stale cancel activity must not stop a job that was already resumed onto
+            # a newer attempt or cleared cancellation after cleanup completed.
+            return str(HostedHarnessJob.State.CANCELED)
+        reason = job.cancel_reason or "user_canceled"
         job = HostedHarnessGateway(require_provider=False).cancel(
-            attempt.job, reason=reason, await_seal=True
+            job, reason=reason, await_seal=True, attempt_id=attempt.id
         )
-        return job.state
+        return str(job.state)
 
     try:
         state = await _run_db(_cancel)

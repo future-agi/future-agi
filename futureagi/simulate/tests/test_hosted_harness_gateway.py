@@ -3217,7 +3217,7 @@ def test_a_stop_during_the_uploads_never_starts_the_guest(
     asked = []
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._ask_harness_to_build",
-        lambda *args: asked.append(args),
+        lambda *args, **kwargs: asked.append(args),
     )
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",

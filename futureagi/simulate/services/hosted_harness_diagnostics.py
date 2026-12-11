@@ -64,11 +64,19 @@ _SENSITIVE_ASSIGNMENT = re.compile(
         \s*[:=]\s*
         ["']?
     )
-    [^"',}\s]+
+    (?:(?<=")[^"\n]+|(?<=')[^'\n]+|[^"',}\s]+)
     """
 )
+_ENV_SECRET_ASSIGNMENT = re.compile(
+    r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)S?\s*=\s*[\"']?)"
+    r"(?:(?<=\")[^\"\n]+|(?<=')[^'\n]+|[^\s\"'=,;&][^\s\"',;&]*)"
+)
+_BASIC_AUTH = re.compile(
+    r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?basic\s+)[A-Za-z0-9+/=._~-]+"
+)
 _PRIVATE_KEY = re.compile(
-    r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----",
+    r"-----BEGIN [^-\n]*PRIVATE KEY-----"
+    r"(?:.*?-----END [^-\n]*PRIVATE KEY-----|[A-Za-z0-9+/=\s]*)",
     re.DOTALL,
 )
 _JWT_TOKEN = re.compile(
@@ -76,14 +84,12 @@ _JWT_TOKEN = re.compile(
 )
 _AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b")
 _PROVIDER_API_KEY = re.compile(
-    r"\b(?:fagi_ep_|sk-(?:proj-|live-|test-|ant-)?|pk_(?:live|test)_|rk_(?:live|test)_"
-    r"|gh[pousr]_|glpat-|xox[baprs]-|AIza)[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])"
+    r"\b(?:fagi_ep_|sk-(?:proj-|live-|test-|ant-)?|(?:sk|pk|rk)_(?:live|test)_"
+    r"|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|xapp-|whsec_|hf_|AIza)"
+    r"[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])"
 )
 _GENERIC_PK_KEY = re.compile(r"\bpk_[A-Za-z0-9_-]{20,}\b")
-_URL_CREDENTIALS = re.compile(
-    r"(?i)(\b(?:https?|postgres(?:ql)?|mysql|redis|rediss|amqp|amqps"
-    r"|mongodb(?:\+srv)?)://[^/\s:@]+:)[^@\s/]+(@)"
-)
+_URL_CREDENTIALS = re.compile(r"(?i)(\b[a-z][a-z0-9+.\-]{0,20}://[^/\s:@]+:)[^\s/]+(@)")
 _SCOPE_SEGMENT = re.compile(r"^[a-z0-9_-]{1,32}$")
 _AUTHORED_CUT = re.compile(r"\n(?=\[truncated after \d+ of \d+ bytes\]$)", re.MULTILINE)
 _CUT_TOKEN_LIMIT_CHARS = 4096
@@ -235,12 +241,14 @@ def _redact(text: str, secret_fragments: Iterable[str]) -> str:
         redacted = redacted.replace(secret, "[REDACTED]")
     redacted = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", redacted)
     redacted = _URL_CREDENTIALS.sub(r"\1[REDACTED]\2", redacted)
+    redacted = _BASIC_AUTH.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)
     redacted = _QUERY_TOKEN.sub(r"\1[REDACTED]", redacted)
     redacted = _JWT_TOKEN.sub("[REDACTED]", redacted)
     redacted = _AWS_ACCESS_KEY.sub("[REDACTED]", redacted)
     redacted = _PROVIDER_API_KEY.sub("[REDACTED]", redacted)
     redacted = _GENERIC_PK_KEY.sub("[REDACTED]", redacted)
+    redacted = _ENV_SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", redacted)
     return _SENSITIVE_ASSIGNMENT.sub(r"\1[REDACTED]", redacted)
 
 
