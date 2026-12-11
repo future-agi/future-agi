@@ -132,3 +132,20 @@ def test_run_prompt_stats_view_empty_prompt_ids_returns_null_avg_time():
 
     assert resp.status_code == 200
     assert resp.data["result"]["avg_time"] is None
+
+
+@pytest.mark.unit
+def test_delete_column_view_reraises_http404_instead_of_500():
+    """OME-1517: DeleteColumnView must propagate Http404 as 404 (never catch into 500)."""
+    from django.http import Http404
+
+    from model_hub.views.develop_dataset import DeleteColumnView
+
+    view = DeleteColumnView()
+    request = MagicMock()
+    with patch(
+        "model_hub.views.develop_dataset.get_object_or_404",
+        side_effect=Http404("Dataset not found"),
+    ):
+        with pytest.raises(Http404):
+            view.delete(request, "00000000-0000-0000-0000-000000000000", "col-missing")

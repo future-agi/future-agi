@@ -48,8 +48,19 @@ func newRedisClient(addr, password string, getenv func(string) string) (*redis.C
 		if err != nil || dbNum < 0 {
 			return nil, errors.New("FI_AUTH_REDIS_DB must be a non-negative integer")
 		}
+		if urlHadExplicitDB && opts.DB != dbNum {
+			return nil, errors.New("FI_AUTH_REDIS_DB conflicts with Redis DB in FI_AUTH_REDIS_ADDR")
+		}
 		if !urlHadExplicitDB {
 			opts.DB = dbNum
+		}
+	}
+	// Startup guard: if REDIS_URL is also present in the process environment, fail
+	// fast when its DB disagrees with the collector's selected Redis DB so usage
+	// events are never written to a different DB than the consumer reads.
+	if redisURL := strings.TrimSpace(getenv("REDIS_URL")); redisURL != "" {
+		if parsedApp, err := redis.ParseURL(redisURL); err == nil && parsedApp.DB != opts.DB {
+			return nil, errors.New("collector Redis DB conflicts with REDIS_URL DB")
 		}
 	}
 	tlsFlag := strings.ToLower(strings.TrimSpace(getenv("FI_REDIS_TLS")))

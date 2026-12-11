@@ -100,3 +100,38 @@ def test_utc_isoformat_handles_naive_and_aware_timestamps():
     aware = datetime(2026, 6, 1, 12, 30, 0, tzinfo=UTC)
     assert _utc_isoformat(naive) == "2026-06-01T12:30:00+00:00"
     assert _utc_isoformat(aware) == "2026-06-01T12:30:00+00:00"
+
+
+@pytest.mark.unit
+def test_pass_fail_empty_buckets_return_none_instead_of_zero():
+    """OME-1565: empty PASS_FAIL buckets must return None/null (never 0), while
+    real 0.0% pass rates remain 0.0."""
+    from tracer.services.clickhouse.query_builders.eval_metrics import (
+        PASS_FAIL,
+        EvalMetricsQueryBuilder,
+    )
+
+    start = datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC)
+    end = datetime(2026, 10, 20, 15, 59, 0, tzinfo=UTC)
+    builder = EvalMetricsQueryBuilder(
+        custom_eval_config_id=str(uuid4()),
+        project_id=str(uuid4()),
+        start_date=start,
+        end_date=end,
+        interval="hour",
+        eval_output_type=PASS_FAIL,
+        eval_name="Accuracy",
+    )
+
+    # 1) Completely empty result set -> all buckets are None (not 0)
+    empty_res = builder.format_result([], [])
+    assert [p["value"] for p in empty_res["data"]] == [None, None, None, None]
+
+    # 2) Partial buckets: 12:00=75.0, 13:00=missing, 14:00=0.0 (real fail), 15:00=explicit None
+    rows = [
+        (datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC), 75.0),
+        (datetime(2026, 10, 20, 14, 0, 0, tzinfo=UTC), 0.0),
+        (datetime(2026, 10, 20, 15, 0, 0, tzinfo=UTC), None),
+    ]
+    partial_res = builder.format_result(rows, ["time_bucket", "value"])
+    assert [p["value"] for p in partial_res["data"]] == [75.0, None, 0.0, None]
