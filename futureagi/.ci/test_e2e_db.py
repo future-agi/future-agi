@@ -162,7 +162,7 @@ if args == ["compose", "ps", "--status", "running", "--services"]:
     sys.exit(0)
 if args[:2] == ["compose", "stop"]:
     sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
-if args[:5] == ["compose", "exec", "-T", "app", "supervisorctl"]:
+if args[:5] == ["compose", "exec", "-T", "app", "sh"]:
     sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
 assert args[:4] == ["compose", "exec", "-T", "postgres"], args
 program, rest = args[4], args[5:]
@@ -2683,8 +2683,12 @@ class ControlTest(Workspace):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = (self.state / "calls").read_text().splitlines()
         sup_call = (
-            "compose exec -T app supervisorctl stop"
-            " api collector gateway sandbox web objects"
+            "compose exec -T app sh -c"
+            " if [ -f /run/futureagi/supervisord.conf ]; then"
+            " exec supervisorctl -c /run/futureagi/supervisord.conf"
+            " stop api worker collector gateway sandbox web objects;"
+            " else exec supervisorctl -c /etc/futureagi/supervisord.conf"
+            " stop api collector gateway sandbox web objects; fi"
         )
         stop_call = "compose stop -t 5 code-executor mock-llm"
         migrate_call = (

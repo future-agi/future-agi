@@ -237,8 +237,10 @@ quiesce_stack() {
         esac
       done <<< "$running"
       if [[ $app_running == true ]]; then
-        logged quiesce-app 60 bin/e2e compose exec -T app \
-          supervisorctl stop api collector gateway sandbox web objects || true
+        # deploy/standalone/bin/start runs supervisord with /run/futureagi/supervisord.conf
+        # in split-worker mode (adding [program:worker]) or /etc/futureagi/supervisord.conf.
+        logged quiesce-app 60 bin/e2e compose exec -T app sh -c \
+          'if [ -f /run/futureagi/supervisord.conf ]; then exec supervisorctl -c /run/futureagi/supervisord.conf stop api worker collector gateway sandbox web objects; else exec supervisorctl -c /etc/futureagi/supervisord.conf stop api collector gateway sandbox web objects; fi' || true
       fi
       ;;
   esac

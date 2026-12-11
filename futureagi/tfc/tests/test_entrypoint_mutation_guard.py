@@ -954,6 +954,12 @@ def _run_temporal_worker_branch(
         f"{tail}\n"
     )
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    for key in (
+        "TEMPORAL_WORKER_RELOAD",
+        "TEMPORAL_TARGET_MEMORY_USAGE",
+        "TEMPORAL_EXCLUDED_QUEUES",
+    ):
+        env.pop(key, None)
     return subprocess.run(
         ["bash", str(script)],
         cwd=tmp_path,
