@@ -2,8 +2,15 @@ import time
 from io import BytesIO
 
 import av
-import requests
 import structlog
+from app.utils.outbound_guard import (
+    MAX_AUDIO_FILE_SIZE,
+    BodyTooLarge,
+    FetchError,
+    SsrfBlocked,
+    safe_fetch,
+    storage_endpoint_address,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -24,7 +31,14 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
 
     for attempt in range(max_retries):
         try:
-            response = requests.get(audio_url, timeout=timeout, headers=headers)
+            response = safe_fetch(
+                audio_url,
+                method="GET",
+                timeout=timeout,
+                max_bytes=MAX_AUDIO_FILE_SIZE,
+                headers=headers,
+                refuse_address=storage_endpoint_address,
+            )
             if response.status_code == 200:
                 # Get the content directly
                 audio_data = response.content
@@ -127,8 +141,14 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
                     f"Failed to download audio. Status Code: {response.status_code}"
                 )
 
-        except requests.exceptions.RequestException as e:
-            logger.exception(f"Attempt {attempt + 1} failed with error: {e}")
+        except (SsrfBlocked, BodyTooLarge):
+            raise
+        except (FetchError, TimeoutError) as e:
+            logger.exception(
+                "audio_download_attempt_failed",
+                attempt=attempt + 1,
+                error=str(e),
+            )
             time.sleep(2**attempt)
 
     raise ValueError("ERROR_DOWNLOADING_AUDIO: Max retries exceeded")
