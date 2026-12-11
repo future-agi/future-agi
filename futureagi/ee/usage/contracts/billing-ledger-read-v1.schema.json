@@ -357,14 +357,13 @@
         "source_ref",
         "request_id",
         "model",
-        "markup_bps",
         "price_catalog_version",
         "gateway_catalog_snapshot_id",
         "stripe_ref",
         "expires_at",
         "category"
       ],
-      "description": "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
+      "description": "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
       "properties": {
         "id": { "$ref": "#/$defs/Uuid" },
         "kind": { "$ref": "#/$defs/Kind" },
@@ -403,9 +402,6 @@
         "source_ref": { "$ref": "#/$defs/Str255" },
         "request_id": { "$ref": "#/$defs/Str255" },
         "model": { "$ref": "#/$defs/Str255" },
-        "markup_bps": {
-          "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }]
-        },
         "price_catalog_version": {
           "anyOf": [{ "$ref": "#/$defs/CatalogId" }, { "type": "null" }]
         },
