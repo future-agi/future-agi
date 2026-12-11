@@ -1170,6 +1170,7 @@ import type {
   ModelHubSkillsEvidenceAnnotationsListParams,
   ModelHubSkillsFilterValuesListParams,
   ModelHubSkillsImportCreateBody,
+  ModelHubSkillsImportPlansCreateBody,
   ModelHubSkillsImportPreviewCreateBody,
   ModelHubSkillsIntakePreviewCreateBody,
   ModelHubSkillsIntakeReceiptsListParams,
@@ -1725,6 +1726,8 @@ import type {
   SkillsContextTestAckResponseApi,
   SkillsContextTestPreviewResponseApi,
   SkillsContextTestSuiteResponseApi,
+  SkillsContextUploadPublishInputApi,
+  SkillsContextUploadReviseInputApi,
   SkillsCredentialIssuedResponseApi,
   SkillsCredentialPageResponseApi,
   SkillsDecisionReceiptResponseApi,
@@ -1831,6 +1834,8 @@ import type {
   SkillsTestingOptionsResponseApi,
   SkillsTraceSkillsResultResponseApi,
   SkillsUnprocessableErrorApi,
+  SkillsUploadPlanResponseApi,
+  SkillsUploadPublishResultResponseApi,
   SkillsUsageResponseApi,
   SkillsVersionDetailResponseApi,
   SkillsVersionInspectionResponseApi,
@@ -65727,6 +65732,332 @@ export const modelHubSkillsImportCreate = async (
       ...options,
       method: "POST",
       body: formData,
+    },
+  );
+};
+
+export type modelHubSkillsImportPlansCreateResponse200 = {
+  data: SkillsUploadPlanResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsImportPlansCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsImportPlansCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsImportPlansCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsImportPlansCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsImportPlansCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsImportPlansCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsImportPlansCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsImportPlansCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsImportPlansCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsImportPlansCreateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsImportPlansCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsImportPlansCreateResponseSuccess =
+  modelHubSkillsImportPlansCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsImportPlansCreateResponseError = (
+  | modelHubSkillsImportPlansCreateResponse400
+  | modelHubSkillsImportPlansCreateResponse401
+  | modelHubSkillsImportPlansCreateResponse403
+  | modelHubSkillsImportPlansCreateResponse404
+  | modelHubSkillsImportPlansCreateResponse409
+  | modelHubSkillsImportPlansCreateResponse410
+  | modelHubSkillsImportPlansCreateResponse413
+  | modelHubSkillsImportPlansCreateResponse422
+  | modelHubSkillsImportPlansCreateResponse428
+  | modelHubSkillsImportPlansCreateResponse503
+  | modelHubSkillsImportPlansCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsImportPlansCreateResponse =
+  | modelHubSkillsImportPlansCreateResponseSuccess
+  | modelHubSkillsImportPlansCreateResponseError;
+
+export const getModelHubSkillsImportPlansCreateUrl = () => {
+  return `/model-hub/skills/import/plans/`;
+};
+
+export const modelHubSkillsImportPlansCreate = async (
+  modelHubSkillsImportPlansCreateBody?: ModelHubSkillsImportPlansCreateBody,
+  options?: RequestInit,
+): Promise<modelHubSkillsImportPlansCreateResponse> => {
+  const formData = new FormData();
+  if (modelHubSkillsImportPlansCreateBody?.files !== undefined) {
+    formData.append(`files`, modelHubSkillsImportPlansCreateBody.files);
+  }
+
+  return apiMutator<modelHubSkillsImportPlansCreateResponse>(
+    getModelHubSkillsImportPlansCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      body: formData,
+    },
+  );
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse200 = {
+  data: SkillsUploadPublishResultResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponseSuccess =
+  modelHubSkillsImportPlansPublishCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsImportPlansPublishCreateResponseError = (
+  | modelHubSkillsImportPlansPublishCreateResponse400
+  | modelHubSkillsImportPlansPublishCreateResponse401
+  | modelHubSkillsImportPlansPublishCreateResponse403
+  | modelHubSkillsImportPlansPublishCreateResponse404
+  | modelHubSkillsImportPlansPublishCreateResponse409
+  | modelHubSkillsImportPlansPublishCreateResponse410
+  | modelHubSkillsImportPlansPublishCreateResponse413
+  | modelHubSkillsImportPlansPublishCreateResponse422
+  | modelHubSkillsImportPlansPublishCreateResponse428
+  | modelHubSkillsImportPlansPublishCreateResponse503
+  | modelHubSkillsImportPlansPublishCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsImportPlansPublishCreateResponse =
+  | modelHubSkillsImportPlansPublishCreateResponseSuccess
+  | modelHubSkillsImportPlansPublishCreateResponseError;
+
+export const getModelHubSkillsImportPlansPublishCreateUrl = (
+  planId: string,
+) => {
+  return `/model-hub/skills/import/plans/${planId}/publish/`;
+};
+
+export const modelHubSkillsImportPlansPublishCreate = async (
+  planId: string,
+  skillsContextUploadPublishInputApi: SkillsContextUploadPublishInputApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsImportPlansPublishCreateResponse> => {
+  return apiMutator<modelHubSkillsImportPlansPublishCreateResponse>(
+    getModelHubSkillsImportPlansPublishCreateUrl(planId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsContextUploadPublishInputApi),
+    },
+  );
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse200 = {
+  data: SkillsUploadPlanResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponseSuccess =
+  modelHubSkillsImportPlansReviseCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsImportPlansReviseCreateResponseError = (
+  | modelHubSkillsImportPlansReviseCreateResponse400
+  | modelHubSkillsImportPlansReviseCreateResponse401
+  | modelHubSkillsImportPlansReviseCreateResponse403
+  | modelHubSkillsImportPlansReviseCreateResponse404
+  | modelHubSkillsImportPlansReviseCreateResponse409
+  | modelHubSkillsImportPlansReviseCreateResponse410
+  | modelHubSkillsImportPlansReviseCreateResponse413
+  | modelHubSkillsImportPlansReviseCreateResponse422
+  | modelHubSkillsImportPlansReviseCreateResponse428
+  | modelHubSkillsImportPlansReviseCreateResponse503
+  | modelHubSkillsImportPlansReviseCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsImportPlansReviseCreateResponse =
+  | modelHubSkillsImportPlansReviseCreateResponseSuccess
+  | modelHubSkillsImportPlansReviseCreateResponseError;
+
+export const getModelHubSkillsImportPlansReviseCreateUrl = (planId: string) => {
+  return `/model-hub/skills/import/plans/${planId}/revise/`;
+};
+
+export const modelHubSkillsImportPlansReviseCreate = async (
+  planId: string,
+  skillsContextUploadReviseInputApi: SkillsContextUploadReviseInputApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsImportPlansReviseCreateResponse> => {
+  return apiMutator<modelHubSkillsImportPlansReviseCreateResponse>(
+    getModelHubSkillsImportPlansReviseCreateUrl(planId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsContextUploadReviseInputApi),
     },
   );
 };
