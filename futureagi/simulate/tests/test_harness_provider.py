@@ -1878,6 +1878,55 @@ def test_sandbox_provider_selected_by_setting():
     assert isinstance(get_harness_provider(), SandboxHarnessProvider)
 
 
+_SANDBOX_URL = "http://alk-sandbox.test:8788"
+
+
+def _token_checking_sandbox(token, seen):
+    """ALK's sandbox server: /health is open, every other route needs the token."""
+
+    def answer(method, url, **kwargs):
+        path = url.removeprefix(_SANDBOX_URL)
+        seen.append((method, path))
+        if path == "/health":
+            return SimpleNamespace(status_code=200, json=lambda: {"status": "ok"})
+        if kwargs["headers"].get("Authorization") == f"Bearer {token}":
+            return SimpleNamespace(status_code=200, json=lambda: [])
+        return SimpleNamespace(
+            status_code=401, json=lambda: {"detail": "invalid token"}
+        )
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("platform_token", "configured"),
+    [(None, False), ("not-the-token", False), ("sandbox-token", True)],
+)
+def test_sandbox_health_is_configured_only_when_the_token_is_accepted(
+    monkeypatch, platform_token, configured
+):
+    monkeypatch.setenv("ALK_HARNESS_SANDBOX_URL", _SANDBOX_URL)
+    if platform_token is None:
+        monkeypatch.delenv("ALK_HARNESS_SANDBOX_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("ALK_HARNESS_SANDBOX_TOKEN", platform_token)
+    seen: list[tuple[str, str]] = []
+
+    with patch(
+        "simulate.services.harness_sandbox.requests.request",
+        side_effect=_token_checking_sandbox("sandbox-token", seen),
+    ):
+        health = SandboxHarnessProvider().health()
+
+    assert health == {
+        "configured": configured,
+        "provider": "sandbox",
+        "url": _SANDBOX_URL,
+    }
+    # /health answers without the token, so only the authenticated read can tell.
+    assert seen == [("GET", "/health"), ("GET", "/v1/jobs")]
+
+
 def test_sandbox_flatten_maps_github_source():
     flat = SandboxHarnessProvider._flatten_source(
         {
