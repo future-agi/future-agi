@@ -19598,6 +19598,63 @@ export const apiPublicHealthList = async (
   });
 };
 
+export type apiPublicIngestionCreateResponse207 = {
+  data: LangfuseIngestionResponseApi;
+  status: 207;
+};
+
+export type apiPublicIngestionCreateResponse403 = {
+  data: ApiDetailErrorResponseApi;
+  status: 403;
+};
+
+export type apiPublicIngestionCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 207 | 403>;
+};
+
+export type apiPublicIngestionCreateResponseSuccess =
+  apiPublicIngestionCreateResponse207 & {
+    headers: ApiResponseHeaders;
+  };
+export type apiPublicIngestionCreateResponseError = (
+  | apiPublicIngestionCreateResponse403
+  | apiPublicIngestionCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type apiPublicIngestionCreateResponse =
+  | apiPublicIngestionCreateResponseSuccess
+  | apiPublicIngestionCreateResponseError;
+
+export const getApiPublicIngestionCreateUrl = () => {
+  return `/api/public/ingestion`;
+};
+
+/**
+ * Accepts batch events from Langfuse SDK / compatible clients (e.g. Vapi)
+and ingests them as traces, observation spans, and scores.
+
+Returns ``207 Multi-Status`` with per-event success/error reporting,
+matching the Langfuse ingestion API contract.
+ * @summary Langfuse-compatible ``POST /api/public/ingestion`` endpoint.
+ */
+export const apiPublicIngestionCreate = async (
+  langfuseIngestionRequestApi: LangfuseIngestionRequestApi,
+  options?: RequestInit,
+): Promise<apiPublicIngestionCreateResponse> => {
+  return apiMutator<apiPublicIngestionCreateResponse>(
+    getApiPublicIngestionCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(langfuseIngestionRequestApi),
+    },
+  );
+};
+
 export type apiPublicProjectsListResponse200 = {
   data: LangfuseProjectsResponseApi;
   status: 200;
@@ -19659,63 +19716,6 @@ export const apiPublicProjectsList = async (
     {
       ...options,
       method: "GET",
-    },
-  );
-};
-
-export type apiPublicIngestionCreateResponse207 = {
-  data: LangfuseIngestionResponseApi;
-  status: 207;
-};
-
-export type apiPublicIngestionCreateResponse403 = {
-  data: ApiDetailErrorResponseApi;
-  status: 403;
-};
-
-export type apiPublicIngestionCreateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 207 | 403>;
-};
-
-export type apiPublicIngestionCreateResponseSuccess =
-  apiPublicIngestionCreateResponse207 & {
-    headers: ApiResponseHeaders;
-  };
-export type apiPublicIngestionCreateResponseError = (
-  | apiPublicIngestionCreateResponse403
-  | apiPublicIngestionCreateResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type apiPublicIngestionCreateResponse =
-  | apiPublicIngestionCreateResponseSuccess
-  | apiPublicIngestionCreateResponseError;
-
-export const getApiPublicIngestionCreateUrl = () => {
-  return `/api/public/ingestion`;
-};
-
-/**
- * Accepts batch events from Langfuse SDK / compatible clients (e.g. Vapi)
-and ingests them as traces, observation spans, and scores.
-
-Returns ``207 Multi-Status`` with per-event success/error reporting,
-matching the Langfuse ingestion API contract.
- * @summary Langfuse-compatible ``POST /api/public/ingestion`` endpoint.
- */
-export const apiPublicIngestionCreate = async (
-  langfuseIngestionRequestApi: LangfuseIngestionRequestApi,
-  options?: RequestInit,
-): Promise<apiPublicIngestionCreateResponse> => {
-  return apiMutator<apiPublicIngestionCreateResponse>(
-    getApiPublicIngestionCreateUrl(),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(langfuseIngestionRequestApi),
     },
   );
 };
