@@ -169,7 +169,10 @@ export const METRIC_THRESHOLDS = {
   tokens: { direction: "highIsBad", bad: 6000 },
 };
 
-export const isBad = (metric, value) => {
+export const isBad = (metric, value, options = {}) => {
+  if (metric === "latency" && (options?.chatRun || options?.isBenchmark)) {
+    return false;
+  }
   const spec = METRIC_THRESHOLDS[metric];
   if (!spec || value == null || Number.isNaN(value)) return false;
   return spec.direction === "lowIsBad" ? value <= spec.bad : value >= spec.bad;
