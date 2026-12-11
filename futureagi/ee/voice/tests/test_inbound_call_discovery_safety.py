@@ -622,7 +622,7 @@ async def test_duplicate_customer_call_id_is_refused_in_discovery_and_race(
             return_value=False,
         ),
         patch(
-            "simulate.services.customer_call_claim.advisory_xact_lock",
+            "simulate.services.harness_agent_versions.advisory_xact_lock",
             wraps=advisory_xact_lock,
         ) as lock_spy,
     ):

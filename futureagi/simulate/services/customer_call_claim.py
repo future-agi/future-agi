@@ -6,7 +6,6 @@ from typing import Any
 from django.db import connection, transaction
 
 from simulate.models.test_execution import CallExecution
-from simulate.services.harness_agent_versions import advisory_xact_lock
 
 DUPLICATE_CUSTOMER_CALL_ID_ERROR = (
     "Customer call ID is already attached to another call."
@@ -67,6 +66,10 @@ def persist_claimed_customer_call(
     if not isinstance(customer_call_id, str) or not customer_call_id.strip():
         return None
     clean_id = customer_call_id.strip()
+    # Imported here: harness_agent_versions reaches this module through
+    # hosted_harness at import time, so a top-level import would be circular.
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
     with transaction.atomic():
         if connection.vendor == "postgresql":
             advisory_xact_lock(_customer_call_lock_name(clean_id))
