@@ -68,25 +68,18 @@ describe("agentValues", () => {
     expect(changeBody(draft, stored).visible_names).toEqual(["OLD_MODEL"]);
   });
 
-  it("re-sends a stored visible value locked, and unlocks a stored secret only with a new value", () => {
+  it("changes nothing to save when only a lock flips, and holds a cleared visible value empty", () => {
     const visible = {
       name: "BASE_URL",
       stored: true,
       secret: false,
       value: "https://a",
     };
-    const locked = setLock(emptyDraft(), visible, true);
-    expect(changeBody(locked, [visible])).toEqual({
-      kind: "credentials",
-      secret_values: { BASE_URL: "https://a" },
-    });
-    expect(draftEmpty(setLock(locked, visible, false))).toBe(true);
+    expect(draftEmpty(setLock(emptyDraft(), visible, true))).toBe(true);
     const cleared = editValue(emptyDraft(), visible, "");
     expect(cleared.set).toEqual({ BASE_URL: "" });
     expect(draftEmpty(cleared)).toBe(true);
     expect(draftEmpty(editValue(cleared, visible, "https://a"))).toBe(true);
-    const secret = { name: "OLD_MODEL", stored: true, secret: true };
-    expect(draftEmpty(setLock(emptyDraft(), secret, false))).toBe(true);
   });
 
   it("says what changes and whether the names change", () => {

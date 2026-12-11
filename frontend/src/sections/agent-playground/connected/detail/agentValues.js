@@ -26,24 +26,12 @@ export const isLocked = (draft, row) =>
   locksOf(draft)[row.name] ??
   (row.stored ? row.secret !== false : isSecretName(row.name));
 
-// Flipping the lock of a stored visible value with no new one re-sends its
-// text, so the change is saved; flipping it back drops that re-send. A stored
-// secret only unlocks with a new value.
-export const setLock = (draft, row, locked) => {
-  if (
-    row.stored &&
-    row.value &&
-    locked === (row.secret !== false) &&
-    draft.set[row.name] === row.value
-  ) {
-    const { [row.name]: _flipped, ...locks } = locksOf(draft);
-    return { ...undoName(draft, row.name), locks };
-  }
-  const next = { ...draft, locks: { ...locksOf(draft), [row.name]: locked } };
-  return row.stored && row.value && !(row.name in draft.set)
-    ? setValue(next, row.name, row.value)
-    : next;
-};
+// The lock only changes how the row shows its value. Nothing is sent until a
+// value is saved; then the lock says whether that value goes in visible.
+export const setLock = (draft, row, locked) => ({
+  ...draft,
+  locks: { ...locksOf(draft), [row.name]: locked },
+});
 
 export const draftEmpty = (draft) =>
   !Object.keys(typedOf(draft)).length &&
@@ -51,12 +39,11 @@ export const draftEmpty = (draft) =>
   !Object.keys(filesOf(draft)).length;
 
 // What typing in a row does: a value sets it; clearing a shown value holds it
-// empty; clearing anything else, or typing a visible value's own text back
-// with its lock unchanged, undoes the row's change.
+// empty; clearing anything else, or typing a visible value's own text back,
+// undoes the row's change.
 export const editValue = (draft, row, value) => {
   const shown = row.stored && row.secret === false && row.value;
-  if (shown && value === row.value && !isLocked(draft, row))
-    return undoName(draft, row.name);
+  if (shown && value === row.value) return undoName(draft, row.name);
   return value || shown
     ? setValue(draft, row.name, value)
     : undoName(draft, row.name);
