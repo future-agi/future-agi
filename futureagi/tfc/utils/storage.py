@@ -1358,7 +1358,82 @@ def upload_file_to_s3(
         raise ValueError(get_error_message("ERROR_FILE_UPLOAD").format(str(e))) from e
 
 
-def get_file_from_s3(kb_id, bucket_name=os.getenv("MINIO_BUCKET_NAME")):
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    ref: object = getattr(value, "pk", value)
+    if isinstance(ref, uuid.UUID):
+        return ref
+    if not isinstance(ref, str):
+        return None
+    try:
+        return uuid.UUID(ref)
+    except ValueError:
+        return None
+
+
+def resolve_owned_kb_id(
+    kb_id: object,
+    *,
+    organization_id: object,
+    workspace_id: object = None,
+) -> uuid.UUID | None:
+    """Return the canonical KB UUID when the caller's organization owns it."""
+    kb_uuid = _parse_uuid(kb_id)
+    org_uuid = _parse_uuid(organization_id)
+    if kb_uuid is None or org_uuid is None:
+        return None
+
+    from accounts.models.workspace import Workspace
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    queryset = KnowledgeBaseFile.no_workspace_objects.filter(
+        id=kb_uuid,
+        organization_id=org_uuid,
+        deleted=False,
+    )
+
+    if workspace_id is not None:
+        ws_uuid = _parse_uuid(workspace_id)
+        if ws_uuid is None:
+            return None
+        workspace = Workspace.no_workspace_objects.filter(
+            pk=ws_uuid,
+            organization_id=org_uuid,
+            is_active=True,
+        ).first()
+        if workspace is None:
+            return None
+        queryset = queryset.filter(workspace_filter(workspace))
+    else:
+        default_workspace = Workspace.no_workspace_objects.filter(
+            organization_id=org_uuid,
+            is_active=True,
+            is_default=True,
+        ).first()
+        if default_workspace is not None:
+            queryset = queryset.filter(workspace_filter(default_workspace))
+        else:
+            queryset = queryset.filter(workspace__isnull=True)
+
+    if not queryset.exists():
+        return None
+    return kb_uuid
+
+
+def get_file_from_s3(
+    kb_id,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    *,
+    organization_id=None,
+    workspace_id=None,
+):
+    owned_kb_id = resolve_owned_kb_id(
+        kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    if owned_kb_id is None:
+        return []
 
     bucket_name = UPLOAD_BUCKET_NAME
 
@@ -1368,7 +1443,7 @@ def get_file_from_s3(kb_id, bucket_name=os.getenv("MINIO_BUCKET_NAME")):
 
     try:
         # List all objects in the knowledge-base/kb_id/ prefix
-        object_prefix = f"knowledge-base/{kb_id}/"
+        object_prefix = f"knowledge-base/{owned_kb_id}/"
         objects = minio_client.list_objects(
             bucket_name, prefix=object_prefix, recursive=True
         )
