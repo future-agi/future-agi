@@ -8747,9 +8747,16 @@ class HostedHarnessGateway:
     def _finish_certify_only(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
         """A validation's guest exited 0: completed when its bundle was filled."""
         from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.validation import (
+            proving_only,
+            reading_only,
+        )
 
         if bundle_cache.assembled_bundle_ready(attempt.job):
-            self._keep_tool_routing(attempt)
+            # Only a job that ran the qualification wrote routing; the file in a
+            # prove-only or read-only sandbox is a stale copy from the build.
+            if not (proving_only(attempt.job) or reading_only(attempt.job)):
+                self._keep_tool_routing(attempt)
             self._keep_scenario_proofs(attempt)
             attempt.terminal_stage = "completed"
             attempt.terminal_failure = None
