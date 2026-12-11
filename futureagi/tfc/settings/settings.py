@@ -1463,6 +1463,16 @@ AGENT_FIX_MAX_CHANGES_BYTES = int(
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
+# Steady-state poll backoff and mid-run diagnostics cadence for simulation_only runs.
+HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS", "15")
+)
+HOSTED_HARNESS_SIM_POLL_MAX_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_MAX_SECONDS", "60")
+)
+HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS = int(
+    os.getenv("HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS", "300")
+)
 
 # Scenario parallelism (W>1) admission belt (C4 §5, decisions D12/D23/D24).
 # W>1 is admitted only when this flag is truthy AND the selected guest runtime

@@ -672,6 +672,49 @@ async def _cancel_hosted_harness_gateway_workflow_async(job_id: str) -> None:
     await handle.signal("cancel")
 
 
+_TERMINAL_SIGNAL_TIMEOUT_SECONDS = 1.5
+
+
+def signal_hosted_harness_terminal(
+    job_id: str, *, attempt_id: str | None = None
+) -> None:
+    """Wake a running HostedHarnessGatewayWorkflow when a terminal event or manifest lands.
+
+    Uses the persistent Temporal sync bridge with a bounded timeout so a Temporal
+    outage never stalls HTTP ingestion.
+    """
+    from tfc.temporal.common.client import _run_async_in_sync_context
+
+    _run_async_in_sync_context(
+        lambda: _signal_hosted_harness_terminal_async(job_id, attempt_id=attempt_id),
+        timeout=_TERMINAL_SIGNAL_TIMEOUT_SECONDS,
+    )
+
+
+async def _signal_hosted_harness_terminal_async(
+    job_id: str, *, attempt_id: str | None = None
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
+    rpc_timeout = timedelta(seconds=_TERMINAL_SIGNAL_TIMEOUT_SECONDS)
+    try:
+        if attempt_id is None:
+            await handle.signal("terminal_received", rpc_timeout=rpc_timeout)
+        else:
+            await handle.signal(
+                "terminal_received", str(attempt_id), rpc_timeout=rpc_timeout
+            )
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            # Workflow already completed or not yet started; fallback poll reconciles DB state.
+            return
+        raise
+
+
 def start_evidence_reproduce_workflow(evidence_import_id: str) -> str:
     return async_to_sync(_start_evidence_reproduce_workflow_async)(evidence_import_id)
 
