@@ -893,11 +893,6 @@ def _launch_spec(
 
 
 def _public_base_url() -> str:
-    base = str(settings.HARNESS_PUBLIC_BASE_URL or "").rstrip("/")
-    if not base:
-        raise HostedHarnessError(
-            "public_base_url_missing",
-            "HARNESS_PUBLIC_BASE_URL is required for the engine to call back",
-            status_code=503,
-        )
-    return base
+    from simulate.services.hosted_harness_ingress import _public_base_url as resolve_url
+
+    return resolve_url(None, status_code=503)

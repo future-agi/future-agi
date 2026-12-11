@@ -244,3 +244,126 @@ def test_reruns_are_refused_without_an_https_public_url(settings, configured, er
 
     assert saved.value.code == error
     assert calls.value.code == error
+    assert "HARNESS_PUBLIC_BASE_URL" not in saved.value.message
+    assert "HARNESS_PUBLIC_BASE_URL" not in calls.value.message
+
+
+def test_self_hosted_https_api_url_fallback_and_cloud_isolation(settings):
+    from simulate.services.agent_fix_sandbox import _public_base_url as fix_url
+    from simulate.services.hosted_harness import _require_public_base_url
+
+    settings.HARNESS_PUBLIC_BASE_URL = ""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://api.selfhost.example/"
+    settings.BASE_URL = "http://localhost:8000"
+
+    assert design_base_url(_other_host_request()) == "https://api.selfhost.example"
+    assert _require_public_base_url() == "https://api.selfhost.example"
+    assert fix_url() == "https://api.selfhost.example"
+
+    # Cloud deployments never fall back to FI_API_PUBLIC_URL or BASE_URL.
+    settings.CLOUD_DEPLOYMENT = "US"
+    with pytest.raises(HostedHarnessError) as cloud_missing:
+        design_base_url(_other_host_request())
+    assert cloud_missing.value.code == "public_base_url_missing"
+    assert "HARNESS_PUBLIC_BASE_URL" not in cloud_missing.value.message
+    assert cloud_missing.value.as_dict()["docs_path"].startswith("/docs/")
+
+
+def test_unconfigured_self_host_returns_actionable_non_env_var_error(settings):
+    settings.HARNESS_PUBLIC_BASE_URL = ""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "http://localhost:8000"
+    settings.BASE_URL = "http://localhost:8000"
+
+    request = _other_host_request(validated_data=_v1_payload())
+    with patch(
+        "simulate.services.harness_provider._validate_known_hosted_egress"
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 500
+    assert response.data["error"] == "public_base_url_missing"
+    assert "HARNESS_PUBLIC_BASE_URL" not in response.data["message"]
+    assert "HTTPS" in response.data["message"]
+    assert response.data["docs_path"] == "/docs/self-hosting/configuration/reference"
+    assert response.data["action"]
+
+
+def test_harness_design_view_self_hosted_error_and_https_fallback(
+    settings, monkeypatch
+):
+    """End-to-end DRF view test for POST /simulate/api/harness-environment-designs/
+    covering both unconfigured self-host (clean actionable error, no raw env var)
+    and self-host with trusted HTTPS FI_API_PUBLIC_URL (proceeds to submission)."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from simulate.views.harness_release import HarnessDesignViewSet
+
+    org = SimpleNamespace(id="org-1")
+    workspace = SimpleNamespace(id="ws-1")
+    fake_user = SimpleNamespace(
+        id="user-1",
+        is_authenticated=True,
+        organization=org,
+        workspace=workspace,
+    )
+    factory = APIRequestFactory()
+    view = HarnessDesignViewSet.as_view({"post": "create"})
+
+    monkeypatch.setattr(
+        "simulate.services.harness_provider.request_organization", lambda _req: org
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_provider.request_workspace", lambda _req: workspace
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring", lambda _org: None
+    )
+
+    body = {
+        "name": "Refund desk",
+        "requirements": "Handle customer refund inquiries and escalate over 500 dollars.",
+        "idempotency_key": "design-view-e2e-1",
+    }
+
+    # 1. Unconfigured self-host: clean structured error, no raw env var.
+    settings.HARNESS_PUBLIC_BASE_URL = ""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "http://localhost:8000"
+    settings.BASE_URL = "http://localhost:8000"
+
+    req_unconfigured = factory.post(
+        "/simulate/api/harness-environment-designs/", body, format="json"
+    )
+    force_authenticate(req_unconfigured, user=fake_user)
+    with patch("simulate.services.harness_designs.design_payload", return_value={"metadata": {"design": True}}):
+        resp = view(req_unconfigured)
+    assert resp.status_code == 500
+    assert resp.data["error"] == "public_base_url_missing"
+    assert "HARNESS_PUBLIC_BASE_URL" not in resp.data["message"]
+    assert resp.data["docs_path"] == "/docs/self-hosting/configuration/reference"
+
+    # 2. Self-host with trusted HTTPS API URL: resolves callback URL cleanly and dispatches.
+    settings.FI_API_PUBLIC_URL = "https://api.selfhost.example/"
+    captured = {}
+
+    def fake_submit_design(self, request, organization, payload, idempotency_key):
+        from rest_framework.response import Response
+
+        captured["base_url"] = design_base_url(request)
+        captured["idempotency_key"] = idempotency_key
+        return Response({"id": "job-1", "state": "queued"}, status=202)
+
+    req_https = factory.post(
+        "/simulate/api/harness-environment-designs/", body, format="json"
+    )
+    force_authenticate(req_https, user=fake_user)
+    with (
+        patch("simulate.services.harness_designs.design_payload", return_value={"metadata": {"design": True}}),
+        patch.object(HostedHarnessProvider, "_submit_design", fake_submit_design),
+    ):
+        resp_ok = view(req_https)
+    assert resp_ok.status_code == 202
+    assert captured["base_url"] == "https://api.selfhost.example"
+    assert captured["idempotency_key"] == "design-view-e2e-1"

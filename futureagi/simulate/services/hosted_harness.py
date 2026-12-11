@@ -2798,20 +2798,9 @@ PLATFORM_FAILURE_DOMAINS = frozenset(
 
 
 def _require_public_base_url() -> str:
-    base_url = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/")
-    if not base_url:
-        raise HostedHarnessError(
-            "public_base_url_missing",
-            "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
-            status_code=503,
-        )
-    if not base_url.startswith("https://"):
-        raise HostedHarnessError(
-            "public_base_url_invalid",
-            "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
-            status_code=503,
-        )
-    return base_url
+    from simulate.services.hosted_harness_ingress import _public_base_url
+
+    return _public_base_url(None, status_code=503)
 
 
 def _refuse_if_saved_telephony_paused(saved_payload: dict[str, Any]) -> None:
