@@ -141310,6 +141310,34 @@
                 }
             }
         },
+        "MCPUsageTimeline": {
+            "required": [
+                "timestamp",
+                "call_count"
+            ],
+            "type": "object",
+            "properties": {
+                "timestamp": {
+                    "title": "Timestamp",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "call_count": {
+                    "title": "Call count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "default": 0
+                },
+                "avg_latency_ms": {
+                    "title": "Avg latency ms",
+                    "type": "number",
+                    "default": 0.0
+                }
+            }
+        },
         "MCPUsageSummary": {
             "required": [
                 "total_calls",
@@ -141452,34 +141480,6 @@
                 "retry_after": {
                     "title": "Retry after",
                     "type": "integer"
-                }
-            }
-        },
-        "MCPUsageTimeline": {
-            "required": [
-                "timestamp",
-                "call_count"
-            ],
-            "type": "object",
-            "properties": {
-                "timestamp": {
-                    "title": "Timestamp",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "call_count": {
-                    "title": "Call count",
-                    "type": "integer"
-                },
-                "error_count": {
-                    "title": "Error count",
-                    "type": "integer",
-                    "default": 0
-                },
-                "avg_latency_ms": {
-                    "title": "Avg latency ms",
-                    "type": "number",
-                    "default": 0.0
                 }
             }
         },
