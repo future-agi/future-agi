@@ -4834,7 +4834,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     other.get("span_attributes"),
                 )
             )
-            gate_metadata.append(_safe_parse_metadata(other.get("metadata_json")))
+            gate_metadata.append(nonspan_attributes(other.get("metadata_json")))
             gate_resources.append(resource_marks.get(other_id))
         # Marks held for a span the read served no row of, as one more row
         # with no attributes.
