@@ -11,6 +11,7 @@ import MenuItem from "@mui/material/MenuItem";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
+import { isGatewayPageHidden } from "../../shell/page-status";
 import { useDebounce } from "src/hooks/use-debounce";
 
 import {
@@ -153,6 +154,13 @@ OutcomeCell.propTypes = { value: PropTypes.string, data: PropTypes.object };
 
 function RunCell({ value }) {
   if (!value) return "—";
+  if (isGatewayPageHidden("runs")) {
+    return (
+      <Box component="span" typography="s2">
+        {value}
+      </Box>
+    );
+  }
   return (
     <Link
       component={RouterLink}

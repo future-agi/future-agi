@@ -649,61 +649,104 @@ function GuardrailsTab({ log }) {
 
   return (
     <Stack spacing={1.5}>
-      {overall && (
+      {monitorOnly ? (
         <Typography typography="s1">
-          Request was{" "}
-          <strong>{overall === "block" ? "blocked" : "warned"}</strong> by
-          guardrails.
+          Guardrails observed this request in <strong>monitor</strong> mode
+          without blocking.
         </Typography>
+      ) : (
+        overall && (
+          <Typography typography="s1">
+            Request was{" "}
+            <strong>{overall === "block" ? "blocked" : "warned"}</strong> by
+            guardrails.
+          </Typography>
+        )
       )}
-      {checks.map((check, idx) => (
-        <Box
-          key={`${check.name}-${idx}`}
-          sx={{
-            p: 1.5,
-            borderRadius: 1,
-            border: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <Stack spacing={0.5}>
-            <Stack
-              direction="row"
-              spacing={1}
-              alignItems="center"
-              justifyContent="space-between"
-            >
-              <Typography typography="s1" fontWeight="fontWeightMedium">
-                {check.name}
-              </Typography>
-              <GatewayStatusChip
-                tone={check.action === "block" ? "error" : "warning"}
-                label={check.action || "flagged"}
-                showIcon={false}
-              />
+      {checks.map((check, idx) => {
+        const modeLabel =
+          check.mode === "monitor"
+            ? "Monitor"
+            : check.mode === "enforce"
+              ? "Enforce"
+              : null;
+        const outcomeLabel =
+          outcomeLabels[check.outcome] ||
+          (check.mode === "monitor" && check.would_action
+            ? outcomeLabels[`would_${check.would_action}`]
+            : null) ||
+          check.action ||
+          "flagged";
+        const policySource = [check.policy_name, check.policy_scope]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <Box
+            key={`${check.name}-${idx}`}
+            sx={{
+              p: 1.5,
+              borderRadius: 1,
+              border: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Stack spacing={0.5}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                justifyContent="space-between"
+              >
+                <Typography typography="s1" fontWeight="fontWeightMedium">
+                  {check.name}
+                </Typography>
+                <Stack direction="row" spacing={0.75} alignItems="center">
+                  {modeLabel && (
+                    <GatewayStatusChip
+                      tone={check.mode === "monitor" ? "pending" : "neutral"}
+                      label={modeLabel}
+                      showIcon={false}
+                    />
+                  )}
+                  <GatewayStatusChip
+                    tone={
+                      check.outcome === "blocked" || check.action === "block"
+                        ? "error"
+                        : "warning"
+                    }
+                    label={outcomeLabel}
+                    showIcon={false}
+                  />
+                </Stack>
+              </Stack>
+              {policySource && (
+                <Typography typography="s2" color="text.secondary">
+                  Policy: {policySource}
+                </Typography>
+              )}
+              {(check.score != null || check.confidence != null) && (
+                <Typography typography="s2" color="text.secondary">
+                  Score: {check.score ?? check.confidence}
+                  {check.threshold != null
+                    ? ` / Threshold: ${check.threshold}`
+                    : ""}
+                </Typography>
+              )}
+              {check.latency_ms != null && (
+                <Typography typography="s2" color="text.secondary">
+                  Latency: {check.latency_ms}ms
+                </Typography>
+              )}
+              {(check.message || check.details) && (
+                <Typography typography="s2" color="text.secondary">
+                  {check.message || check.details}
+                </Typography>
+              )}
+              <FeedbackWidget requestLogId={log.id} checkName={check.name} />
             </Stack>
-            {(check.score != null || check.confidence != null) && (
-              <Typography typography="s2" color="text.secondary">
-                Score: {check.score ?? check.confidence}
-                {check.threshold != null
-                  ? ` / Threshold: ${check.threshold}`
-                  : ""}
-              </Typography>
-            )}
-            {check.latency_ms != null && (
-              <Typography typography="s2" color="text.secondary">
-                Latency: {check.latency_ms}ms
-              </Typography>
-            )}
-            {(check.message || check.details) && (
-              <Typography typography="s2" color="text.secondary">
-                {check.message || check.details}
-              </Typography>
-            )}
-            <FeedbackWidget requestLogId={log.id} checkName={check.name} />
-          </Stack>
-        </Box>
-      ))}
+          </Box>
+        );
+      })}
     </Stack>
   );
 }

@@ -9,6 +9,7 @@ import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
+import { isGatewayPageHidden } from "../../shell/page-status";
 import { RouterLink } from "src/routes/components";
 
 import { GatewayEmptyState, GatewayStatusChip } from "../../components/frame";
@@ -189,7 +190,7 @@ export default function OverviewTab({ gatewayId }) {
             actionLabel="Add server"
             onAction={canEdit ? () => goTab("servers", "&add=1") : undefined}
           />
-          {catalog && (
+          {catalog && !isGatewayPageHidden("integrations") && (
             <Box sx={{ display: "flex", justifyContent: "center" }}>
               <Button
                 variant="outlined"
