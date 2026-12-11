@@ -624,6 +624,7 @@ func spanToRow(
 	attrsBool := make(map[string]uint8, 4)
 	overflow := make(map[string]any, 4)
 
+	adapter.DeriveSkillRead(span, attrsStr)
 	adapter.Split(span.Attributes(), attrsStr, attrsNum, attrsBool, overflow)
 	hot := adapter.DeriveHotKeys(attrsStr, attrsNum)
 

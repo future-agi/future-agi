@@ -27301,6 +27301,11 @@ export interface AgentConnectRequestApi {
    */
   entry?: string;
   env_values?: AgentConnectRequestApiEnvValues;
+  /**
+   * Credential files staged through secret-files/, by their refs.
+   * @maxItems 10
+   */
+  files?: SecretReferenceApi[];
 }
 
 export interface AgentConnectResponseApi {
@@ -27414,6 +27419,7 @@ export interface FoundAgentApi {
   readonly confidence?: FoundAgentApiConfidence;
   readonly evidence?: readonly string[];
   readonly env_names?: readonly string[];
+  readonly required_env_names?: readonly string[];
   estimates?: FoundAgentEstimatesApi;
   readonly connected_agent_id?: string;
 }
@@ -27700,27 +27706,9 @@ export interface AgentFixCheckRunCreatedApi {
   run_id: string;
 }
 
-export type AgentFixEngineReportApiStep =
-  (typeof AgentFixEngineReportApiStep)[keyof typeof AgentFixEngineReportApiStep];
-
-export const AgentFixEngineReportApiStep = {
-  variations: "variations",
-  reproduce: "reproduce",
-  search: "search",
-  verify: "verify",
-  done: "done",
-} as const;
-
-export type AgentFixEngineReportApiEnding =
-  (typeof AgentFixEngineReportApiEnding)[keyof typeof AgentFixEngineReportApiEnding];
-
-export const AgentFixEngineReportApiEnding = {
-  ready: "ready",
-  no_improvement: "no_improvement",
-  not_reproduced: "not_reproduced",
-  out_of_budget: "out_of_budget",
-  failed: "failed",
-} as const;
+export type AgentFixEngineReportApiCheckpoint = {
+  [key: string]: unknown;
+} | null;
 
 export interface AgentFixPlanApi {
   /** @minimum 0 */
@@ -27860,19 +27848,27 @@ export interface AgentFixEngineReportApi {
    * @maxLength 32
    */
   stage: string;
-  step?: AgentFixEngineReportApiStep;
-  plan?: AgentFixPlanApi;
-  diagnosis?: AgentFixDiagnosisApi;
+  step?: "variations" | "reproduce" | "search" | "verify" | "done" | null;
+  plan?: AgentFixPlanApi | null;
+  diagnosis?: AgentFixDiagnosisApi | null;
   candidates?: AgentFixCandidateUpdateApi[];
-  ending?: AgentFixEngineReportApiEnding;
+  ending?:
+    | "ready"
+    | "no_improvement"
+    | "not_reproduced"
+    | "out_of_budget"
+    | "out_of_time"
+    | "failed"
+    | null;
   summary?: string;
-  failure?: AgentFixEngineFailureApi;
-  winner_candidate_id?: string;
+  failure?: AgentFixEngineFailureApi | null;
+  winner_candidate_id?: string | null;
   flaky_protected?: AgentFixFlakyProtectedApi[];
   /** @maxItems 50 */
   lost_models?: string[];
-  last_error?: string;
-  stopped_at_budget?: AgentFixStoppedAtBudgetApi;
+  last_error?: string | null;
+  stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
+  checkpoint?: AgentFixEngineReportApiCheckpoint;
 }
 
 export interface AgentFixEngineStateApi {
@@ -27959,6 +27955,7 @@ export interface AgentFixIssueEpochApi {
   step: "variations" | "reproduce" | "search" | "verify" | "done" | null;
   failure_code: string | null;
   retryable: boolean;
+  continuable: boolean;
   limited_validation: boolean;
   pull_request_url: string | null;
 }
@@ -28551,6 +28548,7 @@ export const AgentFixRunApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29032,6 +29030,25 @@ export interface AgentFixLaunchBlockedApi {
   cluster_id: string | null;
 }
 
+/**
+ * Organization-wide Epoch concurrency, monthly quota, and spend cap usage.
+ */
+export interface AgentFixOrgQuotasApi {
+  /** @minimum 0 */
+  running: number;
+  max_running: number;
+  /** @minimum 0 */
+  queued: number;
+  max_queued: number;
+  /** @minimum 0 */
+  monthly_runs_used: number;
+  monthly_runs_limit: number;
+  /** @minimum 0 */
+  monthly_spend_credits: number;
+  monthly_spend_limit_credits: number;
+  remaining_spend_credits: number | null;
+}
+
 export interface AgentFixMustPassSummaryApi {
   /** @minimum 0 */
   total: number;
@@ -29056,7 +29073,13 @@ export interface AgentFixLaunchOptionsApi {
   held_back_from: AgentFixLaunchOptionsApiHeldBackFrom;
   locked_version_label: string | null;
   agent_constraints?: AgentEpochConstraintsApi;
+  quotas?: AgentFixOrgQuotasApi | null;
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
+  /**
+   * Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.
+   * @minimum 0
+   */
+  excluded_without_sub_goal_count?: number;
 }
 
 export interface AgentFixVerifyCreateApi {
@@ -29125,6 +29148,7 @@ export const AgentFixRunDetailApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29279,11 +29303,8 @@ export interface AgentFixPullRequestApi {
 }
 
 export interface AgentFixContinueApi {
-  /**
-   * @minimum 1
-   * @maximum 50000
-   */
-  budget_credits: number;
+  budget_credits?: number | null;
+  extra_minutes?: number | null;
   notify_me?: boolean;
 }
 
@@ -29314,6 +29335,7 @@ export const AgentFixAttemptVerdictApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29346,6 +29368,7 @@ export interface AgentFixAttemptVerdictApi {
     | "no_improvement"
     | "not_reproduced"
     | "out_of_budget"
+    | "out_of_time"
     | "failed"
     | null;
   failure: AgentFixFailureApi | null;
@@ -43473,6 +43496,9 @@ export interface RlRunRequestApi {
    * @maximum 20
    */
   trials?: number;
+  lock_id?: string;
+  /** @maxLength 160 */
+  release_digest?: string;
   /**
    * @minimum 1
    * @maximum 8
@@ -48000,6 +48026,7 @@ export interface EvaluationSummaryApi {
   failed: number;
   measured: number;
   errored: number;
+  input_missing: number;
   missing: number;
   pass_rate: number | null;
   average_score: number;
@@ -49030,11 +49057,12 @@ export interface AlertItemApi {
   severity_threshold?: AlertItemApiSeverityThreshold;
   occurrence_threshold?: number;
   filters?: AlertItemApiFilters;
+  slack_enabled?: boolean;
   slack_connection_id?: string;
-  /** @minLength 1 */
   slack_channel_id?: string;
-  /** @minLength 1 */
   slack_channel_name?: string;
+  email_enabled?: boolean;
+  email_recipients?: string[];
   cooldown_seconds?: number;
   last_triggered_at?: string;
   /** @minLength 1 */
@@ -49115,9 +49143,12 @@ export interface AlertWriteRequestApi {
    */
   occurrence_threshold?: number;
   filters?: AlertWriteRequestApiFilters;
+  slack_enabled?: boolean;
   slack_connection_id?: string;
-  /** @minLength 1 */
   slack_channel_id?: string;
+  email_enabled?: boolean;
+  /** @maxItems 10 */
+  email_recipients?: string[];
   /** @minimum 0 */
   cooldown_seconds?: number;
   project?: string;
@@ -49150,7 +49181,6 @@ export interface AlertTestRequestApi {
 
 export interface AlertTestResultApi {
   sent: boolean;
-  /** @minLength 1 */
   slack_ts: string;
 }
 
@@ -56586,6 +56616,54 @@ export const InvestigationResultApiOutcome = {
   unknown: "unknown",
 } as const;
 
+export type InvestigationFindingApiSeverity =
+  (typeof InvestigationFindingApiSeverity)[keyof typeof InvestigationFindingApiSeverity];
+
+export const InvestigationFindingApiSeverity = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
+} as const;
+
+export type InvestigationRcaApiSeverity =
+  (typeof InvestigationRcaApiSeverity)[keyof typeof InvestigationRcaApiSeverity];
+
+export const InvestigationRcaApiSeverity = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
+} as const;
+
+export interface InvestigationRcaApi {
+  /** @maxLength 512 */
+  title?: string;
+  severity?: InvestigationRcaApiSeverity;
+  /** @maxLength 64 */
+  workflow_type?: string;
+  /** @maxLength 32000 */
+  root_cause?: string;
+  /** @maxLength 128 */
+  trigger_span_id?: string;
+  /** @maxLength 128 */
+  trigger_span_alias?: string;
+  /** @maxLength 128 */
+  symptom_span_id?: string;
+  /** @maxItems 50 */
+  causal_chain?: string[];
+  /** @maxLength 16000 */
+  user_impact?: string;
+  /** @maxLength 16000 */
+  suggested_fix?: string;
+  /** @maxItems 200 */
+  evidence_refs?: string[];
+  /** @maxItems 200 */
+  linked_traces?: string[];
+  /** @maxItems 200 */
+  media_ids?: string[];
+}
+
 export type FindingAttributionRoleApiStatus =
   (typeof FindingAttributionRoleApiStatus)[keyof typeof FindingAttributionRoleApiStatus];
 
@@ -56663,6 +56741,10 @@ export interface InvestigationFindingApi {
    * @maxLength 2
    */
   confidence?: string;
+  severity?: InvestigationFindingApiSeverity;
+  /** @maxLength 512 */
+  title?: string;
+  rca?: InvestigationRcaApi;
   attribution: FindingAttributionApi;
 }
 
@@ -59002,6 +59084,21 @@ export type CaptureCoverageApi = {
   coverage_unknown: boolean;
 };
 
+export interface TraceErrorFeedIssueApi {
+  /** @minLength 1 */
+  cluster_id: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  severity: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  origin_span_id?: string;
+  /** @minLength 1 */
+  symptom_span_id?: string;
+}
+
 export type TraceDetailResultApiTrace = { [key: string]: unknown };
 
 export type TraceDetailResultApiSummary = { [key: string]: unknown };
@@ -59015,6 +59112,9 @@ export interface TraceDetailResultApi {
   cost_coverage?: CostCoverageApi;
   capture_coverage?: CaptureCoverageApi;
   graph: TraceDetailResultApiGraph;
+  issues?: TraceErrorFeedIssueApi[];
+  /** @minLength 1 */
+  active_cluster_id?: string;
 }
 
 export interface TraceDetailResponseApi {
@@ -60256,7 +60356,7 @@ export interface TraceObserveListResultApi {
   /** Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture. */
   trace_capture_coverage?: TraceObserveListResultApiTraceCaptureCoverage;
   metadata: TraceObserveListMetadataApi;
-  /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. */
+  /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id). */
   table: TraceObserveListResultApiTableItem[];
   config: TraceObserveColumnConfigApi[];
 }
@@ -66935,7 +67035,7 @@ export type SimulateApiAgentFixRunsListParams = {
    */
   limit?: number;
   /**
-   * Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.
+   * Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.
    * @minLength 1
    */
   state?: string;
@@ -69190,6 +69290,9 @@ export type TracerEvalTaskUnpauseEvalTaskParams = {
 };
 
 export type TracerFeedIssuesListParams = {
+  /**
+   * Optional project UUID or comma-separated list of project UUIDs.
+   */
   project_id?: string;
   search?: string;
   status?: TracerFeedIssuesListStatus;
@@ -69263,6 +69366,9 @@ export const TracerFeedIssuesListSortDir = {
 } as const;
 
 export type TracerFeedIssuesStatsListParams = {
+  /**
+   * Optional project UUID or comma-separated list of project UUIDs.
+   */
   project_id?: string;
   /**
    * @minimum 1
@@ -70196,6 +70302,13 @@ export type TracerSharedSidebarListParams = {
   trace_id?: string;
 };
 
+export type TracerSharedTracesReadParams = {
+  /**
+   * Optional Error Feed cluster ID; responses remain restricted to the shared issue.
+   */
+  cluster_id?: string;
+};
+
 export type TracerSqlQueryListParams = {
   project_id: string;
   /**
@@ -70714,6 +70827,11 @@ export type TracerTraceReadParams = {
    * Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read.
    */
   project_id?: string;
+  /**
+   * Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues.
+   * @maxLength 128
+   */
+  cluster_id?: string;
 };
 
 export type TracerUserAlertLogsListParams = {

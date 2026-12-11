@@ -6657,7 +6657,9 @@ export const AgentccOrgConfigsActiveResponse = zod.object({
 /**
  * Bulk endpoint for gateway startup sync.
 Returns all active org configs keyed by org ID, plus the ids of orgs whose
-payload could not be built, so the gateway keeps their last good config.
+payload cannot be built (any error but a transient one), or has no room in
+the response budget. A transient error (database, timeout, connection)
+fails the request (503) instead.
 Authenticated by admin token (not user JWT).
  */
 
@@ -42796,6 +42798,11 @@ export const ModelHubSkillsContextsDraftCheckpointsCreateResponse = zod.object({
   }),
 });
 
+export const ModelHubSkillsContextsDraftCheckpointsDeleteParams = zod.object({
+  resource_id: zod.string().uuid(),
+  checkpoint_id: zod.string(),
+});
+
 export const ModelHubSkillsContextsDraftCheckpointsRestoreCreateParams =
   zod.object({
     resource_id: zod.string().uuid(),
@@ -49654,6 +49661,11 @@ export const ModelHubSkillsDraftCheckpointsCreateResponse = zod.object({
       .min(modelHubSkillsDraftCheckpointsCreateResponseResultDraftRevisionMin),
     retained_revision: zod.number().min(1),
   }),
+});
+
+export const ModelHubSkillsDraftCheckpointsDeleteParams = zod.object({
+  resource_id: zod.string().uuid(),
+  checkpoint_id: zod.string(),
 });
 
 export const ModelHubSkillsDraftCheckpointsRestoreCreateParams = zod.object({
@@ -58855,6 +58867,12 @@ export const simulateAgentsConnectCreateBodyEntryRegExp = new RegExp(
 );
 export const simulateAgentsConnectCreateBodyEnvValuesMaxOne = 65536;
 
+export const simulateAgentsConnectCreateBodyFilesItemKeyMax = 255;
+
+export const simulateAgentsConnectCreateBodyFilesItemVersionMax = 255;
+
+export const simulateAgentsConnectCreateBodyFilesMax = 10;
+
 export const SimulateAgentsConnectCreateBody = zod.object({
   production_project_id: zod.string().uuid().optional(),
   production_project_name: zod
@@ -58911,6 +58929,29 @@ export const SimulateAgentsConnectCreateBody = zod.object({
       zod.string().min(1).max(simulateAgentsConnectCreateBodyEnvValuesMaxOne),
     )
     .optional(),
+  files: zod
+    .array(
+      zod.object({
+        manager: zod.enum(["platform-vault", "platform-config"]),
+        key: zod
+          .string()
+          .min(1)
+          .max(simulateAgentsConnectCreateBodyFilesItemKeyMax),
+        version: zod
+          .string()
+          .min(1)
+          .max(simulateAgentsConnectCreateBodyFilesItemVersionMax)
+          .optional(),
+        purpose: zod.enum([
+          "target_provider",
+          "simulator_provider",
+          "source_checkout",
+        ]),
+      }),
+    )
+    .max(simulateAgentsConnectCreateBodyFilesMax)
+    .optional()
+    .describe("Credential files staged through secret-files/, by their refs."),
 });
 
 export const SimulateAgentsConnectCreateResponse = zod.object({
@@ -59008,6 +59049,9 @@ export const SimulateAgentsScanReadParams = zod.object({
   scan_id: zod.string(),
 });
 
+export const simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault =
+  [];
+
 export const SimulateAgentsScanReadResponse = zod.object({
   id: zod.string().uuid().optional(),
   status: zod
@@ -59033,6 +59077,11 @@ export const SimulateAgentsScanReadResponse = zod.object({
         confidence: zod.enum(["high", "medium", "low"]).optional(),
         evidence: zod.array(zod.string().min(1)).optional(),
         env_names: zod.array(zod.string().min(1)).optional(),
+        required_env_names: zod
+          .array(zod.string().min(1))
+          .default(
+            simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault,
+          ),
         estimates: zod
           .object({
             tools: zod.number().optional(),
@@ -60782,22 +60831,22 @@ export const SimulateApiAgentFixEngineReportParams = zod.object({
 
 export const simulateApiAgentFixEngineReportBodyStageMax = 32;
 
-export const simulateApiAgentFixEngineReportBodyPlanTargetMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneTargetMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanHeldBackMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneHeldBackMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanMustPassMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneMustPassMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanProtectedDefault = 0;
-export const simulateApiAgentFixEngineReportBodyPlanProtectedMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneProtectedDefault = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneProtectedMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanMaxCandidatesMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneMaxCandidatesMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanRepeatsMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneRepeatsMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanBaselineSpreadPtsMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneBaselineSpreadPtsMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyDiagnosisCausesDefault = [];
+export const simulateApiAgentFixEngineReportBodyDiagnosisOneCausesDefault = [];
 
 export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictMustPassWithinNoiseDefault =
   [];
@@ -60811,9 +60860,9 @@ export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictTiersDefaul
   [];
 export const simulateApiAgentFixEngineReportBodyCandidatesDefault = [];
 export const simulateApiAgentFixEngineReportBodySummaryDefault = ``;
-export const simulateApiAgentFixEngineReportBodyFailureCodeMax = 64;
+export const simulateApiAgentFixEngineReportBodyFailureOneCodeMax = 64;
 
-export const simulateApiAgentFixEngineReportBodyFailureMessageMax = 500;
+export const simulateApiAgentFixEngineReportBodyFailureOneMessageMax = 500;
 
 export const simulateApiAgentFixEngineReportBodyFlakyProtectedItemPassedMin = 0;
 
@@ -60823,47 +60872,58 @@ export const simulateApiAgentFixEngineReportBodyLostModelsItemMax = 200;
 export const simulateApiAgentFixEngineReportBodyLostModelsDefault = [];
 export const simulateApiAgentFixEngineReportBodyLostModelsMax = 50;
 
-export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetTriedMin = 0;
+export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOfMin = 0;
+export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin = 0;
 
 export const SimulateApiAgentFixEngineReportBody = zod.object({
   stage: zod.string().min(1).max(simulateApiAgentFixEngineReportBodyStageMax),
   step: zod
-    .enum(["variations", "reproduce", "search", "verify", "done"])
+    .union([
+      zod.enum(["variations", "reproduce", "search", "verify", "done"]),
+      zod.null(),
+    ])
     .optional(),
   plan: zod
-    .object({
-      target: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanTargetMin),
-      held_back: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanHeldBackMin),
-      must_pass: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanMustPassMin),
-      protected: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanProtectedMin)
-        .default(simulateApiAgentFixEngineReportBodyPlanProtectedDefault),
-      max_candidates: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanMaxCandidatesMin),
-      repeats: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanRepeatsMin),
-      baseline_spread_pts: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanBaselineSpreadPtsMin),
-    })
+    .union([
+      zod.object({
+        target: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneTargetMin),
+        held_back: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneHeldBackMin),
+        must_pass: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneMustPassMin),
+        protected: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneProtectedMin)
+          .default(simulateApiAgentFixEngineReportBodyPlanOneProtectedDefault),
+        max_candidates: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneMaxCandidatesMin),
+        repeats: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneRepeatsMin),
+        baseline_spread_pts: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneBaselineSpreadPtsMin),
+      }),
+      zod.null(),
+    ])
     .optional(),
   diagnosis: zod
-    .object({
-      causes: zod
-        .array(zod.string().min(1))
-        .default(simulateApiAgentFixEngineReportBodyDiagnosisCausesDefault),
-    })
+    .union([
+      zod.object({
+        causes: zod
+          .array(zod.string().min(1))
+          .default(
+            simulateApiAgentFixEngineReportBodyDiagnosisOneCausesDefault,
+          ),
+      }),
+      zod.null(),
+    ])
     .optional(),
   candidates: zod
     .array(
@@ -60939,30 +60999,37 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     )
     .default(simulateApiAgentFixEngineReportBodyCandidatesDefault),
   ending: zod
-    .enum([
-      "ready",
-      "no_improvement",
-      "not_reproduced",
-      "out_of_budget",
-      "failed",
+    .union([
+      zod.enum([
+        "ready",
+        "no_improvement",
+        "not_reproduced",
+        "out_of_budget",
+        "out_of_time",
+        "failed",
+      ]),
+      zod.null(),
     ])
     .optional(),
   summary: zod
     .string()
     .default(simulateApiAgentFixEngineReportBodySummaryDefault),
   failure: zod
-    .object({
-      owner: zod.enum(["ours", "user"]),
-      code: zod
-        .string()
-        .min(1)
-        .max(simulateApiAgentFixEngineReportBodyFailureCodeMax),
-      message: zod
-        .string()
-        .max(simulateApiAgentFixEngineReportBodyFailureMessageMax),
-    })
+    .union([
+      zod.object({
+        owner: zod.enum(["ours", "user"]),
+        code: zod
+          .string()
+          .min(1)
+          .max(simulateApiAgentFixEngineReportBodyFailureOneCodeMax),
+        message: zod
+          .string()
+          .max(simulateApiAgentFixEngineReportBodyFailureOneMessageMax),
+      }),
+      zod.null(),
+    ])
     .optional(),
-  winner_candidate_id: zod.string().uuid().optional(),
+  winner_candidate_id: zod.union([zod.string().uuid(), zod.null()]).optional(),
   flaky_protected: zod
     .array(
       zod.object({
@@ -60985,17 +61052,21 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     )
     .max(simulateApiAgentFixEngineReportBodyLostModelsMax)
     .default(simulateApiAgentFixEngineReportBodyLostModelsDefault),
-  last_error: zod.string().optional(),
+  last_error: zod.union([zod.string(), zod.null()]).optional(),
   stopped_at_budget: zod
-    .object({
-      tried: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetTriedMin),
-      of: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOfMin),
-    })
+    .union([
+      zod.object({
+        tried: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin),
+        of: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin),
+      }),
+      zod.null(),
+    ])
     .optional(),
+  checkpoint: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
 });
 
 export const SimulateApiAgentFixEngineReportResponse = zod.object({
@@ -61113,6 +61184,7 @@ export const SimulateApiAgentFixIssuesListResponse = zod.object({
             ]),
             failure_code: zod.union([zod.string().min(1), zod.null()]),
             retryable: zod.boolean(),
+            continuable: zod.boolean(),
             limited_validation: zod.boolean(),
             pull_request_url: zod.union([zod.string().min(1), zod.null()]),
           }),
@@ -61473,6 +61545,7 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
       ]),
       failure_code: zod.union([zod.string().min(1), zod.null()]),
       retryable: zod.boolean(),
+      continuable: zod.boolean(),
       limited_validation: zod.boolean(),
       pull_request_url: zod.union([zod.string().min(1), zod.null()]),
     }),
@@ -62038,6 +62111,7 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
       ]),
       failure_code: zod.union([zod.string().min(1), zod.null()]),
       retryable: zod.boolean(),
+      continuable: zod.boolean(),
       limited_validation: zod.boolean(),
       pull_request_url: zod.union([zod.string().min(1), zod.null()]),
     }),
@@ -62456,7 +62530,7 @@ export const SimulateApiAgentFixRunsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe(
-      "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.",
+      "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.",
     ),
 });
 
@@ -62611,6 +62685,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           "no_improvement",
           "not_reproduced",
           "out_of_budget",
+          "out_of_time",
           "stopped",
           "failed",
           "too_few_cases",
@@ -63501,9 +63576,19 @@ export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsCostMar
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneRunningMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneQueuedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlyRunsUsedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlySpendCreditsMin = 0;
+
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneTotalMin = 0;
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneRerunWithCandidateMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseExcludedWithoutSubGoalCountMin = 0;
 
 export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
   source_run: zod.object({
@@ -63714,6 +63799,42 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
         ),
     })
     .optional(),
+  quotas: zod
+    .union([
+      zod
+        .object({
+          running: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneRunningMin,
+            ),
+          max_running: zod.number(),
+          queued: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneQueuedMin,
+            ),
+          max_queued: zod.number(),
+          monthly_runs_used: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlyRunsUsedMin,
+            ),
+          monthly_runs_limit: zod.number(),
+          monthly_spend_credits: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlySpendCreditsMin,
+            ),
+          monthly_spend_limit_credits: zod.number(),
+          remaining_spend_credits: zod.union([zod.number(), zod.null()]),
+        })
+        .describe(
+          "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   must_pass_summary: zod
     .union([
       zod.object({
@@ -63731,6 +63852,15 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
       zod.null(),
     ])
     .optional(),
+  excluded_without_sub_goal_count: zod
+    .number()
+    .min(
+      simulateApiAgentFixRunsLaunchOptionsResponseExcludedWithoutSubGoalCountMin,
+    )
+    .optional()
+    .describe(
+      "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+    ),
 });
 
 /**
@@ -63985,6 +64115,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -64587,21 +64718,37 @@ export const SimulateApiAgentFixRunsCandidatesPullRequestResponse = zod.object({
 });
 
 /**
- * Continue an out-of-budget Epoch with a higher total lineage budget.
+ * Resume a paused Epoch in place with added credits or time.
  */
 export const SimulateApiAgentFixRunsContinueRunParams = zod.object({
   id: zod.string(),
 });
 
-export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsMax = 50000;
+export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax = 50000;
+
+export const simulateApiAgentFixRunsContinueRunBodyExtraMinutesOneMax = 1440;
 
 export const simulateApiAgentFixRunsContinueRunBodyNotifyMeDefault = false;
 
 export const SimulateApiAgentFixRunsContinueRunBody = zod.object({
   budget_credits: zod
-    .number()
-    .min(1)
-    .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsMax),
+    .union([
+      zod
+        .number()
+        .min(1)
+        .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax),
+      zod.null(),
+    ])
+    .optional(),
+  extra_minutes: zod
+    .union([
+      zod
+        .number()
+        .min(1)
+        .max(simulateApiAgentFixRunsContinueRunBodyExtraMinutesOneMax),
+      zod.null(),
+    ])
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiAgentFixRunsContinueRunBodyNotifyMeDefault),
@@ -64762,6 +64909,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -65660,6 +65808,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -66167,6 +66316,7 @@ export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
     "no_improvement",
     "not_reproduced",
     "out_of_budget",
+    "out_of_time",
     "stopped",
     "failed",
     "too_few_cases",
@@ -66181,6 +66331,7 @@ export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "failed",
     ]),
     zod.null(),
@@ -103836,6 +103987,8 @@ export const SimulateApiRlV1RunsListResponse = zod.object({
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
 export const simulateApiRlV1RunsCreateBodyTrialsMax = 20;
 
+export const simulateApiRlV1RunsCreateBodyReleaseDigestMax = 160;
+
 export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
@@ -103849,6 +104002,11 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlV1RunsCreateBodyTrialsMax)
     .default(simulateApiRlV1RunsCreateBodyTrialsDefault),
+  lock_id: zod.string().optional(),
+  release_digest: zod
+    .string()
+    .max(simulateApiRlV1RunsCreateBodyReleaseDigestMax)
+    .optional(),
   parallelism: zod
     .number()
     .min(1)
@@ -114121,6 +114279,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       failed: zod.number(),
       measured: zod.number(),
       errored: zod.number(),
+      input_missing: zod.number(),
       missing: zod.number(),
       pass_rate: zod.number().nullable(),
       average_score: zod.number(),
@@ -117204,9 +117363,12 @@ export const TracerAlertsListResponse = zod.object({
           .optional(),
         occurrence_threshold: zod.number().optional(),
         filters: zod.object({}).passthrough().optional(),
+        slack_enabled: zod.boolean().optional(),
         slack_connection_id: zod.string().uuid().optional(),
-        slack_channel_id: zod.string().min(1).optional(),
-        slack_channel_name: zod.string().min(1).optional(),
+        slack_channel_id: zod.string().optional(),
+        slack_channel_name: zod.string().optional(),
+        email_enabled: zod.boolean().optional(),
+        email_recipients: zod.array(zod.string().email().min(1)).optional(),
         cooldown_seconds: zod.number().optional(),
         last_triggered_at: zod.string().datetime({ offset: true }).optional(),
         health: zod.string().min(1).optional(),
@@ -117242,6 +117404,8 @@ export const TracerAlertsListResponse = zod.object({
 
 export const tracerAlertsCreateBodyOccurrenceThresholdMax = 1000000;
 
+export const tracerAlertsCreateBodyEmailRecipientsMax = 10;
+
 export const tracerAlertsCreateBodyCooldownSecondsMin = 0;
 
 export const TracerAlertsCreateBody = zod.object({
@@ -117259,8 +117423,14 @@ export const TracerAlertsCreateBody = zod.object({
     .max(tracerAlertsCreateBodyOccurrenceThresholdMax)
     .optional(),
   filters: zod.object({}).passthrough().optional(),
+  slack_enabled: zod.boolean().optional(),
   slack_connection_id: zod.string().uuid().optional(),
-  slack_channel_id: zod.string().min(1).optional(),
+  slack_channel_id: zod.string().optional(),
+  email_enabled: zod.boolean().optional(),
+  email_recipients: zod
+    .array(zod.string().email().min(1))
+    .max(tracerAlertsCreateBodyEmailRecipientsMax)
+    .optional(),
   cooldown_seconds: zod
     .number()
     .min(tracerAlertsCreateBodyCooldownSecondsMin)
@@ -117291,7 +117461,7 @@ export const TracerAlertsErrorFeedTestCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     sent: zod.boolean(),
-    slack_ts: zod.string().min(1),
+    slack_ts: zod.string(),
   }),
 });
 
@@ -117339,9 +117509,12 @@ export const TracerAlertsReadResponse = zod.object({
       .optional(),
     occurrence_threshold: zod.number().optional(),
     filters: zod.object({}).passthrough().optional(),
+    slack_enabled: zod.boolean().optional(),
     slack_connection_id: zod.string().uuid().optional(),
-    slack_channel_id: zod.string().min(1).optional(),
-    slack_channel_name: zod.string().min(1).optional(),
+    slack_channel_id: zod.string().optional(),
+    slack_channel_name: zod.string().optional(),
+    email_enabled: zod.boolean().optional(),
+    email_recipients: zod.array(zod.string().email().min(1)).optional(),
     cooldown_seconds: zod.number().optional(),
     last_triggered_at: zod.string().datetime({ offset: true }).optional(),
     health: zod.string().min(1).optional(),
@@ -117380,6 +117553,8 @@ export const TracerAlertsPartialUpdateParams = zod.object({
 
 export const tracerAlertsPartialUpdateBodyOccurrenceThresholdMax = 1000000;
 
+export const tracerAlertsPartialUpdateBodyEmailRecipientsMax = 10;
+
 export const tracerAlertsPartialUpdateBodyCooldownSecondsMin = 0;
 
 export const TracerAlertsPartialUpdateBody = zod.object({
@@ -117397,8 +117572,14 @@ export const TracerAlertsPartialUpdateBody = zod.object({
     .max(tracerAlertsPartialUpdateBodyOccurrenceThresholdMax)
     .optional(),
   filters: zod.object({}).passthrough().optional(),
+  slack_enabled: zod.boolean().optional(),
   slack_connection_id: zod.string().uuid().optional(),
-  slack_channel_id: zod.string().min(1).optional(),
+  slack_channel_id: zod.string().optional(),
+  email_enabled: zod.boolean().optional(),
+  email_recipients: zod
+    .array(zod.string().email().min(1))
+    .max(tracerAlertsPartialUpdateBodyEmailRecipientsMax)
+    .optional(),
   cooldown_seconds: zod
     .number()
     .min(tracerAlertsPartialUpdateBodyCooldownSecondsMin)
@@ -117433,9 +117614,12 @@ export const TracerAlertsPartialUpdateResponse = zod.object({
       .optional(),
     occurrence_threshold: zod.number().optional(),
     filters: zod.object({}).passthrough().optional(),
+    slack_enabled: zod.boolean().optional(),
     slack_connection_id: zod.string().uuid().optional(),
-    slack_channel_id: zod.string().min(1).optional(),
-    slack_channel_name: zod.string().min(1).optional(),
+    slack_channel_id: zod.string().optional(),
+    slack_channel_name: zod.string().optional(),
+    email_enabled: zod.boolean().optional(),
+    email_recipients: zod.array(zod.string().email().min(1)).optional(),
     cooldown_seconds: zod.number().optional(),
     last_triggered_at: zod.string().datetime({ offset: true }).optional(),
     health: zod.string().min(1).optional(),
@@ -139158,7 +139342,12 @@ export const tracerFeedIssuesListQueryOffsetDefault = 0;
 export const tracerFeedIssuesListQueryOffsetMin = 0;
 
 export const TracerFeedIssuesListQueryParams = zod.object({
-  project_id: zod.string().uuid().optional(),
+  project_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional project UUID or comma-separated list of project UUIDs.",
+    ),
   search: zod.string().optional(),
   status: zod
     .enum(["escalating", "for_review", "reopened", "acknowledged", "resolved"])
@@ -139276,7 +139465,12 @@ export const TracerFeedIssuesListResponse = zod.object({
  */
 
 export const TracerFeedIssuesStatsListQueryParams = zod.object({
-  project_id: zod.string().uuid().optional(),
+  project_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional project UUID or comma-separated list of project UUIDs.",
+    ),
   time_range_days: zod.number().min(1).optional(),
 });
 
@@ -143228,6 +143422,40 @@ export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemFixLaye
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemConfidenceMax = 2;
 
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemTitleMax = 512;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTitleMax = 512;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaWorkflowTypeMax = 64;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaRootCauseMax = 32000;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTriggerSpanIdMax = 128;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTriggerSpanAliasMax = 128;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaSymptomSpanIdMax = 128;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainItemMax = 2000;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainMax = 50;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaUserImpactMax = 16000;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaSuggestedFixMax = 16000;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaEvidenceRefsItemMax = 128;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaEvidenceRefsMax = 200;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaLinkedTracesItemMax = 128;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaLinkedTracesMax = 200;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaMediaIdsItemMax = 128;
+
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaMediaIdsMax = 200;
+
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemAttributionOriginSpanIdMax = 64;
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemAttributionOriginEvidenceIdsItemMax = 128;
@@ -143422,6 +143650,120 @@ export const TracerInternalErrorFeedV2ReportsCreateBody = zod.object({
           .max(
             tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemConfidenceMax,
           )
+          .optional(),
+        severity: zod.enum(["critical", "high", "medium", "low"]).optional(),
+        title: zod
+          .string()
+          .max(
+            tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemTitleMax,
+          )
+          .optional(),
+        rca: zod
+          .object({
+            title: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTitleMax,
+              )
+              .optional(),
+            severity: zod
+              .enum(["critical", "high", "medium", "low"])
+              .optional(),
+            workflow_type: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaWorkflowTypeMax,
+              )
+              .optional(),
+            root_cause: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaRootCauseMax,
+              )
+              .optional(),
+            trigger_span_id: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTriggerSpanIdMax,
+              )
+              .optional(),
+            trigger_span_alias: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTriggerSpanAliasMax,
+              )
+              .optional(),
+            symptom_span_id: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaSymptomSpanIdMax,
+              )
+              .optional(),
+            causal_chain: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainItemMax,
+                  ),
+              )
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainMax,
+              )
+              .optional(),
+            user_impact: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaUserImpactMax,
+              )
+              .optional(),
+            suggested_fix: zod
+              .string()
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaSuggestedFixMax,
+              )
+              .optional(),
+            evidence_refs: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaEvidenceRefsItemMax,
+                  ),
+              )
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaEvidenceRefsMax,
+              )
+              .optional(),
+            linked_traces: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaLinkedTracesItemMax,
+                  ),
+              )
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaLinkedTracesMax,
+              )
+              .optional(),
+            media_ids: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaMediaIdsItemMax,
+                  ),
+              )
+              .max(
+                tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaMediaIdsMax,
+              )
+              .optional(),
+          })
           .optional(),
         attribution: zod.object({
           origin: zod.object({
@@ -150560,6 +150902,15 @@ export const TracerSharedTracesReadParams = zod.object({
   trace_id: zod.string(),
 });
 
+export const TracerSharedTracesReadQueryParams = zod.object({
+  cluster_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional Error Feed cluster ID; responses remain restricted to the shared issue.",
+    ),
+});
+
 export const tracerSharedTracesReadResponseStatusDefault = true;
 
 export const tracerSharedTracesReadResponseResultCostCoverageKnownSubtotalMin = 0;
@@ -150675,6 +151026,19 @@ export const TracerSharedTracesReadResponse = zod.object({
       })
       .optional(),
     graph: zod.object({}).passthrough(),
+    issues: zod
+      .array(
+        zod.object({
+          cluster_id: zod.string().min(1),
+          title: zod.string().min(1),
+          severity: zod.string().min(1),
+          status: zod.string().min(1),
+          origin_span_id: zod.string().min(1).optional(),
+          symptom_span_id: zod.string().min(1).optional(),
+        }),
+      )
+      .optional(),
+    active_cluster_id: zod.string().min(1).optional(),
   }),
 });
 
@@ -153640,7 +154004,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
         ),
       )
       .describe(
-        "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+        "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
       ),
     config: zod.array(
       zod.object({
@@ -154407,6 +154771,8 @@ export const TracerTraceReadParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceReadQueryClusterIdMax = 128;
+
 export const TracerTraceReadQueryParams = zod.object({
   test_execution_id: zod
     .string()
@@ -154428,6 +154794,13 @@ export const TracerTraceReadQueryParams = zod.object({
     .optional()
     .describe(
       "Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read.",
+    ),
+  cluster_id: zod
+    .string()
+    .max(tracerTraceReadQueryClusterIdMax)
+    .optional()
+    .describe(
+      "Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues.",
     ),
 });
 
@@ -154533,6 +154906,19 @@ export const TracerTraceReadResponse = zod.object({
       })
       .optional(),
     graph: zod.object({}).passthrough(),
+    issues: zod
+      .array(
+        zod.object({
+          cluster_id: zod.string().min(1),
+          title: zod.string().min(1),
+          severity: zod.string().min(1),
+          status: zod.string().min(1),
+          origin_span_id: zod.string().min(1).optional(),
+          symptom_span_id: zod.string().min(1).optional(),
+        }),
+      )
+      .optional(),
+    active_cluster_id: zod.string().min(1).optional(),
   }),
 });
 

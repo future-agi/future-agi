@@ -24,12 +24,18 @@ from model_hub.models.annotation_queues import (
     normalize_annotator_roles,
     primary_annotator_role,
 )
-from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotatorRole,
+    QueueItemSourceType,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
+    SOURCE_RECORDING_LIST_WALL_MS,
     CollectorSourceCache,
+    SourceRecordingGate,
     _coerce_range_value,
     duration_from_seconds,
     get_fk_field_name,
@@ -42,6 +48,9 @@ from model_hub.utils.annotation_queue_helpers import (
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
 
+_RECORDING_GATED_SOURCE_TYPES = frozenset(
+    {QueueItemSourceType.OBSERVATION_SPAN.value, QueueItemSourceType.TRACE.value}
+)
 _ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
 
@@ -495,17 +504,34 @@ class QueueItemListSerializer(serializers.ListSerializer):
 
     def to_representation(self, data):
         items = list(data)
-        # Only items WITHOUT a captured preview need the CH read. Once a page is
-        # fully captured this collapses to zero reads, which is the whole point of
-        # QueueItem.source_preview (TH-7211) — building the cache unconditionally
-        # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
-        uncaptured = [item for item in items if not item.source_preview]
+        # Items of other source types need the CH read only without a captured
+        # preview, so a fully captured page of them costs no ``spans FINAL``
+        # merge. When one item of the batch is not readable yet, each needed
+        # item is read on its own (render_source_cache).
+        # The span and trace items of the page are read whether captured or not:
+        # a preview quotes their content, so it is served as the content is, by
+        # one gate primed for the page (the evidence of each trace read once).
+        tracer_items = [
+            item for item in items if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+        ]
+        needed = [
+            item
+            for item in items
+            if not item.source_preview
+            or item.source_type in _RECORDING_GATED_SOURCE_TYPES
+        ]
         # An item whose source content is not readable yet (items of an
-        # items_v1 span not visible on this replica) is shown as such; the
-        # rest of the page renders, never a 503 for the whole list.
-        cache, unreadable = render_source_cache(uncaptured)
-        self.context["ch_source_cache"] = cache
+        # items_v1 span not visible on this replica) is left out of the cache
+        # and shown as such; the rest of the page renders, never a 503 for the
+        # whole list.
+        ch_cache, unreadable = render_source_cache(needed)
+        self.context["ch_source_cache"] = ch_cache
         self.context["ch_source_unreadable"] = unreadable
+        gate = SourceRecordingGate(
+            unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+        )
+        gate.prime(tracer_items, ch_cache)
+        self.context["preview_recording_gate"] = gate
         return super().to_representation(items)
 
 
@@ -584,12 +610,35 @@ class QueueItemSerializer(serializers.ModelSerializer):
         # ``spans FINAL`` merge (TH-7211). NULL means "not captured" — a row added
         # before this existed, or a Postgres-backed source that was always cheap —
         # and falls back to the live read, same shape either way.
-        if obj.source_preview:
-            return obj.source_preview
-        error = (self.context.get("ch_source_unreadable") or {}).get(str(obj.pk))
-        if error is not None:
-            return source_preview_unavailable(obj, error)
-        return resolve_source_preview(obj, ch_cache=self.context.get("ch_source_cache"))
+        ch_cache = self.context.get("ch_source_cache")
+        unreadable = self.context.get("ch_source_unreadable") or {}
+        needs_read = (
+            not obj.source_preview or obj.source_type in _RECORDING_GATED_SOURCE_TYPES
+        )
+        if ch_cache is None and needs_read:
+            # A single item (no list context) reads its source once, as a page
+            # does, so content not readable yet is shown as such instead of
+            # failing a request whose write is already done.
+            ch_cache, unreadable = render_source_cache([obj])
+        if not obj.source_preview:
+            # Not readable yet (render_source_cache): shown as such, with no
+            # content and no URL, before any live read.
+            error = unreadable.get(str(obj.pk))
+            if error is not None:
+                return source_preview_unavailable(obj, error)
+        preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
+        if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:
+            return preview
+        # A span or trace preview quotes the start of the content, so it is
+        # served as the content is: with no URL at all where its run keeps no
+        # recordings. The page's gate is shared; a single item gets its own.
+        gate = self.context.get("preview_recording_gate")
+        if gate is None:
+            gate = SourceRecordingGate(
+                unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+            )
+            self.context["preview_recording_gate"] = gate
+        return gate.listed_preview(obj, preview, ch_cache=ch_cache)
 
     def get_workflow_status(self, obj):
         if obj.review_status == "pending_review":
@@ -1946,6 +1995,15 @@ class AnnotateDetailSerializer(serializers.Serializer):
         ch_cache = self.context.get("ch_source_cache")
         if ch_cache is None:
             ch_cache = CollectorSourceCache.for_items([item])
+        # Content and preview are served by one gate, so a preview of an item
+        # served without recordings holds no URL either.
+        recording_gate = self.context.get("recording_gate") or SourceRecordingGate()
+        source_content = resolve_source_content(
+            item, ch_cache=ch_cache, recording_gate=recording_gate
+        )
+        source_preview = recording_gate.preview(
+            item, resolve_source_preview(item, ch_cache=ch_cache)
+        )
 
         return {
             "item": {
@@ -1983,8 +2041,8 @@ class AnnotateDetailSerializer(serializers.Serializer):
                         "user"
                     )
                 ],
-                "source_content": resolve_source_content(item, ch_cache=ch_cache),
-                "source_preview": resolve_source_preview(item, ch_cache=ch_cache),
+                "source_content": source_content,
+                "source_preview": source_preview,
                 "review_notes": item.review_notes,
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None

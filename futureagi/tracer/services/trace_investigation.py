@@ -617,7 +617,9 @@ def claim_due_investigations(
     )
     # Claim interactive simulation runs before background Observe backlogs so a
     # user waiting on Debug failures is not serialized behind Observe queues,
-    # while still reserving one slot for Observe when limit > 1.
+    # while still reserving one slot for Observe when limit > 1. The reserved
+    # slot is not handed back if the trajectory read-state gate below then
+    # holds every Observe candidate; while the store ships off nothing is held.
     has_due_observe = limit > 1 and observe_candidates_qs.exists()
     simulation_claim_limit = limit - 1 if has_due_observe else limit
     claims = []
@@ -1025,6 +1027,24 @@ def _publication_receipt(
     }
 
 
+def _extract_finding_omega_fields(
+    row: Mapping[str, Any],
+) -> tuple[str | None, str | None, dict[str, Any] | None]:
+    raw_rca = row.get("rca")
+    rca_payload = dict(raw_rca) if isinstance(raw_rca, Mapping) and raw_rca else None
+    raw_severity = row.get("severity")
+    if not raw_severity and rca_payload is not None:
+        raw_severity = rca_payload.get("severity")
+    finding_severity = (
+        raw_severity if isinstance(raw_severity, str) and raw_severity else None
+    )
+    raw_title = row.get("title")
+    if not raw_title and rca_payload is not None:
+        raw_title = rca_payload.get("title")
+    finding_title = raw_title if isinstance(raw_title, str) and raw_title else None
+    return finding_severity, finding_title, rca_payload
+
+
 def _persist_investigation_details(
     report: TraceInvestigationReport, result: Mapping[str, object]
 ) -> None:
@@ -1105,6 +1125,9 @@ def _persist_investigation_details(
         requirement_id = row.get("requirement_id")
         if requirement_id is not None and requirement_id not in checks:
             raise InvestigationConflict("unknown finding requirement_id")
+        finding_severity, finding_title, rca_payload = _extract_finding_omega_fields(
+            row
+        )
         findings[finding_id] = TraceInvestigationFinding(
             id=uuid.uuid5(report.id, finding_id),
             report=report,
@@ -1117,6 +1140,9 @@ def _persist_investigation_details(
             group_label=row.get("group_label"),
             fix_layer=row.get("fix_layer"),
             confidence=row.get("confidence"),
+            severity=finding_severity,
+            title=finding_title,
+            rca=rca_payload,
             requirement=checks.get(requirement_id),
         )
     TraceInvestigationFinding.objects.bulk_create(findings.values())
