@@ -449,7 +449,7 @@ def preview_run(
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
-    composition_selection = None
+    composition_selection: dict[str, Any] | None = None
     if (composition := composition_of(environment)) is not None:
         # Ready releases don't use authored readiness. Their binding proof is the
         # authority used by run admission, including for an explicitly ticked subset.
