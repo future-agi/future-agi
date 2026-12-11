@@ -603,8 +603,12 @@ export default function EnvironmentWorkspace() {
         events: jobEvents,
         outputs: jobQuery.data?.stage_outputs,
         designApproved: Boolean(env?.designApproved),
+        metadata,
       })
     : null;
+  const stoppedCopy = stopStep?.held
+    ? CONSOLE_COPY.stoppedUnstarted
+    : CONSOLE_COPY.stopped;
   const buildVersions = useEnvironmentVersions(envId, {
     enabled: backed && building && Boolean(env?.versioning?.enabled),
   });
@@ -1572,7 +1576,7 @@ export default function EnvironmentWorkspace() {
                 frozenReason={
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
-                      ? CONSOLE_COPY.stopped
+                      ? stoppedCopy
                       : BUILD_QUESTION_COPY.composerBuildFrozen
                     : chat.frozenReason
                 }
@@ -1592,8 +1596,10 @@ export default function EnvironmentWorkspace() {
                 emptyMessage={
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
-                      ? CONSOLE_COPY.stopped
-                      : CONSOLE_COPY.emptyBuilding
+                      ? stoppedCopy
+                      : buildStage === HELD_FOR_CHECK_STAGE
+                        ? CONSOLE_COPY.emptyHeld
+                        : CONSOLE_COPY.emptyBuilding
                     : undefined
                 }
                 answerWithOptions={chat.answerWithOptions}
