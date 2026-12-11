@@ -24,7 +24,8 @@ describe("ConnectedAccountsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     axios.get.mockImplementation((url) => {
-      if (url === "/agentcc/account-pools") {
+      const normalized = String(url || "").replace(/\/+$/, "");
+      if (normalized === "/agentcc/account-pools") {
         return Promise.resolve({
           data: {
             accounts: [
@@ -39,7 +40,7 @@ describe("ConnectedAccountsPage", () => {
           },
         });
       }
-      if (url === "/agentcc/account-pools/analytics") {
+      if (normalized === "/agentcc/account-pools/analytics") {
         return Promise.resolve({
           data: {
             summary: {

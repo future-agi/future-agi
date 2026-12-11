@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
-
-const BASE = "/agentcc/account-pools";
 
 export default function useAccountPools() {
   const [accounts, setAccounts] = useState([]);
@@ -12,7 +11,7 @@ export default function useAccountPools() {
     setLoading(true);
     setError("");
     try {
-      const { data } = await axios.get(BASE);
+      const { data } = await axios.get(apiPath("/agentcc/account-pools/"));
       setAccounts(Array.isArray(data?.accounts) ? data.accounts : []);
     } catch (err) {
       setError(err?.error?.message || err?.message || "Failed to load connected accounts.");
@@ -26,7 +25,7 @@ export default function useAccountPools() {
   }, [fetchAccounts]);
 
   const startOAuth = useCallback(async ({ provider, label, scope = "personal", redirectUri }) => {
-    const { data } = await axios.post(`${BASE}/oauth/start`, {
+    const { data } = await axios.post(apiPath("/agentcc/account-pools/oauth/start/"), {
       provider,
       label,
       scope,
@@ -37,7 +36,10 @@ export default function useAccountPools() {
 
   const togglePaused = useCallback(
     async (accountId, paused) => {
-      await axios.patch(`${BASE}/${encodeURIComponent(accountId)}`, { paused });
+      await axios.patch(
+        apiPath("/agentcc/account-pools/{account_id}/", { account_id: accountId }),
+        { paused },
+      );
       await fetchAccounts();
     },
     [fetchAccounts],
@@ -45,7 +47,9 @@ export default function useAccountPools() {
 
   const refreshOAuth = useCallback(
     async (accountId) => {
-      await axios.post(`${BASE}/${encodeURIComponent(accountId)}/oauth/refresh`);
+      await axios.post(
+        apiPath("/agentcc/account-pools/{account_id}/oauth/refresh/", { account_id: accountId }),
+      );
       await fetchAccounts();
     },
     [fetchAccounts],
@@ -53,7 +57,9 @@ export default function useAccountPools() {
 
   const removeAccount = useCallback(
     async (accountId) => {
-      await axios.delete(`${BASE}/${encodeURIComponent(accountId)}`);
+      await axios.delete(
+        apiPath("/agentcc/account-pools/{account_id}/", { account_id: accountId }),
+      );
       await fetchAccounts();
     },
     [fetchAccounts],

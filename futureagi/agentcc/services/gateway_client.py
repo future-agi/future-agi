@@ -60,9 +60,10 @@ _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None):
+    def __init__(self, message, status_code=None, error_code=None):
         super().__init__(message)
         self.status_code = status_code
+        self.error_code = error_code or "gateway_error"
 
 
 class GatewayClient:

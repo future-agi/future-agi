@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 export default function useAccountPoolAnalytics({ range = "7d", scope = "all", accountPoolId = "" } = {}) {
@@ -14,7 +15,7 @@ export default function useAccountPoolAnalytics({ range = "7d", scope = "all", a
       if (accountPoolId) {
         params.account_pool_id = accountPoolId;
       }
-      const res = await axios.get("/agentcc/account-pools/analytics", { params });
+      const res = await axios.get(apiPath("/agentcc/account-pools/analytics/"), { params });
       setData(res.data || null);
     } catch (err) {
       setError(err?.error?.message || err?.message || "Failed to load account analytics.");

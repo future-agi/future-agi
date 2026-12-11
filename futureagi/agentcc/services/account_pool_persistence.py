@@ -71,11 +71,22 @@ def persist_account_record(
 
 def update_persisted_account(org_id, gateway_account_id, patch):
     rec = AgentccAccountPoolRecord.objects.filter(
-        organization_id=org_id, gateway_account_id=str(gateway_account_id), deleted=False
+        organization_id=org_id,
+        gateway_account_id=str(gateway_account_id),
+        deleted=False,
     ).first()
     if rec is None:
         return None
-    for field in ("label", "scope", "paused", "priority", "weight", "daily_token_cap", "monthly_usd_cap", "strategy"):
+    for field in (
+        "label",
+        "scope",
+        "paused",
+        "priority",
+        "weight",
+        "daily_token_cap",
+        "monthly_usd_cap",
+        "strategy",
+    ):
         if field in patch:
             setattr(rec, field, patch[field])
     if isinstance(patch.get("models"), list):
@@ -88,7 +99,9 @@ def update_persisted_account(org_id, gateway_account_id, patch):
 
 def soft_delete_persisted_account(org_id, gateway_account_id):
     return AgentccAccountPoolRecord.objects.filter(
-        organization_id=org_id, gateway_account_id=str(gateway_account_id), deleted=False
+        organization_id=org_id,
+        gateway_account_id=str(gateway_account_id),
+        deleted=False,
     ).update(deleted=True)
 
 
@@ -113,7 +126,17 @@ def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
     ]
 
 
-def persist_oauth_client_config(org_id, provider, *, client_id, client_secret="", redirect_uri="", auth_url="", token_url="", scopes=None):
+def persist_oauth_client_config(
+    org_id,
+    provider,
+    *,
+    client_id,
+    client_secret="",
+    redirect_uri="",
+    auth_url="",
+    token_url="",
+    scopes=None,
+):
     defaults = {
         "client_id": str(client_id),
         "redirect_uri": str(redirect_uri or ""),
@@ -123,16 +146,22 @@ def persist_oauth_client_config(org_id, provider, *, client_id, client_secret=""
         "deleted": False,
     }
     if client_secret:
-        defaults["encrypted_client_secret"] = _encrypt_payload({"client_secret": client_secret})
+        defaults["encrypted_client_secret"] = _encrypt_payload(
+            {"client_secret": client_secret}
+        )
     cfg, _ = AgentccAccountPoolOAuthConfig.objects.update_or_create(
-        organization_id=org_id, provider=str(provider).lower().strip(), deleted=False, defaults=defaults
+        organization_id=org_id,
+        provider=str(provider).lower().strip(),
+        deleted=False,
+        defaults=defaults,
     )
     return cfg
 
 
 def persist_pool_policy(org_id, policy_config):
     policy, _ = AgentccAccountPoolPolicy.objects.update_or_create(
-        organization_id=org_id, defaults={"policy_config": dict(policy_config or {}), "deleted": False}
+        organization_id=org_id,
+        defaults={"policy_config": dict(policy_config or {}), "deleted": False},
     )
     return policy
 
@@ -140,7 +169,9 @@ def persist_pool_policy(org_id, policy_config):
 def rehydrate_org_accounts_to_gateway(client, org_id, headers):
     """Replay durable Postgres Connected Accounts into an empty gateway pool."""
     rehydrated = 0
-    for rec in AgentccAccountPoolRecord.objects.filter(organization_id=org_id, deleted=False):
+    for rec in AgentccAccountPoolRecord.objects.filter(
+        organization_id=org_id, deleted=False
+    ):
         payload = {
             "id": rec.gateway_account_id,
             "provider": rec.provider,
@@ -154,9 +185,17 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers):
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
         try:
-            gw_status, _ = client.account_pools_request("POST", "/-/account-pools", headers=headers, json_body=payload, timeout=5.0)
+            gw_status, _ = client.account_pools_request(
+                "POST",
+                "/-/account-pools",
+                headers=headers,
+                json_body=payload,
+                timeout=5.0,
+            )
             if 200 <= gw_status < 300:
                 rehydrated += 1
         except Exception:
-            logger.warning("account_pool_rehydrate_failed", account_id=rec.gateway_account_id)
+            logger.warning(
+                "account_pool_rehydrate_failed", account_id=rec.gateway_account_id
+            )
     return rehydrated
