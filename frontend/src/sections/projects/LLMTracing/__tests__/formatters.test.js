@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { formatLatency, formatCost, formatTokenCount } from "../formatters";
+import {
+  formatLatency,
+  formatCost,
+  formatTokenCount,
+  getLlmReplyText,
+  getLlmPromptText,
+} from "../formatters";
 
 describe("formatLatency", () => {
   it("returns '-' for null", () => {
@@ -124,5 +130,120 @@ describe("formatTokenCount", () => {
     expect(formatTokenCount(10000)).toBe("10.0K");
     expect(formatTokenCount(12345)).toBe("12.3K");
     expect(formatTokenCount(100000)).toBe("100.0K");
+  });
+});
+
+describe("getLlmReplyText", () => {
+  // Shape as traceAI-anthropic records it.
+  const anthropic = (content) => ({
+    id: "msg_test",
+    content,
+    model: "claude-opus-5-5",
+    role: "assistant",
+    type: "message",
+  });
+
+  it("returns Anthropic text blocks and skips thinking", () => {
+    const value = anthropic([
+      { signature: "<redacted>", thinking: "", type: "thinking" },
+      { citations: null, text: "I couldn't create the ticket.", type: "text" },
+    ]);
+    expect(getLlmReplyText(value)).toBe("I couldn't create the ticket.");
+    expect(getLlmReplyText(JSON.stringify(value))).toBe(
+      "I couldn't create the ticket.",
+    );
+  });
+
+  it("returns null for an Anthropic turn with only tool calls", () => {
+    const value = anthropic([
+      { id: "toolu_1", input: {}, name: "list_teams", type: "tool_use" },
+    ]);
+    expect(getLlmReplyText(value)).toBeNull();
+  });
+
+  it("returns the OpenAI chat completion message, null for tool calls", () => {
+    const completion = (message) => ({
+      object: "chat.completion",
+      choices: [{ index: 0, message: { role: "assistant", ...message } }],
+    });
+    expect(getLlmReplyText(completion({ content: "Hello there" }))).toBe(
+      "Hello there",
+    );
+    expect(
+      getLlmReplyText(completion({ content: null, tool_calls: [{ id: "c" }] })),
+    ).toBeNull();
+  });
+
+  it("returns OpenAI Responses output text and skips reasoning", () => {
+    const value = {
+      object: "response",
+      output: [
+        { type: "reasoning", summary: [] },
+        {
+          type: "message",
+          content: [{ type: "output_text", text: "Hello there" }],
+        },
+      ],
+    };
+    expect(getLlmReplyText(value)).toBe("Hello there");
+  });
+
+  it("joins Gemini parts and skips thought parts", () => {
+    const value = {
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: [
+              { text: "planning", thought: true },
+              { text: "Hi" },
+              { text: " there" },
+            ],
+          },
+        },
+      ],
+    };
+    expect(getLlmReplyText(value)).toBe("Hi there");
+  });
+
+  it("returns null for other shapes and cut-off JSON", () => {
+    expect(getLlmReplyText({ messages: ['content="hi"'] })).toBeNull();
+    expect(getLlmReplyText('{"type":"message","content":[{"ty')).toBeNull();
+    expect(getLlmReplyText("plain text")).toBeNull();
+  });
+});
+
+describe("getLlmPromptText", () => {
+  it("returns the last user message with text, skipping tool results", () => {
+    const value = {
+      model: "claude-test",
+      system: "Be brief.",
+      messages: [
+        { role: "user", content: "First question" },
+        { role: "assistant", content: "First answer" },
+        { role: "user", content: [{ type: "text", text: "Book a table" }] },
+        { role: "assistant", content: [{ type: "tool_use", id: "t1" }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "t1" }] },
+      ],
+    };
+    expect(getLlmPromptText(value)).toBe("Book a table");
+    expect(getLlmPromptText(JSON.stringify(value.messages))).toBe(
+      "Book a table",
+    );
+  });
+
+  it("reads OpenAI Responses input and Gemini contents", () => {
+    expect(getLlmPromptText({ model: "gpt-test", input: "Hi" })).toBe("Hi");
+    expect(
+      getLlmPromptText({
+        contents: [{ role: "user", parts: [{ text: "Hola" }] }],
+      }),
+    ).toBe("Hola");
+  });
+
+  it("returns null for other shapes and plain text", () => {
+    expect(getLlmPromptText({ content: "hi" })).toBeNull();
+    expect(getLlmPromptText([{ role: "system", content: "x" }])).toBeNull();
+    expect(getLlmPromptText("plain text")).toBeNull();
   });
 });

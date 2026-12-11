@@ -4,7 +4,7 @@ import re
 import time
 import traceback
 import uuid
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 
@@ -56,11 +56,12 @@ from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import workspace_write_denied
 from accounts.models import User
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -167,11 +168,13 @@ from model_hub.utils.workspace_scope import (
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.levels import Level
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    reads_no_workspace_rows,
 )
 from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
 from tfc.utils.error_codes import get_error_message
@@ -833,6 +836,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             elif base_qs.exists():
                 execution = base_qs.order_by("-is_default", "-created_at").first()
             else:
+                # Opening a versionless template creates its first draft, so
+                # only roles that may write to the workspace can do that.
+                draft_workspace = (
+                    getattr(request, "workspace", None) or instance.workspace
+                )
+                if draft_workspace is not None:
+                    can_draft = request.user.can_write_to_workspace(draft_workspace)
+                elif org is not None and instance.organization_id == org.id:
+                    # A legacy template with no workspace follows the
+                    # no-workspace write rule: organization Admin or Owner.
+                    org_level = request.user.get_membership_level(org)
+                    can_draft = org_level is not None and org_level >= Level.ADMIN
+                else:
+                    can_draft = False
+                if not can_draft:
+                    raise workspace_write_denied(request)
                 dummy_data = {
                     "name": "",
                     "prompt_config": [
@@ -859,6 +878,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     output=None,
                     is_draft=True,
                 )
+                # Lets in-process callers such as MCP tell this insert from a read.
+                cast(Any, response).created_first_draft = True
 
             # Add metadata
             response.data.update({"last_saved": instance.updated_at})
@@ -908,6 +929,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             response.data["error_message"] = error_message
             return response
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve template: {str(e)}")
@@ -4213,7 +4236,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
         queryset = super().get_queryset()
 
         send_all = self.request.query_params.get("send_all", "").lower() == "true"
-        if send_all:
+        # A request the mixin answered with no rows keeps none here too.
+        if send_all and not reads_no_workspace_rows(self.request):
             queryset = PromptTemplate.objects.filter(
                 organization=getattr(self.request, "organization", None)
                 or self.request.user.organization,

@@ -786,6 +786,52 @@ Distributed, but removing one is not supported: the bootstrap re-creates the
 dictionaries only with a password, so they would keep the old one. No `<`,
 `>` or `&` in it: ClickHouse reads it into its XML configuration.
 
+#### Rotating the gateway admin token
+
+**Before step 1:** If the gateway stores batches in memory rather than Redis,
+pause batch submissions, finish outstanding work and collect results before
+recreating the gateway. Recreation discards both the batches and their
+idempotency records, even with an explicit owner. A retry can submit the work
+again. Keep submissions paused until rotation is complete.
+
+Apply each step to both the backend and the gateway. Recreate the affected
+containers after each step's edits; a restart keeps the old environment.
+Wait for every replica of both services to pick up the change before checking it
+and moving on. Use the command for your deployment each time:
+
+- **Root `.env` installs:** Set both tokens in the repository-root `.env` and
+  run `docker compose up -d` with the install's existing Compose file selection.
+- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
+  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
+  the container environment file for both `backend` and `agentcc-gateway`.
+  The overlay passes the current token from `--env-file`, not the previous one.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
+  do not delete the entry. Run the production command from the repository root
+  at every step:
+
+  ```bash
+  docker compose --env-file deploy/.env.production \
+    -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+    up -d --no-build --wait --wait-timeout 1200
+  ```
+
+1. **Enable overlap.** Keep `AGENTCC_ADMIN_TOKEN` set to the old token and
+   set `AGENTCC_ADMIN_TOKEN_PREVIOUS` to the new one. Verify that both tokens
+   work before switching any caller.
+2. **Switch callers.** Swap the values so the new token is current and the
+   old one remains accepted. Move callers to the new token. Direct batch
+   clients that omitted `X-Agentcc-Batch-Owner` must finish outstanding
+   reads, cancellations and idempotent retries with the submitting token
+   before retiring it. To carry a Redis-backed batch across gateway recreation
+   and the token switch, send the same explicit owner on the initial submission
+   and on every read, cancel and retry.
+3. **Retire the old token.** Leave the new token current and explicitly set
+   `AGENTCC_ADMIN_TOKEN_PREVIOUS=`. On every replica, check a protected route
+   directly: `GET /-/config` on each gateway and `GET /agentcc/api-keys/bulk/`
+   on each backend. Check only the status, not the response body. Retirement
+   is complete when the current bearer returns 200 on both routes and the
+   retired bearer returns 401 on the gateway and 403 on the backend.
+
 ### Ports reference
 
 All ports are configurable in `.env`. `bin/install` checks the ones the chosen

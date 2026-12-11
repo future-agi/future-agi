@@ -80,6 +80,7 @@ function buildCopyName(sourceName) {
 export function useDuplicateEval(templateId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (sourceName) => {
       const { data } = await axios.post(
         endpoints.develop.eval.duplicateEvalsTemplate,

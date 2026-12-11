@@ -14,6 +14,7 @@ from simulate.services.harness_scenarios import actor_ids_named
 from simulate.services.harness_versioning.review_items import ReviewChange, graded
 from simulate.services.scenario_refs import (
     arrives_on_tool,
+    control_tools,
     fault_actions,
     on_tool_triggers,
     path_tools,
@@ -34,7 +35,7 @@ def scenario_uses(
     """The tools, sub-goals and actors one scenario names, as ALK's schema spells them (``scenario_refs``): the tools
     its paths call, its faults act on and its actors are set going by (an entry with no trigger of its own inherits
     the actor's activation from ``actors``); its sub-goals; and every actor it names."""
-    tools = path_tools(scenario) | fault_actions(scenario)
+    tools = path_tools(scenario) | control_tools(scenario) | fault_actions(scenario)
     for entry in scenario.get("actors") or []:
         if isinstance(entry, Mapping):
             tools |= on_tool_triggers(entry, (actors or {}).get(str(entry.get("id"))))

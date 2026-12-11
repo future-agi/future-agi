@@ -52,7 +52,7 @@ def release_checks_for(documents: Mapping[str, Any]) -> ReleaseChecks:
     certification = next(
         (
             one.get("data")
-            for one in documents.get("stage_outputs") or []
+            for one in reversed(list(documents.get("stage_outputs") or []))
             if isinstance(one, Mapping) and one.get("kind") == "certification"
         ),
         None,

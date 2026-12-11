@@ -666,3 +666,74 @@ describe("ScenarioEditor grading-only fields", () => {
     expect(screen.queryByLabelText("What the caller wants")).toBeNull();
   });
 });
+
+describe("ScenarioEditor save refusal surfacing", () => {
+  const TASK_SUBGOAL_REFUSAL =
+    "This scenario only has worker sub-goals and no task sub-goal, so nothing about the task can be graded. Add at least one task sub-goal.";
+
+  it("renders the backend refusal message even when test conditions are hidden", async () => {
+    const onSave = vi.fn(async () => ({
+      refused: [{ field: "sub_tasks", why: TASK_SUBGOAL_REFUSAL, problems: [] }],
+      failed: false,
+    }));
+    const onClose = vi.fn();
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={onClose}
+        onSave={onSave}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests"],
+          rework_fields: [],
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("test-conditions")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Passes when"), {
+      target: { value: "refunds once with receipt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      TASK_SUBGOAL_REFUSAL,
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("renders the backend 422 refusal message when save fails with an error", async () => {
+    const onSave = vi.fn(async () => ({
+      refused: [],
+      failed: true,
+      error: TASK_SUBGOAL_REFUSAL,
+    }));
+    const onClose = vi.fn();
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={onClose}
+        onSave={onSave}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests"],
+          rework_fields: [],
+        }}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Passes when"), {
+      target: { value: "refunds once with receipt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      TASK_SUBGOAL_REFUSAL,
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

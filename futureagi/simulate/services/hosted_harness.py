@@ -61,6 +61,7 @@ from simulate.services.scoring_status import (
     settle_run_after_commit,
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
+from simulate.types import is_worker_subject
 from tracer.services.observability_switch import (
     ObservabilityRefused,
     refusal_body,
@@ -364,6 +365,7 @@ def create_hosted_job(
     on_create: Callable[[HostedHarnessJob], None] | None = None,
     request_digest: str | None = None,
     state: str = HostedHarnessJob.State.QUEUED,
+    job_id: uuid.UUID | None = None,
 ) -> tuple[HostedHarnessJob, bool]:
     """Create the job, or return the one this idempotency key already made.
 
@@ -408,6 +410,7 @@ def create_hosted_job(
         now = timezone.now()
         duration = normalized["runtime"]["max_duration_seconds"]
         job = HostedHarnessJob.no_workspace_objects.create(
+            **({"id": job_id} if job_id is not None else {}),
             organization=organization,
             workspace=workspace,
             run_id=run_id,
@@ -453,6 +456,7 @@ RUN_DROPPED_METADATA = (
     "source_review_receipt",
     "assigned_source_cases",
     "scenario_extend",
+    "provided_bundle_recorded",
     "usage_limit",
     "harness_spend",
     "authoring_usage_reports",
@@ -490,6 +494,7 @@ def create_selected_harness_run(
     max_credits: int | None = None,
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
+    max_trials: int = 20,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -603,10 +608,10 @@ def create_selected_harness_run(
             "scenario selection must not contain duplicates",
             status_code=400,
         )
-    if trials < 1 or trials > 20:
+    if trials < 1 or trials > max_trials:
         raise HostedHarnessError(
             "trials_out_of_range",
-            "trials must be between 1 and 20",
+            f"trials must be between 1 and {max_trials}",
             status_code=400,
         )
     from simulate.services.public_benchmarks import (
@@ -654,6 +659,9 @@ def create_selected_harness_run(
     # read from storage before the environment is locked.
     gated: Any = None
     generated: set[str] | None = None
+    # The pins the unpaired browser check was made for before the lock, if it was.
+    paired: ResolvedPins | None = None
+    paired_contracts: dict[uuid.UUID, dict[str, Any] | None] = {}
     if existing is None:
         early = resolve_run_pins(
             environment,
@@ -673,6 +681,14 @@ def create_selected_harness_run(
             # Refused before any validation starts, as a failed or validating
             # pairing is.
             values_gate(early.runtime, generated=generated)
+            # Once, here, before the lock: it reads the agent's contract from storage.
+            refuse_unpaired_pins(
+                environment,
+                early,
+                rerun_of=rerun_of,
+                cached_contracts=paired_contracts,
+            )
+            paired = early
             if planned is not None:
                 require_pair_runnable(environment, early)
         if planned is not None:
@@ -754,6 +770,16 @@ def create_selected_harness_run(
             values_gate(runtime, generated=generated)
         if unreadable is not None:
             raise unreadable
+        if resolved is not None and (
+            paired is None or not _same_pair(resolved, paired)
+        ):
+            # Checked before the lock unless the pins moved since, or were not resolved then.
+            refuse_unpaired_pins(
+                environment,
+                resolved,
+                rerun_of=rerun_of,
+                cached_contracts=paired_contracts,
+            )
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -854,7 +880,7 @@ def create_selected_harness_run(
             own_credential_set,
         )
 
-        child_payload = json.loads(json.dumps(environment.payload))
+        child_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
         if (
             pins is not None
             and pins.runtime is not None
@@ -931,6 +957,9 @@ def create_selected_harness_run(
                 planned.plan.view, planned.plan.held, released
             )
         if pins is not None:
+            # Only the initial upload certifies the supplied archive. Runs assemble
+            # their recorded pair, including explicit environment and suite picks.
+            child_metadata.pop("provided_bundle", None)
             child_metadata["version_pins"] = pins.as_metadata()
             if pins.assembly is not None:
                 child_metadata["assembly"] = pins.assembly.as_metadata()
@@ -1589,6 +1618,77 @@ def all_run_keys(
     left_out = set(hidden)
     ordered = dict.fromkeys(found)
     return [key for key in ordered if key not in left_out]
+
+
+def _resolved_surface_payload(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | _RunPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
+) -> dict[str, Any]:
+    """Return a deep copy of ``environment.payload`` with any rerun surface snapshot applied.
+
+    Shared by ``refuse_unpaired_pins`` and ``create_selected_harness_run`` so the browser
+    pairing guard always inspects the exact site list the run will execute with.
+    """
+    raw_payload = json.loads(json.dumps(getattr(environment, "payload", None) or {}))
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    if (
+        pins is not None
+        and getattr(pins, "rerun_of", None) is not None
+        and rerun_of is not None
+        and getattr(getattr(pins, "environment_version", None), "id", None)
+        == getattr(rerun_of, "environment_version_id", None)
+    ):
+        rerun_payload = rerun_of.payload or {}
+        for key in ("browser", "surface_overrides"):
+            if key in rerun_payload:
+                payload[key] = json.loads(json.dumps(rerun_payload[key]))
+            else:
+                payload.pop(key, None)
+    return payload
+
+
+def refuse_unpaired_pins(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
+    cached_contracts: dict[uuid.UUID, dict[str, Any] | None] | None = None,
+) -> None:
+    """Refuse pins that pair an agent needing a browser with an environment version naming no
+    sites: only a compatible pair runs.
+
+    It reads the pinned agent's stored contract, from storage, so a caller makes it once for a
+    run's pins, before the row lock; only a recheck after the pins moved runs under it.
+    """
+    if pins is None:
+        return
+    from simulate.services.browser_sites import (
+        browser_sites_at_pin,
+        refuse_unpaired_browser_agent,
+    )
+    from simulate.services.browser_surface import detect_surface_kind
+
+    effective_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
+    refuse_unpaired_browser_agent(
+        getattr(pins.agent_version, "id", None),
+        browser_sites_at_pin(effective_payload),
+        desktop_enabled=detect_surface_kind(effective_payload, is_payload=True)
+        == "desktop",
+        cached_contracts=cached_contracts,
+    )
+
+
+def _same_pair(one: ResolvedPins, other: ResolvedPins) -> bool:
+    """Whether two resolutions pin the same agent and environment versions."""
+    return (
+        getattr(one.agent_version, "id", None),
+        getattr(one.environment_version, "id", None),
+    ) == (
+        getattr(other.agent_version, "id", None),
+        getattr(other.environment_version, "id", None),
+    )
 
 
 def exclude_from_suite(
@@ -2326,16 +2426,32 @@ def load_ids(
     return agent_version, environment_version, suite_version, runtime
 
 
+WORKER_ONLY_UNGRADABLE_MESSAGE = (
+    "This scenario only has worker sub-goals and no task sub-goal, so nothing about the task can be graded. "
+    "Add at least one task sub-goal."
+)
+
+
+def has_sub_goal_catalogue(sub_goals: object) -> bool:
+    """Whether an environment version's ``sub_goals`` document defines any named goals."""
+    return isinstance(sub_goals, list) and any(
+        isinstance(goal, dict) and goal.get("name") for goal in sub_goals
+    )
+
+
 def sub_goal_catalogue(sub_goals: object) -> frozenset[str]:
-    """The sub-goal names an environment version grades, from its ``sub_goals``
-    document: a list of goal objects, each named by ``name``. Empty for a version
-    recorded before the catalogue was, and for any other shape."""
+    """The task sub-goal names an environment version grades, from its ``sub_goals``
+    document: a list of goal objects, each named by ``name``. Worker sub-goals
+    (``subject`` starting with ``worker:``) never make a scenario gradable. Empty for
+    a version recorded before the catalogue was, and for any other shape."""
     if not isinstance(sub_goals, list):
         return frozenset()
     return frozenset(
         str(goal["name"])
         for goal in sub_goals
-        if isinstance(goal, dict) and goal.get("name")
+        if isinstance(goal, dict)
+        and goal.get("name")
+        and not is_worker_subject(goal.get("subject"))
     )
 
 
@@ -2351,15 +2467,155 @@ def _goal_names(sub_goals: object) -> list[str] | None:
     ]
 
 
-def grades_nothing(sub_goals: object, catalogue: Collection[str]) -> bool:
-    """Whether a scenario's ``sub_goals`` name no sub-goal of the catalogue, so a run
-    cannot score it. A scenario without the field predates sub-goals and an empty
-    catalogue grades anything: neither is refused. The catalogue is any collection
-    of goal names, a mapping keyed by name included."""
+def is_worker_only_sub_goals(
+    sub_goals: object,
+    env_sub_goals: object = None,
+) -> bool:
+    """Whether ``sub_goals`` names at least one worker sub-goal and zero task sub-goals."""
+    if not isinstance(sub_goals, list) or not sub_goals:
+        return False
+    worker_names: set[str] = set()
+    if isinstance(env_sub_goals, Mapping):
+        worker_names = {
+            str(name)
+            for name, goal in env_sub_goals.items()
+            if isinstance(goal, Mapping) and is_worker_subject(goal.get("subject"))
+        }
+    elif isinstance(env_sub_goals, list):
+        worker_names = {
+            str(goal["name"])
+            for goal in env_sub_goals
+            if isinstance(goal, Mapping)
+            and goal.get("name")
+            and is_worker_subject(goal.get("subject"))
+        }
+    saw_goal = False
+    for goal in sub_goals:
+        saw_goal = True
+        if isinstance(goal, Mapping):
+            subject = goal.get("subject")
+            name = str(goal.get("name") or "")
+            if not (
+                is_worker_subject(subject) or (not subject and name in worker_names)
+            ):
+                return False
+        elif str(goal) not in worker_names:
+            return False
+    return saw_goal
+
+
+def grades_nothing(
+    sub_goals: object,
+    catalogue: Collection[str],
+    *,
+    has_catalogue: bool | None = None,
+) -> bool:
+    """Whether a scenario's ``sub_goals`` name no task sub-goal of the catalogue, so a run
+    cannot score it. A scenario without the field predates sub-goals and a pre-catalogue
+    environment (``has_catalogue`` false) grades anything: neither is refused. The
+    catalogue is any collection of task goal names, a mapping keyed by name included."""
     names = _goal_names(sub_goals)
-    if not catalogue or names is None:
+    if has_catalogue is None:
+        has_catalogue = bool(catalogue)
+    if not has_catalogue or names is None:
         return False
     return not any(name in catalogue for name in names)
+
+
+def refuse_ungradable_scenarios(
+    scenarios: Iterable[tuple[str, object]],
+    env_sub_goals: object,
+    *,
+    worker_only_only: bool = False,
+) -> None:
+    """Refuse scenarios that grade no task sub-goal of ``env_sub_goals``.
+
+    When ``worker_only_only`` is true, only scenarios that name worker sub-goals and
+    zero task sub-goals are refused.
+    """
+    catalogue = sub_goal_catalogue(env_sub_goals)
+    has_catalogue = has_sub_goal_catalogue(env_sub_goals)
+    worker_only_keys: list[str] = []
+    ungradable_keys: list[str] = []
+    for key, sub_goals in scenarios:
+        if is_worker_only_sub_goals(sub_goals, env_sub_goals):
+            worker_only_keys.append(key)
+        elif (
+            not worker_only_only
+            and has_catalogue
+            and grades_nothing(sub_goals, catalogue, has_catalogue=has_catalogue)
+        ):
+            ungradable_keys.append(key)
+    if not worker_only_keys and not ungradable_keys:
+        return
+    parts: list[str] = []
+    if worker_only_keys:
+        parts.append(
+            ", ".join(worker_only_keys)
+            + (" only has" if len(worker_only_keys) == 1 else " only have")
+            + " worker sub-goals and no task sub-goal, so nothing about the task can be graded. "
+            + "Add at least one task sub-goal."
+        )
+    if ungradable_keys:
+        parts.append(
+            ", ".join(ungradable_keys)
+            + (" grades" if len(ungradable_keys) == 1 else " grade")
+            + " no sub-goal of this environment version, so the run cannot score it"
+        )
+    raise HostedHarnessError(
+        "scenario_ungradable",
+        " ".join(parts),
+        status_code=422,
+    )
+
+
+def refuse_ungradable_suite_version(
+    suite_version: Any,
+    environment_version: Any,
+    *,
+    keys: Iterable[str] | None = None,
+    worker_only_only: bool = True,
+) -> None:
+    """Refuse worker-only (or ungradable) scenarios in ``suite_version`` against ``environment_version``."""
+    from simulate.models import HarnessSuiteMember
+
+    if suite_version is None or environment_version is None:
+        return
+    key_filter = set(keys) if keys is not None else None
+    qs = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite_version)
+    if key_filter is not None:
+        qs = qs.filter(scenario_key__in=key_filter)
+    members = list(qs.values_list("scenario_key", "content"))
+    if members:
+        items: list[tuple[str, object]] = [
+            (
+                key,
+                (content or {}).get("sub_goals")
+                if isinstance(content, Mapping)
+                else None,
+            )
+            for key, content in members
+        ]
+    else:
+        docs = (suite_version.documents or {}).get("scenarios") or []
+        items = [
+            (
+                str(doc.get("scenario_key") or doc.get("name") or ""),
+                doc.get("sub_goals"),
+            )
+            for doc in docs
+            if isinstance(doc, Mapping)
+            and (
+                key_filter is None
+                or doc.get("scenario_key") in key_filter
+                or doc.get("name") in key_filter
+            )
+        ]
+    refuse_ungradable_scenarios(
+        items,
+        (environment_version.documents or {}).get("sub_goals"),
+        worker_only_only=worker_only_only,
+    )
 
 
 def _refuse_ungradable(pins: _RunPins, scenario_keys: list[str]) -> None:
@@ -2368,29 +2624,19 @@ def _refuse_ungradable(pins: _RunPins, scenario_keys: list[str]) -> None:
     Certifying drops them from the bundle, so the run could not play them. A member
     without a ``sub_goals`` field predates them and is left to the run.
     """
-    catalogue = sub_goal_catalogue(
-        (pins.environment_version.documents or {}).get("sub_goals")
+    raw_sub_goals = (pins.environment_version.documents or {}).get("sub_goals")
+    refuse_ungradable_scenarios(
+        (
+            (
+                key,
+                ((pins.members[key].content or {}) if key in pins.members else {}).get(
+                    "sub_goals"
+                ),
+            )
+            for key in scenario_keys
+        ),
+        raw_sub_goals,
     )
-    if not catalogue:
-        return
-    ungradable = [
-        key
-        for key in scenario_keys
-        if grades_nothing(
-            ((pins.members[key].content or {}) if key in pins.members else {}).get(
-                "sub_goals"
-            ),
-            catalogue,
-        )
-    ]
-    if ungradable:
-        raise HostedHarnessError(
-            "scenario_ungradable",
-            ", ".join(ungradable)
-            + (" grades" if len(ungradable) == 1 else " grade")
-            + " no sub-goal of this environment version, so the run cannot score it",
-            status_code=422,
-        )
 
 
 def _member_registrations(
@@ -2738,6 +2984,13 @@ def rerun_calls_in_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # An explicit rerun clears a prior certification failure so this run can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
@@ -3024,6 +3277,13 @@ def resume_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # Resuming a failed run clears a prior certification failure so it can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
 
         exec_metadata = dict(execution.execution_metadata or {})
         exec_metadata[RESUMES] = [
@@ -3932,6 +4192,9 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
+RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
+RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
 
 
 def delete_environment(
@@ -4067,12 +4330,30 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    _hide_run_test(job)
 
 
 def _soft_delete(job: HostedHarnessJob) -> None:
     job.deleted = True
     job.deleted_at = timezone.now()
     job.save(update_fields=["deleted", "deleted_at", "updated_at"])
+    _hide_run_test(job)
+
+
+def _hide_run_test(job: HostedHarnessJob) -> None:
+    """Hide the run test of a deleted environment, and so its runs in Simulate.
+
+    Run and child jobs share the environment's run test, so only the environment
+    job itself may hide it.
+    """
+    if job.environment_id is not None or job.run_test_id is None:
+        return
+    from simulate.models.run_test import RunTest
+
+    now = timezone.now()
+    RunTest.no_workspace_objects.filter(id=job.run_test_id).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
 
 
 def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
@@ -4084,6 +4365,7 @@ def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
         return []
     job.deleted = True
     job.deleted_at = timezone.now()
+    _hide_run_test(job)
     return ["deleted", "deleted_at"]
 
 
@@ -4099,6 +4381,9 @@ def validate_cancellation_reason(reason: str) -> None:
         CHECK_TIMED_OUT_CANCEL_REASON,
         RL_KEY_REVOKED_CANCEL_REASON,
         RL_UNLOCKED_CANCEL_REASON,
+        RL_TRAINER_CANCELLED_REASON,
+        RL_POLICY_NOT_ROUTED_REASON,
+        RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
     }:
         raise HostedHarnessError(
@@ -4624,15 +4909,20 @@ def _target_agent_prompt(job: HostedHarnessJob, payload: dict[str, Any]) -> str:
     return str(authored_contract_data(job).get("system_prompt_excerpt") or "").strip()
 
 
-def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
-    """The authored contract body, or empty before the contract stage has landed."""
-    for output in job.stage_outputs or []:
-        if not isinstance(output, dict) or output.get("kind") != "contract":
+def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None:
+    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent."""
+    for output in getattr(job, "stage_outputs", None) or []:
+        if not isinstance(output, dict) or output.get("kind") != kind:
             continue
         data = output.get("data")
         if isinstance(data, dict):
             return data
-    return {}
+    return None
+
+
+def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
+    """The authored contract body, or empty before the contract stage has landed."""
+    return stage_output_data(job, "contract") or {}
 
 
 def _record_target_agent_facts(
@@ -5609,6 +5899,40 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             completed_calls=calls_completed,
             failed_calls=calls_failed,
         )
+        # When every counted call in the run has reached a terminal state while the run
+        # is still in a transport status (pending/queued/running), transition it cleanly
+        # to EVALUATING and trigger settlement so a missed RUNNING update or terminal job
+        # poll cannot leave the run stuck on Queued with an active Stop button.
+        execution_state = (
+            TestExecution.no_workspace_objects.filter(id=locked_job.test_execution_id)
+            .values("status", "total_calls")
+            .first()
+        )
+        terminal_calls = calls_completed + calls_failed
+        if (
+            execution_state is not None
+            and execution_state["status"] in TRANSPORT_RUN_STATUSES
+            and calls_completed > 0
+            and (execution_state["total_calls"] or 0) > 0
+            and terminal_calls >= int(execution_state["total_calls"])
+            and not CallExecution.no_workspace_objects.filter(
+                test_execution_id=locked_job.test_execution_id,
+                status__in=(
+                    CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
+                    CallExecution.CallStatus.ONGOING,
+                ),
+            ).exists()
+        ):
+            moved = TestExecution.no_workspace_objects.filter(
+                id=locked_job.test_execution_id,
+                status__in=TRANSPORT_RUN_STATUSES,
+            ).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                error_reason=None,
+            )
+            if moved:
+                settle_run_after_commit(locked_job.test_execution_id)
         # A queryset update bypasses ``auto_now``, so the content timestamp is set
         # explicitly here: scenarios finishing is exactly the kind of progress the
         # environments list means by "last updated".

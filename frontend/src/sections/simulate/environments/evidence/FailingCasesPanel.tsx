@@ -32,7 +32,11 @@ import {
 } from "src/api/simulate-environments/evidenceSources";
 import DraftSettings from "./DraftSettings";
 import PanelFooter from "./PanelFooter";
-import { FAILING_CASES_COPY, OBSERVE_COPY } from "./reviewCopy";
+import {
+  FAILING_CASES_COPY,
+  OBSERVE_COPY,
+  isRequestTimeout,
+} from "./reviewCopy";
 import type {
   FailingCasePicks,
   FailingCasePreselect,
@@ -118,6 +122,8 @@ export default function FailingCasesPanel({
     [allOpenCases, picked],
   );
 
+  const switchingRun = query.isFetching && query.isPlaceholderData;
+
   if (query.isLoading && !data)
     return (
       <Box sx={{ p: 2.5 }}>
@@ -125,11 +131,16 @@ export default function FailingCasesPanel({
       </Box>
     );
 
-  if (query.error)
+  if (query.error || (query.isPaused && (!data || query.isPlaceholderData)))
     return (
       <Box sx={{ p: 2.5 }}>
         <ErrorState
           title={FAILING_CASES_COPY.loadError}
+          detail={
+            isRequestTimeout(query.error)
+              ? FAILING_CASES_COPY.timeoutDetail
+              : undefined
+          }
           onRetry={() => query.refetch()}
         />
       </Box>
@@ -241,15 +252,17 @@ export default function FailingCasesPanel({
           <Typography
             sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
           >
-            {`${filtered.length} failing ${filtered.length === 1 ? "case" : "cases"}`}
-            {filtered.length > 0
-              ? ` · ${failedCount} failed, ${flakyCount} flaky`
-              : ""}
-            {chosenRows.length > 0 ? ` · ${chosenRows.length} picked` : ""}
+            {switchingRun
+              ? FAILING_CASES_COPY.loadingCases
+              : `${filtered.length} failing ${filtered.length === 1 ? "case" : "cases"}${
+                  filtered.length > 0
+                    ? ` · ${failedCount} failed, ${flakyCount} flaky`
+                    : ""
+                }${chosenRows.length > 0 ? ` · ${chosenRows.length} picked` : ""}`}
           </Typography>
           <Button
             size="small"
-            disabled={!openRows.length || allOpenPicked}
+            disabled={switchingRun || !openRows.length || allOpenPicked}
             onClick={() =>
               setPicked(new Set(openRows.map((row) => row.scenario_key)))
             }
@@ -268,7 +281,9 @@ export default function FailingCasesPanel({
       </Box>
 
       <Box sx={{ px: 2, maxHeight: 420, overflow: "auto" }}>
-        {!cases.length ? (
+        {switchingRun ? (
+          <ContentSkeleton variant="rows" rows={5} />
+        ) : !cases.length ? (
           <EmptyState
             variant="no-results"
             icon="solar:check-circle-linear"
@@ -482,7 +497,7 @@ export default function FailingCasesPanel({
           size="small"
           variant="contained"
           color="primary"
-          disabled={!chosenRows.length}
+          disabled={switchingRun || !chosenRows.length}
           onClick={() => setSettings(true)}
         >
           {FAILING_CASES_COPY.continueWith(chosenRows.length)}

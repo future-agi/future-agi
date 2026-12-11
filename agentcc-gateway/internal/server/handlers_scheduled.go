@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -21,6 +22,26 @@ type scheduledSubmitRequest struct {
 	Metadata    map[string]string               `json:"metadata"`
 }
 
+// admitScheduledCaller checks the same credentials and IP rules as the async
+// result routes before returning the owner used by the scheduled store.
+func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) (asyncCallerInfo, bool) {
+	caller, ok := h.asyncCaller(r)
+	if !ok {
+		models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
+		return asyncCallerInfo{}, false
+	}
+	if err := h.resultNetworkAdmission(r, &caller); err != nil {
+		models.WriteError(w, err)
+		return asyncCallerInfo{}, false
+	}
+	// asyncCaller admits requests without a key store only when license auth
+	// is also disabled. All callers then share this deployment's scheduled jobs.
+	if h.keyStore == nil {
+		caller.principal = "local"
+	}
+	return caller, true
+}
+
 // SubmitScheduled handles POST /v1/scheduled.
 func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
@@ -30,6 +51,11 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 			Code:    "not_enabled",
 			Message: "Scheduled completions are not enabled",
 		})
+		return
+	}
+
+	caller, ok := h.admitScheduledCaller(w, r)
+	if !ok {
 		return
 	}
 
@@ -90,12 +116,14 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 	}
 	json.Unmarshal(req.Request, &partial)
 
-	requestID := models.GetRequestID(r.Context())
-	orgID := "" // extracted from auth middleware if available
-
+	// OrgID stays empty, so max_pending_jobs keeps counting every pending job
+	// together as before; ownership is the Principal.
 	job := &scheduled.ScheduledJob{
-		ID:          "sched-" + requestID,
-		OrgID:       orgID,
+		ID:          scheduled.NewJobID(),
+		Principal:   caller.principal,
+		Submitter:   caller.identity,
+		ClientIP:    trustedClientIP(r, h.resultIPACL.TrustedProxies),
+		Headers:     scheduledReplayHeaders(r),
 		Status:      scheduled.StatusPending,
 		ScheduledAt: scheduledAt,
 		CreatedAt:   time.Now(),
@@ -107,7 +135,9 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 		Metadata:    req.Metadata,
 	}
 
-	if err := h.scheduledStore.Create(job); err != nil {
+	// A job can become due before the submit response has finished encoding.
+	queued := *job
+	if err := h.scheduledStore.Create(&queued); err != nil {
 		if err == scheduled.ErrOrgLimitExceeded {
 			models.WriteError(w, &models.APIError{
 				Status:  http.StatusTooManyRequests,
@@ -139,7 +169,13 @@ func (h *Handlers) GetScheduledJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := h.scheduledStore.Get(jobID)
+	caller, ok := h.admitScheduledCaller(w, r)
+	if !ok {
+		return
+	}
+
+	// Another owner's job gets the same 404 as an unknown id.
+	job, err := h.scheduledStore.GetForPrincipal(jobID, caller.principal)
 	if err != nil {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
 		return
@@ -167,8 +203,11 @@ func (h *Handlers) ListScheduledJobs(w http.ResponseWriter, r *http.Request) {
 		limit = 100
 	}
 
-	orgID := "" // from auth
-	jobs, err := h.scheduledStore.ListByOrg(orgID, status, limit)
+	caller, ok := h.admitScheduledCaller(w, r)
+	if !ok {
+		return
+	}
+	jobs, err := h.scheduledStore.ListByPrincipal(caller.principal, status, limit)
 	if err != nil {
 		models.WriteError(w, models.ErrInternal("Failed to list jobs: "+err.Error()))
 		return
@@ -194,13 +233,15 @@ func (h *Handlers) CancelScheduledJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := h.scheduledStore.Get(jobID)
-	if err != nil {
-		models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+	caller, ok := h.admitScheduledCaller(w, r)
+	if !ok {
 		return
 	}
 
-	if !job.CanCancel() {
+	// The owner check and the cancel happen in one store step: another owner's
+	// job gets the same 404 as an unknown id and is never changed.
+	job, err := h.scheduledStore.CancelForPrincipal(jobID, caller.principal)
+	if errors.Is(err, scheduled.ErrJobNotCancellable) {
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusConflict,
 			Type:    "invalid_request_error",
@@ -209,10 +250,8 @@ func (h *Handlers) CancelScheduledJob(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-
-	job.Status = scheduled.StatusCancelled
-	if err := h.scheduledStore.Update(job); err != nil {
-		models.WriteError(w, models.ErrInternal("Failed to cancel job: "+err.Error()))
+	if err != nil {
+		models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
 		return
 	}
 

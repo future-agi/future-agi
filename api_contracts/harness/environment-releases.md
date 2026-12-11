@@ -1150,6 +1150,23 @@ suite's `metadata.template_suite` names the template's suite. Every imported
 table and attached file records its source document and sha256 in the
 environment's `metadata.provenance`.
 
+**Sources when customizing a ready environment.** `POST
+/simulate/api/harness-releases/customize/` accepts `source_selection` with the
+same `document_ids`, `document_purposes` and `knowledge_base` shape as a new
+design. `change` may be empty when sources are supplied; an empty request is
+rejected. Uploads and KB files are checked against the current organization
+and workspace. Sources put the copy in `awaiting_source_review`: no authoring
+attempt starts until the person approves the source review, including policy
+proposals and personal-data decisions. Text-only customization starts directly.
+
+Approval pins the reviewed snapshot and dispatches the copy through the existing
+source-review scheduler. The controller receives the private snapshot and its
+receipt; the builder does not receive raw uploads or private source identifiers.
+Retries retain the approved snapshot. Completion checks that both sealed releases
+carry its digest before registering the private copy. Source approval is separate
+from the subsequent design approval. The original ready release is unchanged;
+the copy starts unlocked.
+
 **Billing.** The builder's model spend is journaled to
 `/work/authoring/cost.json` and billed as authoring when the attempt is cleaned
 up, like any authoring job.

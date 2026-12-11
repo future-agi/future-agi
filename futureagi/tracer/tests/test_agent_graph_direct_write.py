@@ -20,6 +20,8 @@ from tracer.services.clickhouse.v2.query_builders.agent_graph import (
 )
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+WORKSPACE_ID = "33333333-3333-4333-8333-333333333333"
+WORKSPACE = SimpleNamespace(id=WORKSPACE_ID)
 FINAL_STATUS_FILTER = {
     "column_id": "final_status",
     "display_name": "final_status",
@@ -52,7 +54,13 @@ def _complete_payload():
     }
 
 
-def _call_agent_graph(monkeypatch, *, side_effect=None, refresh=False):
+def _call_agent_graph(
+    monkeypatch,
+    *,
+    side_effect=None,
+    refresh=False,
+    workspace=WORKSPACE,
+):
     from tracer.views import trace as trace_view
 
     project_scope = MagicMock()
@@ -75,7 +83,8 @@ def _call_agent_graph(monkeypatch, *, side_effect=None, refresh=False):
             "project_id": PROJECT_ID,
             "filters": [FINAL_STATUS_FILTER],
             "refresh": refresh,
-        }
+        },
+        workspace=workspace,
     )
     view = trace_view.TraceView()
     view.request = request
@@ -93,7 +102,19 @@ def test_agent_graph_http_path_schedules_exact_snapshot_without_sync_ch(monkeypa
         project_id=PROJECT_ID,
         filters=[FINAL_STATUS_FILTER],
         refresh=True,
+        workspace_id=WORKSPACE_ID,
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("refresh", [False, True])
+def test_agent_graph_without_a_workspace_schedules_no_snapshot(monkeypatch, refresh):
+    """Agent Graph snapshots are kept per workspace. A request with no
+    workspace is answered at once and no snapshot is looked up or scheduled."""
+    response, fetch = _call_agent_graph(monkeypatch, refresh=refresh, workspace=None)
+
+    assert response.status_code == 400
+    fetch.assert_not_called()
 
 
 @pytest.mark.unit

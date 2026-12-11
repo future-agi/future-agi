@@ -107,12 +107,15 @@ class B0TransientErrorsNeverEndTheLoop(unittest.TestCase):
         self.assertTrue(train.transient_error(RuntimeError("reading .github/CODEOWNERS: 502")))
         self.assertFalse(train.transient_error(RuntimeError("reading .github/CODEOWNERS: 404")))
 
-    def run_loop(self, error):
-        ticks, clock = [], Clock()
+    def run_loop(self, *errors):
+        """Every tick fails: the nth with errors[n], then the last one.
+        self.ticks keeps the tick times when the loop raises."""
+        self.ticks, clock = [], Clock()
+        ticks = self.ticks
 
         def tick(*a, **k):
             ticks.append(clock.now)
-            raise error
+            raise errors[min(len(ticks), len(errors)) - 1]
 
         class Reader:
             def __init__(self, *a):
@@ -149,6 +152,32 @@ class B0TransientErrorsNeverEndTheLoop(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_loop(RuntimeError("GET repos/o/r/branches/dev: 401 Bad credentials"))
 
+    # Review of #7630 (F1): GraphQL answers a timed-out query with a 200
+    # and this text; and timeouts counted toward the stop.
+    GRAPHQL_TIMEOUT = RuntimeError(
+        "GraphQL errors: [{'message': 'Something went wrong while executing your query. This may be the"
+        " result of a timeout, or it could be a GitHub bug. Please include `C1A2:3B4C` when reporting"
+        " this issue.'}]"
+    )
+    REFUSAL = RuntimeError("GET repos/o/r/branches/dev: 401 Bad credentials")
+
+    def test_a_graphql_timeout_is_transient(self):
+        self.assertTrue(train.transient_error(self.GRAPHQL_TIMEOUT))
+        out, ticks = self.run_loop(self.GRAPHQL_TIMEOUT)
+        self.assertEqual(out, 0)
+        self.assertGreater(len(ticks), train.MAX_FAILED_TICKS)
+
+    def test_only_failures_that_are_not_transient_count_to_the_stop(self):
+        timeout = TimeoutError("timed out")
+        # Two timeouts, then a refusal: one strike, the loop goes on.
+        out, ticks = self.run_loop(timeout, timeout, self.REFUSAL, timeout)
+        self.assertEqual(out, 0)
+        self.assertGreater(len(ticks), train.MAX_FAILED_TICKS)
+        # Refusals with timeouts between them: it stops on the third refusal.
+        with self.assertRaises(RuntimeError):
+            self.run_loop(self.REFUSAL, timeout, self.REFUSAL, timeout, self.REFUSAL)
+        self.assertEqual(len(self.ticks), 5)
+
 
 class B7InfraNeverEvictsAGreenMember(unittest.TestCase):
     """A single-member rollup got one retry and one requeue whatever the
@@ -176,6 +205,46 @@ class B7InfraNeverEvictsAGreenMember(unittest.TestCase):
         train.execute(result, train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg()), {})
         labels = [b["labels"] for m, p, b in app.calls if p.endswith("/labels") and m == "POST"]
         self.assertEqual(labels, [[train.HOLD_LABEL]])
+
+    def test_split_halves_carry_the_infra_tries_spent(self):
+        # Review of #7630 (F3): halves started at 0, so a hanging test that
+        # times out every run was retried INFRA_TRIES times at every level.
+        members = [{"number": n, "head_sha": fx.sha(n), "branch": "b", "title": "t"} for n in range(1, 5)]
+        rollup = {**train.new_manifest(fx.DEV, members), "retries": train.INFRA_TRIES}
+        retries, levels = 0, 0
+        while True:
+            act = train.on_red(rollup, "infra")
+            if act["action"] == "retry":
+                retries += 1
+                rollup["retries"] += 1
+                continue
+            if act["action"] != "split":
+                break
+            levels += 1
+            half = [m for m in members if m["number"] in act["halves"][0]]
+            rollup = {**train.new_manifest(fx.DEV, half, rollup["id"]), "infra_tries": act.get("infra_tries", 0)}
+        # One infra retry per half (the single member's too, then parked),
+        # not INFRA_TRIES at each level.
+        self.assertEqual((act["action"], act["pr"]), ("park", 1))
+        self.assertEqual((levels, retries), (2, 2))
+        # A red that is not infra still gets a half's own one re-run.
+        half = train.new_manifest(fx.DEV, members[:2], "p", train.INFRA_TRIES - 1)
+        self.assertEqual(half["infra_tries"], train.INFRA_TRIES - 1)
+        self.assertEqual(train.on_red(half, "red")["action"], "retry")
+
+    def test_execute_opens_the_halves_with_the_tries_spent(self):
+        red = [fx.run("Backend Tests Pass", "FAILURE")] + fx.green()[1:]
+        node = fx.rollup_node(9010, [(1, fx.sha(1)), (2, fx.sha(2))], checks=red, retries=train.INFRA_TRIES,
+                              retried_at="2026-11-26T09:00:00Z")
+        result = plan_one([node], [fx.pr_node(1), fx.pr_node(2)], failures={9010: "infra"})
+        opened = []
+
+        class Recorder(train.Live):
+            def open_rollup(self, members, parent=None, infra_tries=0):
+                opened.append(([m["number"] for m in members], infra_tries))
+
+        train.execute(result, Recorder("o/r", fx.FakeGitHub({}), fx.FakeGitHub({}), fx.cfg()), {})
+        self.assertEqual(opened, [([1], train.INFRA_TRIES - 1), ([2], train.INFRA_TRIES - 1)])
 
     def test_a_cancelled_run_of_another_workflow_is_not_infra(self):
         class Reader(train.GitHub):
@@ -221,6 +290,21 @@ class B1StartupFailureNeverWaitsForever(unittest.TestCase):
                                "updated_at": "2026-12-08T11:15:00Z"}]
         since = train.iso_seconds("2026-12-08T10:40:00Z")
         self.assertIsNotNone(train.stalled(edited, train.iso_seconds("2026-12-08T11:20:00Z"), since))
+
+    def test_with_no_check_finished_the_clock_starts_at_the_first_run(self):
+        # Review of #7630 (F2): no required check finished and no
+        # startup_failure read as epoch 0: a fresh rollup was stalled at once.
+        runs = [
+            {"name": "Backend CI", "status": "completed", "conclusion": "success",
+             "created_at": "2026-12-08T10:00:00Z", "updated_at": "2026-12-08T10:05:00Z"},
+            {"name": "Test integrity", "status": "completed", "conclusion": "success",
+             "created_at": "2026-12-08T10:25:00Z", "updated_at": "2026-12-08T10:26:00Z"},  # a body edit
+        ]
+        self.assertIsNone(train.stalled(runs, train.iso_seconds("2026-12-08T10:10:00Z")), "a fresh head")
+        self.assertIsNotNone(train.stalled(runs, train.iso_seconds("2026-12-08T10:31:00Z")),
+                             "an edit run does not reset the clock")
+        no_time = [{**r, "created_at": None} for r in runs]
+        self.assertIsNone(train.stalled(no_time, train.iso_seconds("2026-12-08T11:30:00Z")), "no time: not stalled")
 
     def test_a_stalled_rollup_with_no_red_is_rebuilt(self):
         checks = [fx.run("Backend Tests Pass"), fx.run("E2E Tests Pass")]  # lint: startup_failure
@@ -520,6 +604,46 @@ class B12SoloThatLeftTheQueueIsSentAgain(unittest.TestCase):
         app = fx.FakeGitHub({})
         train.execute(result, train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg()), {})
         self.assertIn(("POST", "repos/o/r/issues/21/labels", {"labels": [train.RED_LABEL]}), app.calls)
+
+    # Review of #7630 (F4): the solo's queue runs were read from the newest
+    # 100 merge_group runs only. Off that page, no job read as infra and a
+    # red of its own was sent again.
+    LISTING = "repos/o/r/actions/runs?event=merge_group&per_page=100&page="
+
+    @staticmethod
+    def others(n, start):
+        return [{"id": start + i, "conclusion": "success", "created_at": "2026-12-08T11:00:00Z",
+                 "head_sha": fx.sha(start + i), "head_branch": f"gh-readonly-queue/dev/pr-9-{fx.sha(start + i)}",
+                 "workflow_id": start + i} for i in range(n)]
+
+    def solo_tick(self, pages):
+        node = self.solo([self.ADDED, self.removed("failed_checks", "Bot")])
+        routes = [(self.LISTING + str(i), {"workflow_runs": runs}) for i, runs in enumerate(pages, 1)]
+        routes += [
+            ("repos/o/r/actions/runs/700/jobs", {"jobs": [
+                {"id": 7, "name": "backend / pytest shard 1", "conclusion": "failure"},
+                {"id": 8, "name": "backend / Backend Tests Pass", "conclusion": "failure"}]}),
+            ("repos/o/r/actions/jobs/", "FAILED tests/test_x.py::test_y\nRetry of 1 failed test(s)\nFAILED again\n"),
+        ]
+        reader = fx.RedReader(fx.data(admitted=[node]), routes)
+        with mock.patch("sys.stdout"):
+            return train.tick(reader, fx.REQUIRED, fx.cfg(), None), reader
+
+    def test_its_queue_runs_are_read_past_the_first_page(self):
+        own = {"id": 700, "conclusion": "failure", "created_at": "2026-12-08T10:50:00Z", "head_sha": fx.sha(700),
+               "head_branch": f"gh-readonly-queue/dev/pr-21-{fx.sha(9000)}", "workflow_id": 1,
+               "path": ".github/workflows/backend-queue-ci.yml"}
+        out, reader = self.solo_tick([self.others(100, 1000), self.others(99, 2000) + [own], self.others(100, 3000)])
+        self.assertEqual([e["pr"] for e in out["solo_red"]], [21], "a red of its own: train:red")
+        self.assertEqual(out["solo"], [])
+        self.assertEqual(sum(p.startswith(self.LISTING) for p in reader.paths), 3, "stops past its runs")
+
+    def test_runs_not_found_are_not_infra(self):
+        pages = [self.others(100, 1000 * (i + 1)) for i in range(train.QUEUE_RUN_PAGES)]
+        out, reader = self.solo_tick(pages)
+        self.assertEqual((out["solo"], out["solo_red"]), ([], []), "not sent again, not blamed")
+        self.assertEqual(out["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(self.LISTING) for p in reader.paths), train.QUEUE_RUN_PAGES)
 
     def test_resends_are_bounded(self):
         node = self.solo([self.ADDED], sends=train.SOLO_TRIES)

@@ -5,8 +5,6 @@ import {
   Typography,
   TextField,
   IconButton,
-  styled,
-  MobileStepper,
   Button,
   Alert,
 } from "@mui/material";
@@ -18,12 +16,9 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 import PropTypes from "prop-types";
 import { paths } from "src/routes/paths";
 import { FormSearchSelectFieldState } from "src/components/FromSearchSelectField";
-import RightSectionAuth from "./RightSectionAuth";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { Controller, useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import ContentSkeleton from "src/components/content-skeleton";
-import ErrorState from "src/components/error-state";
 import { useAuthContext } from "src/auth/hooks";
 import { DEFAULT_ROLES, ROLE_OPTIONS } from "./constants";
 import { organizationSchema } from "./zodSchema";
@@ -32,25 +27,27 @@ import { generateNameFromEmail, redirectAfterOrgSetup } from "./common";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
 import { useSearchParams } from "react-router-dom";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert as SgAlert,
+  Button as SgButton,
+  Dots,
+  Head,
+  Ic,
+  LinkBtn,
+  RHFField,
+  Select as SgSelect,
+  Tile,
+  Wait,
+} from "src/sections/auth/signal/parts";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 
-const DotsStepper = styled(MobileStepper)(({ theme }) => ({
-  background: "transparent",
-  justifyContent: "flex-start",
-  padding: 0,
-  "& .MuiMobileStepper-dot": {
-    width: 12,
-    height: 12,
-    margin: "0 6px",
-    backgroundColor: theme.palette.action.disabled,
-    transition: "all 0.3s ease",
-  },
-  "& .MuiMobileStepper-dotActive": {
-    width: 40,
-    borderRadius: 8,
-    backgroundColor: theme.palette.text.primary,
-  },
-}));
+// Role choices for the Signal invite rows, Owner listed once.
+const SIGNAL_ROLE_OPTIONS = ROLE_OPTIONS.filter(
+  (o, i, all) => all.findIndex((x) => x.value === o.value) === i,
+);
+const roleLabel = (value) =>
+  SIGNAL_ROLE_OPTIONS.find((o) => o.value === value)?.label || value;
 
 const MemberRow = React.memo(
   ({ member, index, editable = false, getStarted, control, onRemove }) => {
@@ -230,6 +227,10 @@ const SetupOrganization = ({ getStarted = false }) => {
   const queryClient = useQueryClient();
   const [inviteEmailWarnings, setInviteEmailWarnings] = useState([]);
   const [hasInviteErrors, setHasInviteErrors] = useState(false);
+  // Sign-up only: the people just invited, shown on "Members added" before
+  // the dashboard opens.
+  const [addedMembers, setAddedMembers] = useState(null);
+  const [addedOrgName, setAddedOrgName] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
   // Where to land once org setup finishes — honor an internal `returnTo`
@@ -390,11 +391,16 @@ const SetupOrganization = ({ getStarted = false }) => {
     return { prefilledMembers: prefilled, newMembers: newOnes };
   }, [fields]);
 
-  const continueToDashboard = () => {
+  // Setup is finished: same storage writes as before the "Members added"
+  // screen existed, done the moment setup succeeds.
+  const markSetupDone = () => {
     if (returnTo) {
       localStorage.setItem("initial-render", "done");
       localStorage.removeItem("redirectUrl");
     }
+  };
+  const continueToDashboard = () => {
+    markSetupDone();
     redirectAfterOrgSetup(returnTo || paths.dashboard.getstarted);
   };
 
@@ -490,11 +496,15 @@ const SetupOrganization = ({ getStarted = false }) => {
       const warnings = mergeInviteWarnings(
         response.data?.result?.created_members,
       );
+      setAddedOrgName(variables?.orgName || "");
       if (warnings.length > 0) {
         // A hard redirect would erase a toast before the user can act on it.
         setInviteEmailWarnings(warnings);
       } else if (!getStarted) {
-        continueToDashboard();
+        if (membersToTrack?.length) {
+          markSetupDone();
+          setAddedMembers(membersToTrack);
+        } else continueToDashboard();
       }
     },
 
@@ -770,156 +780,239 @@ const SetupOrganization = ({ getStarted = false }) => {
     </Box>
   );
 
-  const renderContent = () => {
-    switch (activeStep) {
-      case 0:
-      case 1:
-        return null;
-
-      case 2:
-        if (!isOwner) {
-          return null;
-        }
-        return (
-          <Stack spacing={4} maxWidth="440px">
-            <Box>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "24px",
-                  color: "text.primary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Collaborate with your team
-              </Typography>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "24px",
-                  color: "text.secondary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Make the collaboration seamless
-              </Typography>
-            </Box>
-            {inviteEmailWarnings.length > 0 && !hasInviteErrors
-              ? renderInviteWarnings()
-              : renderOrgSetup()}
-          </Stack>
-        );
-      default:
-        if (!isOwner) {
-          return null;
-        }
-        return (
-          <Stack spacing={2} maxWidth="440px">
-            <Box>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "24px",
-                  color: "text.primary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Collaborate with your team
-              </Typography>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "24px",
-                  color: "text.secondary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Make the collaboration seamless
-              </Typography>
-            </Box>
-            {inviteEmailWarnings.length > 0 && !hasInviteErrors
-              ? renderInviteWarnings()
-              : renderOrgSetup()}
-          </Stack>
-        );
-    }
-  };
-
   if (getStarted) {
     return inviteEmailWarnings.length > 0 && !hasInviteErrors
       ? renderInviteWarnings()
       : renderOrgSetup();
   }
 
-  return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          bgcolor: "background.paper",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            width: "100%",
-            px: 10,
-            paddingY: "100px",
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            height: "fit-content",
-          }}
-        >
-          <DotsStepper
-            variant="dots"
-            steps={isOwner ? 3 : 2}
-            position="static"
-            activeStep={activeStep}
-          />
-          {userOnboardingData ? (
-            <OnboardingProfileForm
-              initialData={userOnboardingData}
-              activeStep={activeStep}
-              setActiveStep={setActiveStep}
-              saveUserData={saveUserData}
-              isSavingUserData={isSavingUserData}
-            />
-          ) : (
-            (activeStep === 0 || activeStep === 1) &&
-            (isOnboardingError ? (
-              <ErrorState
-                title="Couldn't load your profile"
-                detail="Retry to choose your role and goals."
-                onRetry={() => refetchOnboarding()}
-              />
-            ) : (
-              <ContentSkeleton variant="panel" label="Loading your profile" />
-            ))
-          )}
-          {renderContent()}
-        </Box>
-      </Box>
+  // ---------------- Signal sign-up screens (the auth page) ----------------
 
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
+  const warningAlerts = inviteEmailWarnings.map((member) => (
+    <SgAlert kind="warn" key={member.id}>
+      <b>{member.email}</b>: {member.invite_email_warning}
+    </SgAlert>
+  ));
+
+  const membersAddedHead = (
+    <Head
+      title="Invites sent"
+      sub={`They’ll get an email to join ${addedOrgName || "your organization"}.`}
+    />
+  );
+
+  const renderSignalMembersAdded = () => (
+    <>
+      {membersAddedHead}
+      <div className="sg-list">
+        {addedMembers.map((m) => (
+          <div className="sg-list-r" key={m.email}>
+            <span className="grow">
+              {m.email} · {roleLabel(m.organization_role)}
+            </span>
+            <span className="sg-badge neu">Invited</span>
+          </div>
+        ))}
+      </div>
+      <SgButton onClick={continueToDashboard}>
+        Continue to dashboard {Ic.arrow(14)}
+      </SgButton>
+    </>
+  );
+
+  const renderSignalWarnings = () => (
+    <>
+      <Head
+        title="Some invites weren’t emailed"
+        sub="The members were added, but these emails didn’t go out."
+      />
+      {warningAlerts}
+      {!hasInviteErrors && (
+        <SgButton onClick={continueToDashboard}>
+          Continue to dashboard {Ic.arrow(14)}
+        </SgButton>
+      )}
+    </>
+  );
+
+  const readOnlyRow = (key, email, role) => (
+    <div className="sg-inv" key={key}>
+      <div className="sg-input ro">
+        <input value={email} readOnly disabled aria-label="Email" />
+      </div>
+      <div className="sg-input ro">
+        <input value={roleLabel(role)} readOnly disabled aria-label="Role" />
+      </div>
+      <span />
+    </div>
+  );
+
+  const renderSignalOrgSetup = () => (
+    <form
+      onSubmit={handleOrgSubmit}
+      className="sg-body"
+      style={{ animation: "none" }}
+    >
+      {hasInviteErrors && inviteEmailWarnings.length > 0 && warningAlerts}
+      <RHFField
+        control={orgForm.control}
+        name="orgName"
+        label="Organization name"
+        placeholder="Add organization name"
+      />
+      {/* Hidden on self-hosted: invites need email delivery, so teammates
+          are added later from inside the product. */}
+      {!isOSS && (
+        <div className="sg-field">
+          <div className="sg-label">
+            <span>Invite people to collaborate in Future AGI</span>
+          </div>
+          <div className="sg-inv-scroll">
+            {prefilledMembers.map((member) =>
+              readOnlyRow(member.id, member.email, member.organization_role),
+            )}
+            {(invitesData?.results || []).map((member) =>
+              readOnlyRow(
+                `invite-${member.id}`,
+                member.email,
+                member.organization_role,
+              ),
+            )}
+            {newMembers.map((member) => {
+              const index = fields.findIndex((f) => f.id === member.id);
+              const err =
+                orgForm.formState.errors.members?.[index]?.email?.message;
+              return (
+                <React.Fragment key={member.id}>
+                  <div className="sg-inv">
+                    <Controller
+                      name={`members.${index}.email`}
+                      control={orgForm.control}
+                      render={({ field }) => (
+                        <div className={`sg-input ${err ? "err" : ""}`}>
+                          <input
+                            {...field}
+                            value={field.value ?? ""}
+                            placeholder="Email"
+                            aria-label="Email"
+                            aria-invalid={err ? true : undefined}
+                            autoComplete="off"
+                          />
+                        </div>
+                      )}
+                    />
+                    <Controller
+                      name={`members.${index}.organization_role`}
+                      control={orgForm.control}
+                      render={({ field }) => (
+                        <SgSelect
+                          ariaLabel="Role"
+                          value={field.value}
+                          options={SIGNAL_ROLE_OPTIONS}
+                          onChange={field.onChange}
+                        />
+                      )}
+                    />
+                    <button
+                      type="button"
+                      className="sg-icon-btn"
+                      aria-label="Remove"
+                      disabled={member.organization_role === "Owner"}
+                      onClick={() => removeMember(index)}
+                    >
+                      {Ic.trash(14)}
+                    </button>
+                  </div>
+                  {err && <div className="sg-help err sg-inv-err">{err}</div>}
+                </React.Fragment>
+              );
+            })}
+          </div>
+          <div>
+            <LinkBtn onClick={addMember}>
+              <span aria-hidden="true">+</span>
+              <span>Add</span>
+            </LinkBtn>
+          </div>
+        </div>
+      )}
+      <SgButton
+        type="submit"
+        disabled={!IsOrgFormValid}
+        busy={isFetchingInitialData || isCreating}
+        busyLabel={isCreating ? "Saving" : "Loading"}
       >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+        Continue
+      </SgButton>
+    </form>
+  );
+
+  const renderSignalTeam = () => {
+    if (!isOwner) return null;
+    let body = renderSignalOrgSetup();
+    if (addedMembers) body = renderSignalMembersAdded();
+    else if (inviteEmailWarnings.length > 0 && !hasInviteErrors)
+      body = renderSignalWarnings();
+    else
+      body = (
+        <>
+          <Head
+            title="Collaborate with your team"
+            sub={
+              isOSS
+                ? "Name your organization. Invite people later from Settings."
+                : "Make the collaboration seamless."
+            }
+          />
+          {body}
+        </>
+      );
+    return body;
+  };
+
+  const renderSignalProfile = () => {
+    if (activeStep !== 0 && activeStep !== 1) return null;
+    if (userOnboardingData) {
+      return (
+        <OnboardingProfileForm
+          initialData={userOnboardingData}
+          activeStep={activeStep}
+          setActiveStep={setActiveStep}
+          saveUserData={saveUserData}
+          isSavingUserData={isSavingUserData}
+        />
+      );
+    }
+    if (isOnboardingError) {
+      return (
+        <>
+          <Tile>{Ic.alert(20)}</Tile>
+          <Head
+            title="Couldn't load your profile"
+            sub="Retry to choose your role and goals."
+          />
+          <SgButton variant="secondary" onClick={() => refetchOnboarding()}>
+            Retry
+          </SgButton>
+        </>
+      );
+    }
+    return (
+      <div role="progressbar" aria-label="Loading your profile">
+        <Wait title="Loading your profile" />
+      </div>
+    );
+  };
+
+  return (
+    <AuthSignalLayout
+      mode="signup"
+      stepKey={`${activeStep}-${addedMembers ? "added" : ""}-${inviteEmailWarnings.length}`}
+    >
+      <Dots n={isOwner ? 3 : 2} at={Math.min(activeStep, isOwner ? 2 : 1)} />
+      {renderSignalProfile()}
+      {activeStep >= 2 && renderSignalTeam()}
+    </AuthSignalLayout>
   );
 };
 

@@ -306,6 +306,16 @@ class DockerfileConventions(unittest.TestCase):
             set(re.findall(r"^\s*-\s*(\S+)", text, re.M)), {"DL3008", "DL3018"}
         )
 
+    def test_frontend_yarn_install_cleans_cache_in_the_same_layer(self):
+        runs = [
+            rest
+            for keyword, rest in instructions(ROOT / "frontend/Dockerfile")
+            if keyword == "RUN" and "yarn install" in rest
+        ]
+        self.assertGreaterEqual(len(runs), 1)
+        for command in runs:
+            self.assertIn("yarn cache clean", command)
+
 
 def yaml_jobs(workflow: Path) -> dict:
     import yaml
@@ -2276,6 +2286,72 @@ class FrontendEntrypoint(unittest.TestCase):
         result, listen = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
+
+    def test_config_js_writes_and_escapes_ui_feature_flags(self):
+        def generate(**settings):
+            with tempfile.TemporaryDirectory() as directory:
+                config_path = Path(directory) / "config.js"
+                env = {
+                    key: value
+                    for key, value in os.environ.items()
+                    if not key.startswith(("FRONTEND_", "VITE_"))
+                }
+                env["CONFIG_PATH"] = str(config_path)
+                env["FRONTEND_CONFIG_ONLY"] = "true"
+                env.update(settings)
+                result = subprocess.run(
+                    ["sh", str(ROOT / "frontend/docker-entrypoint.sh"), "true"],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return config_path.read_text(encoding="utf-8")
+
+        default_config = generate()
+        self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
+
+        enabled_config = generate(
+            VITE_INSIGHTS_HUB="on",
+            VITE_SKILL_TRACES="true",
+        )
+        self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
+
+        tricky_hub = 'on";window.__pwned=1;//\\tail'
+        tricky_skills = 'true\\"\\\\end'
+        escaped_config = generate(
+            VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_SKILL_TRACES=tricky_skills,
+        )
+        self.assertIn(
+            '  VITE_INSIGHTS_HUB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        if shutil.which("node"):
+            node_script = (
+                "const vm = require('node:vm'); "
+                "const fs = require('node:fs'); "
+                "const sandbox = { window: {} }; "
+                "vm.runInNewContext(fs.readFileSync(0, 'utf8'), sandbox); "
+                "process.stdout.write(JSON.stringify(sandbox.window.__FUTURE_AGI_CONFIG__));"
+            )
+            parsed = subprocess.run(
+                ["node", "-e", node_script],
+                input=escaped_config,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            values = json.loads(parsed.stdout)
+            self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
+            self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
 
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(

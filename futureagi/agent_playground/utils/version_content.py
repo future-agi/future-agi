@@ -24,9 +24,9 @@ from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.services.node_crud import (
     _create_default_output_port_from_prompt,
     _create_input_ports_from_prompt,
-    _create_ports_from_prompt,
     _default_prompt_data,
     _resolve_or_create_pt_ptv,
+    _resolve_ref_port,
     lock_prompt_templates,
 )
 from agent_playground.utils.reference_locks import reference_versions
@@ -345,7 +345,7 @@ def _resolve_node_template(node_template_id: str | None) -> NodeTemplate | None:
     try:
         return NodeTemplate.no_workspace_objects.get(id=node_template_id)
     except NodeTemplate.DoesNotExist:
-        raise ValidationError(f"Node template '{node_template_id}' not found")
+        raise ValidationError(f"Node template '{node_template_id}' not found") from None
 
 
 def _resolve_ref_graph_version(
@@ -361,7 +361,7 @@ def _resolve_ref_graph_version(
     except GraphVersion.DoesNotExist:
         raise ValidationError(
             f"Referenced graph version '{ref_graph_version_id}' not found"
-        )
+        ) from None
 
 
 def create_node(
@@ -375,6 +375,8 @@ def create_node(
     Args:
         version: The GraphVersion this node belongs to.
         node_data: Dictionary containing node fields (must include 'id' field).
+            ref_graph_version_id resolves only within the reference scope of
+            the version's own graph.
 
     Returns:
         The created Node instance.
@@ -405,20 +407,6 @@ def _build_node(version: GraphVersion, node_data: dict[str, Any]) -> Node:
     )
 
 
-def _resolve_ref_port(node: Node, ref_port_id: str | None) -> Port | None:
-    """Fetch a Port by ID for ref_port, raising ValidationError if not found."""
-    if not ref_port_id:
-        return None
-    try:
-        return Port.no_workspace_objects.using("default").get(
-            pk=ref_port_id,
-            node__graph_version_id=node.ref_graph_version_id,
-            node__deleted=False,
-        )
-    except Port.DoesNotExist:
-        raise ValidationError(f"Referenced port '{ref_port_id}' not found")
-
-
 def create_port(
     node: Node,
     port_data: dict[str, Any],
@@ -429,13 +417,16 @@ def create_port(
 
     Args:
         node: The Node this port belongs to.
-        port_data: Dictionary containing port fields.
+        port_data: Dictionary containing port fields. ref_port_id resolves
+            only to a same-direction port of the node's referenced version.
         skip_validation: If True, skip model-level validation (for drafts).
 
     Returns:
         The created Port instance.
     """
-    ref_port = _resolve_ref_port(node, port_data.get("ref_port_id"))
+    ref_port = _resolve_ref_port(
+        node, port_data.get("ref_port_id"), port_data["direction"]
+    )
 
     port = Port(
         node=node,

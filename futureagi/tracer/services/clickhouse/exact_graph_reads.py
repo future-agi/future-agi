@@ -1180,6 +1180,7 @@ def _enumerate_exact_trace_ids(
         filters=filters,
         page_number=0,
         page_size=EXACT_GRAPH_TRACE_SELECTOR_PAGE_SIZE,
+        use_display_trace_name=False,
         annotation_label_ids=list(annotation_label_ids or ()),
         bounded_internal_scan=True,
         bounded_identity_only=True,

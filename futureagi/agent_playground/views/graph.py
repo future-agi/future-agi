@@ -393,6 +393,11 @@ class GraphViewSet(ModelViewSet):
             with transaction.atomic():
                 queryset = self._locked_graphs().order_by("pk")
                 if select_all:
+                    # Same search filter the list endpoint applies, so
+                    # select_all covers exactly the rows the user sees.
+                    search = request.query_params.get("search")
+                    if search:
+                        queryset = queryset.filter(name__icontains=search)
                     queryset = queryset.exclude(pk__in=exclude_ids)
                 else:
                     queryset = queryset.filter(pk__in=requested_ids)
