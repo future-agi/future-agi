@@ -769,6 +769,43 @@ class TestObservationSpanBulkCreateAPI:
             assert email not in text
             assert token in text
 
+    def test_bulk_create_drops_skill_read_markers_sent_as_json_text(
+        self, auth_client, project, trace
+    ):
+        """Attributes sent as JSON text are cleaned and stay text."""
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            MARKER_PREFIX + "evidence": "agent_read_unverified",
+            "fi.external.skill_\x00read.name": "refund-policy",
+            "fi.external.langfuse.skills": {"loaded_skills": []},
+            "fi.external.langfuse.skills_status": "retained",
+        }
+        span_id = uuid.uuid4().hex[:15] + "a"
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/",
+            {
+                "observation_spans": [
+                    {
+                        "id": span_id,
+                        "project": str(project.id),
+                        "trace": str(trace.id),
+                        "name": "Bulk Skill Text Span",
+                        "observation_type": "chain",
+                        "span_attributes": json.dumps(attributes),
+                        "eval_attributes": json.dumps(attributes),
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert isinstance(stored, str)
+            decoded = json.loads(stored)
+            assert decoded == {"fi.span.kind": "CHAIN"}
+
 
 @pytest.mark.integration
 @pytest.mark.api

@@ -621,18 +621,23 @@ def test_availability_redaction_and_types_on_the_stored_row(enabled, as_json):
 
 
 @pytest.mark.unit
-def test_retained_skill_metadata_is_scrubbed_by_nested_content_key():
+def test_retained_skill_metadata_is_scrubbed_whole_except_source_ids():
     from tracer.utils import pii_scrubber
 
-    token = "<SCRUBBED>"
+    email = "jane@example.com"
+    token = "<EMAIL_ADDRESS>"
 
     def scrub(text: str, *, strict: bool) -> str:
-        return token
+        return text.replace(email, token)
 
     retained = {
+        "langfuse.project.id": f"project-{email}",
         "langfuse.trace.id": "trace-a",
-        NATIVE_AVAILABILITY: "private availability",
-        "detail": {"content": "private text", "note": "kept"},
+        "langfuse.observation.id": "span-a",
+        NATIVE_AVAILABILITY: f"availability {email}",
+        "loaded_skills": [{"owner": email}],
+        "detail": {"content": f"text {email}", "note": f"note {email}"},
+        f"fi.skill.owner.{email}": "kept value",
     }
     with patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scrub):
         scrubbed = pii_scrubber._scrub_attributes(
@@ -640,9 +645,13 @@ def test_retained_skill_metadata_is_scrubbed_by_nested_content_key():
         )
     assert scrubbed == {
         LANGFUSE_SKILLS: {
+            "langfuse.project.id": f"project-{email}",
             "langfuse.trace.id": "trace-a",
-            NATIVE_AVAILABILITY: token,
-            "detail": {"content": token, "note": "kept"},
+            "langfuse.observation.id": "span-a",
+            NATIVE_AVAILABILITY: f"availability {token}",
+            "loaded_skills": [{"owner": token}],
+            "detail": {"content": f"text {token}", "note": f"note {token}"},
+            f"fi.skill.owner.{token}": "kept value",
         }
     }
 

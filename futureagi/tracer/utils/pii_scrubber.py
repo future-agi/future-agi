@@ -968,21 +968,33 @@ def _scrub_nested(
     return scrubbed
 
 
+# Opaque source ids kept as sent inside the retained skill metadata.
+_SKILL_METADATA_KEPT_KEYS = frozenset(
+    {"langfuse.project.id", "langfuse.trace.id", "langfuse.observation.id"}
+)
+
+
 def _scrub_skill_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
-    """The retained external skill metadata, walked as any other attribute is.
+    """The retained external skill metadata, scrubbed as ``metadata`` is.
 
     Native skill availability is content wherever it is stored. Batch ingestion
     keeps it inside this object, and the single-span path stores the object as
     sent; both scrub it through ``_scrub_attributes``, so they share this rule.
-    The object is walked by ``_scrub_nested``: its native availability entry is
-    a content key (``_CONTENT_KEYS_EXACT``) and is scrubbed whole, as is any
-    other content key nested in it. The source ids beside it, which are no
-    content key, are kept as sent. A value that is not an object is scanned
-    whole: conversion decodes text into the same stored object.
+    Every retained value is scrubbed whole, as the same values under
+    ``metadata`` are. Only the opaque source ids (``_SKILL_METADATA_KEPT_KEYS``)
+    are kept as sent. A value that is not an object is scanned whole:
+    conversion decodes text into the same stored object.
     """
     if not isinstance(value, dict):
         return _scrub_value(value, strict, cache)
-    return _scrub_nested(LANGFUSE_SKILLS, value, strict, cache, 0)
+    kept = {
+        key: item for key, item in value.items() if key in _SKILL_METADATA_KEPT_KEYS
+    }
+    rest = {
+        key: item for key, item in value.items() if key not in _SKILL_METADATA_KEPT_KEYS
+    }
+    # The whole-object scrub covers the keys too, as it does for metadata.
+    return {**_scrub_value(rest, strict, cache), **kept}
 
 
 def _scrub_attributes(

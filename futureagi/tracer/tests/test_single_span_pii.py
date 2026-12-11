@@ -555,22 +555,13 @@ _AVAILABILITY = [{"name": "refund-policy", "contact": EMAIL}]
     [
         pytest.param({NATIVE_AVAILABILITY: json.dumps(_AVAILABILITY)}, id="text"),
         pytest.param({NATIVE_AVAILABILITY: _AVAILABILITY}, id="list"),
-        pytest.param(
-            {LANGFUSE_SKILLS: {NATIVE_AVAILABILITY: json.dumps(_AVAILABILITY)}},
-            id="retained-object",
-        ),
-        pytest.param(
-            {LANGFUSE_SKILLS: json.dumps({NATIVE_AVAILABILITY: _AVAILABILITY})},
-            id="retained-text",
-        ),
     ],
 )
 def test_native_skill_availability_is_stored_as_tokens(
     organization, user, workspace, engines, attributes
 ):
-    """Batch ingestion stores availability inside the retained skill metadata;
-    this path stores it as sent, under either key. The scrub both paths share
-    covers every shape."""
+    """This path stores native availability as sent; the scrub it shares with
+    batch ingestion covers every shape."""
     project = _project(organization, workspace, redaction=True)
     data = _span(project)
     data["attributes"] = {"fi.span.kind": "CHAIN", **attributes}
@@ -608,6 +599,30 @@ def test_skill_read_markers_sent_with_the_span_are_not_stored(
     for stored in (span.span_attributes, span.eval_attributes):
         assert stored["fi.span.kind"] == "CHAIN"
         assert not [key for key in stored if key.startswith(MARKER_PREFIX)]
+
+
+@pytest.mark.django_db
+def test_retained_skill_metadata_keys_sent_with_the_span_are_not_stored(
+    organization, user, workspace
+):
+    """Only the server's normalizer writes the retained skill metadata."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["attributes"] = {
+        "fi.span.kind": "CHAIN",
+        LANGFUSE_SKILLS: {"loaded_skills": [{"name": "refund-policy"}]},
+        "fi.external.langfuse.skills_status": "retained",
+    }
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    for stored in (span.span_attributes, span.eval_attributes):
+        assert stored["fi.span.kind"] == "CHAIN"
+        assert LANGFUSE_SKILLS not in stored
+        assert "fi.external.langfuse.skills_status" not in stored
 
 
 @pytest.mark.django_db

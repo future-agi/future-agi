@@ -250,7 +250,10 @@ from tracer.utils.otel import (
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
-from tracer.utils.skill_attributes import drop_skill_read_markers
+from tracer.utils.skill_attributes import (
+    drop_skill_read_markers,
+    drop_skill_read_markers_from_text,
+)
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
@@ -839,6 +842,12 @@ def _drop_bulk_skill_read_markers(rows: list[dict[str, Any]]) -> None:
             attributes = row.get(field)
             if isinstance(attributes, dict):
                 drop_skill_read_markers(attributes)
+            elif isinstance(attributes, str):
+                # JSON text is decoded into the same stored attributes, so it
+                # is cleaned too and kept as text.
+                cleaned = drop_skill_read_markers_from_text(attributes)
+                if cleaned is not None:
+                    row[field] = cleaned
 
 
 def allowed_root_spans_for_request(

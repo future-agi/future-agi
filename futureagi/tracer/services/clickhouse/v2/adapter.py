@@ -127,6 +127,9 @@ class AdapterError(Exception):
 
 
 # ─── Splitting ────────────────────────────────────────────────────────────────
+_SKILL_READ_PREFIX = "fi.external.skill_read."
+
+
 def split_attributes(
     attrs: dict[str, Any] | None,
 ) -> tuple[dict[str, str], dict[str, float], dict[str, int], dict[str, Any]]:
@@ -147,6 +150,10 @@ def split_attributes(
         if not isinstance(k, str):
             # PG JSON object keys are always strings; defensive.
             extra[str(k)] = v
+            continue
+        # Skill-read markers are written by ingestion only, never stored as sent.
+        # Same rule as the collector's Split (NULs removed before the prefix test).
+        if k.replace("\x00", "").startswith(_SKILL_READ_PREFIX):
             continue
         if any(k.startswith(p) for p in _OVERFLOW_KEY_PREFIXES):
             extra[k] = v
