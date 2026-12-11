@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { resolveBackendContainer } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
 
 /**
  * Clears one monitor's project through the platform's own model, inside the
@@ -26,8 +25,9 @@ print(json.dumps({"updated": updated}))
 
 /** Sets the monitor's project to NULL; returns the number of rows updated. */
 export function unlinkMonitorProject(opts: { monitorId: string; organizationId: string }): number {
-  const stdout = execFileSync('docker', ['exec', '-e', `SEED_ARGS=${JSON.stringify(opts)}`,
-    resolveBackendContainer(), 'sh', '-c', `cd /app/backend && PYTHONPATH=/app/backend python -c '${UNLINK}'`,
-  ], { encoding: 'utf-8' });
-  return (JSON.parse(stdout.trim().split('\n').pop() ?? '') as { updated: number }).updated;
+  return runBackendPythonJson<{ updated: number }>({
+    code: UNLINK,
+    filename: '<monitor-unlink>',
+    env: { SEED_ARGS: JSON.stringify(opts) },
+  }).updated;
 }

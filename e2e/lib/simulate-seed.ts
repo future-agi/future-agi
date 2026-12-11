@@ -1,10 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { E2E } from './env';
+import { resolveBackendContainer, runBackendPythonJson } from './backend-python';
+
+export { resolveBackendContainer };
 
 /**
  * Seeds `CallExecution` rows for the agent-definition-scoped call-log screen
@@ -120,66 +118,20 @@ def main():
 main()
 `;
 
-type DockerRow = [name: string, ports: string, project: string, service: string];
-
-const CONTAINER_FORMAT = '{{.Names}}\t{{.Ports}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}';
-
-function runningContainers(): string {
-  return execFileSync('docker', ['ps', '--format', CONTAINER_FORMAT], { encoding: 'utf-8' });
-}
-
-/**
- * Names the backend container to seed through.
- *
- * Distributed, Standalone and attached stacks can coexist, so a guessed
- * container name can seed the wrong database or name a service that does not
- * exist. Resolve the Postgres publishing E2E_PG_URL's port, then require one
- * running backend/app service with that exact compose-project label. Docker
- * names (including custom names and replica suffixes) are not scope evidence.
- */
-export function resolveBackendContainer(
-  pgUrl = E2E.pgUrl,
-  override = process.env.SIMULATE_SEED_CONTAINER,
-  listContainers: () => string = runningContainers,
-): string {
-  if (override) return override;
-
-  const pgPort = new URL(pgUrl).port || '5432';
-  const rows = listContainers().trim().split('\n').filter(Boolean)
-    .map((line) => line.split('\t') as DockerRow);
-  const postgres = rows.filter(([, ports, , service]) =>
-    service === 'postgres' && (ports ?? '').includes(`:${pgPort}->`));
-  if (postgres.length !== 1 || !postgres[0][2]) {
-    throw new Error(
-      `simulate seed: expected exactly one running compose Postgres on port ${pgPort} `
-      + '(from E2E_PG_URL) with a project label. Bring the stack up, or set '
-      + 'SIMULATE_SEED_CONTAINER to the backend container to seed through.',
-    );
-  }
-
-  const project = postgres[0][2];
-  const runtimes = rows.filter(([name, , candidateProject, service]) =>
-    name && candidateProject === project && (service === 'backend' || service === 'app'));
-  if (runtimes.length !== 1) {
-    throw new Error(
-      `simulate seed: Postgres on port ${pgPort} belongs to compose project "${project}", but `
-      + `expected exactly one running backend/app service, found ${runtimes.length}. `
-      + 'Set SIMULATE_SEED_CONTAINER to override.',
-    );
-  }
-  return runtimes[0][0];
-}
-
-/** Copies a seed script into the backend container, runs it there with `env`, and
- *  parses the JSON line it prints last. */
-export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>): unknown {
-  execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/${name}`]);
-  const stdout = execFileSync('docker', ['exec',
-    ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
-    container, 'sh', '-c',
-    `cd /app/backend && PYTHONPATH=/app/backend python /tmp/${name}`,
-  ], { encoding: 'utf-8' });
-  return JSON.parse(stdout.trim().split('\n').pop() ?? '');
+/** Runs a backend seed script (warm pre-forked runner when available, else
+ *  docker exec) with `env`, and parses the JSON line it prints last. */
+export function runSeedScript(
+  container: string | undefined,
+  scriptPath: string,
+  name: string,
+  env: Record<string, string>,
+): unknown {
+  return runBackendPythonJson({
+    scriptPath,
+    filename: `/tmp/${name}`,
+    env,
+    container,
+  });
 }
 
 export function seedSuffix(): string {
@@ -191,21 +143,17 @@ export function seedCallExecutions(opts: {
   workspaceId: string;
   count?: number;
 }): CallExecutionSeed {
-  const container = resolveBackendContainer();
   const suffix = seedSuffix();
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-pag5-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    return runSeedScript(container, scriptPath, `seed-${suffix}.py`, {
+  return runBackendPythonJson<CallExecutionSeed>({
+    code: SEED_SCRIPT,
+    filename: `/tmp/seed-${suffix}.py`,
+    env: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
       SEED_CALL_COUNT: String(opts.count ?? 12),
-    }) as CallExecutionSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    },
+  });
 }
 
 export interface SimulateListRow { id: string; name: string }
@@ -216,7 +164,7 @@ export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: 
   const suffix = seedSuffix();
   const search = `e2e-sim2-${suffix}`;
   const rows = runSeedScript(
-    resolveBackendContainer(),
+    undefined,
     fileURLToPath(new URL('./agent_type_list_seed.py', import.meta.url)),
     `agent-type-list-${suffix}.py`,
     { SEED_ORG_ID: opts.organizationId, SEED_WORKSPACE_ID: opts.workspaceId, SEED_NAME: search },
@@ -384,7 +332,7 @@ export function buildHarnessEnvironmentSeedOptions(
 export function seedHarnessEnvironment(opts: HarnessEnvironmentSeedOptions): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
-    resolveBackendContainer(),
+    undefined,
     fileURLToPath(new URL('./harness_environment_seed.py', import.meta.url)),
     `harness-seed-${suffix}.py`,
     {
@@ -406,7 +354,7 @@ export interface ReviewDraftSeed {
 function runReviewSeed<T>(operation: string, env: Record<string, string>): T {
   const suffix = seedSuffix();
   return runSeedScript(
-    resolveBackendContainer(),
+    undefined,
     fileURLToPath(new URL('./harness_review_seed.py', import.meta.url)),
     `review-seed-${suffix}.py`,
     { ...env, SEED_OPERATION: operation, SEED_SUFFIX: suffix },
@@ -455,7 +403,7 @@ export function proveCandidates(opts: { environmentId: string }): { bundleId: st
 function runEpochSeed<T>(operation: string, importId: string): T {
   const suffix = seedSuffix();
   return runSeedScript(
-    resolveBackendContainer(),
+    undefined,
     fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
     `epoch-seed-${suffix}.py`,
     { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
@@ -1035,25 +983,16 @@ export function seedConnectedAgentValues(opts: { organizationId: string; workspa
 
 /** Runs one seed script in the backend container for the caller's org and workspace; returns its last JSON line. */
 function runInlineSeed<T>(prefix: string, script: string, opts: { organizationId: string; workspaceId: string }): T {
-  const container = resolveBackendContainer();
   const suffix = `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`;
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, script);
-  try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as T;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return runBackendPythonJson<T>({
+    code: script,
+    filename: `/tmp/${prefix}seed-${suffix}.py`,
+    env: {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+    },
+  });
 }
 
 /**
@@ -2349,7 +2288,7 @@ export interface RunBudgetsSeed {
 export function seedRunBudgetsData(opts: { environmentId: string }): RunBudgetsSeed {
   const suffix = seedSuffix();
   return runSeedScript(
-    resolveBackendContainer(),
+    undefined,
     fileURLToPath(new URL('./run_budgets_seed.py', import.meta.url)),
     `run-budgets-seed-${suffix}.py`,
     { SEED_ENVIRONMENT_ID: opts.environmentId },
@@ -2722,20 +2661,16 @@ export function seedAgentConstraintsJourney(opts: {
   agentName?: string;
   environmentName?: string;
 }): AgentConstraintsJourneySeed {
-  const container = resolveBackendContainer();
   const suffix = `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`;
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-agent-constraints-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT);
-  try {
-    return runSeedScript(container, scriptPath, `seed-${suffix}.py`, {
+  return runBackendPythonJson<AgentConstraintsJourneySeed>({
+    code: AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT,
+    filename: `/tmp/e2e-agent-constraints-seed-${suffix}.py`,
+    env: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
       ...(opts.agentName ? { SEED_AGENT_NAME: opts.agentName } : {}),
       ...(opts.environmentName ? { SEED_ENV_NAME: opts.environmentName } : {}),
-    }) as AgentConstraintsJourneySeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    },
+  });
 }

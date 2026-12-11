@@ -46,3 +46,9 @@ if find_spec("model_hub.views.e2e_j4_evidence_clock") is not None:
     urlpatterns.append(
         path("model-hub/e2e/j4/evidence-clock/", E2EJ4EvidenceClockView.as_view())
     )
+
+# Test-image-only warm pre-forked E2E script runner (see e2e_warm_exec.py).
+if find_spec("tfc.views.e2e_warm_exec") is not None:
+    from tfc.views.e2e_warm_exec import E2EWarmExecView
+
+    urlpatterns.append(path("e2e/warm-exec/", E2EWarmExecView.as_view()))

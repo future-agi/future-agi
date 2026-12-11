@@ -1,11 +1,10 @@
 import { expect, type APIRequestContext } from '@playwright/test';
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { E2E } from './env';
 import { knowledgeHeaders, type KnowledgeActor } from './kb-upload';
 import { firstHopOptions } from './backend-transport';
-import { resolveBackendContainer, runSeedScript, seedSuffix } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
+import { seedSuffix } from './simulate-seed';
 
 export interface BundleUpload { bundle_artifact_id: string; digest: string; generator_version: string }
 
@@ -41,9 +40,8 @@ export async function uploadBundleAgent(req: APIRequestContext, actor: Knowledge
  */
 export function inspectBundleUpload(actor: KnowledgeActor, artifactId: string, jobId?: string) {
   const suffix = seedSuffix();
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-bundle-'));
-  const script = join(dir, 'bundle.py');
-  writeFileSync(script, `
+  return runBackendPythonJson<{ paths: string[]; digest: string; environmentVersionId: string | null }>({
+    code: `
 import os, json
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 import django
@@ -69,13 +67,11 @@ if os.environ["BUNDLE_JOB"]:
     version_id = str(job.environment_version_id)
 print(json.dumps({"paths": sorted(files), "digest": json.loads(files["environment-bundle/manifest.json"])["digest"],
                   "environmentVersionId": version_id}))
-`);
-  try {
-    return runSeedScript(resolveBackendContainer(), script, `bundle-${suffix}.py`, {
+`,
+    filename: `/tmp/bundle-${suffix}.py`,
+    env: {
       BUNDLE_ORG: actor.organizationId, BUNDLE_WORKSPACE: actor.workspaceId,
       BUNDLE_ARTIFACT: artifactId, BUNDLE_JOB: jobId ?? '',
-    }) as { paths: string[]; digest: string; environmentVersionId: string | null };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    },
+  });
 }

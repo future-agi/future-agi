@@ -65,6 +65,7 @@ function backend(signups) {
             data: { api_key: "key", secret_key: "secret" },
           })
         : response(200, {
+            id: "user-123",
             organization: { id: "org" },
             default_workspace_id: "workspace",
           }),
@@ -89,6 +90,7 @@ test("a signup that answers is sent once", async (t) => {
   const actor = await provisionActor(stack.context, "unit");
   assert.equal(stack.signupsSent().length, 1);
   assert.equal(actor.email, stack.signupsSent()[0].data.email);
+  assert.equal(actor.userId, "user-123");
   assert.deepEqual(entries, []);
 });
 

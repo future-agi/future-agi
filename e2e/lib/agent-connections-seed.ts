@@ -1,7 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer, runSeedScript, seedSuffix } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
+import { seedSuffix } from './simulate-seed';
 
 /**
  * Seeds a hosted Vapi connected agent with:
@@ -162,18 +160,14 @@ export function seedHostedConnectionsAgent(opts: {
   organizationId: string;
   workspaceId: string;
 }): AgentConnectionsSeed {
-  const container = resolveBackendContainer();
   const suffix = seedSuffix();
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-sim68-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    return runSeedScript(container, scriptPath, `agent-connections-seed-${suffix}.py`, {
+  return runBackendPythonJson<AgentConnectionsSeed>({
+    code: SEED_SCRIPT,
+    filename: `/tmp/agent-connections-seed-${suffix}.py`,
+    env: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
-    }) as AgentConnectionsSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    },
+  });
 }

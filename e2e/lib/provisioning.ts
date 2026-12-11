@@ -4,6 +4,7 @@ import { ApiClient, Tokens, annotateRetry, isResponseLessReset } from './api-cli
 import { E2E } from './env';
 
 export interface TestActor {
+  userId?: string;
   email: string; password: string;
   tokens: Tokens;
   organizationId: string; workspaceId: string;
@@ -12,6 +13,7 @@ export interface TestActor {
 }
 
 export interface UserInfo {
+  id?: string;
   organization: { id: string };
   default_workspace_id: string | null;
   restrict_simulate_to_environments?: boolean;
@@ -67,6 +69,6 @@ export async function provisionActor(req: APIRequestContext, label: string,
   api = anon.withAuth(tokens, organizationId, workspaceId);
   const keys = await api.get<KeysEnvelope>('/accounts/keys/');
 
-  return { email, password, tokens, organizationId, workspaceId,
+  return { ...(info.id ? { userId: info.id } : {}), email, password, tokens, organizationId, workspaceId,
            apiKey: keys.data.api_key, secretKey: keys.data.secret_key, api };
 }

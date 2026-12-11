@@ -18,6 +18,34 @@ PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
 ]
 
+# Test-image-only speedup: enable Django 5.1 native psycopg_pool on the default
+# Postgres alias while keeping CONN_MAX_AGE=0 (Django returns connections to the
+# process-wide pool on close instead of tearing down TCP + PG backends per HTTP
+# request). Disabled via E2E_DISABLE_DB_POOL=1 in the pre-forked warm-exec
+# daemon and short-lived CLI seeders so no pool background threads exist before
+# os.fork().
+_default_db = DATABASES.get("default")  # noqa: F405
+if (
+    os.environ.get("E2E_DISABLE_DB_POOL") != "1"
+    and isinstance(_default_db, dict)
+    and _default_db.get("ENGINE") == "django.db.backends.postgresql"
+):
+    DATABASES = {  # noqa: F405
+        **DATABASES,  # noqa: F405
+        "default": {
+            **_default_db,
+            "CONN_MAX_AGE": 0,
+            "OPTIONS": {
+                **(_default_db.get("OPTIONS") or {}),
+                "pool": {
+                    "min_size": 2,
+                    "max_size": 16,
+                    "timeout": 15,
+                },
+            },
+        },
+    }
+
 # This switch is intentionally unknown to production settings. The fake does not
 # qualify a real provider or add a production allowlist entry.
 if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
