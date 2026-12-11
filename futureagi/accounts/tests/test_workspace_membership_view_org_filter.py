@@ -214,9 +214,8 @@ def test_member_added_back_is_still_listed_and_found(
 def test_removed_member_with_workspace_admin_seat_is_refused(
     api_client, organization, workspace, change
 ):
-    # Seated as workspace_admin after removal, so the seat links to no
-    # membership. No organization is selected: the view falls back to the
-    # account's own organization.
+    # A workspace_admin seat without a current organization membership is
+    # refused on both the list and a member lookup.
     colleague, _ = _member(organization, workspace, "colleague@futureagi.com")
     removed = _account(organization, "removed-admin@futureagi.com")
     _remove(_org_membership(removed, organization), change)
