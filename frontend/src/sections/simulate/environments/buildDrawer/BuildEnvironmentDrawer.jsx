@@ -14,6 +14,7 @@ import {
   Box,
   Button,
   IconButton,
+  Skeleton,
   Slide,
   Stack,
   Typography,
@@ -355,7 +356,8 @@ export default function BuildEnvironmentDrawer({
         worlds.some((w) => w.id === resumeWorld.worldId)) ||
         (resumeItem &&
           (startItemsForResume.includes(resumeItem) ||
-            availableItems.includes(resumeItem)))),
+            availableItems.includes(resumeItem) ||
+            (requiresReading(resumeItem) && availabilityPending)))),
   );
 
   const resumed = useRef(false);
@@ -657,15 +659,40 @@ export default function BuildEnvironmentDrawer({
               aria-hidden={!!top || undefined}
               inert={top ? "" : undefined}
               sx={{
-                // A resumed setup opens in place; the start screen never flashes under it.
-                visibility: resumingSetup ? "hidden" : undefined,
                 height: "100%",
                 display: "flex",
                 flexDirection: "column",
                 minHeight: 0,
               }}
             >
-              {showingCatalogue ? (
+              {/* A resumed setup opens in place; until it does, its shape instead of the start screen. */}
+              {resumingSetup ? (
+                <Box data-testid="build-resume-skeleton">
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1.5}
+                    sx={{ ...headerSx, px: 2.5, py: 1.75 }}
+                  >
+                    <Skeleton
+                      variant="rounded"
+                      width={36}
+                      height={36}
+                      sx={{ bgcolor: "divider" }}
+                    />
+                    <Skeleton width={160} sx={{ bgcolor: "divider" }} />
+                  </Stack>
+                  <Stack spacing={1.5} sx={{ px: 2, pt: 2 }}>
+                    <Skeleton
+                      variant="rounded"
+                      height={120}
+                      sx={{ bgcolor: "divider" }}
+                    />
+                    <Skeleton width="60%" sx={{ bgcolor: "divider" }} />
+                    <Skeleton width="40%" sx={{ bgcolor: "divider" }} />
+                  </Stack>
+                </Box>
+              ) : showingCatalogue ? (
                 <EnvironmentCatalogueView
                   inDrawer
                   onBack={onBackFromCatalogue || finish}

@@ -252,6 +252,9 @@ describe("agent reading availability", () => {
     const drawer = render({ way: "upload", onWayChange }, null);
     expect(document.querySelector('input[type="file"]')).toBeNull();
     expect(onWayChange).not.toHaveBeenCalled();
+    // Its shape while it waits, never the start screen under it.
+    expect(screen.getByTestId("build-resume-skeleton")).toBeInTheDocument();
+    expect(screen.queryByText("Build from code")).toBeNull();
     drawer.enableReading();
     expect(
       await screen.findByRole("button", { name: "Continue" }),
