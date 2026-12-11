@@ -1,15 +1,17 @@
 import copy
 import json
+import re
 import time
-import traceback
 import uuid
 from decimal import Decimal
 
 import structlog
-from django.db import close_old_connections
+from django.db import OperationalError, close_old_connections
 
 from accounts.models.organization import Organization
+from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -18,6 +20,7 @@ from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
+from model_hub.services.provider_key_auth import ProviderKeyRejectedError
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -27,6 +30,7 @@ from model_hub.utils.eval_metadata import (
     read_evaluation_column_types,
     read_evaluation_workspace,
 )
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
@@ -40,15 +44,68 @@ from sdk.utils.helpers import (
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
-from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
+
+# The key of an eval playground log's config naming the simulation call the
+# run was checked against (``run_eval_func``'s ``playground_call_id``).
+PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
+
+# The reason a failed run records when it failed for any reason other than a
+# setup error below. The judge runner's exception text can quote a provider's
+# reply, so it is never recorded or logged; the log names the error class.
+EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
+
+# Setup errors whose text is always the backend's own and says what to change
+# (the views show it as it is), so a failed run records that text.
+_SETUP_ERRORS = (
+    EvalConfigError,
+    CodeEvalSetupError,
+    UnavailableModelError,
+    MissingProviderKeyError,
+    ProviderKeyRejectedError,
+    ServingUnavailableError,
+)
+
+# The agent evaluator refuses a mapping that lacks a required input with a
+# ValueError in exactly this shape. It names only the template's and the
+# mapping's keys, never their values, and says what to change, so a failed run
+# records it. Only a whole message of this shape counts, and every key in it
+# must be a plain identifier.
+_INPUT_KEY = r"[A-Za-z_][A-Za-z0-9_]*"
+_INPUT_KEY_LIST = rf"\[(?:'{_INPUT_KEY}'(?:, '{_INPUT_KEY}')*)?\]"
+MISSING_INPUT_MESSAGE = re.compile(
+    rf"Missing required input\(s\) for eval: {_INPUT_KEY}(?:, {_INPUT_KEY})*\. "
+    rf"Required keys: {_INPUT_KEY_LIST}\. Optional keys: {_INPUT_KEY_LIST}\. "
+    rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
+    r"in this evaluator's variable mapping\."
+)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
     log_and_deduct_cost_for_api_request = None
+
+
+def failed_evaluation_reason(error: BaseException) -> str:
+    """The reason recorded for a run that failed with ``error``.
+
+    A failed Jev run gets its fixed text, and a setup error or a missing input
+    its own text; any other failure gets ``EVALUATION_FAILED_REASON``, never
+    its own text.
+    """
+    from tfc.ee_gates import jev_error_message
+
+    jev_message = jev_error_message(error)
+    if jev_message is not None:
+        return jev_message
+    if isinstance(error, _SETUP_ERRORS):
+        return str(error)
+    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+        return str(error)
+    return EVALUATION_FAILED_REASON
 
 
 def _canonical_playground_output(
@@ -228,7 +285,6 @@ def run_eval_func(
             "reference_id": str(template.id),
             "is_futureagi_eval": futureagi_eval,
         }
-        source_config.update(config)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         source_config.update({"mappings": mappings, "source": "eval_playground"})
@@ -254,6 +310,11 @@ def run_eval_func(
             kb_id=kb_id,
             runtime_config=config,
         )
+        if kwargs.get("read_inputs_as_text"):
+            # An ask's inputs are read as text: the evaluator takes none for media.
+            # Set on the instance, not passed in the run's keywords, which reach the
+            # evaluator as template variables.
+            eval_instance.read_inputs_as_text = True
 
         if not mappings:
             for key, value in config.items():
@@ -323,10 +384,35 @@ def run_eval_func(
             source_config.update({"kb_id": str(kb_id)})
         if model:
             source_config.update({"model": str(model)})
-        if config is not None:
-            source_config.update(config)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
+        # The caller's keys are copied first, without the run location keys
+        # (trace_id, project_id), which are written by the server on
+        # trace-attached runs that do not go through run_eval_func. The keys
+        # built above are written over them, so a caller key with the same
+        # name (source, reference_id, model, ...) does not replace the value
+        # built here. A caller's dataset_id (the eval dataset column) and
+        # input_tokens (the row's token count and cost) are not recorded:
+        # this function builds neither. A caller's inputs_as_text is not
+        # recorded either: only the keyword below sets the meter's text mark.
+        # Every other caller key is kept. The version stamp below is also
+        # written after the caller's keys. The caller's dict is not modified.
+        source_config = merge_under_server_fields(
+            source_config,
+            config,
+            server_only_keys=("dataset_id", "input_tokens", "inputs_as_text"),
+        )
+        if kwargs.get("read_inputs_as_text"):
+            # The meter reads this caller's inputs as text too.
+            source_config["inputs_as_text"] = True
+        # The simulation call the eval playground checked this run against,
+        # so a later run from this log (feedback recalculate) is checked
+        # against the same call. Set after the caller's config, which can
+        # never replace it; a run that names no call carries none.
+        source_config.pop(PLAYGROUND_CALL_ID_LOG_KEY, None)
+        playground_call_id = kwargs.get("playground_call_id")
+        if playground_call_id:
+            source_config[PLAYGROUND_CALL_ID_LOG_KEY] = str(playground_call_id)
 
         if use_working_copy:
             source_config["working_copy"] = True
@@ -460,11 +546,17 @@ def run_eval_func(
         if partial_input_warning:
             response["warnings"] = [partial_input_warning]
 
-        response["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
-            eval_template=template,
-            eval_inputs=_run_kwargs,
-            organization_id=org.id if org else None,
-            workspace_id=workspace.id if workspace else None,
+        # Examples are for a caller that wants them: with examples off the stores
+        # are not read and the response holds none.
+        response["ground_truth_examples"] = (
+            GroundTruthService.resolve_preview_examples(
+                eval_template=template,
+                eval_inputs=_run_kwargs,
+                organization_id=org.id if org else None,
+                workspace_id=workspace.id if workspace else None,
+            )
+            if with_examples
+            else None
         )
 
         metadata = response.get("metadata")
@@ -660,15 +752,13 @@ def run_eval_func(
     except Exception as e:
         try:
             if api_call_log_row:
-                from tfc.ee_gates import jev_error_message
-
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 current_config = json.loads(api_call_log_row.config)
                 current_config.update(
                     {
                         "output": {
                             "output": None,
-                            "reason": jev_error_message(e) or str(e),
+                            "reason": failed_evaluation_reason(e),
                         },
                         "mappings": mappings,
                         "required_keys": list(mappings.keys()),
@@ -676,9 +766,14 @@ def run_eval_func(
                 )
                 api_call_log_row.config = json.dumps(current_config, default=str)
                 api_call_log_row.save()
-        except Exception as exc:
-            logger.exception(f"Error updating api call log row status: {str(exc)}")
-            pass
+        except Exception as exc:  # noqa: BLE001 - best-effort record of a failure
+            # Raised while handling the run's failure: a rendered traceback
+            # would quote the run's exception too, so log classes and frames.
+            logger.error(
+                "evaluation_failure_not_recorded",
+                error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
+            )
 
         if isinstance(e, UnavailableModelError):
             # A saved model retired from the catalog is the user's to replace,
@@ -688,12 +783,18 @@ def run_eval_func(
                 error_type=type(e).__name__,
                 model=e.model_name,
             )
-        elif isinstance(e, (EvalConfigError, MissingProviderKeyError)):
+        elif isinstance(
+            e, (EvalConfigError, MissingProviderKeyError, ProviderKeyRejectedError)
+        ):
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
         else:
-            logger.exception(f"Error running evaluation: {str(e)}")
+            logger.error(
+                "evaluation_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         raise e
 
 
@@ -856,19 +957,54 @@ def process_eval_for_single_row(
             "error_code": error.code,
         }
     except Exception as e:
+        reason = failed_evaluation_reason(e)
         try:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             current_config = json.loads(api_call_log_row.config)
-            current_config.update({"output": {"output": None, "reason": str(e)}})
+            current_config.update({"output": {"output": None, "reason": reason}})
             api_call_log_row.config = json.dumps(current_config, default=str)
             api_call_log_row.save()
         except Exception:
             pass
-        traceback.print_exc()
-        response = {"reason": get_specific_error_message(e), "output_type": "reason"}
-        return response
+        logger.error(
+            "evaluation_row_run_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
+        return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
+
+
+def _logged_playground_call_id(log_id, org) -> str | None:
+    """The simulation call an eval playground log names, if any.
+
+    ``log_id`` is the log a feedback recalculate runs again; it is read in
+    ``org`` only. ``None`` when there is no such log, it names no call, or
+    the usage log is not available in this build.
+
+    A failed lookup is raised, not read as ``None``: the recalculate then
+    stops before it runs or writes a log (``run_eval_func_task``), rather
+    than writing one that names no call, whose feedback would never be
+    checked against the call.
+    """
+    if not log_id or org is None:
+        return None
+    try:
+        from ee.usage.models.usage import APICallLog
+    except ImportError:
+        return None
+    from model_hub.utils.api_log_config import parse_api_log_config
+
+    # Scoped by organization only, like the task's other reads: a worker has
+    # no workspace context, and the log's workspace is not asked.
+    raw = (
+        APICallLog.no_workspace_objects.filter(log_id=log_id, organization=org)
+        .values_list("config", flat=True)
+        .first()
+    )
+    call_id = parse_api_log_config(raw).get(PLAYGROUND_CALL_ID_LOG_KEY)
+    return str(call_id) if call_id else None
 
 
 @temporal_activity(time_limit=3600, queue="tasks_s")
@@ -882,6 +1018,11 @@ def run_eval_func_task(
     workspace_id=None,
     input_data_types=None,
 ):
+    # The signature is unchanged on purpose: a run queued by one release can
+    # be taken by a worker on another, so no argument is added here. The call
+    # a logged run was checked against is read from that log instead
+    # (``_logged_playground_call_id``).
+    log_lookup_failed = False
     try:
         try:
             template = EvalTemplate.no_workspace_objects.get(id=template_id)
@@ -902,6 +1043,18 @@ def run_eval_func_task(
 
             workspace = Workspace.objects.filter(id=workspace_id).first()
 
+        # The call the logged run was checked against, so the new log names
+        # it too and feedback on it is checked the same way. Read before the
+        # run: a failed lookup stops the recalculate here, before any log is
+        # written. A database error (``OperationalError``) is raised again
+        # past the handler below, so the activity is retried; any other
+        # failure of the lookup is handled below like any other failure of
+        # the run.
+        try:
+            playground_call_id = _logged_playground_call_id(log_id, org)
+        except OperationalError:
+            log_lookup_failed = True
+            raise
         run_eval_func(
             {},
             mappings,
@@ -911,6 +1064,7 @@ def run_eval_func_task(
             kb_id=kb_id,
             workspace=workspace,
             input_data_types=input_data_types,
+            playground_call_id=playground_call_id,
         )
 
         logger.info(f"Evaluation for feedback completed for {log_id}")
@@ -918,4 +1072,12 @@ def run_eval_func_task(
         logger.warning("feedback_evaluation_denied", code=denial.code)
         return {"status": "denied", "denial": denial.as_dict(), "output": None}
     except Exception as e:
-        logger.exception(f"Error running evaluation for feedback: {str(e)}")
+        if log_lookup_failed:
+            raise
+        # Usually the run's own failure, raised again by run_eval_func: its
+        # text is not logged there, so it is not logged here either.
+        logger.error(
+            "feedback_evaluation_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )

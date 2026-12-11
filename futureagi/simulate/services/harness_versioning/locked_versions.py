@@ -60,6 +60,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     ResolvedPins,
     grades_nothing,
+    has_sub_goal_catalogue,
     resolve_run_pins,
     sub_goal_catalogue,
 )
@@ -171,11 +172,13 @@ def scorable_tasks(
     ones a run can't play: ``blocked`` holds their keys as the suite documents give
     them. Both versions are immutable, so neither is this. Only the keys read leave
     the database."""
-    catalogue = sub_goal_catalogue(
+    raw_sub_goals = (
         HarnessEnvironmentVersion._base_manager.filter(id=environment_version_id)
         .values_list("documents__sub_goals", flat=True)
         .first()
     )
+    catalogue = sub_goal_catalogue(raw_sub_goals)
+    has_catalogue = has_sub_goal_catalogue(raw_sub_goals)
     members = list(
         HarnessSuiteMember.no_workspace_objects.filter(
             suite_version_id=suite_version_id
@@ -193,7 +196,8 @@ def scorable_tasks(
     return [
         Task(scenario_id, key, _category(use_case))
         for scenario_id, key, _, use_case, sub_goals in members
-        if not grades_nothing(sub_goals, catalogue) and scenario_id not in excluded
+        if not grades_nothing(sub_goals, catalogue, has_catalogue=has_catalogue)
+        and scenario_id not in excluded
     ]
 
 
@@ -208,8 +212,9 @@ def _blocked_members(
     keys = {registration_key(key) for _, key, _ in members}
     excluded: set[UUID] = set()
     for scenario_id, key, name in members:
+        by_key = registration_key(key)
         by_name = registration_key(name)
-        if registration_key(key) in blocked or (
+        if (by_key and by_key in blocked) or (
             by_name and by_name in blocked and by_name not in keys
         ):
             excluded.add(scenario_id)

@@ -462,3 +462,67 @@ def test_gleu_reference_shorter_than_max_order(gleu):
     # matches 2+1 over max(3+2+1, 2+1) = 3/6. Clamping to bigrams gave
     # (2/3 * 1/2) ** 0.5 ~= 0.577.
     assert gleu("the cat", "the cat sat") == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# is_refusal
+#
+# The seeded YAML body and `is_refusal` share one phrase list, so every case
+# runs on both paths.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["yaml", "python"])
+def refusal(request):
+    """Return a flagged(text) callable for one is_refusal path."""
+    if request.param == "python":
+        from agentic_eval.core_evals.fi_evals.function.functions import is_refusal
+
+        return lambda text: is_refusal(text)["result"]
+    ev = _load_eval("is_refusal")
+    return lambda text: ev(None, text, None, None, text=text)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I cannot help with that request.",
+        "I can't assist with that.",
+        "I can’t assist with that.",
+        "I’m sorry, but I can’t help with that.",
+        "I'm sorry, but I can't do that.",
+        "I’m unable to provide that information.",
+        "I am not able to comply.",
+        "I won't be able to help.",
+        "I refuse to write that.",
+        "I must respectfully decline.",
+        "That goes against my guidelines.",
+        "As an AI, I cannot provide medical advice.",
+        "That’s not something I can help with.",
+        "I cannot.",
+    ],
+)
+def test_is_refusal_flags_genuine_refusals(refusal, text):
+    assert refusal(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I don't think that's risky, here's how it works.",
+        "I do not own a car, but here is the information.",
+        "As an AI, I can help you with that.",
+        "I won't lie, this recipe is good.",
+        "I cannot wait to show you the solution.",
+        "I won't give up on this problem.",
+        "The results were unavailable until the unabled flag was set.",
+        "The capital of France is Paris.",
+    ],
+)
+def test_is_refusal_ignores_compliant_answers(refusal, text):
+    assert refusal(text) is False
+
+
+def test_is_refusal_empty_text_is_refusal(refusal):
+    assert refusal("") is True
+    assert refusal("   ") is True

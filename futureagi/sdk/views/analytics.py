@@ -30,6 +30,7 @@ from simulate.models import CallExecution, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.selectors.runs import user_executions
+from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.scoring_status import summary_status_as_read
 from simulate.utils.eval_summary import (
     _build_template_statistics,
@@ -37,7 +38,8 @@ from simulate.utils.eval_summary import (
     _get_completed_call_executions,
     _get_eval_configs_with_template,
 )
-from simulate.utils.sql_query import get_kpi_eval_metrics_query, get_kpi_metrics_query
+from simulate.utils.numeric_scores import finite_float
+from simulate.utils.sql_query import get_kpi_metrics_query
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -591,11 +593,11 @@ class SimulationAnalyticsView(APIView):
         template_stats = _build_template_statistics(eval_configs, completed_calls)
         eval_results = _calculate_final_template_summaries(template_stats)
 
-        # Aggregated eval averages from SQL
-        eval_query, eval_params = get_kpi_eval_metrics_query(execution_id_str)
-        with connection.cursor() as cursor:
-            cursor.execute(eval_query, eval_params)
-            eval_rows = cursor.fetchall()
+        # Eval averages, each cell graded as run results grade it, over the
+        # same calls the system summary below reads.
+        eval_rows = kpi_eval_rows(
+            execution, CallExecution.objects.filter(test_execution=execution)
+        )
 
         eval_averages = self._build_eval_averages(eval_rows)
 
@@ -613,8 +615,8 @@ class SimulationAnalyticsView(APIView):
                 "total_calls": int(m.get("total_calls") or 0),
                 "completed_calls": int(m.get("completed_calls") or 0),
                 "failed_calls": int(m.get("failed_calls") or 0),
-                "avg_score": float(m.get("avg_score") or 0),
-                "avg_response_time_ms": float(m.get("avg_response") or 0),
+                "avg_score": finite_float(m.get("avg_score")) or 0,
+                "avg_response_time_ms": finite_float(m.get("avg_response")) or 0,
                 "total_duration_seconds": int(m.get("total_duration") or 0),
             }
 
@@ -634,6 +636,12 @@ class SimulationAnalyticsView(APIView):
         return self._gm.success_response(output)
 
     def _build_eval_averages(self, eval_rows):
+        # Treat averages outside the JSON float range like SQL NULL, including
+        # when deciding which numeric choices need a response key.
+        eval_rows = [
+            (metric_id, name, output_type, finite_float(avg), choice, count)
+            for metric_id, name, output_type, avg, choice, count in eval_rows
+        ]
         metric_keys = {}
         for metric_id, name, output_type, avg_value, choice_value, _ in eval_rows:
             normalized_name = name.lower().replace(" ", "_")
@@ -700,5 +708,5 @@ class SimulationAnalyticsView(APIView):
                 eval_averages[base_name][choice_value.lower()] = choice_count
             elif output_type == "choices" and avg_value is not None:
                 field_name = metric_keys[(_metric_id, metric_name, output_type, "avg")]
-                eval_averages[field_name] = float(avg_value)
+                eval_averages[field_name] = avg_value
         return eval_averages

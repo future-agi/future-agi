@@ -87,8 +87,9 @@ class GEPAOptimizer(BaseOptimizer):
                 "GEPA on environment credentials."
             )
 
-        # A saved JSON or custom model credential is a dict; litellm needs
-        # string kwargs, so map it (or refuse it) before any call.
+        # Saved credentials are mapped by the provider they were saved for (a
+        # dict never reaches litellm) and pinned to it, or refused before any
+        # call.
         self._llm_kwargs = litellm_credential_kwargs(
             self.reflection_model, self.api_key, self.api_key_provider
         )

@@ -49,6 +49,18 @@ OPERATIONS = [
     ("get_prompt_run", "GET", "/model-hub/prompt-templates/{id}/get-run-status/"),
     ("create_agent", "POST", "/simulate/agent-definitions/create/"),
     ("update_agent", "PUT", "/simulate/agent-definitions/{agent_id}/edit/"),
+    ("archive_agent", "DELETE", "/simulate/agent-definitions/{agent_id}/delete/"),
+    ("list_integration_connections", "GET", "/integrations/connections/"),
+    (
+        "list_source_repositories",
+        "GET",
+        "/integrations/connections/{connection_id}/repositories/",
+    ),
+    (
+        "list_source_branches",
+        "GET",
+        "/integrations/connections/{connection_id}/repositories/{repository_id}/branches/",
+    ),
     ("connect_agent", "POST", "/simulate/agents/connect/"),
     (
         "change_agent_version",
@@ -237,7 +249,12 @@ def test_workflow_tools_reuse_existing_operations(name, method, path):
     assert tool.is_available()
     concrete = path
     for field in tool.request["parameters"]["path"]:
-        value = uuid4().hex if field == "edit_id" else str(uuid4())
+        if field == "edit_id":
+            value = uuid4().hex
+        elif field == "repository_id":
+            value = "12345"
+        else:
+            value = str(uuid4())
         concrete = concrete.replace("{" + field + "}", value)
     match = resolve(concrete)
     view = match.func

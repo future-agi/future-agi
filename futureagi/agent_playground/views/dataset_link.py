@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
 from agent_playground.models.choices import GraphVersionStatus
+from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
@@ -22,6 +23,7 @@ from agent_playground.services.dataset_bridge import (
 )
 from common.utils.pagination import paginate_queryset
 from model_hub.models.develop_dataset import Cell, Column, Row
+from tfc.routers import primary_required
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -169,26 +171,40 @@ class GraphDatasetViewSet(GenericViewSet):
                 get_error_message("FAILED_TO_GET_GRAPH_DATASET")
             )
 
+    @primary_required
     def create_row(self, request, graph_id=None):
         """
         Create a single row with empty cells pre-created for every column.
         """
         try:
-            graph_dataset = self.get_object()
-            dataset = graph_dataset.dataset
-
-            columns = Column.no_workspace_objects.filter(dataset=dataset)
-            if not columns.exists():
-                return self._gm.bad_request(get_error_message("NO_COLUMNS_EXIST"))
-
-            max_order = (
-                Row.no_workspace_objects.filter(dataset=dataset)
-                .order_by("-order")
-                .values_list("order", flat=True)
-                .first()
-            ) or 0
-
             with transaction.atomic():
+                graph = Graph.no_workspace_objects.select_for_update().get(
+                    pk=graph_id,
+                    organization=request.organization,
+                    workspace=request.workspace,
+                    is_template=False,
+                )
+                link = (
+                    self.get_queryset()
+                    .select_for_update(of=("self",))
+                    .get(
+                        graph=graph,
+                        dataset__deleted=False,
+                        dataset__organization=request.organization,
+                        dataset__workspace=request.workspace,
+                    )
+                )
+                dataset = link.dataset
+                columns = Column.no_workspace_objects.filter(dataset=dataset)
+                if not columns.exists():
+                    return self._gm.bad_request(get_error_message("NO_COLUMNS_EXIST"))
+
+                max_order = (
+                    Row.no_workspace_objects.filter(dataset=dataset)
+                    .order_by("-order")
+                    .values_list("order", flat=True)
+                    .first()
+                ) or 0
                 row = Row.no_workspace_objects.create(
                     dataset=dataset,
                     order=max_order + 1,
@@ -217,7 +233,7 @@ class GraphDatasetViewSet(GenericViewSet):
                     "cells": cells_data,
                 }
             )
-        except GraphDataset.DoesNotExist:
+        except (Graph.DoesNotExist, GraphDataset.DoesNotExist):
             return self._gm.not_found(get_error_message("GRAPH_DATASET_NOT_FOUND"))
         except Exception as e:
             logger.exception("Error creating dataset row", error=str(e))

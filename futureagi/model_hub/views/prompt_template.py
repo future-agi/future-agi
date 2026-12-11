@@ -4,7 +4,7 @@ import re
 import time
 import traceback
 import uuid
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 
@@ -49,14 +49,19 @@ from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import workspace_write_denied
 from accounts.models import User
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    UnavailableModelError,
+    unavailable_model_message,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
     MixpanelEvents,
@@ -156,12 +161,13 @@ from model_hub.utils.workspace_scope import (
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.settings.settings import BASE_URL
+from tfc.constants.levels import Level
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    reads_no_workspace_rows,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -177,6 +183,7 @@ from tfc.utils.storage import (
     upload_image_to_s3,
     upload_key_prefix,
 )
+from tracer.utils.sdk_urls import sdk_api_url
 
 logger = structlog.get_logger(__name__)
 
@@ -800,6 +807,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             elif base_qs.exists():
                 execution = base_qs.order_by("-is_default", "-created_at").first()
             else:
+                # Opening a versionless template creates its first draft, so
+                # only roles that may write to the workspace can do that.
+                draft_workspace = (
+                    getattr(request, "workspace", None) or instance.workspace
+                )
+                if draft_workspace is not None:
+                    can_draft = request.user.can_write_to_workspace(draft_workspace)
+                elif org is not None and instance.organization_id == org.id:
+                    # A legacy template with no workspace follows the
+                    # no-workspace write rule: organization Admin or Owner.
+                    org_level = request.user.get_membership_level(org)
+                    can_draft = org_level is not None and org_level >= Level.ADMIN
+                else:
+                    can_draft = False
+                if not can_draft:
+                    raise workspace_write_denied(request)
                 dummy_data = {
                     "name": "",
                     "prompt_config": [
@@ -826,6 +849,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     output=None,
                     is_draft=True,
                 )
+                # Lets in-process callers such as MCP tell this insert from a read.
+                cast(Any, response).created_first_draft = True
 
             # Add metadata
             response.data.update({"last_saved": instance.updated_at})
@@ -875,6 +900,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             response.data["error_message"] = error_message
             return response
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve template: {str(e)}")
@@ -2126,6 +2153,24 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         execution.output = responses
                         execution.is_draft = False
 
+                except UnavailableModelError as exc:
+                    logger.warning("prompt_model_unavailable", result_index=i)
+                    message = unavailable_model_message(exc.model_name)
+                    if not is_sdk:
+                        ws_manager.send_error_message(
+                            template_id=str(template.id),
+                            version=execution.template_version,
+                            error=message,
+                            result_index=i,
+                            num_results=max_len,
+                        )
+                    if run_index is not None:
+                        responses[i] = message
+                    else:
+                        responses.append(message)
+                    execution.output = responses
+                    execution.is_draft = False
+                    execution.updated_at = timezone.now()
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
                     if not is_sdk:
@@ -3794,9 +3839,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         """
         try:
             template = self.get_object()
-            api_url = (
-                f"{BASE_URL}/model-hub/prompt-templates/{template.id}/run_template/"
-            )
+            api_url = f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
             latest_version = (
                 PromptVersion.objects.filter(
                     original_template=template,
@@ -4192,7 +4235,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
         queryset = super().get_queryset()
 
         send_all = self.request.query_params.get("send_all", "").lower() == "true"
-        if send_all:
+        # A request the mixin answered with no rows keeps none here too.
+        if send_all and not reads_no_workspace_rows(self.request):
             queryset = PromptTemplate.objects.filter(
                 organization=getattr(self.request, "organization", None)
                 or self.request.user.organization,

@@ -6,6 +6,7 @@ Includes Phase 5.2 tests for advanced filters, search, sessions, and export.
 """
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +27,7 @@ from agentcc.models import (
     AgentccRequestLog,
 )
 from agentcc.services import analytics as analytics_service
+from agentcc.services.config_push import _transform_budgets
 from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
@@ -704,7 +706,43 @@ class TestAgentccGatewayAPI:
             organization=organization, is_active=True, deleted=False
         )
         assert new_active.budgets  # not empty
+        assert new_active.budgets["enabled"] is True
         assert new_active.version == 2
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_set_budget_turns_enforcement_on_when_budgets_start_disabled(
+        self, mock_push, auth_client, gateway_id, organization
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            budgets={"enabled": False},
+        )
+
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/set-budget/",
+            {
+                "level": "org_limit",
+                "config": {"limit": 100, "on_exceed": "block"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        new_active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+        assert new_active.budgets["enabled"] is True
+        assert new_active.budgets["org_limit"] == {
+            "limit": 100,
+            "on_exceed": "block",
+        }
+        # The gateway receives the switch with the limit it now enforces.
+        gateway_budgets = _transform_budgets(new_active.budgets)
+        assert gateway_budgets["enabled"] is True
+        assert gateway_budgets["org_limit"] == 100
+        assert gateway_budgets["hard_limit"] is True
 
     def test_set_budget_rejects_missing_fields(
         self, auth_client, gateway_id, organization
@@ -951,6 +989,52 @@ class TestAgentccAPIKeyAPI:
         data = response.json()
         assert data["status"] is True
         assert "key" in data["result"]  # Raw key only on creation
+
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_a_support_session_cannot_create_an_api_key(
+        self, mock_bridge, user, organization, workspace
+    ):
+        from accounts.services.sos_service import start_sos_session
+        from tfc.tests.sign_in import SignedInClient, password_sign_in
+
+        now = timezone.now()
+        created = AgentccAPIKey(
+            gateway_key_id="gw-key-own",
+            key_prefix="pk-own",
+            name="own-key",
+            owner="",
+            status="active",
+            allowed_models=[],
+            allowed_providers=[],
+            metadata={},
+            organization=organization,
+            workspace=workspace,
+        )
+        created.created_at = now
+        created.updated_at = now
+        mock_bridge.provision_key.return_value = (created, "pk-own-full-key")
+        body = {"name": "own-key"}
+
+        access = start_sos_session(user, source="test")["access"]
+        support = SignedInClient()
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        refused = support.post("/agentcc/api-keys/", body, format="json")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+        mock_bridge.provision_key.assert_not_called()
+
+        own = password_sign_in(user, workspace).post(
+            "/agentcc/api-keys/", body, format="json"
+        )
+
+        assert own.status_code == status.HTTP_201_CREATED, own.content
+        mock_bridge.provision_key.assert_called_once()
 
     def test_create_api_key_missing_gateway(self, auth_client):
         response = auth_client.post(
@@ -2096,6 +2180,28 @@ class TestRequestLogExport:
         assert response.status_code == status.HTTP_200_OK
         assert response["Content-Type"] == "text/csv"
 
+    @pytest.mark.parametrize("export_format", ["csv", "json"])
+    def test_open_export_stops_once_the_member_is_removed(
+        self, auth_client, user, organization, sample_logs, settings, export_format
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.tests._asgi_stream import asgi_bodies
+
+        settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+        response = auth_client.get(
+            f"/agentcc/request-logs/export/?export_format={export_format}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        def remove_member():
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=organization
+            ).update(is_active=False)
+
+        # Sent through Django's ASGI handler, as production serves it. Of the
+        # four logs, nothing goes out after the first line.
+        assert len(asgi_bodies(response, remove_member)) == 1
+
 
 @pytest.fixture
 def tagged_logs(organization, workspace):
@@ -2297,6 +2403,52 @@ class TestRequestLogMetadataValues:
         assert result["application"] == ["checkout", "search"]
         assert result["service"] == ["answer", "fraud-check", "recommendations"]
 
+    def test_provider_and_model_values_are_distinct_and_workspace_scoped(
+        self, auth_client, organization, user, tagged_logs
+    ):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other request log workspace",
+            organization=organization,
+            created_by=user,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_workspace,
+            provider="other-provider",
+            model="other-model",
+            started_at=timezone.now(),
+        )
+        response = auth_client.get("/agentcc/request-logs/metadata-values/")
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["provider"] == ["anthropic", "openai"]
+        assert result["model"] == ["claude-3", "gpt-4"]
+
+    @patch("agentcc.services.request_log_metadata.METADATA_VALUES_SAMPLE_SIZE", 2)
+    @patch("agentcc.services.request_log_metadata.METADATA_VALUES_LIMIT", 1)
+    def test_provider_and_model_are_capped_per_field_from_recent_requests(
+        self, auth_client, organization, workspace
+    ):
+        now = timezone.now()
+        newest_first = [
+            ("provider-b", "model-c"),
+            ("provider-c", "model-b"),
+            ("provider-a", "model-a"),
+        ]
+        for age, (provider, model) in enumerate(newest_first):
+            AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                started_at=now - timedelta(minutes=age),
+                provider=provider,
+                model=model,
+            )
+        response = auth_client.get("/agentcc/request-logs/metadata-values/")
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["provider"] == ["provider-b"]
+        assert result["model"] == ["model-b"]
+
     def test_tags_only_cover_declared_custom_properties(
         self, auth_client, organization, tagged_logs
     ):
@@ -2312,19 +2464,26 @@ class TestRequestLogMetadataValues:
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["tags"] == []
 
-    def test_values_with_a_comma_are_not_offered(
-        self, auth_client, organization, workspace, tagged_logs
+    @pytest.mark.parametrize(
+        "value", ["", "billing,payments", "padded ", " padded", "   "]
+    )
+    def test_empty_values_and_values_with_a_comma_are_not_offered(
+        self, auth_client, organization, workspace, tagged_logs, value
     ):
         AgentccRequestLog.objects.create(
             organization=organization,
             workspace=workspace,
-            request_id="tag-comma",
             started_at=timezone.now(),
-            metadata={"application": "billing,payments"},
+            provider=value,
+            model=value,
+            metadata={"application": value},
         )
         response = auth_client.get("/agentcc/request-logs/metadata-values/")
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["result"]["application"] == ["checkout", "search"]
+        result = response.json()["result"]
+        assert result["application"] == ["checkout", "search"]
+        assert value not in result["provider"]
+        assert value not in result["model"]
 
     def test_other_org_values_are_excluded(
         self, auth_client, organization, tagged_logs

@@ -144,6 +144,52 @@ it('makes key creation primary only when no active key exists for this exact ver
   expect(screen.queryByText(/^1111/)).not.toBeInTheDocument();
 });
 
+describe('creating a key when the response is lost', () => {
+  it('resends the exact original request, expiry included, until asked to start a new one', () => {
+    const now = Date.UTC(2026, 10, 14);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const view = render(<ContextPilotCredentials contextId={CONTEXT} snapshot={snapshot} canIssue />);
+      fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+      const [first] = hooks.issue.mutate.mock.calls[0];
+      expect(first.expiresAt).toBe('2026-11-21T00:00:00.000Z');
+      // Creation was not confirmed, and a minute passes before the retry.
+      hooks.issue = { ...hooks.issue, isError: true, reset: vi.fn() };
+      view.rerender(<ContextPilotCredentials contextId={CONTEXT} snapshot={snapshot} canIssue />);
+      clock.mockReturnValue(now + 60_000);
+      expect(screen.getByText(/Retrying reuses the same request/)).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+      expect(hooks.issue.mutate.mock.calls[1][0]).toEqual(first);
+      fireEvent.click(screen.getByRole('button', { name: 'Start a new request' }));
+      expect(hooks.issue.reset).toHaveBeenCalledTimes(1);
+      hooks.issue = { ...hooks.issue, isError: false };
+      view.rerender(<ContextPilotCredentials contextId={CONTEXT} snapshot={snapshot} canIssue />);
+      fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+      const [fresh] = hooks.issue.mutate.mock.calls[2];
+      expect(fresh.idempotencyKey).not.toBe(first.idempotencyKey);
+      expect(fresh.expiresAt).toBe('2026-11-21T00:01:00.000Z');
+    } finally { clock.mockRestore(); }
+  });
+  it('starts a new request once creation is confirmed', () => {
+    hooks.issue.mutate = vi.fn((_input, options) => options.onSuccess());
+    render(<ContextPilotCredentials contextId={CONTEXT} snapshot={snapshot} canIssue />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+    const [[first], [second]] = hooks.issue.mutate.mock.calls;
+    expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
+  });
+  it('never resends a pending request for another version', () => {
+    const view = render(<ContextPilotCredentials contextId={CONTEXT} snapshot={snapshot} canIssue />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+    const [first] = hooks.issue.mutate.mock.calls[0];
+    view.rerender(<ContextPilotCredentials contextId={CONTEXT} snapshot={{ ...snapshot, version: 2, versionId: OTHER }} canIssue />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+    const [second] = hooks.issue.mutate.mock.calls[1];
+    expect(second.grants[0].versionIds).toEqual([OTHER]);
+    expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
+  });
+});
+
 it('names itself when it stands alone, and drops the duplicate heading inside the install steps', () => {
   const view = render(<ContextPilotCredentials contextId={CONTEXT} snapshot={snapshot} canIssue />);
   expect(screen.getByText('Create a read-only key for v1')).toBeVisible();

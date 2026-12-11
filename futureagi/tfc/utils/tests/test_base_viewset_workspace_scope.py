@@ -1,23 +1,22 @@
-"""Default-workspace lists must not fold in another tenant's null-workspace rows.
-
-The manager path already scopes ``workspace__isnull`` (TH-3723). These tests
-cover the view mixin, which applies its own Q clause before that manager runs.
-Organization-scoped models are checked with ``request.organization`` unset:
-the later organization filter would hide the unscoped null-workspace clause.
-"""
+"""Check the workspace predicate on its own and together with organization scope."""
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.db import connection, models
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.base_model import BaseModel
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    _default_workspace_q,
 )
 
 
@@ -96,16 +95,16 @@ def _workspace(org, user, *, default):
     )
 
 
-class _View:
-    def __init__(self, mixin, model, workspace, organization=None):
-        self._mixin = mixin
-        self.queryset = model._base_manager.all()
-        self.request = type(
-            "Req", (), {"workspace": workspace, "organization": organization}
-        )()
+def _view(mixin, model, workspace, organization=None, user=None):
+    class View(mixin):
+        pass
 
-    def get_queryset(self):
-        return self._mixin.get_queryset(self)
+    view = View()
+    view.queryset = model._base_manager.all()
+    view.request = SimpleNamespace(
+        workspace=workspace, organization=organization, user=user
+    )
+    return view
 
 
 def _ids(qs):
@@ -124,11 +123,12 @@ def test_default_workspace_null_rows_stay_in_their_org():
     row._base_manager.create(name="null-a", organization=org_a, workspace=None)
     row._base_manager.create(name="null-b", organization=org_b, workspace=None)
     row._base_manager.create(name="owned-a", organization=org_a, workspace=default_a)
-    # organization left unset so the later org filter cannot hide the clause
-    view = _View(BaseModelViewSetMixin, row, default_a)
-    assert _ids(view.get_queryset()) == {"null-a", "owned-a"}
-    other = _View(BaseModelViewSetMixinWithUserOrg, row, default_a)
-    assert _ids(other.get_queryset()) == {"null-a", "owned-a"}
+    clause = _default_workspace_q(default_a, "workspace", row)
+    assert _ids(row._base_manager.filter(clause)) == {"null-a", "owned-a"}
+    for mixin in (BaseModelViewSetMixin, BaseModelViewSetMixinWithUserOrg):
+        scoped = _view(mixin, row, default_a, org_a)
+        assert _ids(scoped.get_queryset()) == {"null-a", "owned-a"}
+        assert _ids(_view(mixin, row, default_a).get_queryset()) == set()
 
 
 @pytest.mark.django_db
@@ -140,9 +140,9 @@ def test_workspace_only_model_does_not_include_null_workspace_rows():
     _create_tables(row)
     row._base_manager.create(name="null-row", workspace=None)
     row._base_manager.create(name="owned", workspace=default)
-    view = _View(BaseModelViewSetMixin, row, default)
+    view = _view(BaseModelViewSetMixin, row, default)
     assert _ids(view.get_queryset()) == {"owned"}
-    other = _View(BaseModelViewSetMixinWithUserOrg, row, default)
+    other = _view(BaseModelViewSetMixinWithUserOrg, row, default)
     assert _ids(other.get_queryset()) == {"owned"}
 
 
@@ -155,7 +155,7 @@ def test_non_default_workspace_stays_exact():
     _create_tables(row)
     row._base_manager.create(name="null-row", organization=org, workspace=None)
     row._base_manager.create(name="owned", organization=org, workspace=other_ws)
-    view = _View(BaseModelViewSetMixin, row, other_ws, org)
+    view = _view(BaseModelViewSetMixin, row, other_ws, org)
     assert _ids(view.get_queryset()) == {"owned"}
 
 
@@ -176,7 +176,7 @@ def test_project_workspace_null_rows_stay_in_their_org():
     )
     child._base_manager.create(name="child-a", project=proj_a)
     child._base_manager.create(name="child-b", project=proj_b)
-    view = _View(BaseModelViewSetMixin, child, default_a)
+    view = _view(BaseModelViewSetMixin, child, default_a)
     assert _ids(view.get_queryset()) == {"child-a"}
 
 
@@ -205,5 +205,32 @@ def test_rows_without_a_project_stay_visible_in_their_own_org():
     _create_tables(project, row)
     row._base_manager.create(name="org-a-setting", organization=org_a, project=None)
     row._base_manager.create(name="org-b-setting", organization=org_b, project=None)
-    view = _View(BaseModelViewSetMixin, row, default_a)
-    assert _ids(view.get_queryset()) == {"org-a-setting"}
+    clause = _default_workspace_q(default_a, "project__workspace", row)
+    assert _ids(row._base_manager.filter(clause)) == {"org-a-setting"}
+    for mixin in (BaseModelViewSetMixin, BaseModelViewSetMixinWithUserOrg):
+        scoped = _view(mixin, row, default_a, org_a)
+        assert _ids(scoped.get_queryset()) == {"org-a-setting"}
+        assert _ids(_view(mixin, row, default_a).get_queryset()) == set()
+
+
+@pytest.mark.django_db
+def test_without_workspace_org_wide_reads_still_require_an_organization():
+    owner = _user()
+    org = _org("Alder")
+    OrganizationMembership.no_workspace_objects.create(
+        user=owner, organization=org, role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    row = _org_workspace_row()
+    _create_tables(row)
+    row._base_manager.create(name="owned", organization=org)
+    row._base_manager.create(name="other", organization=_org("Birch"))
+
+    for mixin in (BaseModelViewSetMixin, BaseModelViewSetMixinWithUserOrg):
+        scoped = _view(mixin, row, None, user=owner)
+        assert _ids(scoped.get_queryset()) == {"owned"}
+        unscoped = _view(mixin, row, None)
+        assert _ids(unscoped.get_queryset()) == set()
+
+    org_wide = _view(BaseModelViewSetMixinWithUserOrg, row, None)
+    org_wide.allow_org_wide_without_workspace = True
+    assert _ids(org_wide.get_queryset()) == set()

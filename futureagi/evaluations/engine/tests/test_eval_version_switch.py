@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
+import os
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +24,7 @@ from accounts.models.workspace import Workspace
 from evaluations.engine import instance as instance_module
 from evaluations.engine.instance import create_eval_instance, resolve_version
 from evaluations.engine.runner import EvalRequest, run_eval
-from model_hub.models.choices import OwnerChoices, SourceChoices
+from model_hub.models.choices import OwnerChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import (
     EvalTemplate,
@@ -312,6 +314,18 @@ class TestVersionSwitchSettingAndHelper:
         assert matches[0]["state"] == expected_state
 
 
+# The uv environment and its cache sit inside futureagi/ but hold no repo code.
+_NOT_SOURCE_DIRS = frozenset({".venv", ".uv-cache", ".git", "node_modules"})
+
+
+def _source_files(root: Path, pattern: str) -> list[Path]:
+    found = []
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = [d for d in subdirectories if d not in _NOT_SOURCE_DIRS]
+        found.extend(Path(directory, name) for name in fnmatch.filter(files, pattern))
+    return found
+
+
 def _resolve_import_from_module(node: ast.ImportFrom, rel_path: Path) -> str | None:
     if node.level == 0:
         return node.module
@@ -387,7 +401,7 @@ def _collect_protected_switch_free_paths(futureagi_root: Path) -> list[Path]:
     protected = list(required_paths)
     seen = set(protected)
     for pattern in alignment_patterns:
-        for matched in sorted(futureagi_root.rglob(pattern)):
+        for matched in sorted(_source_files(futureagi_root, pattern)):
             if "tests" in matched.parts or matched.name.startswith("test_"):
                 continue
             if matched not in seen:
@@ -476,7 +490,7 @@ class TestVersionSwitchSourceGuard:
             futureagi_root / "evaluations" / "engine" / "version_switch.py",
         }
         stray_readers = []
-        for path in futureagi_root.rglob("*.py"):
+        for path in _source_files(futureagi_root, "*.py"):
             if "tests" in path.parts or path.name.startswith("test_"):
                 continue
             if path in allowed_direct_refs:
@@ -1383,10 +1397,11 @@ class TestRunnerAndRunEvalFuncSwitch:
         assert built.kwargs["model"] == "turing_flash"
 
     @pytest.mark.parametrize("enabled", [0, 1])
+    @pytest.mark.parametrize("pinned", [False, True])
     def test_dataset_runner_db_error_in_init_logged_when_off_and_raised_when_on(
-        self, monkeypatch, enabled
+        self, enabled, pinned
     ):
-        org, workspace, _user, template, _v1 = _make_diverged_llm_template()
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
         dataset = Dataset.objects.create(
             name="err-runner-ds", organization=org, workspace=workspace
         )
@@ -1396,21 +1411,15 @@ class TestRunnerAndRunEvalFuncSwitch:
             organization=org,
             workspace=workspace,
             template=template,
+            pinned_version=v1 if pinned else None,
             config={"mapping": {}},
         )
 
-        def _boom_resolve_for_metric(_metric):
-            raise OperationalError("synthetic version lookup outage")
-
-        monkeypatch.setattr(
-            EvalTemplateVersion.objects,
-            "resolve_for_metric",
-            _boom_resolve_for_metric,
-        )
-
-        if enabled:
+        if enabled or pinned:
+            # A pinned metric never runs without its pin, switch on or off.
             with (
-                override_settings(**{SETTING_NAME: 1}),
+                override_settings(**{SETTING_NAME: enabled}),
+                _fail_version_reads(),
                 pytest.raises(OperationalError),
             ):
                 EvaluationRunner(
@@ -1419,6 +1428,7 @@ class TestRunnerAndRunEvalFuncSwitch:
         else:
             with (
                 override_settings(**{SETTING_NAME: 0}),
+                _fail_version_reads(),
                 capture_logs() as records,
             ):
                 runner = EvaluationRunner(
@@ -1427,9 +1437,132 @@ class TestRunnerAndRunEvalFuncSwitch:
             assert runner._resolved_version is None
             assert runner.version_number is None
             assert any(
-                r.get("event") == "version_tracking_failed" and r.get("path")
+                r.get("event") == "version_tracking_failed"
+                and r.get("path")
+                == "views.eval_runner.EvaluationRunner._initialize_eval_metric"
                 for r in records
             )
+
+    @pytest.mark.parametrize("pinned", [False, True])
+    def test_dataset_runner_effective_config_outage_when_off(self, pinned):
+        """A row runner is handed its version number, so the first version read
+        is the config's. Unpinned runs on the live row; pinned fails."""
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
+        dataset = Dataset.objects.create(
+            name="err-runner-load-ds", organization=org, workspace=workspace
+        )
+        metric = UserEvalMetric.objects.create(
+            name="err-runner-load-metric",
+            dataset=dataset,
+            organization=org,
+            workspace=workspace,
+            template=template,
+            pinned_version=v1 if pinned else None,
+            config={"mapping": {}},
+        )
+
+        with (
+            override_settings(**{SETTING_NAME: 0}),
+            _fail_version_reads(),
+            capture_logs() as records,
+        ):
+            runner = EvaluationRunner(
+                user_eval_metric_id=metric.id,
+                update_metric_status=False,
+                version_number=v1.version_number,
+            )
+            if pinned:
+                with pytest.raises(OperationalError):
+                    runner.load_user_eval_metric()
+            else:
+                runner.load_user_eval_metric()
+                effective_config = runner._get_effective_eval_config()
+
+        events = [r.get("event") for r in records]
+        if pinned:
+            assert "effective_config_pinned_version_unreadable" in events
+        else:
+            assert effective_config["rule_prompt"] == template.config["rule_prompt"]
+            assert "effective_config_version_resolution_failed" in events
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("pinned", [False, True])
+    def test_dataset_runner_real_lock_timeout_on_the_version_table_when_off(
+        self, pinned
+    ):
+        """The outage as Postgres raises it: another session holds the table."""
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
+        dataset = Dataset.objects.create(
+            name="lock-runner-ds", organization=org, workspace=workspace
+        )
+        metric = UserEvalMetric.objects.create(
+            name="lock-runner-metric",
+            dataset=dataset,
+            organization=org,
+            workspace=workspace,
+            template=template,
+            pinned_version=v1 if pinned else None,
+            config={"mapping": {}},
+        )
+
+        holder = connection.copy()
+        try:
+            holder.set_autocommit(False)
+            with holder.cursor() as cursor:
+                cursor.execute(
+                    f'LOCK TABLE "{EvalTemplateVersion._meta.db_table}" '
+                    "IN ACCESS EXCLUSIVE MODE"
+                )
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '200ms'")
+            with override_settings(**{SETTING_NAME: 0}):
+                if pinned:
+                    with pytest.raises(OperationalError, match="lock timeout"):
+                        EvaluationRunner(user_eval_metric_id=metric.id)
+                else:
+                    runner = EvaluationRunner(user_eval_metric_id=metric.id)
+                    assert runner.version_number is None
+        finally:
+            holder.rollback()
+            holder.close()
+            with connection.cursor() as cursor:
+                cursor.execute("RESET lock_timeout")
+
+        metric.refresh_from_db()
+        # The unpinned run's status write lands after the failed read.
+        assert (metric.status == StatusType.RUNNING.value) is (not pinned)
+
+    def test_dataset_runner_keeps_pinned_version_join_when_on(self):
+        from django.test.utils import CaptureQueriesContext
+
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
+        dataset = Dataset.objects.create(
+            name="pin-join-runner-ds", organization=org, workspace=workspace
+        )
+        metric = UserEvalMetric.objects.create(
+            name="pin-join-runner-metric",
+            dataset=dataset,
+            organization=org,
+            workspace=workspace,
+            template=template,
+            pinned_version=v1,
+            config={"mapping": {}},
+        )
+        version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+        with (
+            override_settings(**{SETTING_NAME: 1}),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            runner = EvaluationRunner(
+                user_eval_metric_id=metric.id, update_metric_status=False
+            )
+
+        assert runner._resolved_version == v1
+        standalone_version_reads = [
+            q["sql"] for q in queries if f"FROM {version_table}" in q["sql"]
+        ]
+        assert standalone_version_reads == []
 
     def test_run_eval_func_setting_on_uses_version_for_build_scoring_and_stamp(
         self, monkeypatch

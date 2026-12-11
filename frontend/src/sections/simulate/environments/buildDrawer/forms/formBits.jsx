@@ -23,7 +23,13 @@ import {
   isValidScenarioCount,
 } from "../../panels/scenarioCountRules";
 import { BUILD_TONES } from "../../buildEnvironment/buildTones";
-import { PARALLELISM_COPY } from "../../parallelism.constants";
+import {
+  MAX_PARALLELISM,
+  PARALLELISM_COPY,
+  clampParallelism,
+  isParallelismOverLimit,
+} from "../../parallelism.constants";
+import ParallelismLimitError from "../../panels/ParallelismLimitError";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
@@ -486,24 +492,30 @@ export function ParallelRow({ build }) {
     parallelismInput,
     admittedParallelism,
   } = build;
+  // null until preflight answers: editable, with a hint that preflight checks it.
+  const on = enabled !== false;
   // The notes the old Build tab showed: what a typed-over-the-limit value becomes, and
   // what preflight admits once it has run.
   const notes = [
-    enabled &&
+    on &&
+      !isParallelismOverLimit(parallelismInput) &&
       String(parallelismInput ?? "") !== String(parallelism) &&
       `Will use ${parallelism}.`,
-    enabled &&
+    on &&
       typeof admittedParallelism === "number" &&
       PARALLELISM_COPY.admitted(admittedParallelism, parallelism),
   ].filter(Boolean);
   return (
     <NumberRow
       title={PARALLELISM_COPY.label}
+      error={
+        on && isParallelismOverLimit(parallelismInput) ? (
+          <ParallelismLimitError />
+        ) : null
+      }
       line={
         <>
-          {enabled
-            ? PARALLELISM_COPY.enabledHint
-            : PARALLELISM_COPY.disabledHint}
+          {PARALLELISM_COPY.hint(enabled)}
           {notes.map((n) => (
             <Box
               key={n}
@@ -515,9 +527,9 @@ export function ParallelRow({ build }) {
           ))}
         </>
       }
-      value={enabled ? parallelismInput : "1"}
+      value={on ? parallelismInput : "1"}
       onChange={build.setParallelism}
-      disabled={!enabled}
+      disabled={!on}
     />
   );
 }
@@ -809,10 +821,7 @@ export function useUiOnlyBuild(sampleChecks = []) {
     error: null,
     readyToSubmit: done,
     committing: false,
-    parallelism: Math.min(
-      4,
-      Math.max(1, Math.trunc(Number(parallelismInput) || 1)),
-    ),
+    parallelism: clampParallelism(parallelismInput),
     parallelismInput,
     parallelismEnabled: true,
     admittedParallelism: undefined,
@@ -881,6 +890,10 @@ export function FormCard({
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const countOk = isValidScenarioCount(scenarioCount);
+  const parallelOk = !(
+    build.parallelismEnabled !== false &&
+    isParallelismOverLimit(build.parallelismInput)
+  );
   const footerHint = sampleConnect
     ? hint || null
     : !supported
@@ -888,13 +901,15 @@ export function FormCard({
       : hint ||
         (!countOk
           ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
-          : !build.readyToSubmit
-            ? build.valuesToFix?.length || build.agentValuesToFix?.length
-              ? "Update the values above to continue"
-              : build.status === "done" || build.status === "error"
-                ? "Fix what preflight found, then run it again"
-                : "Run preflight first"
-            : null);
+          : !parallelOk
+            ? `Parallel worlds: 1 to ${MAX_PARALLELISM}`
+            : !build.readyToSubmit
+              ? build.valuesToFix?.length || build.agentValuesToFix?.length
+                ? "Update the values above to continue"
+                : build.status === "done" || build.status === "error"
+                  ? "Fix what preflight found, then run it again"
+                  : "Run preflight first"
+              : null);
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
 
   return (
@@ -941,7 +956,7 @@ export function FormCard({
               )}
               <PreflightRow
                 build={build}
-                canRun={canRun && canEdit}
+                canRun={canRun && canEdit && parallelOk}
                 blockedReason={blockedReason}
                 onRun={onRun}
               />

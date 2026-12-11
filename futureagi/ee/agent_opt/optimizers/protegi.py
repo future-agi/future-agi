@@ -82,8 +82,10 @@ class ProTeGi(BaseOptimizer):
         self.prompts_per_gradient = prompts_per_gradient
         self.beam_size = beam_size
         logging.info("--- ProTeGi Optimizer Initialized ---")
-        # This optimizer passes the key straight to LiteLLM, which takes a string.
-        self.api_key: str | None = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # generator maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
 
     def optimize(
         self,
@@ -102,6 +104,8 @@ class ProTeGi(BaseOptimizer):
 
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
         self._task_description = task_description
@@ -303,6 +307,7 @@ class ProTeGi(BaseOptimizer):
         generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         for attempt in range(3):
             try:
@@ -340,6 +345,7 @@ class ProTeGi(BaseOptimizer):
         generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         for attempt in range(3):
             try:

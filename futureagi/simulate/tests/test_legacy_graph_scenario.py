@@ -5,7 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-pytestmark = pytest.mark.requires_ee
+# The activity closes stale DB connections when it finishes.
+pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db]
 
 
 @pytest.fixture

@@ -30,6 +30,7 @@ import ConnectTracingProjectLine, {
   HostedObservabilityRow,
 } from "./ConnectTracingProjectLine";
 import {
+  PROJECT_KEPT_ON_RECONNECT,
   parseProjectLinkConflict,
   tracingProjectRequestFields,
 } from "../connected/detail/autoTracerCatalog";
@@ -276,7 +277,9 @@ export default function PlatformConnectFlow({
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
       enqueueSnackbar(
         data?.exists
-          ? data.message || "This agent is already connected"
+          ? !isPhone && tracingProject?.mode === "none"
+            ? PROJECT_KEPT_ON_RECONNECT
+            : data.message || "This agent is already connected"
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );

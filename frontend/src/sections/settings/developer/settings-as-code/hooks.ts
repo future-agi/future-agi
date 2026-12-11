@@ -87,6 +87,7 @@ export function useApplyConfigPlan() {
       applyConfigPlan(ref, {
         acknowledge_irreversible: acknowledgeIrreversible,
       }),
+    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: WORKSPACE_CONFIG_KEYS.all });
     },
@@ -98,6 +99,7 @@ export function useCreatePromotePlan() {
   return useMutation({
     mutationFn: (sourceWorkspaceId: string) =>
       createPromotePlan(sourceWorkspaceId),
+    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: WORKSPACE_CONFIG_KEYS.all });
     },
@@ -108,6 +110,7 @@ export function useCreateRollbackPlan() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (ref: string) => createRollbackPlan(ref),
+    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: WORKSPACE_CONFIG_KEYS.all });
     },

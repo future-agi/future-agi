@@ -37,6 +37,15 @@ class TestGetRateLimitTier:
         org = MagicMock()
         assert get_rate_limit_tier(org) == "free"
 
+    @pytest.mark.parametrize("plan", ["enterprise", "free"])
+    @patch("ee.usage.models.usage.OrganizationSubscription")
+    def test_plan_with_free_subscription_tier(self, mock_cls, plan):
+        mock_sub = mock_cls.objects.select_related.return_value.get.return_value
+        mock_sub.plan = plan
+        mock_sub.subscription_tier.name = "free"
+
+        assert get_rate_limit_tier(MagicMock()) == plan
+
     @patch("ee.usage.models.usage.OrganizationSubscription")
     def test_returns_basic_for_basic_tier(self, _mock_cls):
         """Maps 'basic' subscription tier to 'basic' rate limit tier."""

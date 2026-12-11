@@ -269,6 +269,8 @@ from model_hub.utils.annotation_queue_helpers import (
     or_text_filter_q,
 )
 from model_hub.utils.api_column_request import (
+    VECTOR_DB_UNAVAILABLE_MESSAGE,
+    VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
     check_client_address,
     check_weaviate_address,
@@ -324,11 +326,12 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required, uses_db
-from tfc.settings.settings import BASE_URL, HUGGINGFACE_API_TOKEN
+from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import (
     calculate_column_average,
@@ -349,6 +352,7 @@ from tfc.utils.storage import (
     upload_file_to_s3,
     upload_image_to_s3,
 )
+from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -369,7 +373,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -5456,14 +5461,14 @@ class AddSDKRowsView(APIView):
                     "python_add_row": PYTHON_ADD_ROWS.format(
                         SDK_API_KEY_PLACEHOLDER,
                         SDK_SECRET_KEY_PLACEHOLDER,
-                        BASE_URL,
+                        sdk_api_url(),
                         dataset.name,
                         dataset.name,
                     ),
                     "python_add_col": PYTHON_ADD_COLS.format(
                         SDK_API_KEY_PLACEHOLDER,
                         SDK_SECRET_KEY_PLACEHOLDER,
-                        BASE_URL,
+                        sdk_api_url(),
                         dataset.name,
                         dataset.name,
                     ),
@@ -6201,17 +6206,37 @@ class UpdateCellValueView(APIView):
                 return self._gm.bad_request(
                     get_error_message("MISSING_ROW_ID_COLUMN_ID_AND_NEW_VALUE")
                 )
-            # Get the cell and verify it exists
-            try:
-                cell = get_object_or_404(
-                    Cell, dataset_id=dataset_id, row_id=row_id, column_id=column_id
-                )
-            except Exception:
-                cell = get_object_or_404(Cell, row_id=row_id, column_id=column_id)
 
-            # Update the cell value
-            # cell.value = str(new_value)
-            column = get_object_or_404(Column, id=column_id)
+            dataset_pk = (
+                _request_dataset_queryset(request)
+                .filter(pk=dataset_id)
+                .values_list("pk", flat=True)
+                .first()
+            )
+            if dataset_pk is None:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            # A linked cell comes first. A second cell with the same link
+            # means the coordinates do not identify a unique cell at that level.
+            matches = list(
+                Cell.objects.select_related("column")
+                .filter(
+                    Q(dataset_id=dataset_pk) | Q(dataset__isnull=True),
+                    Q(column__dataset_id=dataset_pk) | Q(column__dataset__isnull=True),
+                    row_id=row_id,
+                    row__dataset_id=dataset_pk,
+                    column_id=column_id,
+                    column__deleted=False,
+                )
+                .order_by(F("dataset_id").asc(nulls_last=True))[:2]
+            )
+            if not matches or (
+                len(matches) == 2 and matches[0].dataset_id == matches[1].dataset_id
+            ):
+                return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+
+            cell = matches[0]
+            column = cell.column
             column_data_type = column.data_type
 
             # Check if column is editable (non-editable source types cannot be edited)
@@ -9524,8 +9549,12 @@ class StopUserEvalView(APIView):
 
                 # Mark the eval as Error so list/sidebar show the failure
                 # state alongside the per-cell error reason.
+                now = timezone.now()
                 eval_metric.status = StatusType.ERROR.value
-                eval_metric.save(update_fields=["status", "updated_at"])
+                UserEvalMetric.objects.filter(id=eval_metric.id).update(
+                    status=StatusType.ERROR.value,
+                    updated_at=now,
+                )
 
                 # Flip running cells (eval + paired reason) to ERROR so the
                 # UI doesn't leave a loading skeleton next to a stopped eval.
@@ -9732,42 +9761,41 @@ class GetProviderStatusView(APIView):
             # own key wins over the organization-level key (no workspace), as it
             # does when a run resolves the provider key.
             existing_keys_dict = {
-                key.provider: {"id": str(key.id), "masked_key": key.masked_actual_key}
+                key.provider: {
+                    "id": str(key.id),
+                    "masked_key": key.masked_actual_key,
+                    # When the provider last rejected the saved key; None once
+                    # it is accepted again or replaced. No key material.
+                    "auth_failed_at": key.auth_failed_at,
+                }
                 for key in sorted(
                     existing_keys, key=lambda row: row.workspace_id is not None
                 )
             }
 
             # Format response with provider status
-            provider_status = [
-                {
-                    "provider": provider[0],  # Get the provider value from choice tuple
-                    "display_name": provider[
-                        1
-                    ],  # Get the display name from choice tuple
-                    "has_key": provider[0] in existing_keys_dict,
-                    "masked_key": (
-                        existing_keys_dict.get(provider[0]).get("masked_key")
-                        if existing_keys_dict.get(provider[0])
-                        else None
-                    ),
-                    "logo_url": ProviderLogoUrls.get_url_by_provider(provider[0]),
-                    "type": (
-                        "json"
-                        if any(
-                            provider[0].startswith(json_provider)
-                            for json_provider in PROVIDERS_WITH_JSON
-                        )
-                        else "text"
-                    ),
-                    "id": (
-                        existing_keys_dict.get(provider[0]).get("id")
-                        if existing_keys_dict.get(provider[0])
-                        else None
-                    ),
-                }
-                for provider in providers
-            ]
+            provider_status = []
+            for provider_id, display_name in providers:
+                key_info = existing_keys_dict.get(provider_id, {})
+                provider_status.append(
+                    {
+                        "provider": provider_id,
+                        "display_name": display_name,
+                        "has_key": provider_id in existing_keys_dict,
+                        "masked_key": key_info.get("masked_key"),
+                        "logo_url": ProviderLogoUrls.get_url_by_provider(provider_id),
+                        "type": (
+                            "json"
+                            if any(
+                                provider_id.startswith(json_provider)
+                                for json_provider in PROVIDERS_WITH_JSON
+                            )
+                            else "text"
+                        ),
+                        "id": key_info.get("id"),
+                        "auth_failed_at": key_info.get("auth_failed_at"),
+                    }
+                )
 
             return self._gm.success_response({"providers": provider_status})
 
@@ -11524,10 +11552,13 @@ class AddVectorDBColumnView(APIView):
     def _query_vector_db(
         self, text_input, config, organization_id, workspace_id=None, dataset=None
     ):
-        """Query vector database using text input"""
+        """Query vector database using text input. Qdrant and Weaviate
+        columns are refused here, before any embedding or client call."""
         # Read before the try: the error log below names it even when the
         # embedding step fails first.
         sub_type = config.get("sub_type") if isinstance(config, dict) else None
+        if sub_type in VECTOR_DB_URL_SUB_TYPES:
+            raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         try:
             # 1. Set up the embedding model based on config
             embedding_config = config.get("embedding_config", {})
@@ -12900,10 +12931,21 @@ def run_evaluation_task(evaluation_data):
     try:
         logger.info("-----INSIDE run_evaluation_task -----")
 
-        # Update status for all metrics. select_related avoids an N+1 when
-        # version stamping resolves each metric's pinned/default version.
+        from evaluations.engine.version_switch import (
+            build_from_version_enabled,
+            resolve_version_for_tracking,
+        )
+
+        # Update status for all metrics. Only join pinned_version when building
+        # from saved versions is enabled so switch-off version-table outages
+        # stay inside resolve_version_for_tracking.
+        metric_related = (
+            ("template", "pinned_version")
+            if build_from_version_enabled()
+            else ("template",)
+        )
         metrics = UserEvalMetric.objects.filter(id__in=metric_ids).select_related(
-            "template", "pinned_version"
+            *metric_related
         )
         metric_map = {str(metric.id): metric for metric in list(metrics)}
         metrics.update(status=StatusType.RUNNING.value)
@@ -13029,16 +13071,17 @@ def run_evaluation_task(evaluation_data):
                     # the template default (resolve_for_metric).
                     from functools import partial
 
-                    from evaluations.engine.version_switch import (
-                        build_from_version_enabled,
-                        resolve_version_for_tracking,
-                    )
-
+                    lookup_failed: list[bool] = []
                     version = resolve_version_for_tracking(
                         partial(EvalTemplateVersion.objects.resolve_for_metric, metric),
                         path="views.develop_dataset.run_evaluation_task",
+                        pinned=bool(getattr(metric, "pinned_version_id", None)),
+                        on_failure=partial(lookup_failed.append, True),
                         metric_id=str(metric_id),
                     )
+                    if lookup_failed:
+                        # Logged once here; every row retries the lookup.
+                        runner_args["log_version_lookup_failure"] = False
                     if version:
                         from model_hub.services.eval_template_as_of import (
                             validate_pinned_version_template,
@@ -16448,6 +16491,7 @@ class CreateKnowledgeBaseView(APIView):
                 code = CREATE_KB_SDK_CODE.format(
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
+                    sdk_base_url_export(),
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
                     name,
@@ -16456,6 +16500,7 @@ class CreateKnowledgeBaseView(APIView):
                 code = UPDATE_KB_SDK_CODE.format(
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
+                    sdk_base_url_export(),
                     name,
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,

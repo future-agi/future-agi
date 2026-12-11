@@ -49,6 +49,7 @@ import { useErrorFeedStore } from "../store";
 
 const NO_PROJECTS_TITLE = "No Observe projects in this workspace.";
 const NO_ERRORS_TITLE = "No errors — everything looks good!";
+const NO_MATCH_TITLE = "No errors match your filters";
 const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
 
 const emptyPage = {
@@ -107,6 +108,7 @@ describe("ErrorFeedView empty and failure states", () => {
       selectedSeverity: "",
       selectedFixLayer: "",
       selectedSource: "",
+      timeRange: "7",
       page: 0,
     });
   });
@@ -142,6 +144,30 @@ describe("ErrorFeedView empty and failure states", () => {
     expect(await screen.findByText(NO_ERRORS_TITLE)).toBeInTheDocument();
     expect(screen.queryByText(NO_PROJECTS_TITLE)).not.toBeInTheDocument();
   });
+
+  it.each(["1", "30"])(
+    "says nothing matches instead of all clear when only the time range is set to %s days",
+    async (timeRange) => {
+      useErrorFeedStore.setState({ timeRange });
+      fetchAllObserveProjects.mockResolvedValue([
+        { id: "p-1", name: "Checkout bot" },
+      ]);
+      axiosGet.mockResolvedValue(emptyPage);
+
+      renderPage();
+
+      expect(await screen.findByText(NO_MATCH_TITLE)).toBeInTheDocument();
+      expect(screen.queryByText(NO_ERRORS_TITLE)).not.toBeInTheDocument();
+      expect(axiosGet).toHaveBeenCalledWith(
+        "/tracer/feed/issues/",
+        expect.objectContaining({
+          params: expect.objectContaining({
+            time_range_days: Number(timeRange),
+          }),
+        }),
+      );
+    },
+  );
 
   it("lets feed rows win over an empty project picker", async () => {
     fetchAllObserveProjects.mockResolvedValue([]);

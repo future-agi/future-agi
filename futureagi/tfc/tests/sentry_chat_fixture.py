@@ -218,9 +218,15 @@ def claimed_prompt_chat(monkeypatch):
     # Shaped like a saved ApiKey row, including the provider it was saved for.
     key = SimpleNamespace(provider="openai", key="fixture", actual_key="fixture")
 
-    def workspace_key(*, organization_id, workspace_id, provider):
+    def workspace_key(*, organization_id, workspace_id, provider, **scope):
         assert organization_id == str(organization.id)
         assert workspace_id == str(run.workspace_id) and provider == "openai"
+        # The key must also belong to an active workspace of this organization.
+        assert scope == {
+            "workspace__organization_id": str(organization.id),
+            "workspace__is_active": True,
+            "workspace__deleted": False,
+        }
         return SimpleNamespace(first=lambda: key)
 
     monkeypatch.setattr(ApiKey.objects, "filter", workspace_key)

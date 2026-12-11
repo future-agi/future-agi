@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -66,6 +67,7 @@ type anthropicTool struct {
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -84,15 +86,8 @@ type anthropicResponse struct {
 	Usage      anthropicUsage          `json:"usage"`
 }
 
-type anthropicUsage struct {
-	InputTokens   int                  `json:"input_tokens"`
-	OutputTokens  int                  `json:"output_tokens"`
-	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
-}
-
-type anthropicServerTool struct {
-	WebSearchRequests int `json:"web_search_requests,omitempty"`
-}
+type anthropicUsage = anthropicfmt.Usage
+type anthropicServerTool = models.ServerToolUsage
 
 // anthropicCitation is one web_search_result_location entry on a text block.
 type anthropicCitation struct {
@@ -174,13 +169,13 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+		return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	tools := req.Tools
 	if allowed != nil {
 		tools, err = allowed.Filter(tools)
 		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
 	}
 
@@ -192,7 +187,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	// did before, left the model with no tool and no error to explain why.
 	for _, t := range tools {
 		if t.AllowedCallers != nil && len(t.AllowedCallers) == 0 {
-			return nil, models.ErrBadRequest("invalid_tool_policy", "allowed_callers must not be empty")
+			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
 
 		if t.Type == "function" {
@@ -201,6 +196,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 				Description:    t.Function.Description,
 				InputSchema:    t.Function.Parameters,
 				AllowedCallers: t.AllowedCallers,
+				Strict:         t.Function.Strict,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -223,7 +219,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	} else if len(req.ToolChoice) > 0 {
 		tc, err := translateToolChoice(req.ToolChoice)
 		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
 		ar.ToolChoice = tc
 	}
@@ -461,6 +457,9 @@ func parseDataURI(uri string) (mediaType, data string) {
 }
 
 func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
+	if string(raw) == "null" {
+		return nil, nil
+	}
 	// Try as string first: "auto", "none", "required".
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
@@ -473,21 +472,53 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 		case "required":
 			return &anthropicToolChoice{Type: "any"}, nil
 		}
-		return nil, nil
+		// Constant text: the 400 must not reflect request content.
+		return nil, fmt.Errorf("unsupported tool_choice mode")
 	}
 
-	// Try as object: {"type":"function","function":{"name":"X"}}.
+	// Try as object. OpenAI form: {"type":"function","function":{"name":"X"}}.
+	// Anthropic-native forms, sent by older SDKs: {"type":"auto"}, {"type":"none"},
+	// {"type":"any"} (required) and {"type":"tool","name":"X"}.
 	var obj struct {
-		Type     string `json:"type"`
-		Function struct {
+		Type                   string `json:"type"`
+		Name                   string `json:"name"`
+		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		return &anthropicToolChoice{Type: "tool", Name: obj.Function.Name}, nil
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, fmt.Errorf("unsupported tool_choice")
+	}
+	// A flat and a nested name that disagree select no function.
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
+		return nil, fmt.Errorf("unsupported tool_choice")
+	}
+	// A native object may carry disable_parallel_tool_use; keep it (a "none" choice calls no tool).
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return &anthropicToolChoice{Type: "tool", Name: obj.Function.Name}, nil
+		}
+		// Responses-style flat form: {"type":"function","name":"X"}.
+		if obj.Name != "" {
+			return &anthropicToolChoice{Type: "tool", Name: obj.Name}, nil
+		}
+	case "tool":
+		if obj.Name != "" {
+			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		}
+	case "auto":
+		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+	case "none":
+		return &anthropicToolChoice{Type: "none"}, nil
+	case "any":
+		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
 	}
 
-	return nil, nil
+	// Never drop an unrecognised choice: that would turn a forced tool call into an optional one.
+	// The error text is constant so the 400 does not reflect request content.
+	return nil, fmt.Errorf("unsupported tool_choice")
 }
 
 func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
@@ -626,12 +657,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-			ServerToolUse:    serverToolUsage(resp.Usage.ServerToolUse),
-		},
+		Usage: resp.Usage.Canonical(),
 	}
 }
 
@@ -659,8 +685,7 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 	}
 	var cites []anthropicCitation
 	if err := json.Unmarshal(block.Citations, &cites); err != nil {
-		slog.Warn("anthropic: could not decode citations, dropping them",
-			"error", err)
+		slog.Warn("anthropic: could not decode citations, dropping them", models.ErrorTypeAttr(err))
 		return nil
 	}
 	out := make([]urlCitation, 0, len(cites))
@@ -683,13 +708,6 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 		return nil
 	}
 	return out
-}
-
-func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
-	if u == nil || u.WebSearchRequests == 0 {
-		return nil
-	}
-	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
 }
 
 func mapStopReason(reason string) string {

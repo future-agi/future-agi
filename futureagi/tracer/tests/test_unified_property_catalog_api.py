@@ -652,9 +652,11 @@ def test_http_catalog_scope_and_viewer_read_only(catalog_actor, method, settings
         == 400
     )
     assert actor.client.post("/tracer/dashboard/", {}, format="json").status_code == 403
+    # Chart data is a read: a Viewer reaches the query handler, which rejects
+    # this empty body on validation instead of the workspace write check.
     assert (
         actor.client.post("/tracer/dashboard/query/", {}, format="json").status_code
-        == 403
+        == 400
     )
     expected = 403 if settings.METRICS_ENABLED else 404
     assert (

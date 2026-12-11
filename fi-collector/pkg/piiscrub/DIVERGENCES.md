@@ -36,10 +36,13 @@ Each listed id allows **one additional phone token**, not an arbitrary different
 
 | Input ids | Reason |
 | --- | --- |
-| `attr-event-choice-01` | The collector treats gen_ai.choice as content. |
-| `attr-media-01`, `value-media-audio-01`, `value-media-image-01`, `value-media-in-json-01`, `value-media-video-01` | Only a complete base64 media URI keeps its payload; trailing text is scanned. |
-| `value-media-octet-01` | The media type must be exactly application/octet-stream. |
 | `attr-messages-input-01`, `value-tool-args-01` | The phone-shaped matcher also masks the nine-digit sample rejected by Python. |
+
+### Python replacements kept as sent in the values and attributes corpus
+
+| Input ids | Reason |
+| --- | --- |
+| `attr-noncontent-01` | The backend scrubs a model name attribute as a whole value. |
 
 ## Other recognition and anonymization details
 
@@ -56,7 +59,7 @@ Each listed id allows **one additional phone token**, not an arbitrary different
 ## Values and collector scope
 
 - JSON containers retain their original bytes when unchanged and no object repeated a key. When rewritten, order, separators, numeric representation and key collision suffixes follow the Python serializer and walk. A refused document (depth or integer digit limit) is masked; syntax errors take the raw-text path. A lone surrogate in a scanned string fails UTF-8 validation and is masked; the golden case pins this outcome rather than relying on decoder substitution.
-- Only a whole base64 media data URI can keep its payload. The header is scanned. Python skips any string starting with the media prefix. Trailing text, nonmatching media types and invalid payloads are scanned in Go.
+- Only a whole base64 media data URI can keep its payload. The header is scanned. Trailing text, nonmatching media types and invalid payloads are scanned; the golden corpus pins the same output from both scrubbers for these cases.
 - Go caps nesting at 200 across native containers and JSON text inside strings, rather than relying on Python’s recursion limit. A native map with more than 4,096 keys is masked as a whole if it must be rebuilt, either to rename one of its keys or to relocate it after an ancestor key was renamed. Where a map is rebuilt, repeated names retain the first position and last value. These bounds may mask values Python can scan.
 - Bytes selected for scanning become a scanned string if valid UTF-8, otherwise the unscannable marker. Native integers use the length and epoch-window guards; floats, booleans and null are not scanned as text. A per-value failure masks that value instead of retrying the batch; a walk-level failure refuses the request.
 - Span and resource attributes use the content predicate, including adapter prefixes, `span.input`, `span.output` and collector content keys such as `gen_ai.choice`. Every event attribute value and the span status message are scanned. Top-level attribute names, span and event names, links and scope attributes are not rewritten. These rules apply at ingest, not to previously stored rows or their replay.

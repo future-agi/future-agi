@@ -41,6 +41,8 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     missing = serializers.ListField(child=serializers.CharField(), required=False)
     invalid = serializers.ListField(child=serializers.CharField(), required=False)
     files = serializers.ListField(child=serializers.CharField(), required=False)
+    calls = serializers.IntegerField(required=False)
+    limit = serializers.IntegerField(required=False)
 
 
 class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):
@@ -520,7 +522,8 @@ class AgentVersionCompatibilityResponseSerializer(serializers.Serializer):
 class AgentBuildPreflightCheckSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     status = serializers.ChoiceField(
-        choices=("ok", "warning", "blocked"), read_only=True
+        choices=("ok", "warning", "pending", "in_progress", "blocked"),
+        read_only=True,
     )
     message = serializers.CharField(read_only=True)
 
