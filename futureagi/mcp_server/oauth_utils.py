@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -146,7 +147,9 @@ def decrypt_oauth_token(token):
         return None
 
 
-_LEGACY_SHA256_HEX_LENGTH = 64  # bare unsalted SHA-256 hex digest (pre-salting format)
+_LEGACY_SHA256_HEX_RE = re.compile(
+    r"[0-9a-f]{64}"
+)  # bare unsalted SHA-256 hex digest (pre-salting format)
 
 
 def hash_client_secret(secret):
@@ -166,7 +169,7 @@ def verify_client_secret(secret, stored_hash):
     are still accepted so existing clients keep working; newly stored hashes
     always use the salted format.
     """
-    if stored_hash and len(stored_hash) == _LEGACY_SHA256_HEX_LENGTH:
+    if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(stored_hash):
         return hmac.compare_digest(
             hashlib.sha256(secret.encode()).hexdigest(), stored_hash
         )

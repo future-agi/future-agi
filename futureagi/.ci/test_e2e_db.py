@@ -3595,16 +3595,19 @@ class WorkflowTest(unittest.TestCase):
     def test_no_job_gained_a_permission_or_a_dependency(self):
         # queue-forks: a merge group's fork answer for the read-only cache
         # login (merge-queue-runners.test.mjs); it reads no database state.
+        # e2e-images: the images built once for the run (.github/scripts/
+        # e2e_images.py); it reads no database state either.
         # Whitespace-insensitive: a formatter may wrap a long `needs` list.
         def flat(text):
-            return " ".join(text.split())
+            return " ".join(text.split()).replace("[ ", "[").replace(", ]", "]")
 
         self.assertIn(
-            "needs: [changes, lock-wheels, queue-forks]", flat(self.job("e2e"))
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]",
+            flat(self.job("e2e")),
         )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "needs: [changes, lock-wheels, skill-packages, queue-forks]",
+            "needs: [changes, lock-wheels, skill-packages, queue-forks, e2e-images, e2e-images-frontend]",
             flat(self.job("skills")),
         )
         self.assertNotIn("actions: read", self.job("skills"))
@@ -3689,7 +3692,9 @@ class WorkflowTest(unittest.TestCase):
     def test_the_error_feed_control_runs_on_every_event_and_gates_the_run(self):
         job = self.job("error-feed-db-control")
         self.assertIn("    name: Error Feed E2E (db control)\n", job)
-        self.assertIn("    needs: [changes, lock-wheels, queue-forks]\n", job)
+        self.assertIn(
+            "    needs: [changes, lock-wheels, queue-forks, e2e-images]\n", job
+        )
         condition = re.search(r"\n    if: (.*)\n", job).group(1)
         self.assertIn(f"{self.EF}.restore == true", condition)
         self.assertIn("needs.changes.outputs.error_feed_needed == 'true'", condition)
@@ -3712,9 +3717,14 @@ class WorkflowTest(unittest.TestCase):
             "run: timeout 2000 bash futureagi/.ci/e2e-db-control.sh\n",
         ):
             self.assertIn(line, compare)
-        # Never at the job: the cache login step alone may continue on error.
+        # Never at the job: only the cache login and the download of the run's
+        # images (a missing image makes the job build it) continue on error.
         self.assertNotIn("\n    continue-on-error", job)
-        self.assertEqual(job.count("continue-on-error"), 1)
+        self.assertEqual(job.count("continue-on-error"), 2)
+        self.assertIn(
+            "continue-on-error: true\n",
+            self.step(job, "Download the images built once for this run"),
+        )
         self.assertIn("      E2E_STACK: error-feed\n", job)
         gate = self.job("e2e-tests")
         self.assertRegex(gate, r"    needs:\s*\[[^\]]*\berror-feed-db-control\b")

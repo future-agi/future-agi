@@ -494,6 +494,7 @@ def create_selected_harness_run(
     max_credits: int | None = None,
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
+    max_trials: int = 20,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -607,10 +608,10 @@ def create_selected_harness_run(
             "scenario selection must not contain duplicates",
             status_code=400,
         )
-    if trials < 1 or trials > 20:
+    if trials < 1 or trials > max_trials:
         raise HostedHarnessError(
             "trials_out_of_range",
-            "trials must be between 1 and 20",
+            f"trials must be between 1 and {max_trials}",
             status_code=400,
         )
     from simulate.services.public_benchmarks import (
@@ -2983,6 +2984,13 @@ def rerun_calls_in_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # An explicit rerun clears a prior certification failure so this run can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
@@ -3269,6 +3277,13 @@ def resume_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # Resuming a failed run clears a prior certification failure so it can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
 
         exec_metadata = dict(execution.execution_metadata or {})
         exec_metadata[RESUMES] = [
@@ -4177,6 +4192,9 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
+RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
+RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
 
 
 def delete_environment(
@@ -4312,12 +4330,30 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    _hide_run_test(job)
 
 
 def _soft_delete(job: HostedHarnessJob) -> None:
     job.deleted = True
     job.deleted_at = timezone.now()
     job.save(update_fields=["deleted", "deleted_at", "updated_at"])
+    _hide_run_test(job)
+
+
+def _hide_run_test(job: HostedHarnessJob) -> None:
+    """Hide the run test of a deleted environment, and so its runs in Simulate.
+
+    Run and child jobs share the environment's run test, so only the environment
+    job itself may hide it.
+    """
+    if job.environment_id is not None or job.run_test_id is None:
+        return
+    from simulate.models.run_test import RunTest
+
+    now = timezone.now()
+    RunTest.no_workspace_objects.filter(id=job.run_test_id).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
 
 
 def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
@@ -4329,6 +4365,7 @@ def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
         return []
     job.deleted = True
     job.deleted_at = timezone.now()
+    _hide_run_test(job)
     return ["deleted", "deleted_at"]
 
 
@@ -4344,6 +4381,9 @@ def validate_cancellation_reason(reason: str) -> None:
         CHECK_TIMED_OUT_CANCEL_REASON,
         RL_KEY_REVOKED_CANCEL_REASON,
         RL_UNLOCKED_CANCEL_REASON,
+        RL_TRAINER_CANCELLED_REASON,
+        RL_POLICY_NOT_ROUTED_REASON,
+        RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
     }:
         raise HostedHarnessError(

@@ -519,6 +519,9 @@ func main() {
 	// Start log flusher if control plane URL is configured.
 	if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
 		flushInterval := 5 * time.Second
+		if cfg.Logging.RequestLogging.FlushInterval > 0 {
+			flushInterval = cfg.Logging.RequestLogging.FlushInterval
+		}
 		maxBuffered := 5000
 		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL)
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)

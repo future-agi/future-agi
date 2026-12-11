@@ -7,7 +7,9 @@ import { fixErrorOf } from "src/api/simulate-environments/fixRuns";
 import {
   codingAgentPrompt,
   getCodingAgentBrief,
+  isBriefCopyable,
 } from "src/api/simulate-environments/codingAgent";
+import type { AgentFixFailureApi } from "src/generated/api-contracts/api.schemas";
 
 const COPIED_MS = 2000;
 
@@ -40,8 +42,39 @@ export function readFailure(error: unknown): string {
   );
 }
 
+export interface CopyFeedback {
+  message: string;
+  variant: "success" | "info";
+}
+
+export function copyFeedback(
+  blocked: Pick<AgentFixFailureApi, "code"> | null | undefined,
+): CopyFeedback {
+  if (blocked?.code === "issue_epoch_measuring") {
+    return {
+      message:
+        "Copied. Paste it into your coding agent. Submit your candidate after the starting Epoch finishes.",
+      variant: "info",
+    };
+  }
+  if (blocked?.code === "fix_run_active") {
+    return {
+      message:
+        "Copied. Paste it into your coding agent. Submit your candidate after the running Epoch finishes.",
+      variant: "info",
+    };
+  }
+  return {
+    message: "Copied. Paste it into your coding agent.",
+    variant: "success",
+  };
+}
+
 // Copies a prompt for the person's coding agent and says whether it worked.
-export async function copyPrompt(text: string): Promise<boolean> {
+export async function copyPrompt(
+  text: string,
+  feedback: CopyFeedback = copyFeedback(null),
+): Promise<boolean> {
   const ok = await copyToClipboard(text);
   if (!ok) {
     enqueueSnackbar(
@@ -50,8 +83,8 @@ export async function copyPrompt(text: string): Promise<boolean> {
     );
     return false;
   }
-  enqueueSnackbar("Copied. Paste it into your coding agent.", {
-    variant: "success",
+  enqueueSnackbar(feedback.message, {
+    variant: feedback.variant,
   });
   return true;
 }
@@ -71,8 +104,8 @@ export function useCopiedFlash(): { copied: boolean; flash: () => void } {
 
 // "Copy for coding agent" on a finished run: reads the brief fresh on each click (an
 // attempt submitted from the CLI changes how many are left), copies the setup and
-// the brief's instructions as one prompt, and says so. A blocked brief copies nothing
-// and shows the platform's reason.
+// the brief's instructions as one prompt, and says so. When only an active Epoch
+// blocks submission, still copies the brief and tells the user to submit once it ends.
 export default function useCopyForCodingAgent(
   sourceRunId: string | null | undefined,
 ): CopyForCodingAgent {
@@ -84,11 +117,22 @@ export default function useCopyForCodingAgent(
     setBusy(true);
     try {
       const brief = await getCodingAgentBrief(sourceRunId);
-      if (brief.blocked) {
-        enqueueSnackbar(brief.blocked.message, { variant: "warning" });
+      if (!isBriefCopyable(brief)) {
+        enqueueSnackbar(
+          brief.blocked?.message ||
+            "Could not copy the brief for your coding agent.",
+          { variant: "warning" },
+        );
         return;
       }
-      if (await copyPrompt(codingAgentPrompt(brief, setupUrl()))) flash();
+      if (
+        await copyPrompt(
+          codingAgentPrompt(brief, setupUrl()),
+          copyFeedback(brief.blocked),
+        )
+      ) {
+        flash();
+      }
     } catch (e) {
       enqueueSnackbar(readFailure(e), { variant: "error" });
     } finally {

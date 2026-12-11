@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import structlog
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Avg, Count, Max, Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -18,10 +18,19 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
+from agentcc.guardrail_config_validation import (
+    canonical_check_name,
+    check_collision_error,
+)
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
+)
+from agentcc.mcp_settings import (
+    masked_mcp_settings,
+    mcp_server_with_saved_credentials,
+    mcp_with_saved_credentials,
 )
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -143,6 +152,7 @@ BATCH_NOT_CONFIRMED = (
 
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 # What update-provider answers when the request keeps part of the saved
 # credentials (no key sent, or only part of the AWS keys) and they cannot be
@@ -297,10 +307,17 @@ def _guardrail_rule_slot(
     field, rows = "rules", rules
     if isinstance(checks, list) and checks:
         field, rows = "checks", checks
+    canonical = canonical_check_name(name)
     # Both list projections keep the last matching name, regardless of provider.
+    # A row under an accepted alias is the same check, so it is found, not
+    # shadowed by an appended second row.
     for i in reversed(range(len(rows))):
         old = rows[i]
-        if isinstance(old, dict) and old.get("name") == name:
+        if (
+            isinstance(old, dict)
+            and isinstance(old.get("name"), str)
+            and canonical_check_name(old["name"]) == canonical
+        ):
             if futureagi_check_config(name, old, rule=True) is not None:
                 return field, rows, i
             # Checks merge; a rules update replaces, and a toggle keeps the row.
@@ -312,7 +329,13 @@ def _guardrail_rule_slot(
         return field, rows, i
     # Preserve the existing write path for other providers.
     index = next(
-        (i for i, row in enumerate(rules) if row.get("name") == name), len(rules)
+        (
+            i
+            for i, row in enumerate(rules)
+            if isinstance(row.get("name"), str)
+            and canonical_check_name(row["name"]) == canonical
+        ),
+        len(rules),
     )
     return "rules", rules, index
 
@@ -802,11 +825,24 @@ class AgentccGatewayViewSet(ViewSet):
                     # leaves turned off is not checked, so nothing stored in
                     # one blocks turning a check off or another change.
                     if isinstance(existing, dict) and isinstance(value, dict):
-                        value = _deep_merge(existing, value)
+                        # A saved MCP server credential merges in as the
+                        # placeholder a read shows, so it is kept by the same
+                        # rule as one sent back.
+                        base = existing
+                        if field == "mcp":
+                            base = masked_mcp_settings(existing)
+                        value = _deep_merge(base, value)
+                    if field == "mcp":
+                        value = mcp_with_saved_credentials(value, existing)
                     if field == "guardrails" and isinstance(value, dict):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
                     if field == "guardrails":
+                        # The merged section, so a patch that removes one of
+                        # two spellings (a null value) repairs a stored config.
+                        reason = check_collision_error(value)
+                        if reason:
+                            raise ValueError(reason)
                         reason = guardrail_settings_error(
                             value, lookups=lookups, submitted=False
                         )
@@ -830,6 +866,10 @@ class AgentccGatewayViewSet(ViewSet):
             return self._gm.success_response(data)
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
+        except DatabaseError as e:
+            # Its text quotes the saved JSON around the value it refused.
+            logger.error("update_config_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("update_config_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -2037,7 +2077,10 @@ class AgentccGatewayViewSet(ViewSet):
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
                 servers = mcp_cfg.get("servers", {})
-                servers[server_id] = server_config
+                # The edit dialog sends back the placeholder a read shows.
+                servers[server_id] = mcp_server_with_saved_credentials(
+                    server_id, server_config, servers.get(server_id)
+                )
                 mcp_cfg["servers"] = servers
                 cfg.mcp = mcp_cfg
 
@@ -2058,6 +2101,9 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except DatabaseError as e:
+            logger.error("update_mcp_server_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("update_mcp_server_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -2119,11 +2165,24 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="update-mcp-guardrails")
     def update_mcp_guardrails(self, request, pk=None):
+        """Save the org's MCP guardrail settings.
+
+        Text the config cannot store is refused before anything is written:
+        a NUL character, or text that is not valid UTF-8 (a lone surrogate),
+        in a key or a value.
+        """
         try:
             org = self._current_org(request)
             guardrail_config = request.validated_data.get("config")
             if not guardrail_config:
                 return self._gm.bad_request("config is required")
+            # Checked before the write: the database error for such text
+            # quotes the saved JSON around it.
+            what = "mcp.guardrails"
+            if reason := unencodable_text_error(guardrail_config, what):
+                return self._gm.bad_request(reason)
+            if reason := nul_character_error(guardrail_config, what):
+                return self._gm.bad_request(reason)
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
@@ -2144,6 +2203,9 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except DatabaseError as e:
+            logger.error("update_mcp_guardrails_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("update_mcp_guardrails_error", error=str(e))
             return self._gm.bad_request(str(e))

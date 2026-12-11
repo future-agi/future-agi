@@ -499,12 +499,18 @@ def container_image_provenance(
         or metadata.get("source_kind") != "container_image"
     ):
         return None
-    return {
+    provenance: dict[str, Any] = {
         "image_ref": metadata.get("image_ref") or None,
         "resolved_image_digest": metadata.get("resolved_image_digest") or None,
         "runtime": metadata.get("runtime") or None,
         "inspected_at": metadata.get("inspected_at") or None,
     }
+    raw_sources = metadata.get("artifact_sources")
+    if isinstance(raw_sources, Mapping):
+        from simulate.services.harness_image_worlds import normalize_artifact_sources
+
+        provenance["artifact_sources"] = normalize_artifact_sources(raw_sources)
+    return provenance
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:
@@ -753,6 +759,32 @@ def register_release(
                 "The sealed releases do not match the approved source review.",
                 409,
             )
+        if (expected_ci := expected_design.get("container_image")) is not None:
+            from simulate.services.harness_image_worlds import CHECK_NAMES
+
+            meta = release.get("metadata") or {}
+            proof_checks = (meta.get("proof") or {}).get("checks") or []
+            check_by_name = {
+                str(c.get("name") or ""): bool(c.get("passed"))
+                for c in proof_checks
+                if isinstance(c, dict)
+            }
+            required_checks = set(CHECK_NAMES)
+            if (
+                meta.get("source_kind") != "container_image"
+                or meta.get("image_ref") != expected_ci.get("image_ref")
+                or meta.get("resolved_image_digest")
+                != expected_ci.get("resolved_image_digest")
+                or meta.get("source_model_fingerprint")
+                != expected_ci.get("source_model_fingerprint")
+                or not required_checks.issubset(check_by_name)
+                or not all(check_by_name.values())
+            ):
+                raise _error(
+                    "container_image_changed",
+                    "The sealed release does not match the inspected container image or failed container checks.",
+                    409,
+                )
 
     with owned_by_organization(organization), transaction.atomic():
         environment = _store_environment(organization, environment_dir, release)
@@ -954,7 +986,6 @@ def create_composition(
         ALKSimulateIngestionError,
         provision_alk_sim_run_test,
     )
-    from simulate.services.harness_scenarios import index_scenarios
     from simulate.services.harness_versioning.release_versions import (
         land_release_pair,
     )
@@ -1113,14 +1144,7 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        files = archive_files(_download(suite.object_key))
-        index_scenarios(
-            job,
-            scenario_documents(suite.manifest, files.__getitem__),
-            strict_keys=True,
-            # A reconnect to an edited suite drops the scenarios the new one doesn't have.
-            prune=bool(onto),
-        )
+        index_suite_release_scenarios(job, suite, prune=bool(onto))
         # Its releases as versions, so it can be locked; never its default pointers.
         land_release_pair(job)
         now = timezone.now()
@@ -2445,13 +2469,93 @@ def _world_outputs(
     ], tables
 
 
+def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, str]]:
+    """Extract `{name, description}` tool entries from a sealed environment release."""
+    return [
+        {
+            "name": (
+                tool.get("name")
+                or (
+                    tool.get("function", {}).get("name")
+                    if isinstance(tool.get("function"), dict)
+                    else ""
+                )
+                or ""
+            ),
+            "description": (
+                tool.get("description")
+                or (
+                    tool.get("function", {}).get("description")
+                    if isinstance(tool.get("function"), dict)
+                    else ""
+                )
+                or ""
+            ),
+        }
+        for tool in (environment.tools or [])
+        if isinstance(tool, dict)
+    ]
+
+
+def index_suite_release_scenarios(
+    job: HostedHarnessJob,
+    suite: HarnessSuiteRelease,
+    *,
+    prune: bool = False,
+) -> int:
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    from simulate.services.harness_scenarios import index_scenarios
+
+    files = archive_files(_download(suite.object_key))
+    return index_scenarios(
+        job,
+        scenario_documents(suite.manifest, files.__getitem__),
+        strict_keys=True,
+        prune=prune,
+    )
+
+
+def _agent_policy_constraints(
+    environment: HarnessEnvironmentRelease,
+) -> list[str]:
+    """Extract agent-policy hard constraint strings from a sealed environment release."""
+    rules = (environment.policy or {}).get("rules") or []
+    return [
+        rule.get("text") or rule["id"]
+        for rule in rules
+        if rule.get("class") == "agent_policy"
+    ]
+
+
 def design_world_outputs(
     environment: HarnessEnvironmentRelease,
+    *,
+    include_contract: bool = False,
+    modality: str | None = None,
 ) -> list[dict[str, Any]]:
-    """What a sealed design adds to its own stage outputs: the world it sealed. Its contract,
-    scenarios and sub-goals are already there from the session's checkpoints."""
-    outputs, _tables = _world_outputs(_environment_chain(environment))
-    return outputs
+    """What a sealed design adds to its own stage outputs: the world it sealed, plus a
+    release-derived `contract` stage output when no checkpointed contract exists yet."""
+    outputs, tables = _world_outputs(_environment_chain(environment))
+    if not include_contract:
+        return outputs
+    manifest = environment.manifest if isinstance(environment.manifest, dict) else {}
+    raw_catalogue = manifest.get("catalogue")
+    catalogue: dict[str, Any] = raw_catalogue if isinstance(raw_catalogue, dict) else {}
+    summary = str(catalogue.get("summary") or "").strip()
+    contract_output: dict[str, Any] = {
+        "id": "release-contract",
+        "kind": "contract",
+        "title": "Contract",
+        "summary": environment.name,
+        "data": {
+            "one_liner": summary or f"{environment.name} environment",
+            "modality": modality or str(catalogue.get("channel") or "chat"),
+            "tools": _contract_tools(environment),
+            "hard_constraints": _agent_policy_constraints(environment),
+            "data_schema": {table["name"]: table["types"] for table in tables},
+        },
+    }
+    return [contract_output, *outputs]
 
 
 def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
@@ -2486,7 +2590,6 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         label = f"Our agent ({config.get('model')})"
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
-    rules = (environment.policy or {}).get("rules") or []
     try:
         world, tables = _world_outputs(chain)
     except _WorldSampleTooLarge:
@@ -2509,35 +2612,8 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 "runtime": "our hosted agent"
                 if connector == HOSTED_AGENT
                 else f"your {connector} agent",
-                "tools": [
-                    {
-                        "name": (
-                            tool.get("name")
-                            or (
-                                tool.get("function", {}).get("name")
-                                if isinstance(tool.get("function"), dict)
-                                else ""
-                            )
-                            or ""
-                        ),
-                        "description": (
-                            tool.get("description")
-                            or (
-                                tool.get("function", {}).get("description")
-                                if isinstance(tool.get("function"), dict)
-                                else ""
-                            )
-                            or ""
-                        ),
-                    }
-                    for tool in (environment.tools or [])
-                    if isinstance(tool, dict)
-                ],
-                "hard_constraints": [
-                    rule.get("text") or rule["id"]
-                    for rule in rules
-                    if rule.get("class") == "agent_policy"
-                ],
+                "tools": _contract_tools(environment),
+                "hard_constraints": _agent_policy_constraints(environment),
                 "data_schema": {table["name"]: table["types"] for table in tables},
             },
         },

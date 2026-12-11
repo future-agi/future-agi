@@ -123,9 +123,11 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
     if (!value) continue;
     requireSafe(!PROXY_OR_PRELOAD.test(key), `${service} has a proxy/preload override`);
     // The E2E backend enables webhook authentication; the worker may leave it
-    // unset. This dummy secret grants no provider route or credential override.
+    // unset. E2E overlays also shorten gateway log/OTLP flush ticks to 250ms.
+    // None of these grants a provider route or credential override.
     if (key.startsWith('AGENTCC_')) requireSafe(allowed[key] === value || wiring[key] === value ||
-      (key === 'AGENTCC_WEBHOOK_SECRET' && value === 'e2e-agentcc-webhook-secret'),
+      (key === 'AGENTCC_WEBHOOK_SECRET' && value === 'e2e-agentcc-webhook-secret') ||
+      ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);
     if (/_API_KEY$/.test(key) || ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].includes(key)) {
       requireSafe(value === MOCK_KEY || value === 'e2e-mock', `${service} has a non-mock provider key (${key})`);

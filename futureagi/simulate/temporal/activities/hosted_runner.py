@@ -28,6 +28,8 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import close_old_connections
+from django.db.models import F, Func, JSONField, TextField, Value
+from django.db.models.functions import Cast
 from django.utils import timezone
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -314,6 +316,42 @@ async def _acquire_child_slot() -> None:
             activity.heartbeat("waiting_for_child_slot")
 
 
+STATUS_REASON_KEY = "status_reason"
+
+
+def _record_status_reason(execution_id: Any, reason: str | None) -> None:
+    """Set or remove only execution_metadata["status_reason"], in one UPDATE."""
+    from simulate.models.test_execution import TestExecution
+
+    metadata = Func(
+        F("execution_metadata"),
+        template=(
+            "(CASE WHEN jsonb_typeof(%(expressions)s) = 'object' "
+            "THEN %(expressions)s ELSE '{}'::jsonb END)"
+        ),
+        output_field=JSONField(),
+    )
+    if reason:
+        value = Func(
+            metadata,
+            Value([STATUS_REASON_KEY]),
+            Value(reason, output_field=JSONField()),
+            function="jsonb_set",
+            output_field=JSONField(),
+        )
+    else:
+        value = Func(
+            metadata,
+            Cast(Value(STATUS_REASON_KEY), TextField()),
+            template="(%(expressions)s)",
+            arg_joiner=" - ",
+            output_field=JSONField(),
+        )
+    TestExecution.no_workspace_objects.filter(id=execution_id).update(
+        execution_metadata=value
+    )
+
+
 @activity.defn(name="finalize_hosted_execution")
 async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
     """Advance the TestExecution to a terminal state.
@@ -341,16 +379,18 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
             )
+            _record_status_reason(input.test_execution_id, None)
 
         await _run_db(_fail_unsettled_ongoing)
         await _run_db(monitor_test_execution_for_chat, input.test_execution_id)
         return "rolled_up"
 
     def _mark_terminal() -> str:
-        execution = TestExecution.objects.get(id=input.test_execution_id)
+        execution = TestExecution.no_workspace_objects.get(id=input.test_execution_id)
         if input.job_phase == "cancelled":
             execution.status = TestExecution.ExecutionStatus.CANCELLED
             execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason or "stopped")
             CallExecution.objects.filter(
                 test_execution=execution,
                 status__in=[
@@ -373,6 +413,7 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
         ):
             execution.status = TestExecution.ExecutionStatus.FAILED
             execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason)
         if execution.status not in (
             TestExecution.ExecutionStatus.COMPLETED,
             TestExecution.ExecutionStatus.CANCELLED,

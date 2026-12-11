@@ -401,18 +401,14 @@ class TestPush:
     def test_a_version_from_a_push_keeps_the_app_installation(
         self, user, workspace, storage, gh, scheduled
     ):
-        environment = _environment(user, workspace, "push-app", storage)
-        a1 = HarnessAgentVersionRuntime.no_workspace_objects.get(
-            agent_version_id=_a1(environment).id
+        # The access a push keeps is the environment's own, as its payload holds it.
+        environment = _environment(
+            user,
+            workspace,
+            "push-app",
+            storage,
+            edit=lambda p: p["source"].update(installation_id="42"),
         )
-        a1.agent_payload = {
-            **a1.agent_payload,
-            "source_access": {
-                **a1.agent_payload["source_access"],
-                "installation_id": "42",
-            },
-        }
-        a1.save(update_fields=["agent_payload"])
         gh.heads[("acme/agent", "main")] = HEAD_Y
 
         assert _observe(environment) == {str(environment.id): "created"}
@@ -447,6 +443,60 @@ class TestPush:
         }
         assert row.source_kind == parent.source_kind
         assert row.parent.agent_version_id == parent.agent_version_id
+
+    def test_environments_on_a_shared_legacy_row_keep_their_own_access(
+        self, user, workspace, storage, gh, scheduled, settings
+    ):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+        definition = _definition(user, workspace)
+        _agent_version(definition)
+        # The shared legacy row records the first environment's facts: a private
+        # repository through installation 42.
+        first = _environment(
+            user,
+            workspace,
+            "push-own-a",
+            storage,
+            definition=definition,
+            edit=lambda p: p["source"].update(
+                subfolder="apps/first", visibility="private", installation_id="42"
+            ),
+        )
+        second = _environment(
+            user,
+            workspace,
+            "push-own-b",
+            storage,
+            definition=definition,
+            edit=lambda p: p["source"].update(
+                repository="acme/other", subfolder="apps/second"
+            ),
+        )
+        assert first.agent_version_id == second.agent_version_id
+        gh.heads[("acme/other", "main")] = HEAD_Z
+
+        with (
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=True,
+            ),
+            patch("integrations.services.github_app.branch_head", return_value=HEAD_Y),
+        ):
+            outcomes = _observe(first)
+
+        assert outcomes == {str(first.id): "created", str(second.id): "created"}
+        # The first environment keeps its own access.
+        [row] = _push_rows(first)
+        assert row.source["repository"] == "acme/agent"
+        assert row.source["subfolder"] == "apps/first"
+        assert row.agent_payload["source_access"]["visibility"] == "private"
+        assert row.agent_payload["source_access"]["installation_id"] == "42"
+        # The second takes none of it: its repository is public, with no installation.
+        [row] = _push_rows(second)
+        assert row.source["repository"] == "acme/other"
+        assert row.source["subfolder"] == "apps/second"
+        assert row.agent_payload["source_access"]["visibility"] == "public"
+        assert "installation_id" not in row.agent_payload["source_access"]
 
     def test_no_parent_version_inherits_nothing(self, user, workspace, storage):
         environment = _environment(user, workspace, "push-no-parent", storage)

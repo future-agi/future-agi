@@ -22,6 +22,8 @@ def usage_event_consumer_available() -> bool:
 
 # The CLOUD_DEPLOYMENT values of Future AGI Cloud's regions.
 CLOUD_DEPLOYMENTS = ("US", "EU", "DEV")
+# Production Cloud regions where SDK defaults already point to Future AGI Cloud.
+PROD_CLOUD_DEPLOYMENTS = ("US", "EU")
 
 
 def is_cloud_env(deployment: str | None = None) -> bool:
@@ -35,6 +37,13 @@ def is_cloud_env(deployment: str | None = None) -> bool:
     if deployment is None:
         deployment = os.environ.get("CLOUD_DEPLOYMENT", "")
     return deployment.strip().upper() in CLOUD_DEPLOYMENTS
+
+
+def is_prod_cloud_env(deployment: str | None = None) -> bool:
+    """Whether CLOUD_DEPLOYMENT names a production Future AGI Cloud region."""
+    if deployment is None:
+        deployment = os.environ.get("CLOUD_DEPLOYMENT", "")
+    return deployment.strip().upper() in PROD_CLOUD_DEPLOYMENTS
 
 
 def api_schema_public(environ=None) -> bool:

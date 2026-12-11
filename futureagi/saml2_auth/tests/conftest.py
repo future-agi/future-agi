@@ -99,6 +99,23 @@ def _workspace(organization: Organization, owner: User, name: str) -> Workspace:
     return workspace
 
 
+def seat(user: User, workspace: Workspace) -> None:
+    """A seat for ``user`` in ``workspace``. A member below Admin with no seat
+    in the organization is refused before the IdP views run, so tests of
+    those views' own rules seat the member first."""
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=user, organization_id=workspace.organization_id
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        organization_membership=membership,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+
+
 @pytest.fixture(scope="session")
 def idp_keypairs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, IdPKeyPair]:
     directory = tmp_path_factory.mktemp("saml-idp-keys")
