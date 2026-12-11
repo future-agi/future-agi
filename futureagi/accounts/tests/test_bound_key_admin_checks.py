@@ -576,7 +576,32 @@ def test_workspace_member_change_needs_admin_authority(action):
     else:
         response = client.delete(url, body, format="json")
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN
+    # A key never changes members, so the sign-in refusal comes before any
+    # check of admin authority.
+    _asks_for_sign_in(response)
+    membership.refresh_from_db()
+    assert membership.level == Level.WORKSPACE_MEMBER
+    assert membership.is_active and not membership.deleted
+
+
+@pytest.mark.parametrize("action", ["role", "remove"])
+def test_workspace_member_change_by_a_plain_member_needs_admin_authority(action):
+    _, key, other = _member_setup()
+    caller = add_user(key.organization, level=Level.MEMBER)
+    _grant(caller, key.workspace, Level.WORKSPACE_MEMBER)
+    target = add_user(key.organization, level=Level.MEMBER)
+    membership = _grant(target, key.workspace, Level.WORKSPACE_MEMBER)
+    _grant(target, other, Level.WORKSPACE_MEMBER)
+    client = _session_client(caller)
+    url = f"/accounts/workspace/{key.workspace_id}/members/{action}/"
+    body = {"user_id": str(target.id)}
+    if action == "role":
+        body["ws_level"] = Level.WORKSPACE_VIEWER
+        response = client.post(url, body, format="json")
+    else:
+        response = client.delete(url, body, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
     assert response.data["detail"] == get_error_message("WS_ADMIN_REQUIRED")
     membership.refresh_from_db()
     assert membership.level == Level.WORKSPACE_MEMBER
