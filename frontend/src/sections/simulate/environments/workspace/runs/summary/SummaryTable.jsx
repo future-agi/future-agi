@@ -1,6 +1,10 @@
+import CancelBuildControl from "../../../buildEnvironment/building/CancelBuildControl";
 import PropTypes from "prop-types";
+import { Link as RouterLink } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import {
   Box,
+  Button,
   Stack,
   Typography,
   Checkbox,
@@ -199,15 +203,13 @@ function SummaryRow({
   selectable,
   onToggleSelect,
 }) {
-  const clickable = !!row.executionId;
+  const clickable = !!(row.executionId || row.adaptationJobId);
   const open = () => clickable && onOpenRun?.(row);
   const againstLabel =
     against?.label ??
     (against?.ordinal != null ? `Run ${against.ordinal}` : null);
   const scenarioPassDelta =
-    against &&
-    row.scenarioPassRate != null &&
-    against.scenarioPassRate != null
+    against && row.scenarioPassRate != null && against.scenarioPassRate != null
       ? row.scenarioPassRate - against.scenarioPassRate
       : null;
   const callPassDelta =
@@ -350,22 +352,65 @@ function SummaryRow({
           {row.runState ? (
             <StatusChip
               status={row.runState}
-              tip={stopTipOf(row.stop)}
+              label={row.statusLabel}
+              tip={row.statusReason || stopTipOf(row.stop)}
               attention={(row.unfinished?.count ?? 0) > 0}
             />
           ) : (
             DASH
           )}
+          {row.adaptationJobId && (
+            <Button
+              component={RouterLink}
+              size="small"
+              to={paths.dashboard.simulate.environments.adaptation(
+                row.adaptationJobId,
+              )}
+              onClick={(event) => event.stopPropagation()}
+            >
+              View adaptation
+            </Button>
+          )}
+          {row.adaptationJobId && row.runState === "failed" && (
+            <Typography sx={{ typography: "s2", color: "error.main" }}>
+              {row.statusReason}
+            </Typography>
+          )}
+          {row.adaptationJobId &&
+            row.compositionId &&
+            row.runState === "failed" && (
+              <Button
+                component={RouterLink}
+                size="small"
+                to={paths.dashboard.simulate.environments.workspaceTab(
+                  row.compositionId,
+                  "runs",
+                )}
+                onClick={(event) => event.stopPropagation()}
+              >
+                Open environment runs
+              </Button>
+            )}
           <UnfinishedCallsFlag unfinished={row.unfinished} onOpen={open} />
-          <StopRunControl
-            executionId={row.executionId}
-            stoppable={row.stoppable}
-          />
+          {row.adaptationJobId ? (
+            <Box onClick={(event) => event.stopPropagation()}>
+              <CancelBuildControl
+                envId={row.adaptationJobId}
+                preparingRun
+                building={row.canCancel}
+              />
+            </Box>
+          ) : (
+            <StopRunControl
+              executionId={row.executionId}
+              stoppable={row.stoppable}
+            />
+          )}
         </Stack>
       </TableCell>
       <NumCell value={row.scenarioCount ?? DASH} />
-      <NumCell value={row.trials ?? 1} />
-      <NumCell value={row.tasks} />
+      <NumCell value={row.adaptationJobId ? DASH : row.trials ?? 1} />
+      <NumCell value={row.tasks ?? DASH} />
       {scenarioCols && (
         <NumCell
           value={
@@ -399,11 +444,7 @@ function SummaryRow({
           row.passRate != null ? (
             <>
               <span>{format(row.passRate, "percent")}</span>
-              <Change
-                delta={callPassDelta}
-                unit=" pts"
-                vs={againstLabel}
-              />
+              <Change delta={callPassDelta} unit=" pts" vs={againstLabel} />
             </>
           ) : row.status === "no_score" ? (
             STATUS_META.no_score.label

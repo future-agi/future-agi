@@ -135,12 +135,12 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("opening a run", () => {
-  it("opens the preparation page as soon as the job exists, without polling in the drawer", async () => {
+  it("opens the environment Runs tab as soon as the job exists, without polling in the drawer", async () => {
     render();
     fireEvent.click(run());
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
-        "/dashboard/simulate/environments/adapt-job/runs/preparing",
+        "/dashboard/simulate/environments/adapt-job?tab=runs",
       ),
     );
     expect(createHarnessAdaptation).toHaveBeenCalledWith(
@@ -173,7 +173,7 @@ describe("opening a run", () => {
     expect(createHarnessAdaptation).toHaveBeenCalledTimes(1);
     await act(async () => resolve({ job: { job_id: "adapt-job" } }));
     expect(navigate).toHaveBeenCalledWith(
-      "/dashboard/simulate/environments/adapt-job/runs/preparing",
+      "/dashboard/simulate/environments/adapt-job?tab=runs",
     );
   });
 });

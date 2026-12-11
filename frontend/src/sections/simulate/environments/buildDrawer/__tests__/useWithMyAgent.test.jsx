@@ -356,7 +356,7 @@ describe("Use with my agent", () => {
     fireEvent.click(run());
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
-        "/dashboard/simulate/environments/run-job/runs/preparing",
+        "/dashboard/simulate/environments/run-job?tab=runs",
       ),
     );
     expect(createHarnessAdaptation).toHaveBeenCalledWith(

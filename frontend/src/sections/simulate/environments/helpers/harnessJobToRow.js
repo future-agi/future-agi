@@ -153,19 +153,25 @@ const versionLabelOf = (version) =>
 // real description and the tool / scenario counts, and its `status` is already
 // the four-state pill value.
 export function harnessEnvToRow(item) {
+  const adapting = item?.source_kind === "adaptation_run";
   return {
     id: item?.id,
     name: item?.name,
     // A design (environment-releases.md §7.9) is followed on its job page, not the workspace.
     design: item?.source_kind === "design",
+    adapting,
     // §1 always reports status and agent_type, so these are passed through
     // rather than defaulted — inventing "building"/"chat" for a missing value
     // would hide a real data gap. `agent_type` is voice, chat or browser.
-    status: envStatusFor(item?.stage, item?.status),
+    status:
+      adapting && item?.stage !== HARNESS_STAGE.CANCELED
+        ? item?.status
+        : envStatusFor(item?.stage, item?.status),
     // Still building, but waiting on the person to approve its sources or design.
     awaitingApproval:
-      item?.stage === "awaiting_source_review" ||
-      item?.status === DESIGN_STATE.AWAITING_APPROVAL,
+      !adapting &&
+      (item?.stage === "awaiting_source_review" ||
+        item?.status === DESIGN_STATE.AWAITING_APPROVAL),
     designing: item?.status === DESIGN_STATE.DESIGNING,
     agentType: ENV_AGENT_TYPE[item?.agent_type],
     updatedAt: item?.last_updated ?? item?.created_at ?? null,

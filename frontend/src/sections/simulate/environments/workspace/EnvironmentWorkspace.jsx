@@ -1,3 +1,5 @@
+import { adaptationRun } from "src/api/simulate-environments/runs";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, Stack } from "@mui/material";
@@ -460,9 +462,6 @@ export default function EnvironmentWorkspace() {
     onOpenPlan: openRunPlan,
   });
   const executionMatch = useMatch(EXECUTION_PATTERN);
-  const preparationMatch = useMatch(
-    "/dashboard/simulate/environments/:envId/runs/preparing",
-  );
   // Keyed by the re-run's versions and seed, which it reads only when it mounts.
   const runDialogEl = runDialog && (
     <RunDialog
@@ -642,23 +641,39 @@ export default function EnvironmentWorkspace() {
     automaticRun && searchParams.get("view") === "adaptation";
   const compositionId =
     jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
+  const automaticRunStarted = Boolean(metadata.adaptation_result?.run);
   useEffect(() => {
-    if (automaticRun && !preparationMatch && !inspectingAdaptation) {
-      navigate(paths.dashboard.simulate.environments.preparingRun(envId), {
-        replace: true,
-      });
-    } else if (!automaticRun && compositionId && compositionId !== envId) {
-      navigate(paths.dashboard.simulate.environments.detail(compositionId), {
-        replace: true,
-      });
+    if (inspectingAdaptation) return;
+    if (
+      compositionId &&
+      compositionId !== envId &&
+      (!automaticRun || automaticRunStarted)
+    ) {
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      navigate(
+        automaticRun
+          ? paths.dashboard.simulate.environments.workspaceTab(
+              compositionId,
+              "runs",
+            )
+          : paths.dashboard.simulate.environments.detail(compositionId),
+        { replace: true },
+      );
+    } else if (automaticRun && searchParams.get("tab") !== "runs") {
+      navigate(
+        paths.dashboard.simulate.environments.workspaceTab(envId, "runs"),
+        { replace: true },
+      );
     }
   }, [
     automaticRun,
+    automaticRunStarted,
+    queryClient,
     compositionId,
     envId,
     navigate,
-    preparationMatch,
     inspectingAdaptation,
+    searchParams,
   ]);
   const hadRemoteUsageLimit = useRef(false);
   useEffect(() => {
@@ -692,7 +707,7 @@ export default function EnvironmentWorkspace() {
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
   const compareMatch = useMatch(COMPARE_PATTERN);
 
-  // Automatic preparation belongs to the existing Runs detail route. Until the
+  // Automatic preparation belongs to the existing Runs table. Until the
   // execution exists, it reads the job; it must never invent an execution ID.
   if (inspectingAdaptation) {
     return (
@@ -705,29 +720,74 @@ export default function EnvironmentWorkspace() {
     );
   }
   if (automaticRun) {
-    return preparationMatch ? (
-      <Suspense fallback={<LoadingScreen />}>
-        <Outlet
-          context={{
-            env: {
-              id: envId,
-              name: jobQuery.data.job.metadata.name || "Environment",
-            },
-            envState,
-            backed: true,
-            onStartRun: startRun,
-            runStarting: true,
-            preparationJob: {
-              jobId: envId,
-              job: jobQuery.data,
-              error: jobQuery.error,
-              onRefresh: jobQuery.refetch,
-            },
-          }}
+    if (!env) return <LoadingScreen />;
+    const pending = adaptationRun(jobQuery.data);
+    const pendingEnv = {
+      ...env,
+      buildingLabel:
+        pending.runState === "queued" ? pending.statusLabel : undefined,
+      buildingTooltip: pending.statusReason,
+      status: pending.runState === "queued" ? "building" : pending.runState,
+      buildStatus: ["failed", "cancelled"].includes(pending.runState)
+        ? "failed"
+        : "building",
+      awaitingApproval: false,
+      adaptationJobId: envId,
+      platform: {},
+    };
+    const pendingState = { ...envState, runs: [pending] };
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          height: "100%",
+          minHeight: 0,
+        }}
+      >
+        <WorkspaceHeader
+          env={pendingEnv}
+          envState={pendingState}
+          canRun={false}
+          runBlockedReason={pending.statusReason}
+          locked
+          backed
         />
-      </Suspense>
-    ) : (
-      <LoadingScreen />
+        {jobQuery.error && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => jobQuery.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {
+              "Couldn't refresh this run's status. The job continues on the server."
+            }
+          </Alert>
+        )}
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <WorkspacePanels
+            env={pendingEnv}
+            envState={pendingState}
+            tab="runs"
+            onTabChange={setTab}
+            locked
+            buildMode
+            tabWaits={Object.fromEntries(
+              ["overview", "world", "scenarios", "evals"].map((id) => [
+                id,
+                { phase: "adaptation" },
+              ]),
+            )}
+          />
+        </Box>
+      </Box>
     );
   }
   // Adapt to my agent opens its design at once, before the job has anything else to show;

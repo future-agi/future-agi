@@ -39,6 +39,7 @@ from simulate.selectors.agent_environments import (
     in_scope,
     listed_environment_jobs,
     owned_by,
+    pending_adaptation_parent,
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_environment import (
@@ -347,7 +348,7 @@ def _owned_environment_rows(
         .filter(branch)
         .annotate(
             _is_listed=Case(
-                When(LISTED, then=Value(True)),
+                When(LISTED & ~pending_adaptation_parent(), then=Value(True)),
                 default=Value(False),
                 output_field=BooleanField(),
             ),

@@ -141,7 +141,7 @@ describe("Review the design", () => {
         screen.getAllByRole("button", { name: "Back to run" })[0],
       );
       expect(navigate).toHaveBeenCalledWith(
-        "/dashboard/simulate/environments/adapt-job/runs/preparing",
+        "/dashboard/simulate/environments/adapt-job?tab=runs",
       );
       expect(approveHarnessAdaptation).not.toHaveBeenCalled();
       expect(cancelHarnessJob).not.toHaveBeenCalled();

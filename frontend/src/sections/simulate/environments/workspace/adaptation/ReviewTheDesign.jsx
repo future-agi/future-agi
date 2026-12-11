@@ -438,7 +438,7 @@ export default function ReviewTheDesign({
 }) {
   const navigate = useNavigate();
   const backPath = automatic
-    ? paths.dashboard.simulate.environments.preparingRun(jobId)
+    ? paths.dashboard.simulate.environments.workspaceTab(jobId, "runs")
     : paths.dashboard.simulate.environments.root;
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();

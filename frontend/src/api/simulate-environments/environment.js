@@ -59,7 +59,7 @@ const lastBusyAt = new Map();
 
 export const jobRefetchInterval = (data, now = Date.now()) => {
   // Sealing an automatic adaptation and recording its run are separate writes.
-  // Keep its durable preparation page live through that gap, including after reload.
+  // Keep its Runs tab live through that gap, including after reload.
   const metadata = data?.job?.metadata;
   const result = metadata?.adaptation_result;
   if (

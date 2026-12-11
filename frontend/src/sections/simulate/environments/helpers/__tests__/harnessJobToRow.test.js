@@ -394,3 +394,41 @@ describe("harnessEnvToRow, design columns", () => {
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
   });
 });
+
+describe("automatic adaptations in the environment list", () => {
+  it.each([
+    "awaiting_approval",
+    "awaiting_source_review",
+    "finalizing",
+    "completed",
+  ])("keeps %s in Adapting until dispatch", (stage) => {
+    expect(
+      harnessEnvToRow({
+        id: "job",
+        source_kind: "adaptation_run",
+        status: "building",
+        stage,
+      }),
+    ).toMatchObject({
+      adapting: true,
+      status: "building",
+      awaitingApproval: false,
+    });
+  });
+  it("preserves cancellation and reports a launch failure as failed", () => {
+    expect(
+      harnessEnvToRow({
+        source_kind: "adaptation_run",
+        status: "failed",
+        stage: "completed",
+      }).status,
+    ).toBe("failed");
+    expect(
+      harnessEnvToRow({
+        source_kind: "adaptation_run",
+        status: "failed",
+        stage: "canceled",
+      }).status,
+    ).toBe("cancelled");
+  });
+});

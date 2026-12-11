@@ -240,7 +240,7 @@ export default function WorkspaceHeader({
           self-hides once the build is no longer running. */}
       <CancelBuildControl
         envId={env?.id}
-        building={building}
+        building={building && !env.adaptationJobId}
         designing={Boolean(env?.beforeDesignApproval)}
         resumable={Boolean(env?.designApproved)}
       />
@@ -305,6 +305,7 @@ WorkspaceHeader.propTypes = {
     composition: PropTypes.object,
     status: PropTypes.string,
     buildStatus: PropTypes.string,
+    adaptationJobId: PropTypes.string,
     beforeDesignApproval: PropTypes.bool,
     designApproved: PropTypes.bool,
     platform: PropTypes.shape({

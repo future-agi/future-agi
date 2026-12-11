@@ -26,6 +26,7 @@ import {
 import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessAdaptation,
@@ -423,14 +424,16 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         mode,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       // Both choices open a durable page as soon as the job exists. Run mode keeps
       // its automatic preparation and execution; it never asks for design approval.
       onBusyChange?.(false);
       startTransition(() =>
         navigate(
           mode === "run"
-            ? paths.dashboard.simulate.environments.preparingRun(
+            ? paths.dashboard.simulate.environments.workspaceTab(
                 created.job.job_id,
+                "runs",
               )
             : paths.dashboard.simulate.environments.detail(created.job.job_id),
         ),
@@ -774,6 +777,7 @@ function CustomizeTab({ world }) {
         idempotency_key: submission.current.key,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       startTransition(() =>
         navigate(
           paths.dashboard.simulate.environments.detail(created.job.job_id),

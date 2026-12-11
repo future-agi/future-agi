@@ -22,6 +22,7 @@ const {
   listRunFilterIndex,
   RUN_INDEX_PAGE_SIZE,
   executionToRun,
+  adaptationRun,
   mapExecutions,
   baselineRunOf,
   runSimulationTarget,
@@ -882,10 +883,9 @@ describe("listRunFilterIndex and useRunFilterIndex", () => {
     const failure = new Error("index unavailable");
     axios.get.mockRejectedValueOnce(failure);
     const env = { platform: { runTestId: "rt1" } };
-    const { result } = renderHook(
-      () => useRunFilterIndex(env, { runs: [] }),
-      { wrapper: makeWrapper() },
-    );
+    const { result } = renderHook(() => useRunFilterIndex(env, { runs: [] }), {
+      wrapper: makeWrapper(),
+    });
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.error).toBe(failure);
@@ -931,5 +931,57 @@ describe("runSimulationTarget", () => {
   it("routes to the product Run Simulation entry when platform ids are absent", () => {
     expect(runSimulationTarget({})).toBe(paths.dashboard.simulate.test);
     expect(runSimulationTarget(null)).toBe(paths.dashboard.simulate.test);
+  });
+});
+
+describe("automatic adaptation in the Runs table", () => {
+  const job = (status = {}, result = {}) => ({
+    job: { job_id: "adapt-1", metadata: { adaptation_result: result } },
+    status,
+  });
+  it("keeps a durable job row without inventing an execution or measurements", () => {
+    const run = adaptationRun(job({ state: "provisioning" }));
+    expect(run).toMatchObject({
+      id: "adapt-1",
+      executionId: null,
+      statusLabel: "Adapting",
+      canCancel: true,
+    });
+    expect(buildSummaryRow(run)).toMatchObject({
+      executionId: null,
+      tasks: null,
+      scenarioCount: null,
+      passRate: null,
+    });
+  });
+  it("keeps waiting after completion until dispatch records the real execution", () => {
+    expect(
+      adaptationRun(job({ state: "completed" }, { composition_id: "env" })),
+    ).toMatchObject({ statusLabel: "Starting", canCancel: false });
+  });
+  it("surfaces dispatch failure and the composed environment for recovery", () => {
+    expect(
+      adaptationRun(
+        job(
+          { state: "completed" },
+          { composition_id: "env", run_failure: { message: "No capacity" } },
+        ),
+      ),
+    ).toMatchObject({
+      runState: "failed",
+      statusReason: "No capacity",
+      compositionId: "env",
+      canCancel: false,
+    });
+  });
+  it("does not promise automatic execution after a failure or cancel", () => {
+    expect(adaptationRun(job({ state: "failed" })).statusReason).not.toContain(
+      "automatically",
+    );
+    expect(adaptationRun(job({ state: "canceled" }))).toMatchObject({
+      statusLabel: "Cancelled",
+      canCancel: false,
+      statusReason: "No scenarios were started.",
+    });
   });
 });

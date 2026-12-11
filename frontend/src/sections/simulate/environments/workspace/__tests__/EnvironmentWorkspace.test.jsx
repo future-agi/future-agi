@@ -174,7 +174,7 @@ function renderWorkspace(entry) {
     // the client default; retryDelay:0 keeps the non-404 retry path instant here.
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
-  return render(
+  const rendered = render(
     <ThemeProvider theme={appTheme}>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[entry]}>
@@ -184,10 +184,6 @@ function renderWorkspace(entry) {
               path="/dashboard/simulate/environments/:envId"
               element={<EnvironmentWorkspace />}
             >
-              <Route
-                path="runs/preparing"
-                element={<WorkspaceExecutionDetail />}
-              />
               <Route
                 path="runs/:testId/:executionId"
                 element={<WorkspaceExecutionDetail />}
@@ -203,6 +199,7 @@ function renderWorkspace(entry) {
       </QueryClientProvider>
     </ThemeProvider>,
   );
+  return { ...rendered, client };
 }
 
 const seedClientEnv = (env, envState) =>
@@ -255,7 +252,7 @@ describe("EnvironmentWorkspace route shell", () => {
     });
   });
 
-  it("resumes automatic run preparation on a direct link without opening approval", async () => {
+  it("resumes the existing Runs table on a direct link without opening approval", async () => {
     getHarnessJob.mockResolvedValue({
       ...COMPLETED_JOB,
       job: {
@@ -269,21 +266,19 @@ describe("EnvironmentWorkspace route shell", () => {
       status: { state: "completed", stage: "completed" },
     });
     renderWorkspace("/dashboard/simulate/environments/job-done");
-    expect(
-      await screen.findByRole("status", { name: "Run preparation" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("tab", { name: /Runs/ })).toBeVisible();
     expect(screen.getByTestId("location")).toHaveTextContent(
-      "/environments/job-done/runs/preparing",
+      "/environments/job-done?tab=runs",
     );
     expect(
       screen.queryByRole("button", { name: "Approve and build" }),
     ).toBeNull();
+    expect(screen.getAllByText("Starting")[0]).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Runs/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Overview/ })).toBeDisabled();
     expect(
-      screen.getByText("Adaptation is complete. Starting your scenarios…"),
-    ).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Test runs" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Analytics" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Run evals" })).toBeDisabled();
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
     expect(
       axios.get.mock.calls.some(([url]) =>
         String(url).includes("/test-executions/"),
@@ -322,12 +317,8 @@ describe("EnvironmentWorkspace route shell", () => {
           })
         : previousGet(url, ...args),
     );
-    renderWorkspace(
-      "/dashboard/simulate/environments/job-build/runs/preparing",
-    );
-    fireEvent.click(
-      await screen.findByRole("link", { name: "View adaptation" }),
-    );
+    renderWorkspace("/dashboard/simulate/environments/job-build?tab=runs");
+    fireEvent.click((await screen.findAllByText("Adapting")).at(-1));
     expect(
       await screen.findByText("Internal knowledge · Shadow"),
     ).toBeVisible();
@@ -338,16 +329,42 @@ describe("EnvironmentWorkspace route shell", () => {
       screen.queryByRole("button", { name: "Approve and build" }),
     ).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Back to run" })[0]);
-    expect(
-      await screen.findByRole("status", { name: "Run preparation" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("tab", { name: /Runs/ })).toBeVisible();
     expect(screen.getByTestId("location")).toHaveTextContent(
-      "/environments/job-build/runs/preparing",
+      "/environments/job-build?tab=runs",
     );
     expect(axios.post).not.toHaveBeenCalled();
   });
 
-  it("opens the execution instead of the composition workspace when the automatic run arrives", async () => {
+  it("keeps an automatic job visible when status refresh fails and retries only the read", async () => {
+    const automatic = {
+      ...BUILDING_JOB,
+      job: { ...BUILDING_JOB.job, metadata: { adaptation: { mode: "run" } } },
+    };
+    getHarnessJob.mockResolvedValue(automatic);
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build?tab=runs",
+    );
+    await screen.findByRole("link", { name: "View adaptation" });
+    getHarnessJob.mockRejectedValue(new Error("temporarily unavailable"));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["harness-job", "job-build"] });
+    });
+    expect(
+      await screen.findByText(/Couldn't refresh this run's status/),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "View adaptation" })).toBeVisible();
+    getHarnessJob.mockResolvedValue(automatic);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Couldn't refresh this run's status/),
+      ).toBeNull(),
+    );
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("opens the composition Runs tab when the automatic run arrives", async () => {
     getHarnessJob.mockImplementation((id) =>
       Promise.resolve(
         id === "job-build"
@@ -371,7 +388,7 @@ describe("EnvironmentWorkspace route shell", () => {
     renderWorkspace("/dashboard/simulate/environments/job-build");
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(
-        "/dashboard/simulate/environments/job-done/runs/rt1/ex1",
+        "/dashboard/simulate/environments/job-done?tab=runs",
       ),
     );
   });
