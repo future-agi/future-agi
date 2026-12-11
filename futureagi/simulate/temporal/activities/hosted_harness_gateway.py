@@ -427,7 +427,6 @@ async def record_hosted_harness_launch_failure(
                 ),
             ).update(error_message=job.failure["message"])
         release_certify_claim_best_effort(job)
-        _release_remote_browser_semaphore_best_effort(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 

@@ -859,8 +859,9 @@ def test_launch_inline_slot_and_agent_fix_pre_create_errors_release_acquiring_sl
         supports_capacity_deferral=False,
         slot_state=None,
         abort_event=None,
+        cancel_event=None,
     ):
-        del endpoint_base_url, supports_capacity_deferral, abort_event
+        del endpoint_base_url, supports_capacity_deferral, abort_event, cancel_event
         acquired = gw._acquire_slot_inline_for_launch(
             _job, supports_capacity_deferral=False
         )
