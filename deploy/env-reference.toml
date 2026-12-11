@@ -1520,6 +1520,18 @@ values for these settings at startup. Deploy the backend and frontend together.
     setups = ["S", "D", "H"]
     text = "Where the sidebar's Help entry points."
 
+    [[part.section.row]]
+    keys = ["VITE_AG_GRID_LICENSE_KEY"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Optional AG Grid Enterprise license key injected into runtime config.js at container start."
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE_URL"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Optional URL for the embedded Console iframe (for example `https://console.example.com/?embed=1` or `/omega/console/?embed=1` behind a reverse proxy)."
+
   [[part.section]]
   heading = "SQL workbench"
   body = '''
