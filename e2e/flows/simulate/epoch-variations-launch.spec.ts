@@ -49,7 +49,7 @@ const DEFAULTS = {
 // frontend/src/sections/simulate/environments/workspace/improvements/launchFormView.js.
 const SCENARIOS_LINE = '6 failing, and up to 18 variations of them · 6 must-pass';
 const VARIATIONS_NOTE =
-  'An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails.';
+  'An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 18 variations (3 each) first, spending builder credits and time. At least 6 of 18 variations must also fail or the epoch stops without proposing candidates.';
 // The epoch page's first step for a fix that writes variations (fixRunView.js variationLines).
 const VARIATIONS_STEP_LINE = 'Writes variations of the 6 failing cases, then keeps those the current version also fails';
 const STEP_IDS = ['step-variations', 'step-reproduce', 'step-diagnose', 'step-search', 'step-verify'];
@@ -183,6 +183,7 @@ function queuedEpoch(fixId: string, executionId: string, body: Json) {
     limited_validation: false,
     eval_warnings: [],
     check_runs: [],
+    variations_progress: null,
     candidates: [],
     started_at: null,
     finished_at: null,
@@ -256,7 +257,7 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
             'read the Scenarios row of the launch form', 'press Run Epoch in the form', 'read the epoch page'],
     browserChecks: [
       'at 14 connected calls Debug failures is disabled, and its tooltip reads exactly "You need at least 15 connected calls to debug failures."',
-      'the Scenarios row reads "6 failing, and up to 18 variations of them · 6 must-pass", with the note that an epoch needs 12 failing cases and first writes 3 variations of each',
+      'the Scenarios row reads "6 failing, and up to 18 variations of them · 6 must-pass", with the warning Alert stating the 12-case minimum and that at least 6 of 18 variations must fail',
       'the launch POST body is exactly the run id, the 6 failing cases, the 6 passing cases, Instructions only, no locked files, 1,500 credits, 150 minutes, 25% reply-time and cost margins and no cost limit',
       'the browser lands on the environment\'s improvements/<id> URL of the epoch the POST returned',
       'the epoch page\'s stages are Writing variations, Reproducing, Diagnosing, Proposing and Checking, and Writing variations reads "Writes variations of the 6 failing cases, then keeps those the current version also fails"',
@@ -364,6 +365,8 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
       scenario_names: { [variation]: 'Split refund', [FAILING[0]]: 'Large refund' },
       check_runs: [{ label: 'variations', state: 'completed', run_id: RUN_TEST_ID, test_execution_id: checkId }],
     } }));
+    // Reload so the page reads the swapped stubbed response immediately instead of waiting for the 60s WS-connected safety-net poll.
+    await page.reload();
     const ending = page.getByTestId('epoch-ending');
     await expect(ending.getByRole('listitem')).toHaveText('Split refund — variation of Large refund', { timeout: UI_READY });
     await expect(ending.getByRole('link', { name: 'Open variations run' })).toHaveAttribute(

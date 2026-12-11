@@ -1795,6 +1795,7 @@ import type {
   SkillsPolicyEventOutPageResponseApi,
   SkillsProtectionOutResponseApi,
   SkillsPublishResultResponseApi,
+  SkillsPushOutcomeResponseApi,
   SkillsPushResultResponseApi,
   SkillsReceiptAcceptedResponseApi,
   SkillsReceiptResponseApi,
@@ -1829,6 +1830,7 @@ import type {
   SkillsTestRunPreviewResponseApi,
   SkillsTestingOptionsResponseApi,
   SkillsTraceSkillsResultResponseApi,
+  SkillsUnprocessableErrorApi,
   SkillsUsageResponseApi,
   SkillsVersionDetailResponseApi,
   SkillsVersionInspectionResponseApi,
@@ -67102,7 +67104,7 @@ export const modelHubSkillsNativeAttemptsObservationsCreate = async (
 };
 
 export type modelHubSkillsPublishCreateResponse200 = {
-  data: SkillsPushResultResponseApi;
+  data: SkillsPushOutcomeResponseApi;
   status: 200;
 };
 
@@ -67147,7 +67149,7 @@ export type modelHubSkillsPublishCreateResponse413 = {
 };
 
 export type modelHubSkillsPublishCreateResponse422 = {
-  data: SkillsChecksErrorApi;
+  data: SkillsUnprocessableErrorApi;
   status: 422;
 };
 
@@ -67193,6 +67195,9 @@ export const getModelHubSkillsPublishCreateUrl = () => {
   return `/model-hub/skills/publish/`;
 };
 
+/**
+ * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+ */
 export const modelHubSkillsPublishCreate = async (
   skillsHubPushRequestApi: SkillsHubPushRequestApi,
   options?: RequestInit,

@@ -32,6 +32,9 @@ from simulate.models import (
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
+    HostedHarnessConversation,
+    HostedHarnessConversationEvent,
+    HostedHarnessConversationMessage,
     HostedHarnessJob,
     HostedHarnessStageOutput,
     RunTest,
@@ -42,6 +45,7 @@ from simulate.pydantic_schemas.agent_fix import (
     HELD_BACK_VERIFIED_MIN,
     MAX_MINUTES_MAX,
     EngineBrief,
+    FixStep,
     Surface,
 )
 from simulate.selectors.agent_environments import listed_environment_jobs
@@ -70,6 +74,7 @@ from simulate.services.harness_environment import (
     environment_run_counts,
     run_summaries,
 )
+from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_gateway import _source_object_key
 from simulate.services.preview_pagination import _read_revision_state
@@ -78,7 +83,7 @@ from simulate.services.run_results_v3_queries import (
     run_calls_queryset,
 )
 from simulate.services.run_traces_v3 import CallUsage
-from simulate.tests.harness_validation import settle_validations
+from simulate.tests.harness_validation import prove_pair, settle_validations
 from simulate.tests.test_agent_fix_services import (
     BASE_AGENT,
     KEYS,
@@ -113,12 +118,13 @@ from simulate.tests.test_agent_fix_services import source_run as source_run
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
 from simulate.tests.test_harness_agent_versions import _environment, _passing
-from simulate.tests.test_harness_amend_archive import _read
+from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
 from simulate.tests.test_harness_environment_regrade import _mapped_eval
 from simulate.tests.test_harness_run_compare import _done
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.views.run_results_v3 import _execution_payload
 from tfc.capabilities.service import CapabilityDecision, denial_message
 from tfc.ee_gating import EEFeature, FeatureUnavailable
@@ -1451,6 +1457,7 @@ class TestUserApi:
         }
         assert options["blocked"] is None
         assert options["variations_blocked"] is None
+        assert options["excluded_without_sub_goal_count"] == 0
 
     @pytest.mark.parametrize(
         ("cases", "minutes"),
@@ -1718,6 +1725,55 @@ class TestUserApi:
         assert body["suggested"]["target_scenario_keys"] == []
         assert body["suggested"]["protected_scenario_keys"] == []
         assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+        assert body["excluded_without_sub_goal_count"] == 1
+
+    def test_launch_options_counts_failed_scenarios_without_failing_sub_goals(
+        self, auth_client, user, workspace, storage
+    ):
+        env = _environment(user, workspace, "excluded-subgoal-gap", storage)
+        record_authoring(env, _authoring(names=list(NAMES)), origin="manual", user=user)
+        env.refresh_from_db()
+        prove_pair(env)
+        keys = [_key(name) for name in NAMES]
+        run = _run(env, keys=keys, key="gap-run")
+        _receipts(
+            run,
+            {
+                keys[0]: {"refunded": False},
+                keys[1]: {"refunded": True},
+                keys[2]: {"refunded": True},
+            },
+        )
+        template = EvalTemplate.objects.create(
+            name="Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=env.organization,
+            output_type_normalized="pass_fail",
+        )
+        task_eval = SimulateEvalConfig.objects.create(
+            name="Task completion",
+            eval_template=template,
+            run_test=run.run_test,
+        )
+        for execution in _executions(run):
+            if execution.source_scenario.scenario_key == keys[1]:
+                call = execution.call_execution
+                call.eval_outputs = {
+                    str(task_eval.id): {"status": "Completed", "output": "Failed"}
+                }
+                call.save(update_fields=["eval_outputs"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["blocked"] is None
+        assert body["suggested"]["target_scenario_keys"] == [keys[0]]
+        assert body["suggested"]["protected_scenario_keys"] == [keys[2]]
+        assert body["excluded_without_sub_goal_count"] == 1
 
     @pytest.mark.parametrize("all_skipped", [False, True])
     def test_launch_options_does_not_mark_skipped_required_eval_as_passed(
@@ -4037,6 +4093,122 @@ class TestUserApi:
         # Nothing was pushed, and no reason was recorded.
         assert _git(github.bare, "for-each-ref", "refs/heads/futureagi") == ""
         assert self._override(browser_client, fix_run)["reason"] == ""
+
+
+def test_variations_progress_in_detail_and_list_with_bounded_queries(
+    auth_client, user, workspace, storage, environment, source_run
+):
+    from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+    def built_env(key):
+        job = _environment(user, workspace, key, storage)
+        _proved_on(job, job.environment_version)
+        return job
+
+    def attach_writing_events(env, run, submitted):
+        conv, _ = HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=env,
+            defaults={"organization": env.organization, "workspace": env.workspace},
+        )
+        msg_seq = (
+            HostedHarnessConversationMessage.no_workspace_objects.filter(
+                conversation=conv
+            )
+            .order_by("-sequence")
+            .values_list("sequence", flat=True)
+            .first()
+            or 0
+        ) + 1
+        seq_base = (
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                conversation=conv
+            )
+            .order_by("-sequence")
+            .values_list("sequence", flat=True)
+            .first()
+            or 0
+        )
+        msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+            conversation=conv,
+            sequence=msg_seq,
+            role=HostedHarnessConversationMessage.Role.USER,
+            client_request_id=f"fix-{run.id}-variations",
+            content="write variations",
+            payload={"from_platform": True},
+        )
+        now = timezone.now()
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id=f"api-var-{run.id}-start",
+            conversation=conv,
+            sequence=seq_base + 1,
+            kind="turn_started",
+            payload={"command_message_id": str(msg.id)},
+            digest="sha256:" + "1" * 64,
+            emitted_at=now - timedelta(seconds=90),
+        )
+        for idx in range(submitted):
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"api-var-{run.id}-tool-{idx}",
+                conversation=conv,
+                sequence=seq_base + 2 + idx,
+                kind="tool_started",
+                payload={"tool": "submit_scenario"},
+                digest="sha256:" + f"{seq_base + 2 + idx:064d}",
+                emitted_at=now - timedelta(seconds=60),
+            )
+
+    env_2 = built_env("fix-var-prog-2")
+    env_3 = built_env("fix-var-prog-3")
+    src_2 = _run(env_2, key="src-2")
+    src_3 = _run(env_3, key="src-3")
+    _receipts(src_2, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+    _receipts(src_3, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+
+    run_1 = _fix_run(
+        source_run, state=AgentFixRun.State.RUNNING, step=FixStep.VARIATIONS
+    )
+    attach_writing_events(environment, run_1, submitted=2)
+    run_2 = _fix_run(src_2, state=AgentFixRun.State.READY, step=FixStep.VARIATIONS)
+    run_3 = _fix_run(src_3, state=AgentFixRun.State.READY, step=FixStep.VARIATIONS)
+    settled = _fix_run(
+        source_run, state=AgentFixRun.State.TOO_FEW_CASES, step=FixStep.VARIATIONS
+    )
+
+    detail = auth_client.get(f"{BASE}/{run_1.id}/").json()
+    assert detail["variations_progress"] == {
+        "phase": "writing",
+        "target_count": 3,
+        "submitted_count": 2,
+        "written_count": 0,
+        "checked_count": 0,
+        "check_total": 0,
+        "elapsed_seconds": detail["variations_progress"]["elapsed_seconds"],
+    }
+    assert detail["variations_progress"]["elapsed_seconds"] >= 85
+    assert (
+        auth_client.get(f"{BASE}/{settled.id}/").json()["variations_progress"] is None
+    )
+
+    with CaptureQueriesContext(connection) as one_cap:
+        one_listed = auth_client.get(f"{BASE}/").json()
+    by_id_one = {row["id"]: row for row in one_listed["results"]}
+    assert by_id_one[str(run_1.id)]["variations_progress"]["submitted_count"] == 2
+    assert by_id_one[str(settled.id)]["variations_progress"] is None
+
+    # Activate writing runs on env_2 and env_3 too; query count must remain identical.
+    AgentFixRun.no_workspace_objects.filter(id__in=[run_2.id, run_3.id]).update(
+        state=AgentFixRun.State.RUNNING
+    )
+    attach_writing_events(env_2, run_2, submitted=1)
+    attach_writing_events(env_3, run_3, submitted=3)
+
+    with CaptureQueriesContext(connection) as multi_cap:
+        multi_listed = auth_client.get(f"{BASE}/").json()
+    assert len(multi_cap.captured_queries) == len(one_cap.captured_queries)
+    by_id_multi = {row["id"]: row for row in multi_listed["results"]}
+    assert by_id_multi[str(run_1.id)]["variations_progress"]["submitted_count"] == 2
+    assert by_id_multi[str(run_2.id)]["variations_progress"]["submitted_count"] == 1
+    assert by_id_multi[str(run_3.id)]["variations_progress"]["submitted_count"] == 3
 
 
 def test_a_plan_refusal_names_the_feature_epoch():

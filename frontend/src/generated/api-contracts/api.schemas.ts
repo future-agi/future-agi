@@ -16094,6 +16094,12 @@ export interface SkillsHubConflictDetailApi {
   retry_at?: string | null;
   /** @minLength 1 */
   reason?: string;
+  /** @minLength 1 */
+  latest_digest?: string | null;
+  /** @minLength 1 */
+  candidate_digest?: string;
+  /** @minLength 1 */
+  expected_head_digest?: string | null;
 }
 
 export type SkillsHubCheckApiSeverity =
@@ -21422,6 +21428,14 @@ export interface SkillsHubPushRequestApi {
   /** @maxItems 20 */
   tags?: string[];
   acknowledge_warnings?: boolean;
+  /** @minimum 1 */
+  expected_head_version?: number | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  expected_head_digest?: string | null;
+  dry_run?: boolean;
 }
 
 export type SkillsHubPushResultApiEvidence = {
@@ -21459,9 +21473,93 @@ export interface SkillsHubPushResultApi {
   unchanged: boolean;
 }
 
+export type SkillsHubPushPreviewApiAction =
+  (typeof SkillsHubPushPreviewApiAction)[keyof typeof SkillsHubPushPreviewApiAction];
+
+export const SkillsHubPushPreviewApiAction = {
+  create: "create",
+  publish: "publish",
+  unchanged: "unchanged",
+} as const;
+
+export type SkillsHubPushPreviewApiChanges = {
+  added: number;
+  removed: number;
+  modified: number;
+  unchanged: number;
+} | null;
+
+export interface SkillsHubPushPreviewApi {
+  dry_run: boolean;
+  action: SkillsHubPushPreviewApiAction;
+  /** @minLength 1 */
+  name: string;
+  skill_id: string | null;
+  head_version: number | null;
+  /** @minLength 1 */
+  head_digest: string | null;
+  release_revision: number;
+  /** @minLength 1 */
+  candidate_digest: string;
+  next_version: number | null;
+  labels: string[];
+  tags: string[];
+  file_count: number;
+  total_bytes: number;
+  changes: SkillsHubPushPreviewApiChanges;
+  checks: SkillsHubChecksResultApi;
+}
+
+export type SkillsHubPushOutcomeApi =
+  | SkillsHubPushResultApi
+  | SkillsHubPushPreviewApi;
+
+export interface SkillsPushOutcomeResponseApi {
+  status: boolean;
+  result: SkillsHubPushOutcomeApi;
+}
+
 export interface SkillsPushResultResponseApi {
   status: boolean;
   result: SkillsHubPushResultApi;
+}
+
+export type SkillsUnprocessableErrorApiType =
+  | (typeof SkillsUnprocessableErrorApiType)[keyof typeof SkillsUnprocessableErrorApiType]
+  | null;
+
+export const SkillsUnprocessableErrorApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type SkillsUnprocessableErrorApiDetails = { [key: string]: string[] };
+
+export type SkillsHubUnprocessableDetailApi =
+  | SkillsHubChecksResultApi
+  | { [key: string]: unknown };
+
+export interface SkillsUnprocessableErrorApi {
+  status?: boolean;
+  type?: SkillsUnprocessableErrorApiType;
+  code?: string | null;
+  detail: SkillsHubUnprocessableDetailApi;
+  result?: string | null;
+  message?: string | null;
+  error?: string | null;
+  attr?: string | null;
+  details?: SkillsUnprocessableErrorApiDetails;
 }
 
 export type SkillsContextAuthoredItemApiSubjectKind =
@@ -28576,6 +28674,30 @@ export interface AgentFixCheckRunApi {
   readonly cost_credits?: number | null;
 }
 
+export type AgentFixVariationsProgressApiPhase =
+  (typeof AgentFixVariationsProgressApiPhase)[keyof typeof AgentFixVariationsProgressApiPhase];
+
+export const AgentFixVariationsProgressApiPhase = {
+  writing: "writing",
+  checking: "checking",
+} as const;
+
+export interface AgentFixVariationsProgressApi {
+  phase: AgentFixVariationsProgressApiPhase;
+  /** @minimum 0 */
+  target_count: number;
+  /** @minimum 0 */
+  submitted_count: number;
+  /** @minimum 0 */
+  written_count: number;
+  /** @minimum 0 */
+  checked_count: number;
+  /** @minimum 0 */
+  check_total: number;
+  /** @minimum 0 */
+  elapsed_seconds: number;
+}
+
 export type AgentFixCandidateApiOutcome =
   (typeof AgentFixCandidateApiOutcome)[keyof typeof AgentFixCandidateApiOutcome];
 
@@ -28661,6 +28783,7 @@ export interface AgentFixRunApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateApi[];
   started_at?: string | null;
   finished_at?: string | null;
@@ -28934,6 +29057,11 @@ export interface AgentFixLaunchOptionsApi {
   locked_version_label: string | null;
   agent_constraints?: AgentEpochConstraintsApi;
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
+  /**
+   * Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.
+   * @minimum 0
+   */
+  excluded_without_sub_goal_count?: number;
 }
 
 export interface AgentFixVerifyCreateApi {
@@ -29128,6 +29256,7 @@ export interface AgentFixRunDetailApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateDetailApi[];
   started_at?: string | null;
   finished_at?: string | null;
