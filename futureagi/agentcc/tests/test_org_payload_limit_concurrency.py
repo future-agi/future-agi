@@ -552,7 +552,7 @@ def test_every_write_path_acquires_org_payload_lock(auth_client, organization) -
         organization=organization, version=1, is_active=True
     )
     cred_a = _seed_credential(organization, "provider-a")
-    cred_b = _seed_credential(organization, "provider-b")
+    _seed_credential(organization, "provider-b")
     expected_key = _expected_lock_id(organization.id)
 
     def assert_locked(call: Any, expected_statuses: tuple[int, ...] = (200,)) -> Any:
