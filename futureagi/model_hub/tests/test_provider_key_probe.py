@@ -98,3 +98,27 @@ def test_validate_provider_api_key_allows_deepgram_403_and_skips_when_disabled(
         side_effect=AssertionError("should not probe when disabled"),
     ):
         validate_provider_api_key("openai", "sk-test-disabled")
+
+
+def test_validate_provider_api_key_honors_env_disable_and_google_header(
+    settings, monkeypatch
+):
+    settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
+    monkeypatch.setenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", "false")
+    with patch(
+        "model_hub.utils.provider_key_probe.requests.get",
+        side_effect=AssertionError("env disable must skip network probe"),
+    ):
+        validate_provider_api_key("openai", "sk-offline-ok")
+
+    monkeypatch.delenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", raising=False)
+    with patch(
+        "model_hub.utils.provider_key_probe.requests.get",
+        return_value=SimpleNamespace(status_code=200),
+    ) as mock_get:
+        validate_provider_api_key("gemini", "AIza-header-only")
+
+    args, kwargs = mock_get.call_args
+    assert "AIza-header-only" not in args[0]
+    assert kwargs["params"] is None
+    assert kwargs["headers"] == {"x-goog-api-key": "AIza-header-only"}

@@ -13,6 +13,7 @@ Security invariants:
 
 from __future__ import annotations
 
+import os
 from http import HTTPStatus
 from typing import Any
 
@@ -111,7 +112,15 @@ def _google_key_rejected(response: Any) -> bool:
 
 
 def should_validate_provider_keys_on_save() -> bool:
-    """Whether save-time upstream key probing is enabled in this environment."""
+    """Whether save-time upstream key probing is enabled in this environment.
+
+    Operators on offline/air-gapped installs may set
+    ``VALIDATE_PROVIDER_KEYS_ON_SAVE=false`` in the environment to disable
+    outbound provider validation calls.
+    """
+    env_override = os.environ.get("VALIDATE_PROVIDER_KEYS_ON_SAVE")
+    if env_override is not None and env_override.strip() != "":
+        return env_override.strip().lower() not in ("0", "false", "no", "off")
     return bool(
         getattr(
             settings,
@@ -148,7 +157,7 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> None
         headers["x-api-key"] = secret
         headers["anthropic-version"] = "2023-06-01"
     elif auth_mode == "google":
-        params = {"key": secret}
+        headers["x-goog-api-key"] = secret
     elif auth_mode == "deepgram":
         headers["Authorization"] = f"Token {secret}"
 
