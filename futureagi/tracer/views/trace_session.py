@@ -581,7 +581,8 @@ def _merge_session_attribute_sources(attr_row: dict) -> dict:
             if map_name == "attrs_bool":
                 value = bool(value)
             attrs.setdefault(key, value)
-    return stored_file_attributes(attrs, ch_numbers=True)
+    merged: dict = stored_file_attributes(attrs, ch_numbers=True)
+    return merged
 
 
 def _aggregate_session_attribute_rows(rows):
