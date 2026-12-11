@@ -743,7 +743,9 @@ def release(
                             exc_info=True,
                         )
                 try:
-                    absent = provider.delete(sandbox, timeout=120, wait=True) is not False
+                    absent = (
+                        provider.delete(sandbox, timeout=120, wait=True) is not False
+                    )
                 except SandboxNotFoundError:
                     absent = True
                 if fix_run is not None and absent:

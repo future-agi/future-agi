@@ -101,6 +101,7 @@ from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
     APPROVED_DESIGN_NOT_USED,
     APPROVED_DESIGN_NOT_USED_MESSAGE,
+    AlreadyLaunched,
     HostedHarnessError,
     LaunchStopped,
     NothingToLaunch,
@@ -171,6 +172,7 @@ from simulate.services.sandbox_admission import (
     delete_provider_sandbox_confirm_gone,
     get_slot_wait_metadata,
     get_waiting_slot_enqueued_at,
+    is_slot_superseded,
     refresh_acquiring_lease,
     release_slot,
     release_slot_by_provider_ref,
@@ -4941,18 +4943,8 @@ class HostedHarnessGateway:
     ) -> bool:
         if abort_event is not None and abort_event.is_set():
             return False
-        if slot_id:
-            row = (
-                SandboxSlot._base_manager.filter(id=slot_id)
-                .values("state", "release_reason")
-                .first()
-            )
-            if (
-                row is not None
-                and row["state"] == SandboxSlot.State.RELEASED
-                and row["release_reason"] != "lease_expired"
-            ):
-                return False
+        if slot_id and is_slot_superseded(slot_id):
+            return False
         return True
 
     @staticmethod
@@ -4964,15 +4956,23 @@ class HostedHarnessGateway:
         if slot_id:
             row = (
                 SandboxSlot._base_manager.filter(id=slot_id)
-                .values("state", "release_reason")
+                .values("state", "release_reason", "kind", "owner_id", "created_at")
                 .first()
             )
-            if (
-                row is not None
-                and row["state"] == SandboxSlot.State.RELEASED
-                and row["release_reason"] in ("pre_attempt_retry", "canceled")
-            ):
-                return False
+            if row is not None and row["state"] == SandboxSlot.State.RELEASED:
+                if row["release_reason"] in (
+                    "pre_attempt_retry",
+                    "canceled",
+                    "terminal",
+                    "launch_failed",
+                    "launch_aborted",
+                    "superseded",
+                ):
+                    return False
+                if row["release_reason"] == "lease_expired" and is_slot_superseded(
+                    slot_id, prior=row
+                ):
+                    return False
         return True
 
     def launch(
@@ -4987,12 +4987,14 @@ class HostedHarnessGateway:
         from simulate.services.harness_versioning import assembly as bundle_cache
 
         effective_abort = abort_event if abort_event is not None else threading.Event()
-        slot_state: dict[str, Any] = {"slot_id": slot_id, "handled": False}
+        slot_state: dict[str, Any] = {
+            "slot_id": slot_id,
+            "handled": False,
+            "transitioning": False,
+        }
         if slot_id and (
             effective_abort.is_set()
-            or not refresh_acquiring_lease(
-                slot_id, ttl_seconds=ACQUIRING_LEASE_SECONDS
-            )
+            or not refresh_acquiring_lease(slot_id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
         ):
             slot_state["handled"] = True
             self._raise_for_aborted_launch(
@@ -5000,7 +5002,11 @@ class HostedHarnessGateway:
             )
         try:
             with slot_lease_heartbeat(
-                lambda: slot_state["slot_id"] if not slot_state["handled"] else None,
+                lambda: (
+                    slot_state["slot_id"]
+                    if not (slot_state["handled"] or slot_state["transitioning"])
+                    else None
+                ),
                 acquiring=True,
                 lease_seconds=ACQUIRING_LEASE_SECONDS,
                 on_lost=effective_abort.set,
@@ -5048,7 +5054,7 @@ class HostedHarnessGateway:
                 settled = HostedHarnessAttempt.no_workspace_objects.select_related(
                     "job"
                 ).get(id=decision.attempt_id)
-                raise NothingToLaunch(settled)
+                raise AlreadyLaunched(settled)
             if decision.admitted and decision.slot_id:
                 return decision.slot_id
             if supports_capacity_deferral:
@@ -5646,10 +5652,7 @@ class HostedHarnessGateway:
                 except NothingToLaunch as settled:
                     if settled.attempt is None:
                         raise
-                    if (
-                        getattr(settled.attempt.job, "state", None)
-                        in _ENDED_JOB_STATES
-                    ):
+                    if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
                         _release_remote_browser_semaphore_best_effort(
                             settled.attempt.job
                         )
@@ -5759,10 +5762,7 @@ class HostedHarnessGateway:
                 except NothingToLaunch as settled:
                     if settled.attempt is None:
                         raise
-                    if (
-                        getattr(settled.attempt.job, "state", None)
-                        in _ENDED_JOB_STATES
-                    ):
+                    if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
                         _release_remote_browser_semaphore_best_effort(
                             settled.attempt.job
                         )
@@ -5818,54 +5818,55 @@ class HostedHarnessGateway:
                             supports_capacity_deferral=supports_capacity_deferral,
                         )
                     retry_after = float(exc.retry_after_seconds or 5.0)
-                    if exc.unverified_sandbox_id:
-                        prior_enqueued_at, prior_alerted_at = get_slot_wait_metadata(
-                            slot_id
-                        )
-                        activated = activate_slot(
-                            slot_id,
-                            provider_ref=exc.unverified_sandbox_id,
-                            ttl_seconds=ttl_seconds,
-                            kind=SandboxSlot.Kind.HOSTED_JOB,
-                            owner_id=str(job.id),
-                            organization_id=job.organization_id,
-                            is_fix_check_run=bool(job.fix_run_id),
-                        )
-                        if not activated:
-                            try:
-                                delete_provider_sandbox_confirm_gone(
-                                    self.client, str(exc.unverified_sandbox_id)
-                                )
-                            except Exception:
-                                logger.exception(
-                                    "superseded launch unverified sandbox cleanup failed job=%s provider_ref=%s",
-                                    job.id,
-                                    exc.unverified_sandbox_id,
-                                )
-                            slot_state["handled"] = True
-                            self._raise_for_aborted_launch(
-                                job.id,
-                                supports_capacity_deferral=supports_capacity_deferral,
+                    slot_state["transitioning"] = True
+                    try:
+                        if exc.unverified_sandbox_id:
+                            prior_enqueued_at, prior_alerted_at = (
+                                get_slot_wait_metadata(slot_id)
                             )
-                        defer_slot_for_rate_limit(
-                            None,
-                            job=job,
-                            retry_after_seconds=retry_after,
-                            preserve_enqueued_at=prior_enqueued_at,
-                            preserve_max_wait_alerted_at=prior_alerted_at,
-                        )
-                        slot_id = None
-                        slot_state["slot_id"] = None
-                        slot_state["handled"] = True
-                    else:
-                        defer_slot_for_rate_limit(
-                            slot_id, job=job, retry_after_seconds=retry_after
-                        )
-                        slot_state["handled"] = True
-                    if (
-                        not supports_capacity_deferral
-                        and inline_rate_limit_retries > 0
-                    ):
+                            activated = activate_slot(
+                                slot_id,
+                                provider_ref=exc.unverified_sandbox_id,
+                                ttl_seconds=ttl_seconds,
+                                kind=SandboxSlot.Kind.HOSTED_JOB,
+                                owner_id=str(job.id),
+                                organization_id=job.organization_id,
+                                is_fix_check_run=bool(job.fix_run_id),
+                            )
+                            if not activated:
+                                try:
+                                    delete_provider_sandbox_confirm_gone(
+                                        self.client, str(exc.unverified_sandbox_id)
+                                    )
+                                except Exception:
+                                    logger.exception(
+                                        "superseded launch unverified sandbox cleanup failed job=%s provider_ref=%s",
+                                        job.id,
+                                        exc.unverified_sandbox_id,
+                                    )
+                                slot_state["handled"] = True
+                                self._raise_for_aborted_launch(
+                                    job.id,
+                                    supports_capacity_deferral=supports_capacity_deferral,
+                                )
+                            defer_slot_for_rate_limit(
+                                None,
+                                job=job,
+                                retry_after_seconds=retry_after,
+                                preserve_enqueued_at=prior_enqueued_at,
+                                preserve_max_wait_alerted_at=prior_alerted_at,
+                            )
+                            slot_id = None
+                            slot_state["slot_id"] = None
+                            slot_state["handled"] = True
+                        else:
+                            defer_slot_for_rate_limit(
+                                slot_id, job=job, retry_after_seconds=retry_after
+                            )
+                            slot_state["handled"] = True
+                    finally:
+                        slot_state["transitioning"] = False
+                    if not supports_capacity_deferral and inline_rate_limit_retries > 0:
                         if effective_abort.is_set():
                             self._raise_for_aborted_launch(
                                 job.id, supports_capacity_deferral=False
@@ -5873,9 +5874,21 @@ class HostedHarnessGateway:
                         inline_rate_limit_retries -= 1
                         floor = max(5.0, min(15.0, retry_after))
                         time.sleep(random.uniform(floor * 0.5, floor))
-                        slot_id = self._acquire_slot_inline_for_launch(
-                            job, supports_capacity_deferral=False
-                        )
+                        try:
+                            slot_id = self._acquire_slot_inline_for_launch(
+                                job, supports_capacity_deferral=False
+                            )
+                        except NothingToLaunch as settled:
+                            if settled.attempt is None:
+                                raise
+                            if (
+                                getattr(settled.attempt.job, "state", None)
+                                in _ENDED_JOB_STATES
+                            ):
+                                _release_remote_browser_semaphore_best_effort(
+                                    settled.attempt.job
+                                )
+                            return settled.attempt, False
                         slot_state["slot_id"] = slot_id
                         slot_state["handled"] = False
                         refresh_acquiring_lease(
@@ -5887,6 +5900,9 @@ class HostedHarnessGateway:
                         str(exc), retry_after_seconds=retry_after
                     ) from exc
                 except Exception as exc:
+                    logger.exception(
+                        "hosted_harness_sandbox_create_failed job=%s", job.id
+                    )
                     unverified_id = getattr(exc, "unverified_sandbox_id", None)
                     if not self._owns_launch_slot(slot_id, effective_abort):
                         if unverified_id:
@@ -5905,35 +5921,39 @@ class HostedHarnessGateway:
                             job.id,
                             supports_capacity_deferral=supports_capacity_deferral,
                         )
-                    if unverified_id:
-                        activated = activate_slot(
-                            slot_id,
-                            provider_ref=unverified_id,
-                            ttl_seconds=ttl_seconds,
-                            kind=SandboxSlot.Kind.HOSTED_JOB,
-                            owner_id=str(job.id),
-                            organization_id=job.organization_id,
-                            is_fix_check_run=bool(job.fix_run_id),
-                        )
-                        if not activated:
-                            try:
-                                delete_provider_sandbox_confirm_gone(
-                                    self.client, str(unverified_id)
-                                )
-                            except Exception:
-                                logger.exception(
-                                    "superseded launch unverified sandbox cleanup failed job=%s provider_ref=%s",
-                                    job.id,
-                                    unverified_id,
-                                )
-                            slot_state["handled"] = True
-                            self._raise_for_aborted_launch(
-                                job.id,
-                                supports_capacity_deferral=supports_capacity_deferral,
+                    slot_state["transitioning"] = True
+                    try:
+                        if unverified_id:
+                            activated = activate_slot(
+                                slot_id,
+                                provider_ref=unverified_id,
+                                ttl_seconds=ttl_seconds,
+                                kind=SandboxSlot.Kind.HOSTED_JOB,
+                                owner_id=str(job.id),
+                                organization_id=job.organization_id,
+                                is_fix_check_run=bool(job.fix_run_id),
                             )
-                    else:
-                        release_slot(slot_id, reason="create_failed")
-                    slot_state["handled"] = True
+                            if not activated:
+                                try:
+                                    delete_provider_sandbox_confirm_gone(
+                                        self.client, str(unverified_id)
+                                    )
+                                except Exception:
+                                    logger.exception(
+                                        "superseded launch unverified sandbox cleanup failed job=%s provider_ref=%s",
+                                        job.id,
+                                        unverified_id,
+                                    )
+                                slot_state["handled"] = True
+                                self._raise_for_aborted_launch(
+                                    job.id,
+                                    supports_capacity_deferral=supports_capacity_deferral,
+                                )
+                        else:
+                            release_slot(slot_id, reason="create_failed")
+                        slot_state["handled"] = True
+                    finally:
+                        slot_state["transitioning"] = False
                     try:
                         capability = register_attempt(
                             job.id,
@@ -5988,32 +6008,40 @@ class HostedHarnessGateway:
                         job.id,
                         sandbox.id,
                     )
-                if gone:
-                    release_slot(slot_id, reason="launch_aborted")
-                else:
-                    activate_slot(
-                        slot_id,
-                        provider_ref=str(sandbox.id),
-                        ttl_seconds=ttl_seconds,
-                        kind=SandboxSlot.Kind.HOSTED_JOB,
-                        owner_id=str(job.id),
-                        organization_id=job.organization_id,
-                        is_fix_check_run=bool(job.fix_run_id),
-                    )
-                slot_state["handled"] = True
+                slot_state["transitioning"] = True
+                try:
+                    if gone:
+                        release_slot(slot_id, reason="launch_aborted")
+                    else:
+                        activate_slot(
+                            slot_id,
+                            provider_ref=str(sandbox.id),
+                            ttl_seconds=ttl_seconds,
+                            kind=SandboxSlot.Kind.HOSTED_JOB,
+                            owner_id=str(job.id),
+                            organization_id=job.organization_id,
+                            is_fix_check_run=bool(job.fix_run_id),
+                        )
+                    slot_state["handled"] = True
+                finally:
+                    slot_state["transitioning"] = False
                 self._raise_for_aborted_launch(
                     job.id, supports_capacity_deferral=supports_capacity_deferral
                 )
-            activated = activate_slot(
-                slot_id,
-                provider_ref=str(sandbox.id),
-                ttl_seconds=ttl_seconds,
-                kind=SandboxSlot.Kind.HOSTED_JOB,
-                owner_id=str(job.id),
-                organization_id=job.organization_id,
-                is_fix_check_run=bool(job.fix_run_id),
-            )
-            slot_state["handled"] = True
+            slot_state["transitioning"] = True
+            try:
+                activated = activate_slot(
+                    slot_id,
+                    provider_ref=str(sandbox.id),
+                    ttl_seconds=ttl_seconds,
+                    kind=SandboxSlot.Kind.HOSTED_JOB,
+                    owner_id=str(job.id),
+                    organization_id=job.organization_id,
+                    is_fix_check_run=bool(job.fix_run_id),
+                )
+                slot_state["handled"] = True
+            finally:
+                slot_state["transitioning"] = False
             if not activated:
                 try:
                     delete_provider_sandbox_confirm_gone(self.client, str(sandbox.id))
@@ -7292,10 +7320,9 @@ class HostedHarnessGateway:
         )
 
         chat_owner = str(conversation.id)
-        caller_enqueued_at = (
-            get_waiting_slot_enqueued_at(SandboxSlot.Kind.CHAT, chat_owner)
-            or getattr(conversation, "created_at", None)
-        )
+        caller_enqueued_at = get_waiting_slot_enqueued_at(
+            SandboxSlot.Kind.CHAT, chat_owner
+        ) or getattr(conversation, "created_at", None)
         chat_slot = acquire_platform_slot(
             SandboxSlot.Kind.CHAT,
             chat_owner,

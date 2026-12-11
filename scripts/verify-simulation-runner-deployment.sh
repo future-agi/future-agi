@@ -369,17 +369,50 @@ verify_runner_env() {
                 contract_fail "$opt_int must be a positive integer (empty assignment kills startup)"
         fi
     done
+    if runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS || \
+        runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS; then
+        local poll_min=5 poll_max=15
+        if runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS; then
+            poll_min=$(runner_env_value HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS)
+        fi
+        if runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS; then
+            poll_max=$(runner_env_value HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS)
+        fi
+        if [[ "$poll_min" =~ ^[1-9][0-9]*$ && "$poll_max" =~ ^[1-9][0-9]*$ ]] && \
+            ((poll_max < poll_min)); then
+            contract_fail "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS ($poll_max) must be >=" \
+                "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS ($poll_min)"
+        fi
+    fi
     if runner_env_assigned HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT; then
         value=$(runner_env_value HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT)
         [[ "$value" =~ ^[0-9]+$ ]] && ((value >= 0 && value <= 50)) || \
             contract_fail "HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT must be an integer 0..50"
     fi
-    local opt_json
+    local opt_json allow_empty
     for opt_json in HOSTED_SANDBOX_MAX_JOBS_BY_PLAN HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES; do
         if runner_env_assigned "$opt_json"; then
             value=$(runner_env_value "$opt_json")
-            [[ -n "$value" ]] || \
-                contract_fail "$opt_json must be a non-empty JSON object when assigned"
+            allow_empty=0
+            [[ "$opt_json" == "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES" ]] && allow_empty=1
+            if [[ -z "$value" ]]; then
+                contract_fail "$opt_json must be a JSON object when assigned (empty assignment fails validation)"
+            elif ! python3 -I - "$value" "$allow_empty" <<'PY' >/dev/null 2>&1
+import json, sys
+raw = sys.argv[1].strip()
+allow_empty = sys.argv[2] == "1"
+parsed = json.loads(raw)
+if not isinstance(parsed, dict) or (not allow_empty and not parsed):
+    raise SystemExit(1)
+for k, v in parsed.items():
+    if not isinstance(k, str) or not k.strip():
+        raise SystemExit(1)
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        raise SystemExit(1)
+PY
+            then
+                contract_fail "$opt_json must be a valid JSON object mapping non-empty string keys to positive integers"
+            fi
         fi
     done
     if ((${#contract_failures[@]} > 0)); then

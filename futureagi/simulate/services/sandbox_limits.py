@@ -42,16 +42,17 @@ class NullOrgPlanTierResolver:
         return None
 
 
-_resolver: OrgPlanTierResolver = NullOrgPlanTierResolver()
+_RESOLVER_STATE: dict[str, OrgPlanTierResolver] = {
+    "resolver": NullOrgPlanTierResolver()
+}
 
 
 def register_org_plan_tier_resolver(resolver: OrgPlanTierResolver) -> None:
-    global _resolver
-    _resolver = resolver
+    _RESOLVER_STATE["resolver"] = resolver
 
 
 def get_org_plan_tier_resolver() -> OrgPlanTierResolver:
-    return _resolver
+    return _RESOLVER_STATE["resolver"]
 
 
 def clear_plan_tier_cache(organization_id: UUID | str | None = None) -> None:
@@ -170,7 +171,7 @@ def _cached_org_plan_tier(organization_id: UUID) -> tuple[bool, str | None]:
         return True, tier
 
     try:
-        tier = _resolver.get_org_plan_tier(organization_id)
+        tier = _RESOLVER_STATE["resolver"].get_org_plan_tier(organization_id)
     except Exception:
         logger.exception(
             "sandbox_org_plan_tier_resolve_failed",

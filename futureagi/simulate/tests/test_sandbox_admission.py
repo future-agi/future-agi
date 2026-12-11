@@ -1212,8 +1212,11 @@ def test_max_wait_exceeded_notice_deduped_alert_and_timestamp_preservation(setti
     assert serialized["status"]["capacity_queue"]["max_wait_seconds"] == 300
     assert serialized["status"]["capacity_queue"]["wait_exceeded"] is True
 
+    from structlog.testing import capture_logs
+
     slack_messages: list[str] = []
     with (
+        capture_logs() as cap_logs,
         patch(
             "simulate.services.sandbox_alerts.send_critical_slack_notification",
             side_effect=lambda msg, **_kw: slack_messages.append(msg) or True,
@@ -1228,6 +1231,14 @@ def test_max_wait_exceeded_notice_deduped_alert_and_timestamp_preservation(setti
     assert stats2["alerts_max_wait"] == 0
     assert len(slack_messages) == 1
     assert "Secret Customer Org Name" not in slack_messages[0]
+    max_wait_events = [
+        e
+        for e in cap_logs
+        if e.get("event") == "sandbox_capacity_job_max_wait_exceeded"
+    ]
+    assert len(max_wait_events) == 1
+    for entry in cap_logs:
+        assert "Secret Customer Org Name" not in str(entry)
     old_job.refresh_from_db()
     assert old_job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
     slot = SandboxSlot.no_workspace_objects.get(
@@ -1312,8 +1323,11 @@ def test_queue_length_and_oldest_wait_alerts_dedupe_reset_batching_and_fault_iso
         ).update(enqueued_at=now - timedelta(seconds=150 - i))
         waiters.append(j)
 
+    from structlog.testing import capture_logs
+
     sent: list[str] = []
     with (
+        capture_logs() as cap_logs,
         patch(
             "simulate.services.sandbox_alerts.send_critical_slack_notification",
             side_effect=lambda msg, **_kw: sent.append(msg) or True,
@@ -1326,6 +1340,14 @@ def test_queue_length_and_oldest_wait_alerts_dedupe_reset_batching_and_fault_iso
     assert s1["alerts_oldest_wait"] == 1
     assert s2["alerts_queue_length"] == 0
     assert s2["alerts_oldest_wait"] == 0
+    seen_events = {e.get("event") for e in cap_logs}
+    assert {
+        "sandbox_capacity_queue_length_alert",
+        "sandbox_capacity_oldest_wait_alert",
+        "sandbox_capacity_queue_snapshot",
+    } <= seen_events
+    for entry in cap_logs:
+        assert "alert-org" not in str(entry)
 
     # Drain below thresholds -> reconciler clears dedupe keys -> re-breach alerts immediately.
     SandboxSlot.no_workspace_objects.filter(
@@ -1466,10 +1488,11 @@ def test_dead_acquiring_worker_frees_slot_within_two_minutes_and_released_reviva
             provider_ref=f"sbx-refused-{reason}", state=SandboxSlot.State.ACTIVE
         ).exists()
 
+    live_job = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
     expired_slot = SandboxSlot.no_workspace_objects.create(
         organization=org,
         kind=SandboxSlot.Kind.HOSTED_JOB,
-        owner_id=str(uuid.uuid4()),
+        owner_id=str(live_job.id),
         state=SandboxSlot.State.RELEASED,
         release_reason="lease_expired",
         released_at=timezone.now(),
@@ -2011,3 +2034,458 @@ def test_activate_slot_refreshes_acquired_at_so_long_launch_is_not_reaped_as_orp
     assert slot_w2.state == SandboxSlot.State.ACQUIRING
     job2.refresh_from_db()
     assert job2.state == HostedHarnessJob.State.ADMITTED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_lease_expired_then_recover_or_release_and_retry_slot_fences_stale_worker(
+    settings,
+):
+    import asyncio
+    import threading
+
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.temporal.activities.hosted_harness_gateway import (
+        recover_or_release_hosted_harness_launch,
+    )
+    from simulate.temporal.types.hosted_harness_gateway import (
+        HostedHarnessLaunchRecoveryInput,
+    )
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    org = _make_org("lease-expired-fence-org")
+
+    # 1. Lease expires at 75s before 90s Temporal timeout -> recover_or_release must
+    #    fence slot_1 from lease_expired to pre_attempt_retry.
+    job1 = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
+    dec1 = sandbox_admission.try_acquire_hosted_job_slot(str(job1.id))
+    assert dec1.admitted and dec1.slot_id is not None
+    past = timezone.now() - timedelta(seconds=10)
+    SandboxSlot.no_workspace_objects.filter(id=dec1.slot_id).update(
+        lease_expires_at=past
+    )
+    assert sandbox_admission._expire_stale_leases(timezone.now()) >= 1
+    slot1 = SandboxSlot.no_workspace_objects.get(id=dec1.slot_id)
+    assert slot1.state == SandboxSlot.State.RELEASED
+    assert slot1.release_reason == "lease_expired"
+
+    asyncio.run(
+        recover_or_release_hosted_harness_launch(
+            HostedHarnessLaunchRecoveryInput(job_id=str(job1.id), slot_id=str(slot1.id))
+        )
+    )
+    slot1.refresh_from_db()
+    assert slot1.release_reason == "pre_attempt_retry"
+
+    # 2. Even if slot_1 is still RELEASED (lease_expired) and Retry #2 has already
+    #    claimed a WAITING slot_2, stale Worker #1 (with abort_event UNSET) must be
+    #    refused by activate_slot, defer_slot_for_rate_limit, _owns_launch_slot, and
+    #    _owns_certify_release.
+    job2 = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
+    dec_a = sandbox_admission.try_acquire_hosted_job_slot(str(job2.id))
+    assert dec_a.admitted and dec_a.slot_id is not None
+    SandboxSlot.no_workspace_objects.filter(id=dec_a.slot_id).update(
+        lease_expires_at=past
+    )
+    assert sandbox_admission._expire_stale_leases(timezone.now()) >= 1
+
+    slot_b = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(job2.id),
+        state=SandboxSlot.State.WAITING,
+        wait_reason=SandboxSlot.WaitReason.PLATFORM_CAPACITY,
+        enqueued_at=timezone.now(),
+    )
+    abort_unset = threading.Event()
+
+    assert HostedHarnessGateway._owns_launch_slot(dec_a.slot_id, abort_unset) is False
+    assert (
+        HostedHarnessGateway._owns_certify_release(dec_a.slot_id, abort_unset) is False
+    )
+    activated = sandbox_admission.activate_slot(
+        dec_a.slot_id,
+        provider_ref="sbx-stale-worker1",
+        ttl_seconds=600,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(job2.id),
+        organization_id=org.id,
+    )
+    assert activated is False
+    assert not SandboxSlot.no_workspace_objects.filter(
+        provider_ref="sbx-stale-worker1", state=SandboxSlot.State.ACTIVE
+    ).exists()
+
+    sandbox_admission.defer_slot_for_rate_limit(
+        dec_a.slot_id, job=job2, retry_after_seconds=5.0
+    )
+    slot_b.refresh_from_db()
+    assert slot_b.state == SandboxSlot.State.WAITING
+    assert slot_b.wait_reason == SandboxSlot.WaitReason.PLATFORM_CAPACITY
+    job2.refresh_from_db()
+    assert job2.state == HostedHarnessJob.State.ADMITTED
+
+
+@pytest.mark.django_db
+def test_delete_provider_sandbox_confirm_gone_treats_delete_not_found_as_gone():
+    from simulate.services.hosted_sandbox import SandboxNotFoundError
+
+    class _RaceDelete404Provider:
+        def get(self, provider_ref, *, request_timeout=None):
+            del request_timeout
+            return SimpleNamespace(id=provider_ref)
+
+        def delete(self, _sbx, *, timeout, wait):
+            del timeout, wait
+            raise SandboxNotFoundError("already deleted between get and delete")
+
+    provider = _RaceDelete404Provider()
+    assert (
+        sandbox_admission.delete_provider_sandbox_confirm_gone(provider, "sbx-race-404")
+        is True
+    )
+
+    org = _make_org("delete-404-reconcile-org")
+    now = timezone.now()
+    slot = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.AGENT_READING,
+        owner_id="read-race-404",
+        provider_ref="sbx-read-race-404",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=now - timedelta(minutes=5),
+        acquired_at=now - timedelta(minutes=5),
+        worker_heartbeat_at=now - timedelta(minutes=5),
+        lease_expires_at=now + timedelta(minutes=10),
+    )
+    with patch(
+        "simulate.services.sandbox_admission._reconcile_provider",
+        return_value=provider,
+    ):
+        stats = sandbox_admission.reconcile_sandbox_slots()
+    assert stats["reaped_dead_workers"] == 1
+    slot.refresh_from_db()
+    assert slot.state == SandboxSlot.State.RELEASED
+    assert slot.release_reason == "dead_worker_reaped"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_slot_lease_heartbeat_survives_dynamic_slot_rebind_without_firing_on_lost(
+    settings,
+):
+    import threading
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    org = _make_org("hb-rebind-org")
+    slot1 = sandbox_admission.acquire_platform_slot(
+        SandboxSlot.Kind.RL_SESSION, "rl-hb-1", organization_id=org.id
+    )
+    slot2 = sandbox_admission.acquire_platform_slot(
+        SandboxSlot.Kind.RL_SESSION, "rl-hb-2", organization_id=org.id
+    )
+    assert slot1 is not None and slot2 is not None
+
+    slot_ref: dict[str, object] = {"id": slot1.id}
+    lost_calls: list[bool] = []
+    entered_slot1 = threading.Event()
+    allow_slot1_finish = threading.Event()
+    renewed_slot2 = threading.Event()
+    real_refresh = sandbox_admission.refresh_acquiring_lease
+
+    def _wrapped_refresh(
+        slot_id, *, ttl_seconds=sandbox_admission.ACQUIRING_LEASE_SECONDS
+    ):
+        if str(slot_id) == str(slot1.id):
+            entered_slot1.set()
+            assert allow_slot1_finish.wait(timeout=5.0)
+            return real_refresh(slot_id, ttl_seconds=ttl_seconds)
+        ok = real_refresh(slot_id, ttl_seconds=ttl_seconds)
+        if ok and str(slot_id) == str(slot2.id):
+            renewed_slot2.set()
+        return ok
+
+    with (
+        patch.object(
+            sandbox_admission, "refresh_acquiring_lease", side_effect=_wrapped_refresh
+        ),
+        sandbox_admission.slot_lease_heartbeat(
+            lambda: slot_ref["id"],
+            acquiring=True,
+            interval_seconds=0.02,
+            on_lost=lambda: lost_calls.append(True),
+        ),
+    ):
+        assert entered_slot1.wait(timeout=5.0)
+        # Caller clears slot_ref BEFORE releasing slot1 (mirroring 429 retry transition).
+        slot_ref["id"] = None
+        sandbox_admission.release_slot(slot1.id, reason="rate_limited")
+        allow_slot1_finish.set()
+        slot_ref["id"] = slot2.id
+        assert renewed_slot2.wait(timeout=5.0)
+
+    assert lost_calls == []
+
+
+@pytest.mark.django_db
+def test_reconciler_reaps_unverified_sandbox_orphans_for_agent_fix_and_rl_session():
+    from simulate.models import AgentDefinition, AgentFixRun, RlSession
+
+    org = _make_org("orphan-fix-rl-org")
+    now = timezone.now()
+    stale_at = now - timedelta(minutes=5)
+
+    env_job = _make_job(org, state=HostedHarnessJob.State.COMPLETED)
+    agent_def = AgentDefinition.objects.create(
+        agent_name="orphan-fix-agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        languages=["en"],
+        organization=org,
+    )
+    agent_ver = agent_def.create_version(description="v1", commit_message="init")
+
+    # 1. Terminal AgentFixRun with sandbox_ref="" and ACTIVE unverified_sandbox_id slot:
+    #    Phase 2 must NOT drop it silently; Phase 4 Pass 1 must delete via provider.
+    fix_term = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        environment=env_job,
+        base_agent_version=agent_ver,
+        state=AgentFixRun.State.FAILED,
+        sandbox_ref="",
+        request={},
+    )
+    slot_fix_term = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.AGENT_FIX,
+        owner_id=str(fix_term.id),
+        provider_ref="sbx-fix-unverified-term",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=stale_at,
+        acquired_at=stale_at,
+        worker_heartbeat_at=stale_at,
+        lease_expires_at=now + timedelta(hours=1),
+    )
+
+    # 2. Active RUNNING AgentFixRun whose retry set sandbox_ref="sbx-fix-real":
+    #    orphan slot "sbx-fix-orphan" must be reaped by Pass 1 (not kept alive by Pass 2a).
+    fix_live = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        environment=env_job,
+        base_agent_version=agent_ver,
+        state=AgentFixRun.State.RUNNING,
+        sandbox_ref="sbx-fix-real",
+        request={},
+    )
+    slot_fix_orphan = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.AGENT_FIX,
+        owner_id=str(fix_live.id),
+        provider_ref="sbx-fix-orphan",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=stale_at,
+        acquired_at=stale_at,
+        worker_heartbeat_at=stale_at,
+        lease_expires_at=now + timedelta(hours=1),
+    )
+
+    # 3. Active READY RlSession whose retry set provider_ref="sbx-rl-real":
+    #    orphan slot "sbx-rl-orphan" must be reaped by Pass 1 (not kept alive by Pass 2b).
+    rl_live = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.READY,
+        provider_ref="sbx-rl-real",
+        sandbox_token="tok-live",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+    )
+    slot_rl_orphan = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.RL_SESSION,
+        owner_id=str(rl_live.id),
+        provider_ref="sbx-rl-orphan",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=stale_at,
+        acquired_at=stale_at,
+        worker_heartbeat_at=stale_at,
+        lease_expires_at=now + timedelta(hours=1),
+    )
+
+    # 4. Terminal CLOSED RlSession whose sandbox_deleted_at is already set for "sbx-rl-real",
+    #    while mismatched orphan slot "sbx-rl-unverified-term" remains ACTIVE.
+    rl_term = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.CLOSED,
+        provider_ref="sbx-rl-real",
+        sandbox_token="tok-term",
+        last_seen_at=stale_at,
+        expires_at=now + timedelta(hours=1),
+        sandbox_deleted_at=stale_at,
+    )
+    slot_rl_term = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.RL_SESSION,
+        owner_id=str(rl_term.id),
+        provider_ref="sbx-rl-unverified-term",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=stale_at,
+        acquired_at=stale_at,
+        worker_heartbeat_at=stale_at,
+        lease_expires_at=now + timedelta(hours=1),
+    )
+
+    deleted_refs: list[str] = []
+
+    class _TrackingProvider:
+        def get(self, provider_ref, *, request_timeout=None):
+            del request_timeout
+            return SimpleNamespace(id=provider_ref)
+
+        def delete(self, sbx, *, timeout, wait):
+            del timeout, wait
+            deleted_refs.append(sbx.id)
+            return True
+
+    with patch(
+        "simulate.services.sandbox_admission._reconcile_provider",
+        return_value=_TrackingProvider(),
+    ):
+        stats = sandbox_admission.reconcile_sandbox_slots()
+
+    assert set(deleted_refs) == {
+        "sbx-fix-unverified-term",
+        "sbx-fix-orphan",
+        "sbx-rl-orphan",
+        "sbx-rl-unverified-term",
+    }
+    assert stats["reaped_dead_owners"] == 4
+    for s in (slot_fix_term, slot_fix_orphan, slot_rl_orphan, slot_rl_term):
+        s.refresh_from_db()
+        assert s.state == SandboxSlot.State.RELEASED
+        assert s.release_reason == "dead_owner_reaped"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_record_hosted_harness_launch_failure_and_recover_release_remote_browser_semaphore():
+    import asyncio
+
+    from simulate.temporal.activities.hosted_harness_gateway import (
+        record_hosted_harness_launch_failure,
+        recover_or_release_hosted_harness_launch,
+    )
+    from simulate.temporal.types.hosted_harness_gateway import (
+        HostedHarnessLaunchFailureInput,
+        HostedHarnessLaunchRecoveryInput,
+    )
+
+    org = _make_org("rb-sem-release-org")
+    released_jobs: list[str] = []
+
+    with patch(
+        "simulate.services.hosted_harness_gateway._release_remote_browser_semaphore_best_effort",
+        side_effect=lambda j: released_jobs.append(str(j.id)),
+    ):
+        # 1. record_hosted_harness_launch_failure settling a live job to FAILED releases semaphore
+        #    and fences an already lease_expired slot to launch_failed.
+        job_fail = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
+        slot_fail = SandboxSlot.no_workspace_objects.create(
+            organization=org,
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=str(job_fail.id),
+            state=SandboxSlot.State.RELEASED,
+            release_reason="lease_expired",
+            enqueued_at=timezone.now(),
+            released_at=timezone.now(),
+        )
+        asyncio.run(
+            record_hosted_harness_launch_failure(
+                HostedHarnessLaunchFailureInput(
+                    job_id=str(job_fail.id),
+                    code="launch_failed",
+                    message="retries exhausted",
+                    slot_id=str(slot_fail.id),
+                )
+            )
+        )
+        assert released_jobs == [str(job_fail.id)]
+        slot_fail.refresh_from_db()
+        assert slot_fail.release_reason == "launch_failed"
+
+        # 2. recover_or_release on an already-terminal job releases semaphore and fences slot.
+        released_jobs.clear()
+        job_term = _make_job(org, state=HostedHarnessJob.State.CANCELED)
+        slot_term = SandboxSlot.no_workspace_objects.create(
+            organization=org,
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=str(job_term.id),
+            state=SandboxSlot.State.RELEASED,
+            release_reason="lease_expired",
+            enqueued_at=timezone.now(),
+            released_at=timezone.now(),
+        )
+        asyncio.run(
+            recover_or_release_hosted_harness_launch(
+                HostedHarnessLaunchRecoveryInput(
+                    job_id=str(job_term.id), slot_id=str(slot_term.id)
+                )
+            )
+        )
+        assert released_jobs == [str(job_term.id)]
+        slot_term.refresh_from_db()
+        assert slot_term.release_reason == "terminal"
+
+        # 3. recover_or_release on a live job (pre_attempt_retry) must NOT release semaphore.
+        released_jobs.clear()
+        job_live = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
+        asyncio.run(
+            recover_or_release_hosted_harness_launch(
+                HostedHarnessLaunchRecoveryInput(job_id=str(job_live.id))
+            )
+        )
+        assert released_jobs == []
+
+
+@pytest.mark.django_db
+def test_alert_local_cooldown_dedupes_across_ticks_when_redis_unavailable(settings):
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 1
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 20
+    settings.HOSTED_SANDBOX_ALERT_QUEUE_LENGTH = 2
+    settings.HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS = 60
+    settings.HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS = 600
+    sandbox_alerts.clear_alert_dedupe_state()
+
+    org = _make_org("redis-down-alert-org")
+    blocker = _make_job(org)
+    assert sandbox_admission.try_acquire_hosted_job_slot(str(blocker.id)).admitted
+    now = timezone.now()
+    for i in range(2):
+        j = _make_job(org)
+        assert not sandbox_admission.try_acquire_hosted_job_slot(str(j.id)).admitted
+        SandboxSlot.no_workspace_objects.filter(
+            kind=SandboxSlot.Kind.HOSTED_JOB, owner_id=str(j.id)
+        ).update(enqueued_at=now - timedelta(seconds=120 - i))
+
+    sent: list[str] = []
+    with (
+        patch.object(
+            sandbox_alerts.cache, "add", side_effect=ConnectionError("redis down")
+        ),
+        patch(
+            "simulate.services.sandbox_alerts.send_critical_slack_notification",
+            side_effect=lambda msg, **_kw: sent.append(msg) or True,
+        ),
+        patch("simulate.tasks.harness_agent_versions.schedule_design_reading"),
+    ):
+        s1 = sandbox_admission.reconcile_sandbox_slots()
+        s2 = sandbox_admission.reconcile_sandbox_slots()
+
+    assert s1["alerts_queue_length"] == 1
+    assert s1["alerts_oldest_wait"] == 1
+    assert s2["alerts_queue_length"] == 0
+    assert s2["alerts_oldest_wait"] == 0
+    assert len(sent) == 2

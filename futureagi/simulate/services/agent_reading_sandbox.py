@@ -5,6 +5,7 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -181,15 +182,10 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
     return spec, env, material, timeout
 
 
-_CAPACITY_WAIT_STATE = None
+_CAPACITY_WAIT_STATE = threading.local()
 
 
-def _capacity_wait_locals():
-    global _CAPACITY_WAIT_STATE
-    if _CAPACITY_WAIT_STATE is None:
-        import threading
-
-        _CAPACITY_WAIT_STATE = threading.local()
+def _capacity_wait_locals() -> threading.local:
     return _CAPACITY_WAIT_STATE
 
 
@@ -212,11 +208,14 @@ def capacity_wait_mode(
 def _heartbeat_if_in_activity() -> None:
     try:
         from temporalio import activity
-
-        if activity.in_activity():
-            activity.heartbeat("waiting_for_sandbox_capacity")
-    except Exception:
-        pass
+    except ImportError:
+        return
+    if not activity.in_activity():
+        return
+    try:
+        activity.heartbeat("waiting_for_sandbox_capacity")
+    except RuntimeError:
+        logger.debug("agent_reading_activity_heartbeat_skipped", exc_info=True)
 
 
 @contextmanager
@@ -378,7 +377,9 @@ def _sandbox(
         with slot_lease_heartbeat(slot.id, acquiring=False):
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(
-                json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
+                json.dumps(
+                    job_document, sort_keys=True, separators=(",", ":")
+                ).encode(),
                 "/work/job.json",
             )
             sandbox.fs.upload_file(b"{}", SECRETS_PATH)

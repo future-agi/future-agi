@@ -221,7 +221,9 @@ class HostedHarnessGatewayWorkflow:
                                     if launched.wait_seconds is not None
                                     else 5.0
                                 )
-                                await self._wait_or_cancel(max(1.0, float(wait_seconds)))
+                                await self._wait_or_cancel(
+                                    max(1.0, float(wait_seconds))
+                                )
                                 if self.cancel_requested:
                                     recovery = await workflow.execute_activity(
                                         "record_hosted_harness_launch_failure",

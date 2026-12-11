@@ -768,6 +768,8 @@ def slot_lease_heartbeat(
                             current_id, ttl_seconds=lease_seconds
                         )
                         if not alive:
+                            if getter() != current_id:
+                                continue
                             if on_lost is not None:
                                 on_lost()
                             return
@@ -811,6 +813,65 @@ def get_slot_wait_metadata(
     return row["enqueued_at"], row["max_wait_alerted_at"]
 
 
+def is_slot_superseded(
+    slot_id: UUID | str | None,
+    *,
+    prior: dict[str, Any] | None = None,
+) -> bool:
+    """Return True when a slot has been explicitly released or superseded after lease expiry."""
+    if not slot_id:
+        return False
+    row = prior
+    if row is None:
+        row = (
+            SandboxSlot._base_manager.filter(id=slot_id)
+            .values("state", "release_reason", "kind", "owner_id", "created_at")
+            .first()
+        )
+    if row is None or row["state"] != SandboxSlot.State.RELEASED:
+        return False
+    if row["release_reason"] != "lease_expired":
+        return True
+
+    sibling_filter = Q(
+        state__in=(
+            SandboxSlot.State.WAITING,
+            SandboxSlot.State.ACQUIRING,
+            SandboxSlot.State.ACTIVE,
+        )
+    )
+    if row.get("created_at") is not None:
+        sibling_filter |= Q(created_at__gt=row["created_at"])
+    if (
+        SandboxSlot._base_manager.filter(
+            kind=row["kind"],
+            owner_id=row["owner_id"],
+        )
+        .filter(sibling_filter)
+        .exclude(id=slot_id)
+        .exists()
+    ):
+        return True
+
+    if row["kind"] == SandboxSlot.Kind.HOSTED_JOB:
+        from simulate.services.hosted_harness import TERMINAL_JOB_STATES
+
+        job = (
+            HostedHarnessJob._base_manager.filter(id=row["owner_id"])
+            .values("deleted", "state", "cancel_requested_at")
+            .first()
+        )
+        if (
+            job is None
+            or job["deleted"]
+            or job["state"] in TERMINAL_JOB_STATES
+            or job["state"] == HostedHarnessJob.State.CLEANING_UP
+            or job["cancel_requested_at"] is not None
+        ):
+            return True
+    return False
+
+
 def activate_slot(
     slot_id: UUID | str | None,
     *,
@@ -840,75 +901,89 @@ def activate_slot(
         if updated > 0:
             return True
 
-    # If a slow create() outlived the ACQUIRING lease, keep the live sandbox counted.
-    if SandboxSlot.no_workspace_objects.filter(
-        provider_ref=provider_ref, state=SandboxSlot.State.ACTIVE
-    ).update(worker_heartbeat_at=now, lease_expires_at=lease_exp, updated_at=now):
-        return True
+    # If a slow create() outlived the ACQUIRING lease, keep the live sandbox counted
+    # only while the job/slot has not been explicitly released or superseded.
+    with transaction.atomic():
+        acquire_admission_advisory_lock()
+        if SandboxSlot.no_workspace_objects.filter(
+            provider_ref=provider_ref, state=SandboxSlot.State.ACTIVE
+        ).update(worker_heartbeat_at=now, lease_expires_at=lease_exp, updated_at=now):
+            return True
 
-    if slot_id:
-        prior = (
-            SandboxSlot._base_manager.filter(id=slot_id)
-            .values(
-                "state",
-                "release_reason",
-                "kind",
-                "owner_id",
-                "organization_id",
-                "is_fix_check_run",
-            )
-            .first()
-        )
-        if prior is not None:
-            # Never revive a slot explicitly released for cancellation, retry, or failure.
-            if (
-                prior["state"] == SandboxSlot.State.RELEASED
-                and prior["release_reason"] != "lease_expired"
-            ):
-                logger.warning(
-                    "sandbox_slot_activate_refused_released",
-                    slot_id=str(slot_id),
-                    release_reason=prior["release_reason"],
-                    provider_ref=provider_ref,
+        if slot_id:
+            prior = (
+                SandboxSlot._base_manager.filter(id=slot_id)
+                .values(
+                    "state",
+                    "release_reason",
+                    "kind",
+                    "owner_id",
+                    "organization_id",
+                    "is_fix_check_run",
+                    "created_at",
                 )
-                return False
-            kind = kind or prior["kind"]
-            owner_id = owner_id or prior["owner_id"]
-            organization_id = (
-                organization_id
-                if organization_id is not None
-                else prior["organization_id"]
+                .first()
             )
-            is_fix_check_run = is_fix_check_run or bool(prior["is_fix_check_run"])
+            if prior is not None:
+                if (
+                    prior["state"] == SandboxSlot.State.RELEASED
+                    and prior["release_reason"] != "lease_expired"
+                ):
+                    logger.warning(
+                        "sandbox_slot_activate_refused_released",
+                        slot_id=str(slot_id),
+                        release_reason=prior["release_reason"],
+                        provider_ref=provider_ref,
+                    )
+                    return False
+                if prior["state"] == SandboxSlot.State.RELEASED and is_slot_superseded(
+                    slot_id, prior=prior
+                ):
+                    logger.warning(
+                        "sandbox_slot_activate_refused_superseded",
+                        slot_id=str(slot_id),
+                        release_reason=prior["release_reason"],
+                        owner_id=prior["owner_id"],
+                        provider_ref=provider_ref,
+                    )
+                    return False
+                kind = kind or prior["kind"]
+                owner_id = owner_id or prior["owner_id"]
+                organization_id = (
+                    organization_id
+                    if organization_id is not None
+                    else prior["organization_id"]
+                )
+                is_fix_check_run = is_fix_check_run or bool(prior["is_fix_check_run"])
 
-    if not kind or not owner_id:
+        if not kind or not owner_id:
+            logger.warning(
+                "sandbox_slot_activate_fallback_missing_metadata",
+                slot_id=str(slot_id) if slot_id else None,
+                provider_ref=provider_ref,
+            )
+            return False
+
         logger.warning(
-            "sandbox_slot_activate_fallback_missing_metadata",
+            "sandbox_slot_activate_fallback_insert",
             slot_id=str(slot_id) if slot_id else None,
             provider_ref=provider_ref,
+            kind=kind,
+            owner_id=owner_id,
         )
-        return False
-
-    logger.warning(
-        "sandbox_slot_activate_fallback_insert",
-        slot_id=str(slot_id) if slot_id else None,
-        provider_ref=provider_ref,
-        kind=kind,
-        owner_id=owner_id,
-    )
-    SandboxSlot.no_workspace_objects.create(
-        organization_id=organization_id,
-        kind=kind,
-        owner_id=owner_id,
-        is_fix_check_run=is_fix_check_run,
-        provider_ref=provider_ref,
-        state=SandboxSlot.State.ACTIVE,
-        enqueued_at=now,
-        acquired_at=now,
-        worker_heartbeat_at=now,
-        lease_expires_at=lease_exp,
-    )
-    return True
+        SandboxSlot.no_workspace_objects.create(
+            organization_id=organization_id,
+            kind=kind,
+            owner_id=owner_id,
+            is_fix_check_run=is_fix_check_run,
+            provider_ref=provider_ref,
+            state=SandboxSlot.State.ACTIVE,
+            enqueued_at=now,
+            acquired_at=now,
+            worker_heartbeat_at=now,
+            lease_expires_at=lease_exp,
+        )
+        return True
 
 
 def renew_slot_lease(provider_ref: str | None, ttl_seconds: int) -> int:
@@ -988,7 +1063,7 @@ def defer_slot_for_rate_limit(
         if not updated and slot_id:
             prior = (
                 SandboxSlot._base_manager.filter(id=slot_id)
-                .values("state", "release_reason")
+                .values("state", "release_reason", "kind", "owner_id", "created_at")
                 .first()
             )
             if (
@@ -1002,12 +1077,25 @@ def defer_slot_for_rate_limit(
                     release_reason=prior["release_reason"],
                 )
                 return
+            if prior is not None and is_slot_superseded(slot_id, prior=prior):
+                logger.warning(
+                    "sandbox_slot_defer_refused_superseded",
+                    slot_id=str(slot_id),
+                    owner_id=str(locked.id)
+                    if locked is not None
+                    else prior["owner_id"],
+                )
+                return
             if (
                 locked is not None
                 and SandboxSlot.no_workspace_objects.filter(
                     kind=SandboxSlot.Kind.HOSTED_JOB,
                     owner_id=str(locked.id),
-                    state=SandboxSlot.State.ACQUIRING,
+                    state__in=(
+                        SandboxSlot.State.WAITING,
+                        SandboxSlot.State.ACQUIRING,
+                        SandboxSlot.State.ACTIVE,
+                    ),
                 )
                 .exclude(id=slot_id)
                 .exists()
@@ -1066,11 +1154,17 @@ def defer_slot_for_rate_limit(
             locked.save(update_fields=update_fields)
 
 
-def release_slot(slot_id: UUID | str | None, *, reason: str = "released") -> int:
+def release_slot(
+    slot_id: UUID | str | None,
+    *,
+    reason: str = "released",
+    fence_expired: bool = False,
+) -> int:
     if not slot_id:
         return 0
     now = timezone.now()
-    return SandboxSlot.no_workspace_objects.filter(
+    clipped_reason = reason[:64]
+    updated = SandboxSlot.no_workspace_objects.filter(
         id=slot_id,
         state__in=(
             SandboxSlot.State.WAITING,
@@ -1080,7 +1174,17 @@ def release_slot(slot_id: UUID | str | None, *, reason: str = "released") -> int
     ).update(
         state=SandboxSlot.State.RELEASED,
         released_at=now,
-        release_reason=reason[:64],
+        release_reason=clipped_reason,
+        updated_at=now,
+    )
+    if updated or not fence_expired:
+        return updated
+    return SandboxSlot.no_workspace_objects.filter(
+        id=slot_id,
+        state=SandboxSlot.State.RELEASED,
+        release_reason="lease_expired",
+    ).update(
+        release_reason=clipped_reason,
         updated_at=now,
     )
 
@@ -1316,7 +1420,12 @@ def delete_provider_sandbox_confirm_gone(client: Any, provider_ref: str) -> bool
     except SandboxCapacityError:
         raise
 
-    absent = client.delete(sandbox, timeout=15, wait=True)
+    try:
+        absent = client.delete(sandbox, timeout=15, wait=True)
+    except SandboxNotFoundError:
+        return True
+    except SandboxCapacityError:
+        raise
     if absent:
         return True
     try:
@@ -1397,15 +1506,18 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                 sandbox_deleted_at__isnull=False,
             ).exists()
         elif slot.kind == SandboxSlot.Kind.AGENT_FIX:
-            confirmed = AgentFixRun.no_workspace_objects.filter(
-                id=slot.owner_id,
-                state__in=(
-                    AgentFixRun.State.COMPLETED,
-                    AgentFixRun.State.FAILED,
-                    AgentFixRun.State.STOPPED,
-                ),
-                sandbox_ref="",
-            ).exists()
+            # agent_fix_sandbox.release() already releases the slot by provider_ref
+            # once deletion succeeds; a lingering provider_ref must be verified by
+            # Phase 4 Pass 1 so unverified_sandbox_id orphans are actually deleted.
+            confirmed = (
+                not slot.provider_ref
+                and AgentFixRun.no_workspace_objects.filter(
+                    id=slot.owner_id,
+                    sandbox_ref="",
+                )
+                .exclude(state__in=AgentFixRun.ACTIVE_STATES)
+                .exists()
+            )
         elif slot.kind == SandboxSlot.Kind.CHAT and slot.provider_ref:
             # Only RELEASED proves confirmed deletion; EXPIRED can leave a live sandbox.
             confirmed = HostedHarnessConversationLease.no_workspace_objects.filter(
@@ -1583,20 +1695,28 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         if slot.kind == SandboxSlot.Kind.AGENT_FIX:
             fix_run = (
                 AgentFixRun._base_manager.filter(id=slot.owner_id)
-                .values("deleted", "state")
+                .values("deleted", "state", "sandbox_ref")
                 .first()
             )
-            if (
+            is_terminal = (
                 fix_run is None
                 or fix_run["deleted"]
-                or fix_run["state"]
-                in (
-                    AgentFixRun.State.COMPLETED,
-                    AgentFixRun.State.FAILED,
-                    AgentFixRun.State.STOPPED,
+                or fix_run["state"] not in AgentFixRun.ACTIVE_STATES
+            )
+            is_orphan = fix_run is not None and (
+                (
+                    bool(fix_run["sandbox_ref"])
+                    and fix_run["sandbox_ref"] != slot.provider_ref
                 )
-            ):
-                if hb <= stale_active_cutoff:
+                or (
+                    not fix_run["sandbox_ref"]
+                    and slot.acquired_at is not None
+                    and slot.acquired_at <= orphan_cutoff
+                )
+            )
+            if is_terminal or is_orphan:
+                cutoff = orphan_cutoff if is_orphan else stale_active_cutoff
+                if hb <= cutoff:
                     pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
                 continue
             if hb <= stale_active_cutoff:
@@ -1606,23 +1726,34 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         if slot.kind == SandboxSlot.Kind.RL_SESSION:
             rl_session = (
                 RlSession._base_manager.filter(id=slot.owner_id)
-                .values("deleted", "state", "sandbox_deleted_at")
+                .values("deleted", "state", "provider_ref", "sandbox_deleted_at")
                 .first()
             )
-            if (
+            is_terminal = (
                 rl_session is None
                 or rl_session["deleted"]
-                or (
-                    rl_session["state"]
-                    in (
-                        RlSession.State.FAILED,
-                        RlSession.State.CLOSED,
-                        RlSession.State.EXPIRED,
-                    )
-                    and rl_session["sandbox_deleted_at"] is None
+                or rl_session["state"]
+                in (
+                    RlSession.State.FAILED,
+                    RlSession.State.CLOSED,
+                    RlSession.State.EXPIRED,
                 )
-            ):
-                if hb <= stale_active_cutoff:
+            )
+            is_orphan = rl_session is not None and (
+                rl_session["sandbox_deleted_at"] is not None
+                or (
+                    bool(rl_session["provider_ref"])
+                    and rl_session["provider_ref"] != slot.provider_ref
+                )
+                or (
+                    not rl_session["provider_ref"]
+                    and slot.acquired_at is not None
+                    and slot.acquired_at <= orphan_cutoff
+                )
+            )
+            if is_terminal or is_orphan:
+                cutoff = orphan_cutoff if is_orphan else stale_active_cutoff
+                if hb <= cutoff:
                     pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
                 continue
             if hb <= idle_probe_cutoff:

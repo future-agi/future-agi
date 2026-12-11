@@ -3844,7 +3844,9 @@ def prepare_launch_before_sandbox(
             if delivered is not None:
                 not_registered = RetryAlreadyDelivered(delivered)
             else:
-                admitted_parallelism = _apply_parallelism_admission(job, snapshot_digest)
+                admitted_parallelism = _apply_parallelism_admission(
+                    job, snapshot_digest
+                )
                 _rebudget_for_admitted(job, admitted_parallelism)
                 job.save(update_fields=["payload", "updated_at"])
                 stale_ids: list[uuid.UUID] = []

@@ -217,7 +217,9 @@ def execute_source_request(payload: dict) -> dict:
             try:
                 response = json.loads(body)
             except ValueError:
-                _log_processor_failure(run, "the processor wrote an unreadable response")
+                _log_processor_failure(
+                    run, "the processor wrote an unreadable response"
+                )
                 raise
             if not isinstance(response, dict):
                 raise ValueError("invalid response")

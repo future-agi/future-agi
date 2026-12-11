@@ -808,7 +808,14 @@ async def test_workflow_waits_for_sibling_cert_without_burning_retries(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.acquire, acts.recover, acts.cancel_waiting, acts.launch, acts.poll, acts.record],
+            activities=[
+                acts.acquire,
+                acts.recover,
+                acts.cancel_waiting,
+                acts.launch,
+                acts.poll,
+                acts.record,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
@@ -863,7 +870,14 @@ async def test_workflow_cancel_signal_wakes_sibling_cert_wait_immediately(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.acquire, acts.recover, acts.cancel_waiting, acts.launch, acts.poll, acts.record],
+            activities=[
+                acts.acquire,
+                acts.recover,
+                acts.cancel_waiting,
+                acts.launch,
+                acts.poll,
+                acts.record,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             handle = await env.client.start_workflow(
@@ -919,7 +933,14 @@ async def test_workflow_cert_wait_rolls_over_via_continue_as_new(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.acquire, acts.recover, acts.cancel_waiting, acts.launch, acts.poll, acts.record],
+            activities=[
+                acts.acquire,
+                acts.recover,
+                acts.cancel_waiting,
+                acts.launch,
+                acts.poll,
+                acts.record,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
@@ -947,9 +968,7 @@ class _PreHeartbeatAdmissionGatewayWorkflow:
     """Matches Commit 1 admission history before the launch-heartbeat patch was added."""
 
     @workflow.run
-    async def run(
-        self, input: HostedHarnessGatewayInput
-    ) -> HostedHarnessGatewayOutput:
+    async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
         from dataclasses import replace
         from datetime import timedelta
 

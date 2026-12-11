@@ -2415,6 +2415,7 @@ def _boot(
                 break
             except SandboxCapacityError as exc:
                 retry_after = float(exc.retry_after_seconds or 5.0)
+                slot_ref["id"] = None
                 if exc.unverified_sandbox_id:
                     activate_slot(
                         slot.id,
@@ -2426,7 +2427,6 @@ def _boot(
                     )
                 else:
                     release_slot(slot.id, reason="rate_limited")
-                slot_ref["id"] = None
                 set_provider_cooldown(retry_after)
                 rate_limit_attempt += 1
                 floor = max(
@@ -2439,6 +2439,7 @@ def _boot(
                 continue
             except Exception as exc:
                 unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                slot_ref["id"] = None
                 if unverified_id:
                     activate_slot(
                         slot.id,
@@ -2450,8 +2451,8 @@ def _boot(
                     )
                 else:
                     release_slot(slot.id, reason="create_failed")
-                slot_ref["id"] = None
                 raise
+        slot_ref["id"] = None
         activate_slot(
             slot.id,
             provider_ref=str(sandbox.id),
@@ -2460,7 +2461,6 @@ def _boot(
             owner_id=str(session.id),
             organization_id=session.organization_id,
         )
-        slot_ref["id"] = None
     # Recorded at once, so a crash from here on still leaves the sweep a sandbox to delete.
     RlSession.no_workspace_objects.filter(id=session.id).update(
         provider_ref=str(sandbox.id)
