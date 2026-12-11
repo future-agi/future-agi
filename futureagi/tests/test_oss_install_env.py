@@ -112,8 +112,8 @@ def test_full_bin_install_rerun_upgrade_merges_example_keys_and_preserves_secret
         'case "$1" in\n'
         '  info) if [[ "$*" == *"MemTotal"* ]]; then echo "17179869184 8 x86_64"; else echo "Docker OK"; fi; exit 0 ;;\n'
         '  compose) if [[ "$2" == "version" ]]; then echo "5.8.1"; fi; exit 0 ;;\n'
-        '  volume) exit 1 ;;\n'
-        '  *) exit 0 ;;\n'
+        "  volume) exit 1 ;;\n"
+        "  *) exit 0 ;;\n"
         "esac\n"
     )
     docker_shim.chmod(0o755)

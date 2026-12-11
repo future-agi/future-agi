@@ -277,9 +277,7 @@ def test_unconfigured_self_host_returns_actionable_non_env_var_error(settings):
     settings.BASE_URL = "http://localhost:8000"
 
     request = _other_host_request(validated_data=_v1_payload())
-    with patch(
-        "simulate.services.harness_provider._validate_known_hosted_egress"
-    ):
+    with patch("simulate.services.harness_provider._validate_known_hosted_egress"):
         response = HostedHarnessProvider().preflight(request)
 
     assert response.status_code == 500
@@ -337,7 +335,10 @@ def test_harness_design_view_self_hosted_error_and_https_fallback(
         "/simulate/api/harness-environment-designs/", body, format="json"
     )
     force_authenticate(req_unconfigured, user=fake_user)
-    with patch("simulate.services.harness_designs.design_payload", return_value={"metadata": {"design": True}}):
+    with patch(
+        "simulate.services.harness_designs.design_payload",
+        return_value={"metadata": {"design": True}},
+    ):
         resp = view(req_unconfigured)
     assert resp.status_code == 500
     assert resp.data["error"] == "public_base_url_missing"
@@ -360,7 +361,10 @@ def test_harness_design_view_self_hosted_error_and_https_fallback(
     )
     force_authenticate(req_https, user=fake_user)
     with (
-        patch("simulate.services.harness_designs.design_payload", return_value={"metadata": {"design": True}}),
+        patch(
+            "simulate.services.harness_designs.design_payload",
+            return_value={"metadata": {"design": True}},
+        ),
         patch.object(HostedHarnessProvider, "_submit_design", fake_submit_design),
     ):
         resp_ok = view(req_https)

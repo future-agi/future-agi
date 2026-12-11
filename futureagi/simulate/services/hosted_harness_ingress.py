@@ -89,7 +89,9 @@ def _trusted_self_hosted_https_fallback() -> str:
 
 
 def _public_base_url(request, *, status_code: int = 500) -> str:
-    configured = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+    configured = (
+        str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+    )
     value = configured or _trusted_self_hosted_https_fallback()
     if not value:
         raise HostedHarnessError(
