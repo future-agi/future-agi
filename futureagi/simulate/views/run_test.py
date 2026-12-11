@@ -166,6 +166,7 @@ from simulate.services.call_rerun import (
     clear_call_for_rerun,
     closed_attempt_metadata,
     has_active_eval_only_claim,
+    has_newer_eval_stamp,
     restore_eval_only_rerun_state,
     stage_eval_only_calls_locked,
 )
@@ -7702,11 +7703,63 @@ def _prepare_eval_only_rerun_for_execution(
     raise _EvalOnlyRerunAlreadyRunning()
 
 
+def _has_open_grading_calls(test_execution_id: Any, *, stamped_at: Any) -> bool:
+    from simulate.services.scoring_status import (
+        CALL_TERMINAL_STATUSES,
+        CSAT_OPEN_STATUSES,
+    )
+    from simulate.utils.verdicts import is_pending_placeholder
+
+    calls_qs = CallExecution.objects.filter(
+        test_execution_id=test_execution_id,
+        deleted=False,
+    )
+    if calls_qs.exclude(status__in=CALL_TERMINAL_STATUSES).exists():
+        return True
+    for outputs, metadata in calls_qs.values_list("eval_outputs", "call_metadata"):
+        if isinstance(outputs, Mapping) and any(
+            is_pending_placeholder(row) for row in outputs.values()
+        ):
+            return True
+        if isinstance(metadata, Mapping) and (
+            metadata.get("csat_status") in CSAT_OPEN_STATUSES
+            or has_newer_eval_stamp(metadata, stamped_at)
+        ):
+            return True
+    return False
+
+
+def _try_revert_unowned_evaluating_locked(
+    locked_execution: TestExecution,
+    exec_meta: dict[str, Any],
+    pre_rerun_status: str,
+    dispatch_error_message: str,
+    *,
+    stamped_at: Any = None,
+) -> None:
+    if (
+        pre_rerun_status == TestExecution.ExecutionStatus.RUNNING
+        or locked_execution.status != TestExecution.ExecutionStatus.EVALUATING
+        or has_active_eval_only_claim(exec_meta, now=timezone.now())
+        or bool(exec_meta.get("active_rerun_workflow_id"))
+        or _has_open_grading_calls(locked_execution.id, stamped_at=stamped_at)
+    ):
+        return
+    exec_meta["rerun_dispatch_failed"] = dispatch_error_message
+    locked_execution.execution_metadata = exec_meta
+    locked_execution.status = pre_rerun_status
+    locked_execution.picked_up_by_executor = False
+    locked_execution.save(
+        update_fields=["execution_metadata", "status", "picked_up_by_executor"]
+    )
+
+
 def _complete_eval_only_rerun_dispatch(
     test_execution_id: Any,
     claim_token: str,
     rerun_result: Mapping[str, Any],
     *,
+    pre_rerun_status: str,
     call_execution_ids: list[str],
     snapshot_ids: Mapping[str, Any],
     stamped_at: Any = None,
@@ -7792,6 +7845,27 @@ def _complete_eval_only_rerun_dispatch(
             stamped_at=stamped_at,
         )
 
+        if outcome == "superseded":
+            with transaction.atomic():
+                locked_execution = (
+                    TestExecution.objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if locked_execution is not None:
+                    post_meta = (
+                        dict(locked_execution.execution_metadata)
+                        if isinstance(locked_execution.execution_metadata, dict)
+                        else {}
+                    )
+                    _try_revert_unowned_evaluating_locked(
+                        locked_execution,
+                        post_meta,
+                        pre_rerun_status,
+                        restore_reason,
+                        stamped_at=stamped_at,
+                    )
+
     return outcome
 
 
@@ -7827,6 +7901,13 @@ def _rollback_eval_only_rerun_dispatch(
         claim = exec_meta.get(EVAL_ONLY_CLAIM_KEY)
         token_matches = isinstance(claim, Mapping) and claim.get("token") == claim_token
         if not token_matches:
+            _try_revert_unowned_evaluating_locked(
+                locked_execution,
+                exec_meta,
+                pre_rerun_status,
+                dispatch_error_message,
+                stamped_at=stamped_at,
+            )
             return
         exec_meta.pop(EVAL_ONLY_CLAIM_KEY, None)
         exec_meta["rerun_dispatch_failed"] = dispatch_error_message
@@ -7890,6 +7971,7 @@ def _dispatch_eval_only_rerun_for_execution(
                 test_execution.id,
                 prepared.claim_token,
                 rerun_result,
+                pre_rerun_status=prepared.pre_rerun_status,
                 call_execution_ids=successful_reruns,
                 snapshot_ids=prepared.snapshot_ids_by_call,
                 stamped_at=prepared.stamped_at,

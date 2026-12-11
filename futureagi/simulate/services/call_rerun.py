@@ -276,7 +276,7 @@ def has_active_eval_only_claim(
     return -_EVAL_ONLY_CLAIM_SKEW_SECONDS <= age_seconds < EVAL_ONLY_CLAIM_TTL_SECONDS
 
 
-def _has_newer_eval_stamp(metadata: Mapping[str, Any], stamped_at: Any) -> bool:
+def has_newer_eval_stamp(metadata: Mapping[str, Any], stamped_at: Any) -> bool:
     if stamped_at is None:
         return False
     staged_at = parse_stamp(metadata.get(EVAL_ONLY_STAGED_AT_KEY))
@@ -392,7 +392,7 @@ def restore_eval_only_rerun_state(
         for call_execution in calls:
             metadata = call_execution.call_metadata
             metadata = dict(metadata) if isinstance(metadata, dict) else {}
-            if call_execution.status in _CALL_PHASE_STATUSES or _has_newer_eval_stamp(
+            if call_execution.status in _CALL_PHASE_STATUSES or has_newer_eval_stamp(
                 metadata, stamped_at
             ):
                 continue

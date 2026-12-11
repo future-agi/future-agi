@@ -4526,10 +4526,22 @@ def test_superseded_or_cancelled_eval_only_dispatch_reports_error_and_restores_s
     test_execution.refresh_from_db()
     assert "active_rerun_workflow_id" not in (test_execution.execution_metadata or {})
     if outcome == "superseded":
+        assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+        assert test_execution.picked_up_by_executor is False
         assert test_execution.execution_metadata["column_order"] == [
             "eval1",
             "tool_eval_1",
         ]
+        assert test_execution.execution_metadata["rerun_dispatch_failed"] == (
+            expected_error
+        )
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={"workflow_id": "wf-retry-after-superseded", "merged": False},
+        ):
+            retry = auth_client.post(url, body, format="json")
+        assert retry.status_code == status.HTTP_200_OK
+        assert "initiated successfully" in retry.json()["message"]
 
 
 def test_put_back_skips_calls_restaged_by_later_eval_only_rerun_1_3_vs_2_4(
@@ -4915,3 +4927,125 @@ def test_put_back_restores_analyzing_call_status_from_snapshot_or_defaults_compl
     assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
     assert call_execution.call_metadata["eval_started"] is True
     assert call_execution.call_metadata["eval_completed"] is True
+
+
+@pytest.mark.parametrize("mode", ["superseded", "rollback"])
+@pytest.mark.parametrize(
+    "pre_status",
+    [
+        TestExecution.ExecutionStatus.FAILED,
+        TestExecution.ExecutionStatus.CANCELLED,
+    ],
+)
+def test_unowned_evaluating_reverts_for_failed_zero_completed_calls_on_superseded_and_rollback(
+    mode, pre_status, auth_client, test_execution, call_execution
+):
+    test_execution.status = pre_status
+    test_execution.save(update_fields=["status"])
+    call_execution.status = CallExecution.CallStatus.FAILED
+    call_execution.save(update_fields=["status"])
+    stale_run = TestExecution.objects.get(id=test_execution.id)
+    url = f"/simulate/test-executions/{test_execution.id}/rerun-calls/"
+    body = {"rerun_type": "eval_only", "call_execution_ids": [str(call_execution.id)]}
+
+    def stale_metadata_save_during_dispatch(**_kwargs):
+        stale_meta = dict(stale_run.execution_metadata or {})
+        stale_meta["column_order"] = ["eval1", "tool_eval_1"]
+        stale_run.execution_metadata = stale_meta
+        stale_run.save(update_fields=["execution_metadata"])
+        if mode == "rollback":
+            raise TimeoutError("temporal dispatch timed out")
+        return {"workflow_id": "wf-superseded-zero-completed", "merged": False}
+
+    with (
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=stale_metadata_save_during_dispatch,
+        ),
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=True,
+        ),
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    assert "can be retried" in response.json()["message"]
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+    test_execution.refresh_from_db()
+    assert test_execution.status == pre_status
+    assert test_execution.picked_up_by_executor is False
+    assert test_execution.execution_metadata["column_order"] == [
+        "eval1",
+        "tool_eval_1",
+    ]
+
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        return_value={"workflow_id": "wf-retry-ok", "merged": False},
+    ):
+        retry = auth_client.post(url, body, format="json")
+    assert retry.status_code == status.HTTP_200_OK
+    assert "initiated successfully" in retry.json()["message"]
+
+
+@pytest.mark.parametrize(
+    "open_kind",
+    ["pending_placeholder", "csat_running", "non_terminal_call", "newer_eval_queued"],
+)
+def test_unowned_evaluating_does_not_revert_when_open_grading_remains(
+    open_kind, auth_client, test_execution, call_execution, call_execution_2
+):
+    from simulate.services.harness_run_evals import EVAL_QUEUED_KEY
+
+    stale_run = TestExecution.objects.get(id=test_execution.id)
+    url = f"/simulate/test-executions/{test_execution.id}/rerun-calls/"
+    body = {"rerun_type": "eval_only", "call_execution_ids": [str(call_execution.id)]}
+
+    def stale_save_with_sibling_open_grading(**_kwargs):
+        stale_meta = dict(stale_run.execution_metadata or {})
+        stale_meta["column_order"] = ["eval1"]
+        stale_run.execution_metadata = stale_meta
+        stale_run.save(update_fields=["execution_metadata"])
+        if open_kind == "pending_placeholder":
+            CallExecution.objects.filter(id=call_execution_2.id).update(
+                eval_outputs={"eval1": {"status": "pending"}}
+            )
+        elif open_kind == "csat_running":
+            CallExecution.objects.filter(id=call_execution_2.id).update(
+                call_metadata={
+                    **(call_execution_2.call_metadata or {}),
+                    "csat_status": "running",
+                }
+            )
+        elif open_kind == "non_terminal_call":
+            CallExecution.objects.filter(id=call_execution_2.id).update(
+                status=CallExecution.CallStatus.ONGOING
+            )
+        else:
+            future_stamp = (timezone.now() + timedelta(seconds=10)).isoformat()
+            CallExecution.objects.filter(id=call_execution_2.id).update(
+                call_metadata={
+                    **(call_execution_2.call_metadata or {}),
+                    EVAL_QUEUED_KEY: {"cfg-new": future_stamp},
+                }
+            )
+        return {"workflow_id": "wf-superseded-open-sibling", "merged": False}
+
+    with (
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=stale_save_with_sibling_open_grading,
+        ),
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=True,
+        ),
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.EVALUATING
+    assert test_execution.picked_up_by_executor is True
