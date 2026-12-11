@@ -306,6 +306,79 @@ async def test_adapter_forwards_only_authorized_requests_and_captures_usage():
     assert bridge.usage == {"prompt_tokens": 20, "completion_tokens": 5}
 
 
+# The gateway reports a provider's cached prompt tokens apart from
+# input_tokens, as Anthropic does; the prompt count is the two together.
+
+
+async def _usage_through_bridge(upstream, payload):
+    async with server(upstream) as url:
+        bridge = AgentCCTransport(
+            GatewayConfig(url, "upstream-test-key"), MediaRegistry()
+        )
+        async with bridge.serve(), httpx.AsyncClient(trust_env=False) as client:
+            result = await client.post(
+                bridge.url + "/v1/messages",
+                json={"model": WIRE_MODEL, **payload},
+                headers={"Authorization": f"Bearer {bridge.token}"},
+            )
+            assert result.status_code == 200
+            await result.aread()
+    return bridge.usage
+
+
+async def test_adapter_counts_cached_input_in_the_prompt():
+    async def upstream(request):
+        return web.json_response(
+            {
+                "model": MODEL,
+                "usage": {
+                    "input_tokens": 20,
+                    "cache_read_input_tokens": 30,
+                    "output_tokens": 5,
+                },
+            }
+        )
+
+    usage = await _usage_through_bridge(upstream, {})
+    assert usage == {"prompt_tokens": 50, "completion_tokens": 5}
+
+
+async def test_adapter_counts_cached_input_in_a_streamed_prompt():
+    async def upstream(request):
+        events = [
+            {
+                "type": "message_start",
+                "message": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": MODEL,
+                    "content": [],
+                    "usage": {"input_tokens": 0, "output_tokens": 0},
+                },
+            },
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                "usage": {
+                    "input_tokens": 20,
+                    "cache_read_input_tokens": 30,
+                    "output_tokens": 5,
+                },
+            },
+            {"type": "message_stop"},
+        ]
+        return web.Response(
+            text="".join(
+                f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events
+            ),
+            content_type="text/event-stream",
+        )
+
+    usage = await _usage_through_bridge(upstream, {"stream": True})
+    assert usage == {"prompt_tokens": 50, "completion_tokens": 5}
+
+
 def private_ca_server_context(directory):
     """A test CA file and a server context whose 127.0.0.1 leaf it issued."""
     import datetime

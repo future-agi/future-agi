@@ -18,11 +18,18 @@ def user_executions() -> QuerySet[TestExecution]:
     return TestExecution.objects.filter(user_runs("hosted_harness_job__"))
 
 
+def comparable_executions() -> QuerySet[TestExecution]:
+    """A user's runs plus "Fix my agent" check runs: Compare may read both."""
+    return TestExecution.objects.filter(
+        user_runs("hosted_harness_job__") | Q(hosted_harness_job__fix_run__isnull=False)
+    )
+
+
 def user_environment_runs(environment: HostedHarnessJob) -> QuerySet[HostedHarnessJob]:
     """The environment's Runs a user may see. Tenancy is the caller's: it resolved
     ``environment`` already."""
     return HostedHarnessJob.no_workspace_objects.filter(
-        user_runs(), environment=environment
+        user_runs(), execution_not_deleted(), environment=environment
     )
 
 
@@ -37,6 +44,13 @@ def planned_scenario_count(test_execution_id) -> int | None:
         .values_list("scenario_count", flat=True)
         .first()
     )
+
+
+def execution_not_deleted(path: str = "") -> Q:
+    """Leaves out a run whose TestExecution was deleted. A run not begun yet has no
+    TestExecution and stays. ``path`` is as for ``user_runs``."""
+    execution = f"{path}test_execution__"
+    return Q(**{f"{execution}isnull": True}) | Q(**{f"{execution}deleted": False})
 
 
 def user_runs(path: str = "") -> Q:
@@ -56,6 +70,8 @@ def user_runs(path: str = "") -> Q:
                 f"{path}verify_of__isnull": True,
                 # An evidence import's drafting job holds a chat turn only, never a run.
                 f"{path}evidence_drafting__isnull": True,
+                # Private reproduce check runs are read only by their evidence import.
+                f"{path}evidence_reproducing__isnull": True,
             }
         )
         & ordinary_simulation_jobs(path)
@@ -83,3 +99,13 @@ def validation_jobs(path: str = "") -> Q:
     """A pairing's validation jobs: their payload marks them certify-only. Every query that keeps or leaves out
     validation jobs uses this one form; ``validation.certify_only`` is its in-memory twin."""
     return Q(**{f"{path}payload__contains": {"metadata": {"certify_only": True}}})
+
+
+def run_agent_version(execution: TestExecution):
+    """The agent version a run names: the one it recorded, else its run test's,
+    else its agent's latest. The runs list, the run page and compare all read it."""
+    version = execution.agent_version or execution.run_test.agent_version
+    if version is not None:
+        return version
+    agent = execution.agent_definition
+    return agent.latest_version if agent is not None else None

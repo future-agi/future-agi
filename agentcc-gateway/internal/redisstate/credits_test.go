@@ -304,6 +304,31 @@ func TestCreditStore_NilClient_SeedBalance(t *testing.T) {
 	}
 }
 
+func TestCreditStore_NilClient_HasBalance(t *testing.T) {
+	cs := NewCreditStore(nil, "test:credits:")
+	if exists, ok := cs.HasBalance("key1"); exists || ok {
+		t.Errorf("HasBalance = (%v, %v), want (false, false)", exists, ok)
+	}
+}
+
+// HasBalance tells a stored zero balance from no balance, which GetBalance
+// cannot.
+func TestCreditStore_Redis_HasBalance(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+
+	ts := time.Now().Format("150405.000")
+	cs := NewCreditStore(client, "test:credits:has:"+ts+":")
+
+	if exists, ok := cs.HasBalance("missing-" + ts); exists || !ok {
+		t.Errorf("HasBalance(missing) = (%v, %v), want (false, true)", exists, ok)
+	}
+	cs.SetBalance("zero-"+ts, 0)
+	if exists, ok := cs.HasBalance("zero-" + ts); !exists || !ok {
+		t.Errorf("HasBalance(zero) = (%v, %v), want (true, true)", exists, ok)
+	}
+}
+
 func TestCreditStore_Redis_NonexistentKey(t *testing.T) {
 	client := skipIfNoRedis(t)
 	defer client.Close()

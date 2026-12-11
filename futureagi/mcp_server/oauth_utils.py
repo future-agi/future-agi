@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -105,13 +106,19 @@ def generate_oauth_token(
     return encrypted.decode(), expires_at
 
 
-def generate_refresh_token(user_id, org_id, client_id):
-    """Generate encrypted refresh token (no expiry)."""
+# Workers that accept "mcp_refresh" ignore the scope claim. A distinct wire
+# type makes those workers reject a scoped grant during a rollout or rollback.
+SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
+
+
+def generate_refresh_token(user_id, org_id, client_id, scope):
+    """Generate an encrypted refresh token bound to the original grant."""
     payload = {
-        "type": "mcp_refresh",
+        "type": SCOPED_REFRESH_TOKEN_TYPE,
         "user_id": str(user_id),
         "org_id": str(org_id),
         "client_id": client_id,
+        "scope": scope,
         "issued_at": datetime.now(timezone.utc).isoformat(),
     }
     f = _get_fernet()
@@ -126,7 +133,7 @@ def decrypt_oauth_token(token):
         decrypted = f.decrypt(token.encode())
         payload = json.loads(decrypted)
 
-        if payload.get("type") not in ("mcp_oauth", "mcp_refresh"):
+        if payload.get("type") not in ("mcp_oauth", SCOPED_REFRESH_TOKEN_TYPE):
             return None
 
         # Check expiry for access tokens
@@ -140,7 +147,9 @@ def decrypt_oauth_token(token):
         return None
 
 
-_LEGACY_SHA256_HEX_LENGTH = 64  # bare unsalted SHA-256 hex digest (pre-salting format)
+_LEGACY_SHA256_HEX_RE = re.compile(
+    r"[0-9a-f]{64}"
+)  # bare unsalted SHA-256 hex digest (pre-salting format)
 
 
 def hash_client_secret(secret):
@@ -159,9 +168,21 @@ def verify_client_secret(secret, stored_hash):
     Hashes stored before salting was introduced (bare unsalted SHA-256 hex)
     are still accepted so existing clients keep working; newly stored hashes
     always use the salted format.
+
+    Returns False, never raises, for a non-string secret, a secret that
+    cannot be encoded as UTF-8, or a stored hash that names a known hasher
+    but has a malformed body.
     """
-    if stored_hash and len(stored_hash) == _LEGACY_SHA256_HEX_LENGTH:
-        return hmac.compare_digest(
-            hashlib.sha256(secret.encode()).hexdigest(), stored_hash
-        )
-    return check_password(secret, stored_hash)
+    if not isinstance(secret, str):
+        return False
+    try:
+        if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(
+            stored_hash
+        ):
+            return hmac.compare_digest(
+                hashlib.sha256(secret.encode()).hexdigest(), stored_hash
+            )
+        return check_password(secret, stored_hash)
+    except (ValueError, TypeError, IndexError, OverflowError):
+        # UnicodeEncodeError (a lone surrogate) is a ValueError.
+        return False

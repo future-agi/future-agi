@@ -224,6 +224,17 @@ class AgentFoundCheckSerializer(serializers.Serializer):
     done_at = serializers.DateTimeField(allow_null=True)
 
 
+class AgentTracingSetupSerializer(serializers.Serializer):
+    """Detected runtime and repository permission hints for setting up tracing."""
+
+    entry = serializers.CharField(read_only=True, allow_null=True)
+    instrumentor_packages = serializers.ListField(
+        child=serializers.CharField(), read_only=True
+    )
+    github_write_access = serializers.BooleanField(read_only=True)
+    github_app_configured = serializers.BooleanField(read_only=True)
+
+
 class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     """
     Response serializer for one item in GET /agent-definitions/ (list).
@@ -362,6 +373,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
         read_only=True, allow_null=True
     )
     must_pass_summary = AgentMustPassSummarySerializer(read_only=True, allow_null=True)
+    tracing_setup = AgentTracingSetupSerializer(read_only=True)
 
     class Meta(AgentDefinitionResponseSerializer.Meta):
         fields = [
@@ -382,6 +394,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
             "source_checked_at",
             "source_check_interval_seconds",
             "must_pass_summary",
+            "tracing_setup",
         ]
         read_only_fields = fields
 

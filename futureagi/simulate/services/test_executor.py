@@ -249,6 +249,7 @@ except ImportError:
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
+from model_hub.utils.eval_input_validation import MissingEvalInputError
 from model_hub.views.utils.evals import run_eval_func
 from sdk.utils.helpers import _get_api_call_type
 from simulate.constants.persona_prompt_guides import (
@@ -316,8 +317,10 @@ from simulate.temporal.activities.xl import (
 from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
+    record_missing_eval_input,
     set_processing_skip_metadata,
 )
+from simulate.utils.recording_sources import RECORDING_KEYS
 from simulate.utils.test_execution_utils import (
     accrue_run_eval_cost,
     eval_source,
@@ -332,8 +335,6 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
-
-# Note: run_eval_summary_task imported lazily to avoid circular imports
 from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 
@@ -382,6 +383,8 @@ class TestExecutor:
     Original purpose: Service to execute test runs with multiple scenarios.
     Handles the orchestration of running scenarios, monitoring calls, and collecting results.
     """
+
+    __test__ = False
 
     def __init__(
         self,
@@ -468,10 +471,6 @@ class TestExecutor:
                     test_execution.save(
                         update_fields=["eval_explanation_summary_status"]
                     )
-                    # Lazy import to avoid circular dependency
-                    from simulate.tasks.eval_summary_tasks import run_eval_summary_task
-
-                    run_eval_summary_task.apply_async(args=(str(test_execution.id),))
 
                     test_execution.picked_up_by_executor = False
                     test_execution.save()
@@ -681,14 +680,6 @@ class TestExecutor:
                             EvalExplanationSummaryStatus.PENDING
                         )
                         test_execution.save()
-                        # Lazy import to avoid circular dependency
-                        from simulate.tasks.eval_summary_tasks import (
-                            run_eval_summary_task,
-                        )
-
-                        run_eval_summary_task.apply_async(
-                            args=(str(test_execution.id),)
-                        )
 
                     logger.info(
                         f"Test execution {test_execution.id} completed - all evaluations finished"
@@ -3241,46 +3232,54 @@ class TestExecutor:
             transcript_data = transcript_object.get("transcripts")
 
             if transcript_data:
-                # Delete existing transcripts to avoid duplicates
-                CallTranscript.all_objects.filter(
-                    call_execution=call_execution
-                ).delete()
+                # Delete and recreate in one transaction so a concurrent
+                # reader sees the old transcript or the complete new one.
+                with transaction.atomic():
+                    # Delete existing transcripts to avoid duplicates
+                    CallTranscript.all_objects.filter(
+                        call_execution=call_execution
+                    ).delete()
 
-                # Store new transcripts
-                for item in transcript_data:
-                    try:
-                        # Use the actual timing data from Vapi
-                        start_time_ms = item.get("start_time_ms", 0)
-                        end_time_ms = item.get("end_time_ms", 0)
+                    # Store new transcripts
+                    for item in transcript_data:
+                        try:
+                            # Use the actual timing data from Vapi
+                            start_time_ms = item.get("start_time_ms", 0)
+                            end_time_ms = item.get("end_time_ms", 0)
 
-                        # Map speaker role to our choices
-                        speaker_role = item.get("speaker_role", "unknown")
-                        if speaker_role == "user":
-                            speaker_role = CallTranscript.SpeakerRole.USER
-                        elif speaker_role == "bot":
-                            speaker_role = CallTranscript.SpeakerRole.ASSISTANT
-                        elif speaker_role == "system":
-                            speaker_role = CallTranscript.SpeakerRole.SYSTEM
-                        elif speaker_role == "tool_calls":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
-                        elif speaker_role == "tool_call_result":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALL_RESULT
-                        else:
-                            speaker_role = CallTranscript.SpeakerRole.UNKNOWN
+                            # Map speaker role to our choices
+                            speaker_role = item.get("speaker_role", "unknown")
+                            if speaker_role == "user":
+                                speaker_role = CallTranscript.SpeakerRole.USER
+                            elif speaker_role == "bot":
+                                speaker_role = CallTranscript.SpeakerRole.ASSISTANT
+                            elif speaker_role == "system":
+                                speaker_role = CallTranscript.SpeakerRole.SYSTEM
+                            elif speaker_role == "tool_calls":
+                                speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
+                            elif speaker_role == "tool_call_result":
+                                speaker_role = (
+                                    CallTranscript.SpeakerRole.TOOL_CALL_RESULT
+                                )
+                            else:
+                                speaker_role = CallTranscript.SpeakerRole.UNKNOWN
 
-                        CallTranscript.objects.create(
-                            call_execution=call_execution,
-                            speaker_role=speaker_role,
-                            content=item.get("content", ""),
-                            start_time_ms=start_time_ms,
-                            end_time_ms=end_time_ms,
-                            confidence_score=item.get("confidence_score", 1.0),
-                        )
-                    except Exception as e:
-                        logger.error(f"Error creating transcript record: {str(e)}")
-                        traceback.print_exc()
+                            # Savepoint: a failed row must not abort the
+                            # outer transaction.
+                            with transaction.atomic():
+                                CallTranscript.objects.create(
+                                    call_execution=call_execution,
+                                    speaker_role=speaker_role,
+                                    content=item.get("content", ""),
+                                    start_time_ms=start_time_ms,
+                                    end_time_ms=end_time_ms,
+                                    confidence_score=item.get("confidence_score", 1.0),
+                                )
+                        except Exception as e:  # noqa: BLE001 - row skipped
+                            logger.error(f"Error creating transcript record: {str(e)}")
+                            traceback.print_exc()
 
-                # Perform branch analysis
+                # Perform branch analysis on the committed transcript
                 analyzer = BranchDeviationAnalyzer()
                 analysis = analyzer.analyze_call_execution_branch(call_execution)
 
@@ -3293,10 +3292,12 @@ class TestExecutor:
                     "analysis_summary": analysis.analysis_summary,
                 }
 
-                if not call_execution.analysis_data:
-                    call_execution.analysis_data = {}
-                call_execution.analysis_data["branch_analysis"] = response_data
-                call_execution.save(update_fields=["analysis_data"])
+                # An unavailable analysis has no path; do not store it.
+                if analysis.current_path:
+                    if not call_execution.analysis_data:
+                        call_execution.analysis_data = {}
+                    call_execution.analysis_data["branch_analysis"] = response_data
+                    call_execution.save(update_fields=["analysis_data"])
                 logger.info(
                     f"Stored {len(transcript_data)} transcript items for call {call_execution.id}"
                 )
@@ -4273,6 +4274,15 @@ class TestExecutor:
                 # when multiple async tasks complete simultaneously
                 try:
                     with transaction.atomic():
+                        # The run row before the call row, as the harness eval
+                        # queue and unstamp paths take them; the completion
+                        # check below updates the run while the call is held.
+                        (
+                            TestExecution.objects.select_for_update()
+                            .filter(id=call_execution.test_execution_id)
+                            .values_list("id", flat=True)
+                            .first()
+                        )
                         # Refresh again with select_for_update to get latest state
                         call_execution_locked = (
                             CallExecution.objects.select_for_update().get(
@@ -4334,7 +4344,7 @@ class TestExecutor:
                                         call_execution_locked.test_execution_id
                                     )
                         else:
-                            self._rebuild_summary_after_late_verdict(
+                            self._mark_summary_out_of_date(
                                 call_execution_locked.test_execution_id
                             )
                 except Exception as e:
@@ -4382,9 +4392,7 @@ class TestExecutor:
                                     call_execution.test_execution_id
                                 )
                     else:
-                        self._rebuild_summary_after_late_verdict(
-                            call_execution.test_execution_id
-                        )
+                        self._mark_summary_out_of_date(call_execution.test_execution_id)
             else:
                 logger.debug(
                     f"Not all eval configs completed for call {call_execution.id}. "
@@ -4424,6 +4432,7 @@ class TestExecutor:
         from simulate.services.scoring_status import (
             CALL_SCORING_OPEN_Q,
             SETTLE_FROM_STATUSES,
+            summary_status_once_graded,
         )
 
         try:
@@ -4487,7 +4496,7 @@ class TestExecutor:
                     total_calls=total_call_count,
                     completed_calls=completed_call_count,
                     failed_calls=failed_call_count,
-                    eval_explanation_summary_status=EvalExplanationSummaryStatus.PENDING,
+                    eval_explanation_summary_status=summary_status_once_graded(),
                 )
                 if updated:
                     logger.info(
@@ -4500,7 +4509,8 @@ class TestExecutor:
                         robust=True,
                     )
 
-                    # After commit, so the summary reads the completed run.
+                    # After commit, so the live update reads the completed
+                    # run.
                     def _after_completion():
                         self._after_run_completed(test_execution_id)
 
@@ -4528,20 +4538,38 @@ class TestExecutor:
                 test_execution_id=str(test_execution_id),
             )
 
-    def _after_run_completed(self, test_execution_id):
-        """Summary and live update for a run the settle just completed."""
-        try:
-            from simulate.tasks.eval_summary_tasks import run_eval_summary_task
+    def _mark_summary_out_of_date(self, test_execution_id):
+        """A late verdict on a run: mark its finished summary pending.
 
-            run_eval_summary_task.apply_async(args=(str(test_execution_id),))
-        except Exception:
-            logger.exception(
-                "simulate_run_completed_hooks_failed",
-                test_execution_id=str(test_execution_id),
-                hook="summary",
+        Any run, whatever its status: a failed or stopped run can be
+        summarised too. The summary was made without this verdict. It is
+        kept, and nothing is queued: pending tells the page, and the SDK,
+        that nobody has asked for a summary since the run's verdicts last
+        changed. A summary that failed or was never made keeps its state.
+        One that is running sees the verdict itself, so it keeps running and
+        the page keeps polling.
+
+        The mark is made once the verdict is committed: a summary job that
+        looks at the grading after the mark then sees the verdict too.
+        """
+
+        def _mark():
+            TestExecution.objects.filter(
+                id=test_execution_id,
+                eval_explanation_summary_status=EvalExplanationSummaryStatus.COMPLETED,
+            ).update(
+                eval_explanation_summary_status=EvalExplanationSummaryStatus.PENDING
             )
+
+        transaction.on_commit(_mark, robust=True)
+
+    def _after_run_completed(self, test_execution_id):
+        """Live update for a run the settle just completed."""
         try:
+            from simulate.models import AgentFixIssueJob, HostedHarnessJob
             from simulate.utils.websocket_notifications import (
+                notify_epoch_update,
+                notify_issue_epoch_update,
                 notify_simulation_update,
             )
 
@@ -4553,94 +4581,48 @@ class TestExecutor:
                 run_test_id=str(execution.run_test_id),
                 test_execution_id=str(execution.id),
             )
+            harness_job = (
+                HostedHarnessJob.no_workspace_objects.filter(
+                    test_execution_id=test_execution_id
+                )
+                .select_related("fix_run", "graded_for")
+                .first()
+            )
+            if harness_job is not None:
+                target = harness_job.graded_for or harness_job.fix_run
+                if target is not None and (
+                    harness_job.graded_for_id is not None
+                    or harness_job.graded_at is not None
+                ):
+                    notify_epoch_update(
+                        fix_run_id=target.id,
+                        organization_id=target.organization_id,
+                        environment_id=target.environment_id,
+                        workspace_id=target.workspace_id,
+                        event="eval_grading_updated",
+                        state=str(target.state),
+                        stage=str(target.stage or ""),
+                        step=str(target.step or ""),
+                    )
+                issue_job = AgentFixIssueJob.no_workspace_objects.filter(
+                    baseline_run_id=harness_job.id,
+                    fix_run__isnull=True,
+                    ending__isnull=True,
+                ).first()
+                if issue_job is not None:
+                    notify_issue_epoch_update(
+                        job_id=issue_job.id,
+                        organization_id=issue_job.organization_id,
+                        environment_id=issue_job.environment_id,
+                        workspace_id=issue_job.workspace_id,
+                        fix_run_id=issue_job.fix_run_id,
+                    )
         except Exception:
             logger.exception(
                 "simulate_run_completed_hooks_failed",
                 test_execution_id=str(test_execution_id),
                 hook="notify",
             )
-
-    def _rebuild_summary_after_late_verdict(self, test_execution_id):
-        """Schedule one rebuild of a completed run's summary after a late verdict.
-
-        A grading job that outlives the scoring clock writes its verdict on a
-        call the sweeper already closed, after the run completed and its
-        summary was built without that verdict. The run stays completed and
-        keeps its ``completed_at``, and nothing is written to the summary
-        here. One summary job is scheduled to start after a delay, and a
-        marker in the cache says so for a little less than that delay: every
-        further late verdict of the run that finds the marker schedules
-        nothing, and the job, starting after all of them, reads them all.
-        """
-        from datetime import timedelta
-
-        from django.core.cache import cache
-
-        from simulate.services.scoring_status import (
-            SUMMARY_REBUILD_DELAY_SECONDS,
-            SUMMARY_REBUILD_MARKER_SECONDS,
-            summary_rebuild_marker_key,
-        )
-        from simulate.tasks.eval_summary_tasks import run_eval_summary_task
-
-        if not TestExecution.objects.filter(
-            id=test_execution_id, status=TestExecution.ExecutionStatus.COMPLETED
-        ).exists():
-            # A run still scoring gets its summary from the settle; a failed
-            # or stopped run has none to rebuild.
-            return
-        run_id = str(test_execution_id)
-        key = summary_rebuild_marker_key(run_id)
-        try:
-            scheduled_already = not cache.add(
-                key, "1", timeout=SUMMARY_REBUILD_MARKER_SECONDS
-            )
-        except Exception:
-            # Without the cache nothing says whether a rebuild is scheduled.
-            # One job too many costs less than a summary left without the
-            # verdict, so this one is scheduled.
-            logger.warning(
-                "simulate_summary_rebuild_marker_failed",
-                test_execution_id=run_id,
-                step="set",
-                exc_info=True,
-            )
-            scheduled_already = False
-        if scheduled_already:
-            return
-
-        def _schedule():
-            try:
-                run_eval_summary_task.apply_async(
-                    args=(run_id,),
-                    start_delay=timedelta(seconds=SUMMARY_REBUILD_DELAY_SECONDS),
-                )
-            except Exception:
-                logger.exception(
-                    "simulate_summary_rebuild_handoff_failed",
-                    test_execution_id=run_id,
-                )
-                # No job is coming, so the marker must not make the next late
-                # verdict wait out a window with nothing in it.
-                try:
-                    cache.delete(key)
-                except Exception:
-                    logger.warning(
-                        "simulate_summary_rebuild_marker_failed",
-                        test_execution_id=run_id,
-                        step="clear",
-                        exc_info=True,
-                    )
-                return
-            logger.info(
-                "simulate_summary_rebuild_scheduled",
-                test_execution_id=run_id,
-                delay_seconds=SUMMARY_REBUILD_DELAY_SECONDS,
-            )
-
-        # After commit: nothing is scheduled for a transaction that rolls
-        # back, and the job is not handed over while a row lock is held.
-        transaction.on_commit(_schedule, robust=True)
 
     def _run_simulate_evaluations(
         self,
@@ -5555,14 +5537,8 @@ class TestExecutor:
 
                 if value == "transcript":
                     updated_mapping[key] = transcript_data["transcript"]
-                elif value == "voice_recording":
-                    updated_mapping[key] = transcript_data["voice_recording"]
-                elif value == "assistant_recording":
-                    updated_mapping[key] = transcript_data["assistant_recording"]
-                elif value == "customer_recording":
-                    updated_mapping[key] = transcript_data["customer_recording"]
-                elif value == "stereo_recording":
-                    updated_mapping[key] = transcript_data["stereo_recording"]
+                elif value in RECORDING_KEYS:
+                    updated_mapping[key] = transcript_data[value]
                 elif value == "user_chat_transcript":
                     updated_mapping[key] = transcript_data["user_chat_transcript"]
                 elif value == "assistant_chat_transcript":
@@ -5748,6 +5724,19 @@ class TestExecutor:
                     if call_execution.overall_score is not None
                     else None,
                 }
+            # A hosted call adds its scenario for an eval that reads it; any other eval keeps the block above.
+            from simulate.services.harness_call_context import (
+                call_context_for,
+                is_harness_call,
+            )
+
+            if is_harness_call(call_execution):
+                _call_context = (
+                    call_context_for(
+                        call_execution, config, eval_template, eval_config.model
+                    )
+                    or _call_context
+                )
 
             # Run the evaluation
             logger.info(
@@ -5865,6 +5854,15 @@ class TestExecutor:
         except EvaluationDenied as denial:
             record_evaluation_denial(call_execution, eval_config, denial)
             raise
+        except MissingEvalInputError as missing:
+            # An empty input on this call: not graded, and not an error.
+            record_missing_eval_input(call_execution, eval_config, missing)
+            logger.info(
+                "simulate_eval_input_missing",
+                call_execution_id=str(call_execution.id),
+                eval_config_id=str(eval_config.id),
+                fields=list(missing.fields),
+            )
         except Exception as e:
             logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
 

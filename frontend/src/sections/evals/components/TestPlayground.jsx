@@ -673,6 +673,10 @@ const TestPlayground = React.forwardRef(
       codeLanguage = "python",
       isSystemEval = false,
       onReadyChange,
+      useWorkingCopy = false,
+      // The page's form has changes not saved yet: setting a version as
+      // default would load it over them.
+      unsavedChanges = false,
     },
     ref,
   ) => {
@@ -734,26 +738,85 @@ const TestPlayground = React.forwardRef(
       setMenuVersion(null);
     }, []);
 
+    // Keep refs to mount/template/dirty/in-flight state for async continuations.
+    const mountedRef = useRef(true);
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
+    const templateIdRef = useRef(templateId);
+    templateIdRef.current = templateId;
+    const settingDefaultRef = useRef(false);
+    const versionActionSeqRef = useRef(0);
+
+    // Set as Default loads the version into the form, so it waits for unsaved
+    // changes to be saved or discarded.
+    const setDefaultBlocked = unsavedChanges;
+    const setDefaultPending = Boolean(setDefaultVersion.isPending);
+    // Read again when the answer comes: an edit made meanwhile is kept.
+    const unsavedChangesRef = useRef(unsavedChanges);
+    unsavedChangesRef.current = unsavedChanges;
+
     const handleSetDefault = useCallback(async () => {
-      if (!menuVersion) return;
+      const target = menuVersion;
+      if (
+        !target ||
+        setDefaultBlocked ||
+        setDefaultPending ||
+        settingDefaultRef.current
+      ) {
+        return;
+      }
+      const requestTemplateId = templateIdRef.current;
+      const actionSeq = ++versionActionSeqRef.current;
+      settingDefaultRef.current = true;
+      handleVersionMenuClose();
       try {
-        await setDefaultVersion.mutateAsync(menuVersion.id);
-        enqueueSnackbar(`V${menuVersion.version_number} set as default`, {
+        await setDefaultVersion.mutateAsync({
+          templateId: requestTemplateId,
+          versionId: target.id,
+        });
+        enqueueSnackbar(`V${target.version_number} set as default`, {
           variant: "success",
         });
-      } catch {
-        enqueueSnackbar("Failed to set default version", { variant: "error" });
+        if (
+          mountedRef.current &&
+          templateIdRef.current === requestTemplateId &&
+          versionActionSeqRef.current === actionSeq &&
+          !unsavedChangesRef.current &&
+          onVersionSelect
+        ) {
+          setSelectedVersionId(target.id);
+          onVersionSelect({
+            ...target,
+            is_default: true,
+            isDefault: true,
+            activated: true,
+          });
+        }
+      } catch (error) {
+        enqueueSnackbar(
+          getSafeActionErrorMessage(error, "Failed to set default version"),
+          { variant: "error" },
+        );
+      } finally {
+        settingDefaultRef.current = false;
       }
-      handleVersionMenuClose();
     }, [
       menuVersion,
       setDefaultVersion,
       enqueueSnackbar,
       handleVersionMenuClose,
+      setDefaultBlocked,
+      setDefaultPending,
+      onVersionSelect,
     ]);
 
     const handleRestore = useCallback(() => {
       if (!menuVersion) return;
+      versionActionSeqRef.current += 1;
       setSelectedVersionId(menuVersion.id);
       onVersionSelect?.(menuVersion);
       enqueueSnackbar(
@@ -765,6 +828,7 @@ const TestPlayground = React.forwardRef(
 
     const handleVersionClick = useCallback(
       (version) => {
+        versionActionSeqRef.current += 1;
         const isAlreadySelected = selectedVersionId === version.id;
         if (isAlreadySelected) {
           setSelectedVersionId(null);
@@ -776,12 +840,6 @@ const TestPlayground = React.forwardRef(
       },
       [selectedVersionId, onVersionSelect],
     );
-
-    // Keep a ref to templateId so imperative handle always has latest value
-    const templateIdRef = useRef(templateId);
-    useEffect(() => {
-      templateIdRef.current = templateId;
-    }, [templateId]);
 
     // Extract variables from instructions
     const variables = React.useMemo(() => {
@@ -998,6 +1056,7 @@ const TestPlayground = React.forwardRef(
           {
             template_id: tid,
             ...(evalType !== "code" && model ? { model } : {}),
+            ...(useWorkingCopy ? { use_working_copy: true } : {}),
             error_localizer: errorLocalizerEnabled,
             config: {
               ...(runConfig ? { run_config: runConfig } : {}),
@@ -1056,6 +1115,7 @@ const TestPlayground = React.forwardRef(
       compositeAdhocConfig,
       executeCompositeAdhoc,
       handleCreditError,
+      useWorkingCopy,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1401,6 +1461,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleDatasetReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1419,6 +1480,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleTracingReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                   hostsFilter
                 />
               )}
@@ -1438,6 +1500,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleSimulationReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1806,16 +1869,32 @@ const TestPlayground = React.forwardRef(
                     },
                   }}
                 >
-                  {/* A composite grades with its current children, which a
-                      version cannot put back, so it has no Set as Default. */}
-                  {!menuVersion?.is_default && !isComposite && (
-                    <MenuItem onClick={handleSetDefault} sx={{ gap: 1, py: 1 }}>
+                  {!menuVersion?.is_default && (
+                    <MenuItem
+                      onClick={handleSetDefault}
+                      disabled={setDefaultBlocked || setDefaultPending}
+                      sx={{ gap: 1, py: 1 }}
+                    >
                       <Iconify
                         icon="solar:star-bold"
                         width={16}
                         sx={{ color: "status.warning.fg" }}
                       />
-                      Set as Default
+                      <Box>
+                        Set as Default
+                        {setDefaultBlocked && (
+                          <Typography
+                            component="span"
+                            sx={{
+                              display: "block",
+                              typography: "s3",
+                              color: "text.secondary",
+                            }}
+                          >
+                            Save or discard your changes first
+                          </Typography>
+                        )}
+                      </Box>
                     </MenuItem>
                   )}
                   <MenuItem onClick={handleRestore} sx={{ gap: 1, py: 1 }}>
@@ -1848,6 +1927,7 @@ TestPlayground.propTypes = {
   onTestResult: PropTypes.func,
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
+  unsavedChanges: PropTypes.bool,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
@@ -1864,6 +1944,7 @@ TestPlayground.propTypes = {
   codeLanguage: PropTypes.string,
   onReadyChange: PropTypes.func,
   isSystemEval: PropTypes.bool,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default TestPlayground;

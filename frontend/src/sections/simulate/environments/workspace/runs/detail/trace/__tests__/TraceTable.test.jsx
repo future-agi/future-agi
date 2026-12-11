@@ -4,6 +4,12 @@ import { render, screen, fireEvent, within } from "src/utils/test-utils";
 import TraceTable from "../TraceTable";
 import { STATUS_META } from "../../../runs.constants";
 
+// These tests read which groups are open; a group's rows fade in the app.
+vi.mock("@mui/material", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Fade: ({ in: shown, children }) => (shown ? children : null),
+}));
+
 const row = (id) => ({
   id,
   scenario: `Scenario ${id}`,
@@ -637,7 +643,9 @@ describe("TraceTable — eval cells without a score", () => {
 
   it("marks a failed eval with no reason Couldn't score, with a generic tip", async () => {
     renderCell({ evalResults: [{ id: "e1", score: null, status: "failed" }] });
-    expect(await hoverText("Couldn't score")).toHaveTextContent("Evaluation failed");
+    expect(await hoverText("Couldn't score")).toHaveTextContent(
+      "Evaluation failed",
+    );
   });
 
   it("marks a timed-out eval Timed out and shows the server's reason", async () => {
@@ -1029,5 +1037,169 @@ describe("TraceTable calls with no pass or fail", () => {
       within(line).getByRole("img", { name: STATUS_META.not_applicable.label }),
     ).toBeInTheDocument();
     expect(line).toHaveAccessibleName("The roommate never spoke");
+  });
+
+  it("constrains a 500-character group header label within TRACE_HEAD_WIDTH.callDetails without overflowing", () => {
+    const longPrompt = "A".repeat(500);
+    render(
+      table({
+        groups: [group(longPrompt, ["long-1"])],
+        columns: new Set(["callDetails", "turns"]),
+      }),
+    );
+    const labelCell = screen.getByTestId("trace-group-label-cell");
+    const style = window.getComputedStyle(labelCell);
+    expect(style.maxWidth).toBe("360px");
+    expect(style.overflow).toBe("hidden");
+    expect(screen.getByTestId("trace-group-label")).toHaveTextContent(
+      longPrompt,
+    );
+  });
+});
+
+describe("TraceTable — pinned Run details column", () => {
+  const makeSelection = () => ({
+    isSelected: () => false,
+    canSelect: () => true,
+    onToggle: vi.fn(),
+    onTogglePage: vi.fn(),
+    groupState: () => ({
+      selectable: true,
+      checked: false,
+      indeterminate: false,
+    }),
+    onToggleGroup: vi.fn(),
+    pageChecked: false,
+    pageIndeterminate: false,
+    pageSelectable: true,
+  });
+
+  it.each([
+    ["at 44px when selectable", makeSelection(), "44px", 1],
+    ["at 0px when not selectable", null, "0px", 0],
+  ])(
+    "pins callDetails band, header, group cell and call cell %s",
+    (_label, selection, expectedLeft, colIndex) => {
+      render(
+        table({
+          selection,
+          activeCallId: "a1",
+          firstColumnLabel: "Use case",
+        }),
+      );
+
+      const bandCell = document.querySelectorAll("thead tr:first-of-type th")[
+        colIndex
+      ];
+      const headCell = document.querySelectorAll("thead tr:last-of-type th")[
+        colIndex
+      ];
+      const groupCell = screen.getAllByTestId("trace-group-label-cell")[0];
+      const callCell = activeRow().children[colIndex];
+
+      [bandCell, headCell, groupCell, callCell].forEach((cell) => {
+        const style = window.getComputedStyle(cell);
+        expect(style.position).toBe("sticky");
+        expect(style.left).toBe(expectedLeft);
+        expect(style.width).toBe("360px");
+        expect(style.maxWidth).toBe("360px");
+        expect(style.boxShadow).toMatch(/1px 0(?:px)? 0(?:px)?/);
+      });
+
+      expect(window.getComputedStyle(callCell).backgroundImage).toContain(
+        "linear-gradient",
+      );
+    },
+  );
+
+  it("pins callDetails in No grouping mode too", () => {
+    render(
+      table({
+        rows: [row("r1")],
+        selection: makeSelection(),
+      }),
+    );
+    const headCell = document.querySelectorAll("thead tr:last-of-type th")[1];
+    const callCell = document.querySelectorAll("tbody tr")[0].children[1];
+    [headCell, callCell].forEach((cell) => {
+      const style = window.getComputedStyle(cell);
+      expect(style.position).toBe("sticky");
+      expect(style.left).toBe("44px");
+      expect(style.width).toBe("360px");
+    });
+  });
+
+  it.each([
+    ["when selectable", makeSelection(), 1],
+    ["when not selectable", null, 0],
+  ])(
+    "pins none of the other columns when callDetails is hidden %s",
+    (_label, selection, startIndex) => {
+      render(
+        table({
+          selection,
+          activeCallId: "a1",
+          columns: new Set(["persona", "scenario", "csat"]),
+        }),
+      );
+
+      const bandCells = [
+        ...document.querySelectorAll("thead tr:first-of-type th"),
+      ].slice(startIndex);
+      const headCells = [
+        ...document.querySelectorAll("thead tr:last-of-type th"),
+      ].slice(startIndex);
+      const groupCells = [
+        ...screen.getAllByTestId("trace-group-label-cell")[0].closest("tr")
+          .children,
+      ].slice(startIndex);
+      const callCells = [...activeRow().children].slice(startIndex);
+
+      [...bandCells, ...headCells, ...groupCells].forEach((cell) => {
+        const { left } = window.getComputedStyle(cell);
+        expect(left).not.toBe("0px");
+        expect(left).not.toBe("44px");
+      });
+
+      callCells.forEach((cell) => {
+        const { position, left } = window.getComputedStyle(cell);
+        expect(position).not.toBe("sticky");
+        expect(left).not.toBe("0px");
+        expect(left).not.toBe("44px");
+      });
+
+      // The group label moved to the next descriptive column (persona) and keeps its inner cap.
+      expect(
+        window.getComputedStyle(groupCells[0].firstElementChild).maxWidth,
+      ).toBe(selection ? "167px" : "168px");
+    },
+  );
+
+  it("renders both the group title and scenario counts stacked without squeezing the title", () => {
+    const longTitle =
+      "Create a ticket in the tracker when a customer reports a billing issue across two accounts";
+    render(
+      table({
+        groups: [
+          {
+            ...group(longTitle, ["a1", "a2", "a3"]),
+            scenarioOutcomes: { running: 2, not_scored: 1 },
+          },
+        ],
+      }),
+    );
+
+    const labelCell = screen.getByTestId("trace-group-label-cell");
+    const titleEl = within(labelCell).getByTestId("trace-group-label");
+    expect(titleEl).toHaveTextContent(longTitle);
+    expect(labelCell).toHaveTextContent(
+      "3 scenarios: 2 running · 1 not scored",
+    );
+    expect(window.getComputedStyle(labelCell.firstElementChild).maxWidth).toBe(
+      "328px",
+    );
+    expect(window.getComputedStyle(titleEl.parentElement).flexDirection).toBe(
+      "column",
+    );
   });
 });

@@ -1,5 +1,33 @@
 package models
 
+// Request metadata keys the video lifecycle, the budget plugin and the cost
+// plugin pass to each other on RequestContext.Metadata. The server owns every
+// one of them: callers cannot set them through the x-agentcc-metadata header
+// or a body metadata field (the server's isBlockedMetadataKey lists each one
+// by name). A new video_* key written for internal use is added here and to
+// that list.
+const (
+	// MetadataVideoID is the ID of the video job a request accepted, or the
+	// job whose settlement the post-plugins are observing.
+	MetadataVideoID = "video_id"
+	// MetadataVideoSettlement is VideoSettlementDirect on the post-plugin run
+	// of a durable video settlement, which has already recorded the job's
+	// spend against every budget scope it reserved.
+	MetadataVideoSettlement = "video_settlement"
+	// MetadataVideoCostUSD is a settled video job's cost in USD, which the
+	// cost plugin records as the cost of a video request.
+	MetadataVideoCostUSD = "video_cost_usd"
+	// MetadataVideoGlobalScopes is the JSON list of gateway-wide budget
+	// reservations the budget plugin computed for a video submission.
+	MetadataVideoGlobalScopes = "video_global_scopes"
+	// MetadataVideoWire is the request dialect a video submission arrived in.
+	MetadataVideoWire = "video_wire"
+)
+
+// VideoSettlementDirect is the MetadataVideoSettlement value the durable video
+// settlement sets, so the budget plugin does not record that spend again.
+const VideoSettlementDirect = "direct"
+
 // VideoGenerationRequest is the provider-facing video generation request.
 type VideoGenerationRequest struct {
 	Model               string          `json:"model"`

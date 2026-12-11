@@ -5,8 +5,10 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ROLES } from "src/utils/rolePermissionMapping";
 import {
   buildGithubImportSource,
   extractRepoSkillFolders,
@@ -16,6 +18,7 @@ import {
 import AgentSkillsTab from "../AgentSkillsTab";
 
 const mocks = vi.hoisted(() => ({
+  role: "Owner",
   route: vi.fn(),
   pinned: vi.fn(),
   version: vi.fn(),
@@ -33,10 +36,9 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: (...args: unknown[]) => mocks.snackbar(...args),
 }));
 
-vi.mock("src/auth/hooks", async () => {
-  const { ROLES } = await import("src/utils/rolePermissionMapping");
-  return { useAuthContext: () => ({ role: ROLES.OWNER }) };
-});
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ role: mocks.role }),
+}));
 
 vi.mock("src/api/agents/agentDetail", () => ({
   useAgentVersion: (...args: unknown[]) => mocks.version(...args),
@@ -66,8 +68,19 @@ vi.mock("../usePinnedVersions", () => ({
 }));
 
 vi.mock("../AgentTracingProjectNote", () => ({
-  default: ({ agent }: { agent: { name: string } }) => (
-    <div data-testid="tracing-project-note">Link tracing for {agent.name}</div>
+  default: ({
+    agent,
+    canEdit,
+  }: {
+    agent: { name: string };
+    canEdit?: boolean;
+  }) => (
+    <div
+      data-testid="tracing-project-note"
+      data-can-edit={String(Boolean(canEdit))}
+    >
+      Link tracing for {agent.name}
+    </div>
   ),
 }));
 
@@ -186,6 +199,7 @@ describe("AgentSkillsTab", () => {
   beforeEach(() => {
     cleanup();
     vi.clearAllMocks();
+    mocks.role = ROLES.OWNER;
     mocks.pinned.mockReturnValue({ versions: [{ id: "ver-1", number: 1 }] });
     mocks.route.mockReturnValue({
       agentId: "agent-1",
@@ -402,6 +416,46 @@ describe("AgentSkillsTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("allows tracing project linking on environment-managed agents when role can update", () => {
+    mocks.route.mockReturnValue({
+      agentId: "agent-1",
+      agent: {
+        id: "agent-1",
+        name: "support-agent",
+        agentKind: "source",
+        source: "github",
+        activeVersionId: "ver-1",
+        managedByEnvironment: true,
+        observeProject: null,
+      },
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+      versionId: "ver-1",
+      selectVersion,
+    });
+    renderTab();
+    expect(
+      screen.getByText(/An environment manages this agent/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Attach skill" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Detach" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("tracing-project-note")).toHaveAttribute(
+      "data-can-edit",
+      "true",
+    );
+
+    cleanup();
+    mocks.role = ROLES.VIEWER;
+    renderTab();
+    expect(screen.getByTestId("tracing-project-note")).toHaveAttribute(
+      "data-can-edit",
+      "false",
+    );
+  });
+
   it("renders Unsupported state for hosted agents", () => {
     mocks.route.mockReturnValue({
       agentId: "agent-vapi",
@@ -436,8 +490,17 @@ describe("AgentSkillsTab", () => {
   it("attaches and detaches skills through versions/change kind=skills", async () => {
     renderTab();
     fireEvent.click(screen.getByRole("button", { name: "Attach skill" }));
-    expect(await screen.findByText("Attach library skill")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Attach skill" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: /^Attach skill/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Attach skill", { selector: "p" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Attach library skill")).not.toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Attach skill" }),
+    );
     await waitFor(() =>
       expect(mocks.changeMutate).toHaveBeenCalledWith({
         kind: "skills",

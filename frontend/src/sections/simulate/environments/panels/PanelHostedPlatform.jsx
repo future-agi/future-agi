@@ -9,13 +9,14 @@ import {
 import { useConnectedAgent } from "src/api/agents/agentConnect";
 import { useDebounce } from "src/hooks/use-debounce";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import { connectorLabel } from "src/sections/agent-playground/connect/frameworkLabels";
 import { readBuildDraft, saveBuildDraft } from "../buildDrawer/buildDraft";
-import { Box, Link, Stack, Typography } from "@mui/material";
+import { Box, Button, Link, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import Field from "../components/Field";
 import Label from "../components/Label";
 import ChipCard from "../components/ChipCard";
-import ContinueRow from "../components/ContinueRow";
 import PlatformLogo from "../components/PlatformLogo";
 import { PLATFORM_LOGOS } from "../components/platformLogos";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
@@ -24,9 +25,13 @@ import { isValidPhoneNumber, phoneNumberError } from "../components/phoneNumber"
 import { livekitUrlErrorOf } from "../components/livekitUrl";
 import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
-import RuntimePreflight from "./RuntimePreflight";
+import KeysNotChecked from "../components/KeysNotChecked";
+import DisabledReason from "../components/DisabledReason";
+import { FormFooter, PreflightRow } from "../buildDrawer/forms/formBits";
+import { BTN_SX, FILL_SX } from "../buildDrawer/drawerStyles";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import ParallelismField from "./ParallelismField";
+import { isParallelismOverLimit } from "../parallelism.constants";
 import BuildTestField from "../buildDrawer/forms/shared/BuildTestField";
 import BuildSourceFields from "../buildDrawer/forms/shared/BuildSourceFields";
 import usePanelBuild from "../hooks/usePanelBuild";
@@ -217,6 +222,22 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
           !livekitUrlError &&
           hasPrompt));
   const canGo = !!chosen && credsOk && phoneOk && !legacyOutboundPhone;
+  const parallelOk = !(
+    build.parallelismEnabled !== false &&
+    isParallelismOverLimit(build.parallelismInput)
+  );
+  const reviewingSources = Boolean(build.sources?.selection);
+  const buildDisabled =
+    !canEdit ||
+    !build.canCommit ||
+    !!build.sources?.blocked ||
+    !isValidScenarioCount(scenarioCount);
+  const buildHint = !canEdit
+    ? WORKSPACE_COPY.viewer.create
+    : build.status === "done"
+      ? (build.keys?.blocked && build.keys.reason) ||
+        "Resolve the failed preflight checks above to continue"
+      : "Run preflight to check your setup before building";
 
   const buildSource = () => ({
     kind: "platform",
@@ -270,246 +291,277 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
   });
 
   return (
-    <Stack
-      spacing={1.5}
-      useFlexGap={!!platformByType}
-      sx={
-        platformByType
-          ? { px: 2.5, pt: 2.5, pb: 0, minHeight: "100%" }
-          : { p: 1.5 }
-      }
-    >
-      {(!lockedTypes || lockedTypes.length > 1) && (
-      <Box>
-        <Label>Agent type</Label>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
-          {ENTRY_AGENT_TYPES.filter(
-            (t) => !lockedTypes || lockedTypes.includes(t.id),
-          ).map((t) => (
-            <ChipCard
-              key={t.id}
-              icon={t.icon}
-              label={t.label}
-              comingSoon={t.comingSoon}
-              on={agentType === t.id}
-              onClick={() => pickAgentType(t.id)}
-            />
-          ))}
-        </Box>
-      </Box>
-      )}
-      {!platformByType && (
-      <Box>
-        <Label>Platform</Label>
-        {platforms.length === 0 ? (
-          <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 1 }}>
-            {HOSTED_EMPTY_ROSTER_COPY}
-          </Typography>
-        ) : (
+    <Box sx={platformByType ? FILL_SX : undefined}>
+      <Stack
+        spacing={1.5}
+        useFlexGap={!!platformByType}
+        sx={platformByType ? { p: 2.5, flex: 1 } : { p: 1.5 }}
+      >
+        {(!lockedTypes || lockedTypes.length > 1) && (
+        <Box>
+          <Label>Agent type</Label>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
-            {orderedPlatforms.map((p) => (
+            {ENTRY_AGENT_TYPES.filter(
+              (t) => !lockedTypes || lockedTypes.includes(t.id),
+            ).map((t) => (
               <ChipCard
-                key={p.id}
-                /* "Others" has no brand logo — render its Solar icon instead. */
-                icon={p.isOther ? p.icon : undefined}
-                logo={p.isOther ? undefined : <PlatformLogo id={p.id} name={p.name} />}
-                /* Wordmark logos already spell the name — don't repeat it. */
-                label={PLATFORM_LOGOS[p.id]?.type === "wordmark" ? null : p.name}
-                comingSoon={p.comingSoon}
-                on={platform === p.id}
-                onClick={() => set("platform")(p.id)}
+                key={t.id}
+                icon={t.icon}
+                label={t.label}
+                comingSoon={t.comingSoon}
+                on={agentType === t.id}
+                onClick={() => pickAgentType(t.id)}
               />
             ))}
           </Box>
+        </Box>
         )}
-      </Box>
-      )}
-      {chosen && (
-        <>
-          {promptOnly ? (
-            <>
-              <Field
-                label="System prompt"
-                required
-                placeholder="You are a friendly returns agent for Acme…"
-                value={systemPrompt} onChange={set("systemPrompt")}
-                multiline
-                helper={livekitPhone
-                  ? "LiveKit doesn't expose your agent's prompt, so paste it here. We call the number below from our own line, and your LiveKit dispatch rule picks the agent that answers. The prompt only seeds scenarios; it never changes the live agent."
-                  : "The platform dials the number below with its own telephony. The prompt only seeds scenarios; it never changes the live agent."}
-              />
-              {livekitPhone && (
-                <Stack spacing={1.5} sx={{ p: 1.5, borderRadius: "8px", border: "1px solid", borderColor: "divider" }}>
-                  <Box>
-                    <Typography sx={{ typography: "s1", fontWeight: 500 }}>
-                      Check the number reaches your agent (optional)
-                    </Typography>
-                    <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}>
-                      Fill all four and preflight checks, read-only, that your LiveKit project routes this number to this agent and no other. They are used for that check only and are not saved.
-                    </Typography>
-                  </Box>
-                  <Field
-                    label={chosen.idLabel || "Agent name"}
-                    placeholder={chosen.idPlaceholder}
-                    value={id} onChange={set("id")}
-                    autoComplete="new-password"
-                    mono
-                    helper={chosen.idHelper}
-                  />
-                  <Field
-                    label="LiveKit URL"
-                    placeholder="wss://your-project.livekit.cloud"
-                    value={livekitUrl} onChange={set("livekitUrl")}
-                    error={livekitUrlError}
-                    mono
-                  />
-                  <Field
-                    label={chosen.keyLabel || "API key"}
-                    placeholder={chosen.keyPlaceholder || "sk-…"}
-                    value={key} onChange={set("key")}
-                    type="password"
-                    autoComplete="new-password"
-                    mono
-                  />
-                  <Field
-                    label="LiveKit API secret"
-                    placeholder="secret…"
-                    value={apiSecret} onChange={set("apiSecret")}
-                    type="password"
-                    autoComplete="new-password"
-                    mono
-                    error={routingError}
-                  />
-                </Stack>
-              )}
-            </>
+        {!platformByType && (
+        <Box>
+          <Label>Platform</Label>
+          {platforms.length === 0 ? (
+            <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 1 }}>
+              {HOSTED_EMPTY_ROSTER_COPY}
+            </Typography>
           ) : (
-            <>
-              <Field
-                label={chosen.idLabel || "Agent ID"}
-                required
-                placeholder={chosen.idPlaceholder}
-                value={id} onChange={set("id")}
-                autoComplete="new-password"
-                mono
-                helper={chosen.idHelper}
-              />
-              {isLiveKit && (
-                <Field
-                  label="LiveKit URL"
-                  required
-                  placeholder="wss://your-project.livekit.cloud"
-                  value={livekitUrl} onChange={set("livekitUrl")}
-                  error={livekitUrlError}
-                  mono
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
+              {orderedPlatforms.map((p) => (
+                <ChipCard
+                  key={p.id}
+                  /* "Others" has no brand logo — render its Solar icon instead. */
+                  icon={p.isOther ? p.icon : undefined}
+                  logo={p.isOther ? undefined : <PlatformLogo id={p.id} name={p.name} />}
+                  /* Wordmark logos already spell the name — don't repeat it. */
+                  label={PLATFORM_LOGOS[p.id]?.type === "wordmark" ? null : p.name}
+                  comingSoon={p.comingSoon}
+                  on={platform === p.id}
+                  onClick={() => set("platform")(p.id)}
                 />
-              )}
-              {connected ? (
-                <Typography
-                  data-testid="connected-agent-keys"
-                  sx={{ typography: "s3", color: "text.subtitle" }}
-                >
-                  {"This agent is connected already, so the environment runs with the keys stored on "}
-                  <Link
-                    component={RouterLink}
-                    to={`${CONNECTED_AGENTS_PATH}/${connected.id}/overview`}
-                  >
-                    {connected.name || "the connected agent"}
-                  </Link>
-                  {". Change them there."}
-                </Typography>
-              ) : (
+              ))}
+            </Box>
+          )}
+        </Box>
+        )}
+        {chosen && (
+          <>
+            {promptOnly ? (
+              <>
                 <Field
-                  label={chosen.keyLabel || "API key"}
+                  label="System prompt"
                   required
-                  placeholder={chosen.keyPlaceholder || "sk-…"}
-                  value={key} onChange={set("key")}
-                  type="password"
-                  autoComplete="new-password"
-                  mono
-                  helper="Stored encrypted; used only to invoke the agent on your behalf."
+                  placeholder="You are a friendly returns agent for Acme…"
+                  value={systemPrompt} onChange={set("systemPrompt")}
+                  multiline
+                  helper={livekitPhone
+                    ? "LiveKit doesn't expose your agent's prompt, so paste it here. We call the number below from our own line, and your LiveKit dispatch rule picks the agent that answers. The prompt only seeds scenarios; it never changes the live agent."
+                    : "The platform dials the number below with its own telephony. The prompt only seeds scenarios; it never changes the live agent."}
                 />
-              )}
-              {isLiveKit && (
-                <>
-                  {!connected && (
+                {livekitPhone && (
+                  <Stack spacing={1.5} sx={{ p: 1.5, borderRadius: "8px", border: "1px solid", borderColor: "divider" }}>
+                    <Box>
+                      <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+                        Check the number reaches your agent (optional)
+                      </Typography>
+                      <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}>
+                        Fill all four and preflight checks, read-only, that your LiveKit project routes this number to this agent and no other. They are used for that check only and are not saved.
+                      </Typography>
+                    </Box>
+                    <Field
+                      label={chosen.idLabel || "Agent name"}
+                      placeholder={chosen.idPlaceholder}
+                      value={id} onChange={set("id")}
+                      autoComplete="new-password"
+                      mono
+                      helper={chosen.idHelper}
+                    />
+                    <Field
+                      label="LiveKit URL"
+                      placeholder="wss://your-project.livekit.cloud"
+                      value={livekitUrl} onChange={set("livekitUrl")}
+                      error={livekitUrlError}
+                      mono
+                    />
+                    <Field
+                      label={chosen.keyLabel || "API key"}
+                      placeholder={chosen.keyPlaceholder || "sk-…"}
+                      value={key} onChange={set("key")}
+                      type="password"
+                      autoComplete="new-password"
+                      mono
+                    />
                     <Field
                       label="LiveKit API secret"
-                      required
                       placeholder="secret…"
                       value={apiSecret} onChange={set("apiSecret")}
                       type="password"
                       autoComplete="new-password"
                       mono
+                      error={routingError}
                     />
-                  )}
+                  </Stack>
+                )}
+              </>
+            ) : (
+              <>
+                <Field
+                  label={chosen.idLabel || "Agent ID"}
+                  required
+                  placeholder={chosen.idPlaceholder}
+                  value={id} onChange={set("id")}
+                  autoComplete="new-password"
+                  mono
+                  helper={chosen.idHelper}
+                />
+                {isLiveKit && (
                   <Field
-                    label="System prompt"
+                    label="LiveKit URL"
                     required
-                    placeholder="You are a friendly returns agent for Acme…"
-                    value={systemPrompt} onChange={set("systemPrompt")}
-                    multiline
-                    helper="LiveKit doesn't expose your agent's prompt, so paste it here. It only seeds scenarios; it never changes the live agent."
+                    placeholder="wss://your-project.livekit.cloud"
+                    value={livekitUrl} onChange={set("livekitUrl")}
+                    error={livekitUrlError}
+                    mono
                   />
-                </>
-              )}
-            </>
-          )}
-          {agentType === AGENT_TYPES.VOICE && (
-            <ContactInformation
-              mode={simMode} onMode={set("simMode")}
-              countryIso={countryIso} onCountryIso={set("countryIso")}
-              contactNumber={contactNumber} onContactNumber={set("contactNumber")}
-              inboundCalls={inboundCalls} onInboundCalls={set("inboundCalls")}
-              agentSpeaksFirst={agentSpeaksFirst} onAgentSpeaksFirst={set("agentSpeaksFirst")}
-              phoneOnly={isOther}
-              // Let an old outbound draft opt in explicitly; new phone drafts start inbound.
-              inboundOnly={phoneRequired && (promptOnly || inboundCalls)}
+                )}
+                {connected ? (
+                  <Typography
+                    data-testid="connected-agent-keys"
+                    sx={{ typography: "s3", color: "text.subtitle" }}
+                  >
+                    {"This agent is connected already, so the environment runs with the keys stored on "}
+                    <Link
+                      component={RouterLink}
+                      to={`${CONNECTED_AGENTS_PATH}/${connected.id}/overview`}
+                    >
+                      {connected.name || "the connected agent"}
+                    </Link>
+                    {". Change them there."}
+                  </Typography>
+                ) : (
+                  <Field
+                    label={chosen.keyLabel || "API key"}
+                    required
+                    placeholder={chosen.keyPlaceholder || "sk-…"}
+                    value={key} onChange={set("key")}
+                    type="password"
+                    autoComplete="new-password"
+                    mono
+                    helper="Stored encrypted; used only to invoke the agent on your behalf."
+                  />
+                )}
+                {isLiveKit && (
+                  <>
+                    {!connected && (
+                      <Field
+                        label="LiveKit API secret"
+                        required
+                        placeholder="secret…"
+                        value={apiSecret} onChange={set("apiSecret")}
+                        type="password"
+                        autoComplete="new-password"
+                        mono
+                      />
+                    )}
+                    <Field
+                      label="System prompt"
+                      required
+                      placeholder="You are a friendly returns agent for Acme…"
+                      value={systemPrompt} onChange={set("systemPrompt")}
+                      multiline
+                      helper="LiveKit doesn't expose your agent's prompt, so paste it here. It only seeds scenarios; it never changes the live agent."
+                    />
+                  </>
+                )}
+              </>
+            )}
+            {agentType === AGENT_TYPES.VOICE && (
+              <ContactInformation
+                mode={simMode} onMode={set("simMode")}
+                countryIso={countryIso} onCountryIso={set("countryIso")}
+                contactNumber={contactNumber} onContactNumber={set("contactNumber")}
+                inboundCalls={inboundCalls} onInboundCalls={set("inboundCalls")}
+                agentSpeaksFirst={agentSpeaksFirst} onAgentSpeaksFirst={set("agentSpeaksFirst")}
+                phoneOnly={isOther}
+                // Let an old outbound draft opt in explicitly; new phone drafts start inbound.
+                inboundOnly={phoneRequired && (promptOnly || inboundCalls)}
+              />
+            )}
+            <Field
+              label="GitHub repo"
+              placeholder="https://github.com/your-org/your-agent"
+              value={repoUrl} onChange={set("repoUrl")}
+              mono
+              helper="Optional. Lets us read the agent's tools + prompts to seed matching scenarios."
             />
+          </>
+        )}
+        <ScenarioCount value={scenarioCount} onChange={set("scenarioCount")} />
+        <ParallelismField
+          value={build.parallelism}
+          input={build.parallelismInput}
+          onChange={build.setParallelism}
+          enabled={build.parallelismEnabled}
+          admitted={build.admittedParallelism}
+        />
+        <BuildTestField value={form.testFocus} onChange={set("testFocus")} />
+        {canEdit && build.sources && (
+          <BuildSourceFields sources={build.sources} disabled={build.committing} />
+        )}
+        <PreflightRow
+          build={{
+            status: build.status,
+            result: build.result,
+            error: build.error,
+            readyToSubmit: build.readyToSubmit,
+          }}
+          canRun={canEdit && canGo && parallelOk}
+          blockedReason={
+            !canEdit ? WORKSPACE_COPY.viewer.create : preflightBlockedReason
+          }
+          onRun={() => build.runPreflight(buildSource())}
+          readyTitle="Ready to build"
+          probeOutcomes
+          connectorName={connectorLabel}
+        />
+        {build.status === "done" &&
+          !build.readyToSubmit &&
+          build.canCommit &&
+          build.keys?.unchecked.length > 0 && (
+            <KeysNotChecked names={build.keys.unchecked} />
           )}
-          <Field
-            label="GitHub repo"
-            placeholder="https://github.com/your-org/your-agent"
-            value={repoUrl} onChange={set("repoUrl")}
-            mono
-            helper="Optional. Lets us read the agent's tools + prompts to seed matching scenarios."
-          />
-        </>
-      )}
-      <ScenarioCount value={scenarioCount} onChange={set("scenarioCount")} />
-      <ParallelismField
-        value={build.parallelism}
-        input={build.parallelismInput}
-        onChange={build.setParallelism}
-        enabled={build.parallelismEnabled}
-        admitted={build.admittedParallelism}
-      />
-      <BuildTestField value={form.testFocus} onChange={set("testFocus")} />
-      {canEdit && build.sources && (
-        <BuildSourceFields sources={build.sources} disabled={build.committing} />
-      )}
-      <RuntimePreflight
-        status={build.status}
-        canRun={canEdit && canGo}
-        blockedReason={!canEdit ? WORKSPACE_COPY.viewer.create : preflightBlockedReason}
-        onRun={() => build.runPreflight(buildSource())}
-        result={build.result}
-        error={build.error}
-      />
-      <CreditExhaustionBanner
-        error={build.creditExhaustion.error}
-        onUpgrade={build.creditExhaustion.onUpgrade}
-        onDismiss={build.creditExhaustion.onDismiss}
-      />
-      <ContinueRow
-        label={build.sources?.selection ? "Review sources" : "Build environment"}
-        disabled={!canEdit || !build.readyToSubmit || build.sources?.blocked || !isValidScenarioCount(scenarioCount)}
-        busy={build.committing}
-        hint={!canEdit ? WORKSPACE_COPY.viewer.create : build.status === "done" ? "Resolve the failed preflight checks above to continue" : "Run preflight to check your setup before building"}
-        onClick={build.commitBuild}
-        sticky={!!platformByType}
-      />
-    </Stack>
+        <CreditExhaustionBanner
+          error={build.creditExhaustion.error}
+          onUpgrade={build.creditExhaustion.onUpgrade}
+          onDismiss={build.creditExhaustion.onDismiss}
+        />
+      </Stack>
+      <FormFooter
+        hint={buildDisabled ? buildHint : null}
+        busyLabel={
+          build.committing
+            ? reviewingSources
+              ? "Preparing source review…"
+              : "Building the environment…"
+            : null
+        }
+      >
+        <DisabledReason
+          disabled={buildDisabled && !build.committing}
+          reason={buildHint}
+        >
+          <Button
+            size="medium"
+            variant="contained"
+            color="primary"
+            disabled={buildDisabled || build.committing}
+            onClick={build.commitBuild}
+            startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+            sx={{ ...BTN_SX, flexShrink: 0 }}
+          >
+            {reviewingSources ? "Review sources" : "Build environment"}
+          </Button>
+        </DisabledReason>
+      </FormFooter>
+    </Box>
   );
 }
 

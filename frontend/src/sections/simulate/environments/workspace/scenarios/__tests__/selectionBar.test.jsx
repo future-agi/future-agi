@@ -8,6 +8,10 @@ vi.mock("src/hooks/useCapabilities", async (orig) => ({
 
 import SelectionBar from "../SelectionBar";
 
+vi.mock("src/hooks/useCapabilities", () => ({
+  useCapabilities: () => ({ data: undefined }),
+}));
+
 // Base handlers — each test overrides the ones it asserts on.
 const base = () => ({
   count: 3,
@@ -66,10 +70,14 @@ describe("SelectionBar", () => {
 
     fireEvent.click(screen.getByText(/Repeats:/));
     fireEvent.click(screen.getByText("Custom…"));
-    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "99" } });
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "99" },
+    });
     expect(screen.getByText("Up to 20 repeats")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set" })).toBeDisabled();
-    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "12" },
+    });
     fireEvent.click(screen.getByText("Set"));
     expect(props.onTrialsChange).toHaveBeenCalledWith(12);
   });
@@ -84,7 +92,9 @@ describe("SelectionBar", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Select all 60 matching/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Select all 60 matching/ }),
+    );
     expect(onSelectAll).toHaveBeenCalledTimes(1);
   });
 
@@ -93,18 +103,25 @@ describe("SelectionBar", () => {
     render(
       <SelectionBar
         {...props}
-        matching={{ mode: "all", total: 60, pageCount: 25, onSelectAll: vi.fn() }}
+        matching={{
+          mode: "all",
+          total: 60,
+          pageCount: 25,
+          onSelectAll: vi.fn(),
+        }}
       />,
     );
 
-    expect(screen.getByText(/All 60 matching scenarios selected/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Select all/ })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/All 60 matching scenarios selected/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Select all/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides Repeats / Run when their handlers are absent", () => {
-    render(
-      <SelectionBar count={2} onClear={vi.fn()} onDelete={vi.fn()} />,
-    );
+    render(<SelectionBar count={2} onClear={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.queryByText(/Repeats:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Run selected/)).not.toBeInTheDocument();
     // Delete + Clear are always available.
@@ -115,12 +132,18 @@ describe("SelectionBar", () => {
 
 describe("SelectionBar — Run while the environment can't run", () => {
   it("keeps Run on the bar, disabled, with the reason on hover", async () => {
-    const props = { ...base(), onRun: undefined, runBlockedReason: "Add scenarios on the Scenarios tab" };
+    const props = {
+      ...base(),
+      onRun: undefined,
+      runBlockedReason: "Add scenarios on the Scenarios tab",
+    };
     render(<SelectionBar {...props} />);
     const run = screen.getByRole("button", { name: /Run selected/ });
     expect(run).toBeDisabled();
     fireEvent.mouseOver(run.parentElement);
-    expect(await screen.findByText("Add scenarios on the Scenarios tab")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Add scenarios on the Scenarios tab"),
+    ).toBeInTheDocument();
   });
 
   it("shows no Run at all when nothing says why", () => {

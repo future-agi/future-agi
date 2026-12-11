@@ -9,6 +9,7 @@ from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import AgentTypeChoices
 from simulate.serializers.requests.agent_definition import (
     validate_agent_edit_changes,
+    validate_connect_fields,
     validate_livekit_url_value,
 )
 from simulate.serializers.websocket_fields import (
@@ -23,7 +24,7 @@ from simulate.services.agent_definition import (
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
-from simulate.services.voice_binding import MARKER
+from simulate.services.voice_binding import MARKER, scope_workspace
 from simulate.services.voice_binding_writer import definitions_for_edit, edit_binding
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tfc.permissions.utils import cached_is_read_only_user
@@ -71,7 +72,12 @@ def _save_credentials(version, creds_input):
 @contextmanager
 def _edit_credentials(instance, values, submitted):
     try:
-        with edit_binding(instance, values, submitted, workspace=instance.workspace):
+        with edit_binding(
+            instance,
+            values,
+            submitted,
+            workspace=scope_workspace(instance.workspace, instance.organization_id),
+        ):
             for key in list(values):
                 if key.startswith("livekit_"):
                     values.pop(key)
@@ -463,6 +469,14 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
 
         if self.instance is not None:
             _merged_websocket(attrs, self.instance)
+        else:
+            # Checked as the agent is stored: an omitted type is the model's default.
+            stored = dict(attrs)
+            if not stored.get("agent_type"):
+                stored["agent_type"] = AgentDefinition._meta.get_field(
+                    "agent_type"
+                ).get_default()
+            validate_connect_fields(stored, prompt_field="description")
         return attrs
 
     @primary_required
@@ -478,7 +492,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         version = instance.latest_version
         if not version:
             version = instance.create_version(
-                description="",
+                description=instance.description or "",
                 commit_message="Initial version",
                 status="draft",
                 organization_id=instance.organization_id,
@@ -491,7 +505,8 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         instance = definitions_for_edit(
-            organization_id=instance.organization_id, workspace=instance.workspace
+            organization_id=instance.organization_id,
+            workspace=scope_workspace(instance.workspace, instance.organization_id),
         ).get(pk=instance.pk)
         validated_data.update(_merged_websocket(validated_data, instance))
 
@@ -659,7 +674,8 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         instance = definitions_for_edit(
-            organization_id=instance.organization_id, workspace=instance.workspace
+            organization_id=instance.organization_id,
+            workspace=scope_workspace(instance.workspace, instance.organization_id),
         ).get(pk=instance.pk)
         with _edit_credentials(instance, validated_data, self.initial_data):
             return super().update(instance, validated_data)

@@ -313,6 +313,8 @@ def _collector_row(readable: Any, *, project_id: str) -> dict:
         "custom_eval_config_id": None,
         "trace_session_id": None,
         "metadata_json": "{}",
+        "recording_resource_json": "{}",
+        "has_superseded_rows": 0,
         "attrs_string": attrs_string,
         "attrs_number": attrs_number,
         "attrs_bool": attrs_bool,
@@ -431,7 +433,9 @@ def _run_top_span(patch: pytest.MonkeyPatch, call: dict) -> tuple[dict, Any]:
 def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
     import tracer.services.observability_providers as providers
     import tracer.views.trace as trace_views
+    from simulate.utils import recording_visibility
     from tracer.serializers.trace import TraceVoiceCallDetailResponseSerializer
+    from tracer.services import simulation_recordings
     from tracer.services.clickhouse.query_service import QueryResult
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         PhysicalSpanIdentity,
@@ -460,6 +464,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
         "start_time": row["start_time"],
         "latest_is_deleted": 0,
         "latest_version": ROW_VERSION,
+        "has_superseded_rows": 0,
     }
     answers = {
         identity_query: ("detail identity row", identity_row),
@@ -498,7 +503,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
         trace_id=row["trace_id"],
         eval_config_ids_resolver=lambda _project_id: [],
         include_annotations=False,
-        deadline_ms=6000,
+        deadline_ms=trace_views.VOICE_CALL_DETAIL_DEADLINE_MS,
     )
     assert issued == ["detail identity row", "detail row"], issued
 
@@ -512,6 +517,17 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
     # in Postgres; the baseline is a production call, so it answers nothing.
     patch.setattr(trace_views, "_simulation_context_for_voice_call", _no_simulation)
     patch.setattr(providers, "uuid", _SequentialUuid())
+    # The recording gate looks the provider call id up too; likewise nothing.
+    patch.setattr(
+        recording_visibility,
+        "resolve_provider_call_ids",
+        lambda provider_call_ids, organization, memo: {},
+    )
+    # It reads the metadata of the trace's Postgres trace row as well; the
+    # baseline call has no such row.
+    patch.setattr(
+        simulation_recordings, "trace_row_metadata", lambda trace_id, project_id: None
+    )
 
     organization = SimpleNamespace(id=ORGANIZATION_ID, pk=ORGANIZATION_ID)
     request = SimpleNamespace(
@@ -536,6 +552,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
 def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) -> dict:
     import tracer.services.observability_providers as providers
     import tracer.views.trace as trace_views
+    from simulate.utils import recording_visibility
     from tracer.selectors import trace_filter_reads
     from tracer.selectors.trace_filter_reads import BoundedFilterPage
     from tracer.services.clickhouse.query_service import QueryResult
@@ -574,6 +591,11 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         },
         "attrs_number": dict(row["attrs_number"]),
         "attrs_bool": dict(row["attrs_bool"]),
+        # The span metadata, as JSON text, read for the simulation call link.
+        "metadata": row["metadata_json"],
+        # One flag per row from the resource paths (never the values): 0 here,
+        # as the recorded call's resource carries no simulation mark or link key.
+        "has_resource_mark": 0,
     }
     page = BoundedFilterPage(
         rows=[page_row],
@@ -608,6 +630,23 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
     patch.setattr(trace_filter_reads, "read_bounded_filter_page", _one_page)
     patch.setattr(providers, "uuid", _SequentialUuid())
 
+    provider_lookups: list[list] = []
+
+    def _no_provider_call(provider_call_ids, organization, memo):
+        provider_lookups.append(list(provider_call_ids))
+        return {}
+
+    # The recording gate looks the provider call id up in Postgres, as the
+    # detail does; the baseline is a production call, so it answers nothing.
+    patch.setattr(recording_visibility, "resolve_provider_call_ids", _no_provider_call)
+    # It asks whether the organization has any simulation call too, to decide
+    # whether the conversation's trace is read; the baseline's has none.
+    patch.setattr(
+        recording_visibility,
+        "organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
     organization = SimpleNamespace(id=ORGANIZATION_ID, pk=ORGANIZATION_ID)
     request = SimpleNamespace(
         organization=organization,
@@ -639,6 +678,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         analytics=analytics,
     )
     assert response.status_code == 200, response.data
+    # Asked by the gate of the call's conversation trace and by the call's
+    # own gate; the request's memo answers the second without a query.
+    assert len(provider_lookups) == 2
     assert analytics.execute_ch_query.call_count == 1
     # The content statement the list really issued, from its own builder.
     content_query, content_params = analytics.execute_ch_query.call_args.args[:2]
@@ -664,6 +706,8 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         _select_names(f"SELECT {item} FROM t").pop()
         for item in replay._root_replay_content_extra_select()
     }
+    # The resource-mark flag the content statement ends with.
+    content_only.add("has_resource_mark")
     # Not the page statement's identity, which the replaced page read never
     # issues: the identity the content statement carries beside the content.
     _assert_columns(

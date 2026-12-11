@@ -5,7 +5,16 @@ from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
 
-from accounts.authentication import INFRASTRUCTURE_ERRORS, decode_token
+from accounts.authentication import (
+    INFRASTRUCTURE_ERRORS,
+    bearer_is_support_session,
+    decode_token,
+)
+from sockets.exceptions import (
+    WebsocketSendAfterClose,
+    is_transport_disconnect,
+    live_update_send,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -16,6 +25,8 @@ User = get_user_model()
 # not be completed (database or cache unavailable); the client may retry.
 INVALID_TOKEN_CLOSE_CODE = 4003
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
+# An unexpected server error; the client may retry with back-off.
+UNEXPECTED_ERROR_CLOSE_CODE = 1011
 _AUTH_UNAVAILABLE = object()
 
 AUTH_PROTOCOL = "fi.auth.v1"
@@ -56,6 +67,68 @@ class JWTAuthMiddleware:
         )
 
     async def __call__(self, scope, receive, send):
+        """Run the socket, closing it cleanly if anything below raises.
+
+        An exception that leaves this application reaches the ASGI server,
+        which drops the TCP connection without a close: in the middle of the
+        handshake a proxy in front of it sees a partial response. That covers
+        the URL router (for example a ``root_path`` the path does not start
+        with), a consumer's channel-layer setup and polling, which run outside
+        its message handlers, and this middleware's own sends. Log the error
+        and close with 1011 instead; before acceptance that rejects the
+        handshake (HTTP 403).
+        """
+
+        accepted = False
+        closed = False
+
+        async def tracked_send(message):
+            nonlocal accepted, closed
+            try:
+                await send(message)
+            except (RuntimeError, OSError) as exc:
+                if (
+                    live_update_send.get()
+                    and message.get("type") == "websocket.send"
+                    and is_transport_disconnect(exc, accepted=accepted, closed=closed)
+                ):
+                    raise WebsocketSendAfterClose from exc
+                raise
+            if message.get("type") == "websocket.accept":
+                accepted = True
+            elif message.get("type") == "websocket.close":
+                closed = True
+
+        async def tracked_receive():
+            nonlocal closed
+            message = await receive()
+            if message.get("type") == "websocket.disconnect":
+                closed = True
+            return message
+
+        try:
+            return await self._authenticate_and_route(
+                scope, tracked_receive, tracked_send
+            )
+        except Exception as exc:
+            logger.exception(
+                "websocket_application_error",
+                error_type=type(exc).__name__,
+            )
+            if closed:
+                return None
+            try:
+                await send(
+                    {"type": "websocket.close", "code": UNEXPECTED_ERROR_CLOSE_CODE}
+                )
+            except Exception as close_exc:  # noqa: BLE001 - the client may be gone
+                logger.warning(
+                    "websocket_close_failed",
+                    error_type=type(close_exc).__name__,
+                )
+            return None
+
+    async def _authenticate_and_route(self, scope, receive, send):
         protocols = scope.get("subprotocols", [])
         remainder = scope["path"].removeprefix(scope.get("root_path", ""))
         path = "/" + remainder.lstrip("/")
@@ -79,7 +152,10 @@ class JWTAuthMiddleware:
             # Older clients and routes not yet migrated use the original handshake.
             # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
             # the migrated paths; removing it is a separate, later change.
-            token = parse_qs(scope["query_string"].decode()).get("token", [""])[0]
+            # A query string that is not UTF-8 must not raise here; its token
+            # cannot be valid and is refused like any other.
+            query = scope["query_string"].decode("utf-8", errors="replace")
+            token = parse_qs(query).get("token", [""])[0]
             if token:
                 logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
 
@@ -103,11 +179,23 @@ class JWTAuthMiddleware:
             )
             return
 
-        user, auth_scope, _token = auth_result
+        user, auth_scope, bearer = auth_result
+        # An error here closes the socket through the guard in ``__call__``.
+        support_session = await self.is_support_bearer(user, bearer)
         scope["user"] = user
         scope["auth_scope"] = auth_scope
         scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
+        # Whether the bearer is a session support started for the user.
+        scope["support_session"] = support_session
         return await self.inner(scope, receive, reply)
+
+    @database_sync_to_async
+    def is_support_bearer(self, user, bearer):
+        try:
+            close_old_connections()
+            return bearer_is_support_session(user, bearer)
+        finally:
+            close_old_connections()
 
     @database_sync_to_async
     def get_user_from_token(self, token):

@@ -1,9 +1,8 @@
 from functools import lru_cache
-from typing import Optional
+from typing import Any, Optional
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
-# (available_models always available)
-
+from tfc.utils.model_price_key import claude_price_key
 
 _MATCH_BOUNDARY_CHARS = {"-", "/", ".", "@", ":"}
 _ROUTER_PROVIDERS = {"openrouter"}
@@ -157,10 +156,9 @@ def _find_best_match(
     provider_hint: Optional[str],
 ) -> Optional[dict]:
     requested_aliases = _aliases(requested_norm)
+    requested_key = claude_price_key(requested_norm)
     prefer_unprefixed = (
-        (provider_hint is None)
-        and ("/" not in requested_norm)
-        and ("." not in requested_norm)
+        provider_hint is None and "/" not in requested_key and "." not in requested_key
     )
 
     # 1) Exact match
@@ -169,6 +167,14 @@ def _find_best_match(
         if not isinstance(available_name, str):
             continue
         if _normalize_model_name(available_name) == requested_norm:
+            return model
+
+    # 1b) Same full name with the alternate Claude version spelling.
+    for model in models:
+        available_name = model.get("model_name")
+        if not isinstance(available_name, str):
+            continue
+        if claude_price_key(_normalize_model_name(available_name)) == requested_key:
             return model
 
     # 2) Exact match against aliases (handles missing/extra provider prefixes)
@@ -190,6 +196,26 @@ def _find_best_match(
     if best:
         return best
 
+    # 2b) Provider alias match with the alternate Claude version spelling.
+    requested_alias_keys = _aliases(requested_key)
+    separator_candidates: list[dict] = []
+    for model in models:
+        available_name = model.get("model_name")
+        if not isinstance(available_name, str):
+            continue
+        available_key = claude_price_key(_normalize_model_name(available_name))
+        if available_key in requested_alias_keys or requested_key in _aliases(
+            available_key
+        ):
+            separator_candidates.append(model)
+    best = _pick_best_candidate(
+        separator_candidates,
+        provider_hint=provider_hint,
+        prefer_unprefixed=prefer_unprefixed,
+    )
+    if best:
+        return best
+
     # 3) Requested is more specific than available (e.g., version suffix)
     best_prefix_len = -1
     prefix_candidates: list[dict] = []
@@ -197,9 +223,9 @@ def _find_best_match(
         available_name = model.get("model_name")
         if not isinstance(available_name, str):
             continue
-        available_norm = _normalize_model_name(available_name)
-        for available_variant in _aliases(available_norm):
-            for requested_variant in requested_aliases:
+        available_key = claude_price_key(_normalize_model_name(available_name))
+        for available_variant in _aliases(available_key):
+            for requested_variant in requested_alias_keys:
                 if requested_variant != available_variant and _is_boundary_match(
                     available_variant, requested_variant
                 ):
@@ -224,9 +250,9 @@ def _find_best_match(
         available_name = model.get("model_name")
         if not isinstance(available_name, str):
             continue
-        available_norm = _normalize_model_name(available_name)
-        for available_variant in _aliases(available_norm):
-            for requested_variant in requested_aliases:
+        available_key = claude_price_key(_normalize_model_name(available_name))
+        for available_variant in _aliases(available_key):
+            for requested_variant in requested_alias_keys:
                 if requested_variant == available_variant:
                     continue
                 if not _is_boundary_match(requested_variant, available_variant):
@@ -253,8 +279,10 @@ def get_model_info(model_name: str) -> Optional[dict]:
     Get full model configuration by model name with fuzzy matching support.
 
     Matching strategy (in order):
-    1. Exact match
-    2. Alias match (handles provider prefixes like "openai/tts-1" vs "tts-1")
+    1. Exact match, then the same with the Claude version separator normalized
+       (e.g., "claude-sonnet-5.5" matches "claude-sonnet-5-5")
+    2. Alias match (handles provider prefixes like "openai/tts-1" vs "tts-1"),
+       then the same with the Claude version separator normalized
     3. Longest prefix match with boundary checks for versioned names
        (e.g., "gpt-5-nano-2025-08-07" matches "gpt-5-nano")
     4. Version-like expansion for unversioned names
@@ -266,6 +294,10 @@ def get_model_info(model_name: str) -> Optional[dict]:
     Returns:
         Full model configuration dict or None if not found
     """
+    return _resolve_model_info(model_name, AVAILABLE_MODELS)
+
+
+def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
     requested_norm = _normalize_model_name(model_name)
     if not requested_norm:
         return None
@@ -274,7 +306,7 @@ def get_model_info(model_name: str) -> Optional[dict]:
     if provider_hint:
         provider_models = [
             m
-            for m in AVAILABLE_MODELS
+            for m in models
             if isinstance(m.get("providers"), str)
             and _normalize_model_name(m["providers"]) == provider_hint
         ]
@@ -292,7 +324,7 @@ def get_model_info(model_name: str) -> Optional[dict]:
         )
         if stripped_name != requested_norm:
             result = _find_best_match(
-                AVAILABLE_MODELS,
+                models,
                 requested_norm=stripped_name,
                 provider_hint=provider_hint,
             )
@@ -302,7 +334,7 @@ def get_model_info(model_name: str) -> Optional[dict]:
     # If no provider is explicitly requested, prefer direct providers over router providers.
     direct_provider_models = [
         m
-        for m in AVAILABLE_MODELS
+        for m in models
         if not (
             isinstance(m.get("providers"), str)
             and _normalize_model_name(m["providers"]) in _ROUTER_PROVIDERS
@@ -314,9 +346,32 @@ def get_model_info(model_name: str) -> Optional[dict]:
     if best:
         return best
 
-    return _find_best_match(
-        AVAILABLE_MODELS, requested_norm=requested_norm, provider_hint=None
-    )
+    return _find_best_match(models, requested_norm=requested_norm, provider_hint=None)
+
+
+# A known price does not add a model to the list available for inference.
+_PRICING_MODELS = [
+    *AVAILABLE_MODELS,
+    {
+        "model_name": "claude-opus-5-5",
+        "providers": "anthropic",
+        "pricing": {
+            "input_per_1M_tokens": 4,
+            "output_per_1M_tokens": 20,
+            "cached_input_per_1M_tokens": 0.2,
+        },
+    },
+    # The Fast variant is its own, dearer price, not a version of the standard.
+    {
+        "model_name": "azure_ai/claude-opus-5-5-fast",
+        "providers": "azure",
+        "pricing": {
+            "input_per_1M_tokens": 8,
+            "output_per_1M_tokens": 40,
+            "cached_input_per_1M_tokens": 0.4,
+        },
+    },
+]
 
 
 @lru_cache(maxsize=512)
@@ -348,7 +403,7 @@ def get_model_pricing(model_name: str) -> Optional[dict]:
 
         cost = calculate_decision_cost(model_name, {"input_tokens": 1000000})
         return {"input_per_1M_tokens": cost["total_cost"], "output_per_1M_tokens": 0.0}
-    model_info = get_model_info(model_name)
+    model_info = _resolve_model_info(model_name, _PRICING_MODELS)
     if model_info and "pricing" in model_info:
         return model_info["pricing"].copy()  # Return a copy to prevent mutations
     return None

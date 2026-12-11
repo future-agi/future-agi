@@ -26,7 +26,7 @@ export const CODE_SECTIONS = [
   {
     id: "sdk",
     title: "Through our SDK",
-    line: "Add a few lines where the agent runs. No repository access needed.",
+    line: "Upload your agent folder with @future-agi/cli or the futureagi Python SDK, or connect any agent via GitHub or folder upload.",
   },
   {
     id: "upload",
@@ -44,12 +44,42 @@ const FRAMEWORKS = [
     "langchain python",
   ],
   [
+    "langchain",
+    "LangChain",
+    { icon: "simple-icons:langchain" },
+    "langchain python",
+  ],
+  [
     "openai-agents",
     "OpenAI Agents SDK",
     { icon: "simple-icons:openai" },
     "openai python handoffs",
   ],
   ["crewai", "CrewAI", { icon: "simple-icons:crewai" }, "crew ai python"],
+  [
+    "playwright",
+    "Playwright",
+    { icon: "simple-icons:playwright" },
+    "browser page dom typescript python",
+  ],
+  [
+    "browser-use",
+    "Browser Use",
+    { icon: "solar:global-linear" },
+    "browser agent web automation python",
+  ],
+  [
+    "claude-computer-use",
+    "Claude Computer Use",
+    { icon: "simple-icons:claude" },
+    "anthropic cua screen desktop pixels mouse keyboard",
+  ],
+  [
+    "openai-cua",
+    "OpenAI Computer Use",
+    { icon: "simple-icons:openai" },
+    "openai cua computer_use_preview screen browser desktop",
+  ],
   [
     "claude-agent-sdk",
     "Claude Agent SDK",
@@ -92,6 +122,12 @@ const FRAMEWORKS = [
     "Pydantic AI",
     { icon: "simple-icons:pydantic" },
     "pydantic python",
+  ],
+  [
+    "deepagents",
+    "Deep Agents",
+    { icon: "solar:layers-minimalistic-linear" },
+    "deep agents deepagents langchain python",
   ],
   ["agno", "Agno", { icon: "fagi:agno" }, "python team"],
   [
@@ -207,7 +243,7 @@ const ALL_CATALOG_ITEMS = [
     next: "Up to 200 MB · built in our sandbox for every run",
     icon: "solar:upload-minimalistic-linear",
     keywords: "upload folder files local code",
-    setup: { panel: "upload", title: "Upload a folder", flush: true },
+    setup: { panel: "upload", title: "Upload a folder or ZIP", flush: true },
   },
   hosted(
     "vapi",
@@ -317,6 +353,16 @@ const ALL_CATALOG_ITEMS = [
     channels: ["voice"],
     setup: { panel: "phone", flush: true },
   },
+  {
+    id: "cua_endpoint",
+    tab: "other",
+    name: "Remote CUA endpoint",
+    next: "Connect an HTTPS computer-use agent over alk.cua-turn.v1",
+    icon: "solar:monitor-linear",
+    keywords: "cua browser desktop remote endpoint https computer use",
+    channels: ["chat"],
+    setup: { panel: "cuaEndpoint", title: "Remote CUA endpoint" },
+  },
   closed(
     "sierra",
     "Sierra",
@@ -361,6 +407,7 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "cua_endpoint",
 ]);
 
 export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>

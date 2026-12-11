@@ -22,6 +22,7 @@ class WorkspaceListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "display_name",
+            "allow_production_scenarios",
             "admin_names",
             "start_data",
             "last_update_date",

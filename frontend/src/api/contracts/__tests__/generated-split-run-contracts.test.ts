@@ -25,6 +25,10 @@ const plan = (versions: Record<string, unknown>) => ({
   runnable: true,
   blocked_code: null,
   held_back: 0,
+  // The run's calls (scenarios × trials) against the per-run ceiling.
+  trials: 2,
+  calls: 2,
+  max_executions: 200,
   cost: {
     available: false,
     reason: "billing_off",

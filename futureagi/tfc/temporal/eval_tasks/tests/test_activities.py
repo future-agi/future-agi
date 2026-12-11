@@ -441,6 +441,71 @@ class TestReapActivitySync:
         # does not make the reap indiscriminate.
         assert fresh.status == EvalEntryStatus.RUNNING
 
+    def test_a_periodic_reap_takes_only_the_runs_own_stale_rows(
+        self, eval_task, make_pending_entries
+    ):
+        """A live run's periodic reap waives the floor only for rows stamped
+        since the run started. A row from before the start may belong to an
+        execution that left an activity queued, and a Recalculate replacement
+        is evaluated inside the user's request: both keep the floor. Without
+        the run's start, nothing is waived."""
+        from tfc.temporal.eval_tasks.activities import _reap_sync
+        from tfc.temporal.eval_tasks.types import ReapInput
+        from tracer.models.observation_span import EvalRecalculation
+        from tracer.services.eval_tasks.reaper import MIN_STALE_RUNNING_SECONDS
+
+        task_id = str(eval_task.id)
+        asked = ReapInput(task_id=task_id).older_than_seconds
+        now = timezone.now()
+        run_started = now - timedelta(seconds=asked + 300)
+        inherited, own, recalculating, previous = make_pending_entries(
+            eval_task, 4, status=EvalEntryStatus.RUNNING
+        )
+        # Stamped before this run started, 1,000 s ago: under the floor.
+        EvalLogger.objects.filter(id=inherited.id).update(
+            updated_at=run_started - timedelta(seconds=100), attempts=0
+        )
+        EvalLogger.objects.filter(id__in=[own.id, recalculating.id]).update(
+            updated_at=now - timedelta(seconds=asked + 60), attempts=0
+        )
+        EvalLogger.objects.filter(id=previous.id).update(
+            status=EvalEntryStatus.COMPLETED
+        )
+        EvalRecalculation.objects.create(
+            replacement=recalculating,
+            previous=previous,
+            eval_task_id=task_id,
+            started_at=now - timedelta(seconds=asked + 60),
+        )
+
+        def statuses():
+            return dict(
+                EvalLogger.objects.filter(
+                    id__in=[inherited.id, own.id, recalculating.id]
+                ).values_list("id", "status")
+            )
+
+        blind = _reap_sync(task_id, asked, 3, no_dispatch_in_flight=True)
+        assert (blind["requeued"], blind["failed"]) == (0, 0)
+        assert "own_claims_older_than_seconds" not in blind
+
+        out = _reap_sync(
+            task_id,
+            asked,
+            3,
+            no_dispatch_in_flight=True,
+            own_claims_since=run_started.isoformat(),
+        )
+
+        assert (out["requeued"], out["failed"]) == (1, 0)
+        assert out["older_than_seconds"] == MIN_STALE_RUNNING_SECONDS
+        assert out["own_claims_older_than_seconds"] == asked
+        assert statuses() == {
+            inherited.id: EvalEntryStatus.RUNNING,
+            own.id: EvalEntryStatus.PENDING,
+            recalculating.id: EvalEntryStatus.RUNNING,
+        }
+
 
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
@@ -633,3 +698,156 @@ async def test_the_reap_activity_carries_the_workflows_evidence_through(monkeypa
 
     await activities.reap_stale_running_activity(ReapInput(task_id="task-id"))
     assert seen == {"asked": 600, "confirmed": False}
+
+
+def test_a_reap_with_nothing_in_flight_uses_the_requested_threshold():
+    from tfc.temporal.eval_tasks.types import ReapInput
+    from tracer.services.eval_tasks.reaper import (
+        MIN_STALE_RUNNING_SECONDS,
+        effective_stale_seconds,
+    )
+
+    asked = ReapInput.older_than_seconds
+    assert effective_stale_seconds(asked, no_dispatch_in_flight=True) == asked
+    assert effective_stale_seconds(asked) == MIN_STALE_RUNNING_SECONDS
+    assert ReapInput(task_id="t").no_dispatch_in_flight is False
+
+
+@pytest.mark.asyncio
+async def test_the_reap_activity_passes_no_dispatch_in_flight_through(monkeypatch):
+    import tfc.temporal.eval_tasks.activities as activities
+    from tfc.temporal.eval_tasks.types import ReapInput
+
+    seen = {}
+
+    class NoopHeartbeater:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+    def fake_sync_to_async(function, **_kwargs):
+        async def invoke(*args, **kwargs):
+            return function(*args, **kwargs)
+
+        return invoke
+
+    def capture(task_id, older_than_seconds, max_attempts, confirmed, **kwargs):
+        seen.update(confirmed=confirmed, **kwargs)
+        return {"requeued": 0, "failed": 0, "older_than_seconds": older_than_seconds}
+
+    monkeypatch.setattr(activities, "Heartbeater", NoopHeartbeater)
+    monkeypatch.setattr(activities, "otel_sync_to_async", fake_sync_to_async)
+    monkeypatch.setattr(activities, "_reap_sync", capture)
+
+    await activities.reap_stale_running_activity(
+        ReapInput(task_id="task-id", no_dispatch_in_flight=True)
+    )
+    assert seen == {"confirmed": False, "no_dispatch_in_flight": True}
+
+    seen.clear()
+    since = "2026-01-01T00:00:00+00:00"
+    await activities.reap_stale_running_activity(
+        ReapInput(task_id="task-id", no_dispatch_in_flight=True, own_claims_since=since)
+    )
+    assert seen == {
+        "confirmed": False,
+        "no_dispatch_in_flight": True,
+        "own_claims_since": since,
+    }
+    assert ReapInput(task_id="t").own_claims_since is None
+
+
+def test_the_periodic_reap_is_due_once_its_interval_has_passed():
+    from datetime import UTC, datetime
+
+    from tfc.temporal.eval_tasks import workflows
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    interval = workflows._PERIODIC_REAP_INTERVAL
+    assert interval == timedelta(seconds=600)
+    assert not workflows._periodic_reap_due(start + interval / 2, start)
+    assert workflows._periodic_reap_due(start + interval, start)
+
+
+class TestReapStep:
+    """The reap decision the continuous database-backoff loop makes before
+    each claim. The loop itself is only driven end to end in e2e tests."""
+
+    @staticmethod
+    def _step(reaped, now, last_reap, patched=True):
+        from tfc.temporal.eval_tasks import workflows
+
+        asked = []
+
+        def periodic_patched():
+            asked.append(True)
+            return patched
+
+        result = workflows._reap_step(
+            reaped=reaped,
+            now=now,
+            last_reap=last_reap,
+            periodic_patched=periodic_patched,
+        )
+        return result, bool(asked)
+
+    def test_the_start_reap_is_a_floor_reap(self):
+        from datetime import UTC, datetime
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        (do_reap, periodic, last_reap), asked = self._step(False, start, start)
+        assert (do_reap, periodic, last_reap) == (True, False, start)
+        # Not due, so the patch is not consulted and no marker is recorded.
+        assert not asked
+
+    def test_idle_floor_reaps_do_not_restart_the_interval(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        interval = workflows._PERIODIC_REAP_INTERVAL
+        last_reap = start
+        # An idle poll that finds undrained work reaps at the floor every poll.
+        for step in range(1, 5):
+            now = start + step * interval / 5
+            (do_reap, periodic, last_reap), _asked = self._step(False, now, last_reap)
+            assert (do_reap, periodic, last_reap) == (True, False, start)
+        (do_reap, periodic, last_reap), _asked = self._step(
+            False, start + interval, last_reap
+        )
+        assert (do_reap, periodic) == (True, True)
+        assert last_reap == start + interval
+
+    def test_a_due_interval_reaps_periodically_and_restarts(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        interval = workflows._PERIODIC_REAP_INTERVAL
+        (do_reap, periodic, last_reap), asked = self._step(True, start, start)
+        assert (do_reap, periodic, last_reap) == (False, False, start)
+        now = start + interval
+        (do_reap, periodic, last_reap), asked = self._step(True, now, start)
+        assert (do_reap, periodic, last_reap) == (True, True, now)
+        assert asked
+
+    def test_without_the_patch_there_is_no_periodic_reap(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        now = start + 3 * workflows._PERIODIC_REAP_INTERVAL
+        (do_reap, periodic, last_reap), asked = self._step(
+            True, now, start, patched=False
+        )
+        assert (do_reap, periodic, last_reap) == (False, False, start)
+        assert asked
+        (do_reap, periodic, last_reap), _asked = self._step(
+            False, now, start, patched=False
+        )
+        assert (do_reap, periodic, last_reap) == (True, False, start)

@@ -56,6 +56,26 @@ SMART_FILTER_SEARCH_MAX_BYTES = settings.SMART_FILTER_SEARCH_MAX_BYTES
 SMART_FILTER_PROJECT_SCOPE_LIMIT = settings.SMART_FILTER_PROJECT_SCOPE_LIMIT
 
 
+# What a value read leaves of the request wall for the work after it: the
+# recording check inside a custom attribute's value read may use what is left
+# of the request wall less this. Once the last value is fetched, the same wall
+# still has to cover one more model turn (the one that submits the filter), the
+# filter validation and the response itself. 1500 ms is a starting allowance for
+# that one turn plus the rest, not a measured figure: a value read that finds the
+# wall nearly spent is refused as unavailable, like any other read that runs out
+# of time. It is never more than the request wall leaves after the value read
+# wall (the settings bound the value read wall to the request wall), so a
+# setting that shrinks that gap cannot make the reserve outgrow it.
+def _recording_check_reserve_ms(request_wall_ms: int, value_wall_ms: int) -> int:
+    """1500 ms, held to what the request wall leaves after the value read wall."""
+    return min(1500, max(request_wall_ms - value_wall_ms, 0))
+
+
+SMART_FILTER_RECORDING_CHECK_RESERVE_MS = _recording_check_reserve_ms(
+    SMART_FILTER_REQUEST_WALL_MS, SMART_FILTER_VALUE_READ_WALL_MS
+)
+
+
 class SmartFilterGroundingError(Exception):
     """Sanitized exact-grounding refusal returned at the HTTP boundary."""
 
@@ -321,13 +341,31 @@ def _fetch_trace_field_values(
     *,
     search_query,
     deadline=None,
+    organization=None,
+    recording_memo=None,
+    recording_keys_sink=None,
 ):
     """Return an exact query-scoped value vocabulary from direct-write CH25.
 
     A finite result is usable only when the underlying selector proves the
     entire searched 12-month window complete. A cap, timeout, or replay gap is
     a typed refusal; it is never converted to an empty list that lets the LLM
-    invent a literal value.
+    invent a literal value. Attribute values are read in ``organization``,
+    the request's, so a value holding a URL is served only where the
+    recording verdict of its trace keeps it; a read whose verdict was not
+    reached is refused as incomplete.
+
+    ``recording_memo``, the request's, is shared by every field the request
+    grounds, so the evidence of a trace is read once for all of them. It is
+    passed on only with the caller's ``deadline``, as the recording check's
+    wall is.
+
+    ``recording_keys_sink`` makes this the collecting pass of the union read
+    (``_read_union_recording_evidence``): a custom attribute's value read
+    adds the trace keys its recording check would read evidence for to the
+    set and reads none, and nothing is returned or refused, as no verdict is
+    reached; any other field is not read. It is used only with the caller's
+    ``deadline`` and ``recording_memo``, as they are.
     """
     from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
     from tracer.services.clickhouse.filter_value_reads import (
@@ -340,6 +378,27 @@ def _fetch_trace_field_values(
     if not project_ids:
         return []
     search = _normalize_grounding_search(search_query)
+    # Only a caller that owns a wall of its own (the request's) lends it to the
+    # recording check; the fallback wall below is the value read wall itself.
+    recording_check = (
+        {
+            "recording_check_deadline": deadline,
+            "recording_check_reserve_ms": SMART_FILTER_RECORDING_CHECK_RESERVE_MS,
+        }
+        if deadline is not None
+        else {}
+    )
+    if deadline is not None and recording_memo is not None:
+        recording_check["recording_memo"] = recording_memo
+    collecting = recording_keys_sink is not None
+    if collecting:
+        if (
+            metric_type != "custom_attribute"
+            or deadline is None
+            or recording_memo is None
+        ):
+            return []
+        recording_check["recording_keys_sink"] = recording_keys_sink
     deadline = deadline or ReadDeadline.start(SMART_FILTER_VALUE_READ_WALL_MS)
 
     try:
@@ -369,8 +428,13 @@ def _fetch_trace_field_values(
         elif metric_type == "custom_attribute":
             read = AttributeReadSelector(
                 typed_only=True,
+                organization=organization,
                 json_attribute_mode="arrays",
                 wall_timeout_ms=deadline.remaining_ms(SMART_FILTER_VALUE_READ_WALL_MS),
+                # The attribute statements keep the value read wall above; the
+                # recording check of the values runs in the caller's wall, if
+                # it gave one (see ``recording_check``).
+                **recording_check,
             ).read_values(
                 project_ids,
                 metric_name,
@@ -378,6 +442,11 @@ def _fetch_trace_field_values(
                 max_values=SMART_FILTER_VALUE_LIMIT,
                 horizon_days=365,
             )
+            if collecting:
+                # Its keys are in the sink; its values are the caller's to
+                # discard, and whether it is complete or too broad is for the
+                # read that follows to say.
+                return []
             if not read.metadata.query_complete:
                 logger.warning(
                     "smart_filter_values_incomplete",
@@ -419,6 +488,186 @@ def _fetch_trace_field_values(
             error_type=type(exc).__name__,
         )
         raise _grounding_unavailable() from exc
+
+
+def _read_union_recording_evidence(
+    project_ids,
+    reads,
+    *,
+    deadline,
+    organization,
+    recording_memo,
+):
+    """Read the evidence of every field's traces in one statement, before the
+    fields are read for their values.
+
+    ``reads`` are the ``(metric_name, metric_type, search_query)`` of the
+    fields the model asked for together, in one turn. A recording check costs
+    one evidence statement, whatever its size, and a field whose traces the
+    shared memo does not hold sends its own; two such statements can overrun
+    the request wall. So, with two or more custom attributes asked, in an
+    organization where a check reads evidence whatever its values name (it
+    has any simulation run or hosted job, or is unknown: ``spans_may_link_a_call``
+    asked of no span, the organization lookup kept in the request's memo):
+
+    1. Collect. Each is read as it will be (``_fetch_trace_field_values``),
+       but its recording check only adds the trace keys it would read evidence
+       for to a set (``recording_keys_sink``) and its values are discarded.
+       Its attribute statements run twice in all, once here and once in the
+       read that follows. Every value that
+       holds a URL is left out here, so this read never stops at a page the
+       later one stops at for a kept URL: it walks the same pages in the same
+       order and may walk further ones, so it sees every trace the later read
+       will ask about (and may collect a few it will not). A read that fails
+       here is left to the read that follows to refuse.
+    2. Read once. One ``read_trace_evidence`` over the union of the keys,
+       under what is left of the request wall less the reserve, into the
+       request's memo. A statement that fails stores nothing; where the
+       statements succeed but a trace has no row, the facts of the other
+       traces are kept (they were read) and the read raises. Either way a
+       failure (``TraceEvidenceUnavailable``, ``RecordingLookupUnavailable``,
+       a deadline or the floor) is the same refusal a field's own check
+       answers: ``_grounding_unavailable`` for the whole request.
+
+    The fields are then read as before, with the memo: each finds its traces
+    in it and sends no statement. A key the memo does not hold (the data
+    changed between the reads, or the collecting read stopped sooner) is read
+    by the field itself, as before.
+
+    Elsewhere the union is left out, and no attribute statement runs twice: a
+    field's check then reads evidence only where one of its values names a
+    link or a row's span has a resource mark, and each field reads its own,
+    as before. A lookup that fails leaves the union out too: each field's own
+    check asks it again and refuses where it needs a verdict.
+
+    The read's page budget (``EVIDENCE_PAGE_ROWS``) is judged over the union's
+    pool: where every field's traces together exceed it, the largest are set
+    aside in strict mode, kept so in the memo and withheld, though a field's
+    own read might have kept them. The union read keeps fewer of its traces,
+    never more. A later read of keys the memo does not hold is judged over
+    those keys alone, so it may keep a trace a read without the union would
+    have set aside; that trace's evidence is still read whole, under the same
+    budget, and decides its verdict.
+
+    The union stays inside one organization: every key is a trace of a row of
+    a value read over ``project_ids``, the projects of the request's
+    workspace, and ``recording_memo`` and ``organization`` are the request's.
+    Evidence is keyed by project and trace only and holds what the spans of
+    that trace name; each field's verdict is still decided from it, in the
+    organization, by its own selector.
+
+    Only with the caller's ``deadline`` and the request's memo, as the
+    recording check is lent them.
+    """
+    if deadline is None or recording_memo is None:
+        return
+    attribute_reads = list(
+        dict.fromkeys(read for read in reads if read[1] == "custom_attribute")
+    )
+    if len(attribute_reads) < 2:
+        return
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import (
+        ReadDeadline,
+        ReadDeadlineExceeded,
+    )
+
+    try:
+        # Asked of no span: whether the organization has any run or hosted
+        # job, or is unknown (kept in the request's memo).
+        if not recordings.spans_may_link_a_call(organization, [], recording_memo):
+            return
+    except recordings.RecordingLookupUnavailable:
+        logger.warning("smart_filter_union_lookup_unavailable")
+        return
+    keys: set[tuple[str, str]] = set()
+    for metric_name, metric_type, search_query in attribute_reads:
+        try:
+            _fetch_trace_field_values(
+                project_ids,
+                metric_name,
+                metric_type,
+                search_query=search_query,
+                deadline=deadline,
+                organization=organization,
+                recording_memo=recording_memo,
+                recording_keys_sink=keys,
+            )
+        except Exception as exc:  # noqa: BLE001 - the read that follows refuses
+            logger.warning(
+                "smart_filter_union_collect_failed",
+                metric_name=metric_name,
+                error_type=type(exc).__name__,
+            )
+    if not keys:
+        return
+    try:
+        remaining_ms = deadline.remaining_ms() - SMART_FILTER_RECORDING_CHECK_RESERVE_MS
+        if remaining_ms < 25:
+            raise ReadDeadlineExceeded("read deadline exceeded")
+        recordings.read_trace_evidence(
+            sorted(keys),
+            execute=recordings.evidence_execute,
+            deadline=ReadDeadline.start(remaining_ms),
+            memo=recording_memo,
+        )
+    except (
+        ReadDeadlineExceeded,
+        recordings.TraceEvidenceUnavailable,
+        recordings.RecordingLookupUnavailable,
+    ) as exc:
+        logger.warning(
+            "smart_filter_union_evidence_unavailable",
+            error_type=type(exc).__name__,
+            traces=len(keys),
+        )
+        raise _grounding_unavailable() from exc
+
+
+class _ValueFetcher:
+    """The smart agent's ``fetch_values``, with a ``prepare`` of the value reads
+    the model asked for together in one turn (``(field_id, search_query)``
+    pairs, two or more), called before the first of them is read."""
+
+    def __init__(self, fetch, prepare):
+        self._fetch = fetch
+        self._prepare = prepare
+
+    def __call__(self, property_id, *, search_query):
+        return self._fetch(property_id, search_query=search_query)
+
+    def prepare(self, asked):
+        self._prepare(asked)
+
+
+def _turn_value_requests(tool_calls, schema_by_id, static_choices_by_field):
+    """The ``(field_id, search_query)`` pairs of the value lookups one model
+    turn asks for, in order, each once: those the agent will read from the
+    store. A call it will refuse or answer from the configured choices is left
+    out; the agent deals with it as before."""
+    asked: dict[tuple[str, str], None] = {}
+    for tool_call in tool_calls:
+        if tool_call.function.name != "get_field_values":
+            continue
+        try:
+            args = json.loads(tool_call.function.arguments or "{}")
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(args, dict):
+            continue
+        field_id = args.get("field_id")
+        if (
+            not isinstance(field_id, str)
+            or field_id not in schema_by_id
+            or field_id in static_choices_by_field
+        ):
+            continue
+        try:
+            search_query = _normalize_grounding_search(args.get("search_query"))
+        except SmartFilterGroundingError:
+            continue
+        asked[(field_id, search_query)] = None
+    return list(asked)
 
 
 # Configured choice lists are exact metadata, so small ones may be inlined.
@@ -821,6 +1070,7 @@ def _resolve_simulation_scope(
         raise _grounding_too_broad()
 
     from simulate.models import AgentDefinition, RunTest, TestExecution
+    from simulate.services.voice_binding import workspace_scope_q
 
     organization = workspace.organization
     scope = {
@@ -828,10 +1078,10 @@ def _resolve_simulation_scope(
         "workspace_id": str(workspace.id),
     }
     if agent_definition_id:
-        if not AgentDefinition.objects.filter(
+        if not AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization.id),
             id=agent_definition_id,
             organization=organization,
-            workspace=workspace,
             deleted=False,
         ).exists():
             raise _grounding_too_broad()
@@ -1387,6 +1637,17 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
             }
         )
 
+        # Value lookups the model asks for together in one turn are prepared
+        # together, so the evidence of their traces is read once for all of
+        # them (see ``_read_union_recording_evidence``). A fetcher with no
+        # ``prepare``, and a turn that asks for one lookup, read as before.
+        if isinstance(fetch_values, _ValueFetcher):
+            asked = _turn_value_requests(
+                tool_calls, schema_by_id, static_choices_by_field
+            )
+            if len(asked) > 1:
+                fetch_values.prepare(asked)
+
         terminated = False
         for tc in tool_calls:
             name = tc.function.name
@@ -1732,6 +1993,8 @@ class AIFilterView(APIView):
             if mode == "smart":
                 grounding_deadline = request_deadline
                 source = payload.get("source", "traces")
+                # Set for trace values, whose fields share one evidence read.
+                prepare_trace_values = None
                 if source in {"traces", "sessions"}:
                     project_id = payload.get("project_id")
                     with _bounded_ai_filter_postgres(grounding_deadline):
@@ -1748,6 +2011,20 @@ class AIFilterView(APIView):
                             workspace=request.workspace,
                             project_ids=project_ids,
                         )
+                        # Attribute values are read in the workspace's
+                        # organization, for their recording verdicts; none
+                        # known reads as unknown, which withholds more.
+                        values_organization = getattr(
+                            request.workspace, "organization", None
+                        )
+                    from tracer.services.simulation_recordings import (
+                        request_recording_memo,
+                    )
+
+                    # One memo of the recording lookups and evidence for every
+                    # field this request grounds (one organization), so two
+                    # fields over the same traces read their evidence once.
+                    values_recording_memo = request_recording_memo(request)
                     schema_by_identity = {_ai_schema_identity(s): s for s in schema}
                     metric_type_by_id = {
                         identity: {
@@ -1769,7 +2046,38 @@ class AIFilterView(APIView):
                             metric_type_by_id.get(property_id, "system_metric"),
                             search_query=search_query,
                             deadline=grounding_deadline,
+                            organization=values_organization,
+                            recording_memo=values_recording_memo,
                         )
+
+                    def prepare_values(asked):
+                        # The fields one model turn asks for together: their
+                        # recording evidence is read once, for all of them,
+                        # into the request's memo, before each is read. Every
+                        # field is of this request's projects and workspace
+                        # organization.
+                        reads = []
+                        for property_id, search_query in asked:
+                            field_schema = schema_by_identity.get(property_id)
+                            if field_schema:
+                                reads.append(
+                                    (
+                                        field_schema["field"],
+                                        metric_type_by_id.get(
+                                            property_id, "system_metric"
+                                        ),
+                                        search_query,
+                                    )
+                                )
+                        _read_union_recording_evidence(
+                            project_ids,
+                            reads,
+                            deadline=grounding_deadline,
+                            organization=values_organization,
+                            recording_memo=values_recording_memo,
+                        )
+
+                    prepare_trace_values = prepare_values
 
                 elif source == "simulation":
                     with _bounded_ai_filter_postgres(grounding_deadline):
@@ -1844,7 +2152,11 @@ class AIFilterView(APIView):
                 filters = _run_smart_agent(
                     query,
                     schema,
-                    fetch_values,
+                    (
+                        fetch_values
+                        if prepare_trace_values is None
+                        else _ValueFetcher(fetch_values, prepare_trace_values)
+                    ),
                     deadline=grounding_deadline,
                 )
                 _remaining_request_ms(request_deadline)

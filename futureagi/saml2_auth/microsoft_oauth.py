@@ -1,6 +1,7 @@
 """Verify Microsoft identity platform (v2.0) ID tokens for multi-directory sign-in."""
 
 import hashlib
+import hmac
 import re
 
 import jwt
@@ -88,8 +89,21 @@ def _check_issuer(claims):
         raise MicrosoftIdTokenError("Microsoft token issuer does not match tid")
 
 
-def verify_microsoft_id_token(id_token, client_id):
-    """Verify signature, audience, lifetime and the per-directory issuer.
+def _check_nonce(claims, expected_nonce):
+    """The token must carry the nonce this browser's sign-in sent Microsoft."""
+    nonce = claims.get("nonce")
+    if (
+        not isinstance(expected_nonce, str)
+        or not expected_nonce
+        or not isinstance(nonce, str)
+        or not hmac.compare_digest(nonce.encode(), expected_nonce.encode())
+    ):
+        raise MicrosoftIdTokenError("Microsoft token nonce does not match")
+
+
+def verify_microsoft_id_token(id_token, client_id, *, expected_nonce):
+    """Verify signature, audience, lifetime, the per-directory issuer and the
+    sign-in's nonce.
 
     Returns the verified claims. The caller identifies the account by
     (tid, oid), never by a profile address.
@@ -121,6 +135,7 @@ def verify_microsoft_id_token(id_token, client_id):
 
     claims = _decode_claims(id_token, key, client_id)
     _check_issuer(claims)
+    _check_nonce(claims, expected_nonce)
     return claims
 
 

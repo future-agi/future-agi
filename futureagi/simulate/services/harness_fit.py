@@ -38,6 +38,7 @@ from simulate.services.harness_releases import (
     adaptation_of,
     archive_files,
     connects,
+    open_adaptation_recovery,
     open_approval,
     organization_agent_version,
     scenario_documents,
@@ -491,7 +492,30 @@ def release_fit(
     scenarios = _solution_tools(
         suite.object_key, json.dumps(suite.manifest, sort_keys=True)
     )
+    from simulate.models import HarnessReleaseLock
+
+    published = HarnessReleaseLock._base_manager.filter(suite=suite).first()
+    split_coverage = None
+    if published is not None:
+        measurable = {
+            key
+            for key, _name, routes in scenarios
+            if any(route <= reached for route in routes)
+        }
+        assignments = published.document["splits"]
+        split_coverage = {
+            split: {
+                "runnable": sum(
+                    key in measurable
+                    for key, assigned in assignments.items()
+                    if assigned == split
+                ),
+                "total": sum(assigned == split for assigned in assignments.values()),
+            }
+            for split in ("train", "test")
+        }
     return {
+        "split_coverage": split_coverage,
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",
@@ -534,6 +558,8 @@ def adaptation_state(job: HostedHarnessJob) -> str:
         return "failed"
     if job.state == HostedHarnessJob.State.COMPLETED:
         return "ready"
+    if open_adaptation_recovery(job) is not None:
+        return "needs_input"
     if open_approval(job) is not None:
         return "awaiting_approval"
     return "building" if (adaptation_of(job) or {}).get("approved_at") else "checking"
@@ -594,10 +620,13 @@ def adaptation_design(job) -> dict[str, Any]:
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
     state = adaptation_state(job)
     question = open_approval(job)
+    recovery = open_adaptation_recovery(job)
     return {
         "state": state,
         "failure": adaptation_failure(job) if state == "failed" else None,
         "composition_id": result.get("composition_id"),
+        "recovery": recovery if state == "needs_input" else None,
+        "ready_environment_id": str(environment.id),
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",

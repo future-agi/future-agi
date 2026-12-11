@@ -20,6 +20,7 @@ from simulate.selectors.agent_fix_issue import (
     issue_fit_warnings,
     issue_job_view,
     issue_mechanism,
+    issue_rca,
     issue_sample,
     issue_scenarios,
     issue_scenarios_max,
@@ -233,6 +234,9 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
                 else bool(linked_agent and linked_agent["editable"])
             ),
             "diagnosis": issue_diagnosis(issue, mechanism=mechanism),
+            # The root-cause analysis's proposed fix only: its synthesis reaches the
+            # epoch's request at launch, never the browser.
+            "rca_fix": issue_rca(issue)["fix"],
             "fit_warnings": issue_fit_warnings(
                 issue, environment, sample, mechanism=mechanism
             ),

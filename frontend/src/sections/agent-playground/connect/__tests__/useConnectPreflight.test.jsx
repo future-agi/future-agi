@@ -75,3 +75,72 @@ describe("useConnectPreflight inside a flow that resets on input changes", () =>
     expect(result.current.ready).toBe(false);
   });
 });
+
+const failed = (id, missing = []) => ({ id, status: "failed", missing });
+
+describe("useConnectPreflight key gate", () => {
+  const runWith = async (report) => {
+    preflightHarnessJob.mockResolvedValue(report);
+    const { result } = renderHook(() => useConnectPreflight(), { wrapper });
+    await act(() => result.current.run({}));
+    await waitFor(() => expect(result.current.status).toBe("done"));
+    return result.current;
+  };
+
+  it("blocks Connect when the provider rejected a key", async () => {
+    const check = await runWith({
+      ready_to_submit: false,
+      checks: [failed("credentials_valid", ["ANTHROPIC_API_KEY"])],
+      credentials: {
+        probe: [
+          {
+            provider: "anthropic",
+            label: "Anthropic",
+            ok: false,
+            rejected: true,
+            aliases: ["ANTHROPIC_API_KEY"],
+          },
+        ],
+      },
+    });
+
+    expect(check.keys).toMatchObject({
+      blocked: true,
+      proceed: false,
+      rejected: ["ANTHROPIC_API_KEY"],
+      unchecked: [],
+      reason: "Anthropic rejected ANTHROPIC_API_KEY. Paste a new value.",
+    });
+  });
+
+  it("lets Connect go ahead when a key could not be checked", async () => {
+    const check = await runWith({
+      ready_to_submit: false,
+      checks: [failed("credentials_valid", [])],
+      credentials: {
+        probe: [
+          {
+            provider: "anthropic",
+            label: "Anthropic",
+            ok: false,
+            retryable: true,
+            aliases: ["ANTHROPIC_API_KEY"],
+          },
+        ],
+      },
+    });
+
+    expect(check.ready).toBe(false);
+    expect(check.keys).toMatchObject({
+      blocked: false,
+      proceed: true,
+      unchecked: ["ANTHROPIC_API_KEY"],
+    });
+  });
+
+  it("has no key gate until a check has finished", () => {
+    const { result } = renderHook(() => useConnectPreflight(), { wrapper });
+
+    expect(result.current.keys).toBeNull();
+  });
+});

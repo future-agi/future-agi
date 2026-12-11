@@ -39,6 +39,7 @@ export const PREFLIGHT_CONNECTOR = {
   RETELL_CHAT: "retell_chat",
   LIVEKIT: "livekit",
   PHONE: "phone",
+  CUA_ENDPOINT: "cua_endpoint",
 };
 
 // The roster providers that exist in the HarnessAgent.connector enum. `retell`
@@ -109,6 +110,13 @@ export function environmentNameFor(draft) {
   if (draft.kind === "upload") {
     return draft.folderName || draft.entry || draft.files?.[0]?.name || "agent";
   }
+  if (draft.kind === "cua_endpoint") {
+    try {
+      return new URL(String(draft.endpoint || "").trim()).hostname || "cua-endpoint";
+    } catch {
+      return "cua-endpoint";
+    }
+  }
   return "agent";
 }
 
@@ -154,6 +162,30 @@ function envelope(draft, name) {
   if (draft.observabilityEnabled === true && (draft.kind === "repo" || draft.kind === "upload")) {
     payload.metadata.observability_enabled = true;
   }
+  if (draft.browserSurface?.enabled === true) {
+    const bs = draft.browserSurface;
+    const worksBy = bs.worksBy === "screen" ? "screen" : "page";
+    const vp = bs.viewport && bs.viewport.width && bs.viewport.height
+      ? { width: Number(bs.viewport.width), height: Number(bs.viewport.height) }
+      : { width: 1280, height: 800 };
+    payload.metadata.surface_works_by = worksBy;
+    payload.metadata.browser_viewport = vp;
+    if (worksBy === "screen") {
+      payload.metadata.desktop_environment = vp;
+    }
+    if (typeof bs.firstPage === "string" && bs.firstPage.trim()) {
+      payload.metadata.browser_first_page = bs.firstPage.trim();
+    }
+    const sites = String(bs.allowedSitesText || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase().replace(/\.$/, ""))
+      .filter(Boolean);
+    if (sites.length) {
+      payload.browser = { allowed_sites: sites };
+    }
+    payload.metadata.browser_local_world = Boolean(bs.localWorld);
+    payload.metadata.browser_read_only_writes = Boolean(bs.readOnlyWrites);
+  }
   const domains = parseEgressDomains(draft.egress);
   if (domains.length) {
     payload.security = {
@@ -165,6 +197,13 @@ function envelope(draft, name) {
     };
   }
   return payload;
+}
+
+function codeEnvelope(draft, name) {
+  const base = envelope(draft, name);
+  const entry = String(draft.entry || "").trim();
+  if (entry) base.metadata.agent_entry = entry;
+  return base;
 }
 
 function repoPayload(draft, name) {
@@ -187,9 +226,7 @@ function repoPayload(draft, name) {
     source.installation_id = String(draft.installationId).trim();
   }
 
-  const base = envelope(draft, name);
-  const entry = String(draft.entry || "").trim();
-  if (entry) base.metadata.agent_entry = entry;
+  const base = codeEnvelope(draft, name);
 
   return {
     payload: {
@@ -284,9 +321,10 @@ function uploadPayload(draft, name) {
   if (!draft.archive_artifact_id) {
     return { skipped: "Code upload preflight needs the uploaded archive" };
   }
+  const base = codeEnvelope(draft, name);
   return {
     payload: {
-      ...envelope(draft, name),
+      ...base,
       source: { kind: "archive", archive_artifact_id: draft.archive_artifact_id },
       // Source detection uses these refs to report credential readiness.
       agent: {
@@ -298,34 +336,58 @@ function uploadPayload(draft, name) {
   };
 }
 
-// The auto connector launches from the source, not a file. Only rely on
-// auto-detection when a complete scan of that immutable source agrees.
-export function soleScannedEntry(scan, picked, kind) {
-  if (scan?.status !== "found" || scan.truncated || scan.agents?.length !== 1) return null;
-  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
-  const [agent] = scan.agents;
-  return agent.entry && agent.entry === picked?.entry && agent.subfolder === picked.subfolder
-    ? agent.entry : null;
-}
-
-export function codeSelectionError({ entry, scannedEntry, standalone }) {
-  // The standalone connector already sends its selected entry to the connect API;
-  // preflight must not impose the build drawer's single-agent gate.
-  if (standalone || !entry) return null;
-  return entry === scannedEntry
-    ? null
-    : "Code builds need a single agent. Isolate its code and run Find agents again.";
+function cuaEndpointPayload(draft, name) {
+  const endpoint = String(draft.endpoint || "").trim();
+  if (!endpoint) {
+    return { skipped: "Remote CUA endpoint needs an https:// URL" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return { skipped: "Remote CUA endpoint must be a valid https:// URL" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return { skipped: "Remote CUA endpoint must use https://" };
+  }
+  const surface = draft.surface === "desktop" ? "desktop" : "browser";
+  const worksBy = surface === "desktop" ? "screen" : "page";
+  const base = envelope(
+    {
+      ...draft,
+      browserSurface: {
+        viewport: { width: 1280, height: 800 },
+        localWorld: true,
+        readOnlyWrites: true,
+        ...(draft.browserSurface || {}),
+        enabled: true,
+        worksBy,
+      },
+    },
+    name,
+  );
+  return {
+    payload: {
+      ...base,
+      source: {
+        kind: "remote",
+        endpoint,
+      },
+      agent: {
+        connector: PREFLIGHT_CONNECTOR.CUA_ENDPOINT,
+        config: {},
+        secret_refs: draft.secret_refs || {},
+      },
+    },
+  };
 }
 
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
-  if (draft.kind === "repo" || draft.kind === "upload") {
-    const skipped = codeSelectionError(draft);
-    if (skipped) return { skipped };
-  }
   const name = environmentNameFor(draft);
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);
   if (draft.kind === "upload") return uploadPayload(draft, name);
+  if (draft.kind === "cua_endpoint") return cuaEndpointPayload(draft, name);
   return { skipped: `\`${draft.kind}\` is not a preflightable source` };
 }

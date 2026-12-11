@@ -369,6 +369,16 @@ def _ensure_workflows_registered() -> None:
 
         get_logger(__name__).warning("could_not_load_dropin_workflow", error=str(e))
 
+    # Jobs whose dead runs are marked failed by a local marker.
+    from tfc.temporal.drop_in.marks_failed import (
+        MARKS_FAILED_QUEUES,
+        MarksFailedTaskWorkflow,
+    )
+
+    register_for_queues(
+        queues=list(MARKS_FAILED_QUEUES), workflows=[MarksFailedTaskWorkflow]
+    )
+
     from tfc.temporal.sql_workbench import SQLExecutionWorkflow, SQLRetentionWorkflow
 
     register_for_queues(
@@ -509,6 +519,9 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.agent_version_workflow import (
             AgentVersionWorkflow,
         )
+        from simulate.temporal.workflows.evidence_reproduce_workflow import (
+            EvidenceReproduceWorkflow,
+        )
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
             HostedHarnessGatewayWorkflow,
         )
@@ -525,6 +538,7 @@ def _ensure_workflows_registered() -> None:
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
                 AgentVersionWorkflow,
+                EvidenceReproduceWorkflow,
             ],
         )
     except ImportError as e:
@@ -723,6 +737,13 @@ def _ensure_activities_registered() -> None:
             activities=tasks_xl_drop_in_activities,
         )
 
+        # Each marker runs as a local activity of the worker that runs its
+        # job's MarksFailedTaskWorkflow, so it is registered on the job's queue.
+        from tfc.temporal.drop_in.marks_failed import markers_by_queue
+
+        for marker_queue, markers in markers_by_queue(_ACTIVITY_REGISTRY).items():
+            register_activities(marker_queue, markers)
+
         # Exact graph reads have their own single-slot production worker.  Keep
         # this queue intentionally narrow: the generic workflow plus only the
         # activity whose decorator explicitly targets exact aggregation.
@@ -837,6 +858,9 @@ def _ensure_activities_registered() -> None:
             snapshot_agent_version,
             supersede_agent_versions,
         )
+        from simulate.temporal.activities.evidence_reproduce import (
+            advance_evidence_reproduce,
+        )
         from simulate.temporal.activities.hosted_harness_gateway import (
             cancel_hosted_harness_attempt,
             launch_hosted_harness_job,
@@ -873,6 +897,7 @@ def _ensure_activities_registered() -> None:
                 read_agent_version,
                 check_agent_version,
                 fail_agent_version,
+                advance_evidence_reproduce,
             ],
         )
         log.info("registered_hosted_runner_activities", count=19)
@@ -970,6 +995,20 @@ def _ensure_activities_registered() -> None:
         log.info("registered_voice_xl_activities", count=2)
     except ImportError as e:
         log.warning("could_not_load_voice_xl_activities", error=str(e))
+
+    # Verified client call enrichment (Enterprise Edition)
+    try:
+        from ee.voice.temporal.activities.voice_xl import (
+            fetch_verified_client_call_data,
+        )
+
+        register_for_queues(
+            queues=["tasks_xl"],
+            activities=[fetch_verified_client_call_data],
+        )
+        log.info("registered_verified_client_call_activities", count=1)
+    except ImportError as e:
+        log.warning("could_not_load_verified_client_call_activities", error=str(e))
 
     # Register bridge activities
     try:

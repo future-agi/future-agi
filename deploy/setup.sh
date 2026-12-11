@@ -16,8 +16,8 @@ if [[ "${1:-}" == --host-status-help || "${1:-}" == --prepare-host-status ]]; th
   exec bash "${REPO_ROOT}/bin/install" "$@"
 fi
 ENV_FILE="${SCRIPT_DIR}/.env.production"
-SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN PG_PASSWORD
-  MINIO_ROOT_PASSWORD PROPERTY_CATALOG_API_PASSWORD
+SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
+  AGENTCC_WEBHOOK_SECRET PG_PASSWORD MINIO_ROOT_PASSWORD PROPERTY_CATALOG_API_PASSWORD
   PROPERTY_CATALOG_CONSUMER_PASSWORD OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
   INTEGRATION_ENCRYPTION_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FUTURE_AGI_CLOUD_API_KEY
@@ -117,7 +117,8 @@ else
   say ""
   say "${BOLD}== Public URLs ==${RESET}"
   FRONTEND_URL=$(prompt_required FRONTEND_URL "Frontend URL (e.g. https://app.example.com)")
-  VITE_HOST_API=$(prompt_required VITE_HOST_API "Backend URL (e.g. https://api.example.com)")
+  BASE_URL=$(prompt_required BASE_URL "Public HTTPS address of the API (e.g. https://api.example.com)")
+  VITE_HOST_API=$(prompt_required VITE_HOST_API "API address used by the browser (e.g. https://api.example.com or /api)")
 
   say ""
   say "${BOLD}== Release pins (one per image) ==${RESET}"
@@ -143,6 +144,8 @@ else
   SECRET_KEY=${SECRET_KEY:-$(openssl rand -hex 32)}
   AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-$(openssl rand -hex 32)}
   AGENTCC_ADMIN_TOKEN=${AGENTCC_ADMIN_TOKEN:-$(openssl rand -hex 32)}
+  # Shared by the gateway and the backend for request-log delivery.
+  AGENTCC_WEBHOOK_SECRET=${AGENTCC_WEBHOOK_SECRET:-$(openssl rand -hex 32)}
   PG_PASSWORD=${PG_PASSWORD:-$(openssl rand -hex 24)}
   MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-$(openssl rand -hex 24)}
   ok "Prepared application secrets (explicit values preserved; missing values generated)"
@@ -171,6 +174,7 @@ CODE_EXECUTOR_VERSION=${CODE_EXECUTOR_VERSION}
 SIMULATION_RUNNER_VERSION=${SIMULATION_RUNNER_VERSION}
 
 FRONTEND_URL=${FRONTEND_URL}
+BASE_URL=${BASE_URL}
 VITE_HOST_API=${VITE_HOST_API}
 
 EOF
@@ -191,7 +195,7 @@ unset "${SECRET_NAMES[@]}"
 COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml)
 # Do not print rendered environment/secrets, or execute/shell-source the env file.
 if ! "${COMPOSE[@]}" config --quiet >/dev/null 2>&1; then
-  err "Invalid production configuration: check required credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
+  err "Invalid production configuration: check required public URLs (including BASE_URL), credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
   exit 1
 fi
 images=$("${COMPOSE[@]}" config --images 2>/dev/null) || { err "Cannot validate production image selection"; exit 1; }

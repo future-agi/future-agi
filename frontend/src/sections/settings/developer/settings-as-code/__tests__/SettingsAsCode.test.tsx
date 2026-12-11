@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
+import { handleError } from "src/utils/queryErrorHandler";
 
 import type { ConfigPlan, WorkspaceConfigState } from "../api";
 import PlanDrawer from "../PlanDrawer";
@@ -72,12 +78,18 @@ const testTheme = createTheme({
 function renderWithProviders(
   ui: ReactNode,
   initialEntries = ["/dashboard/settings/developer"],
+  queryClient?: QueryClient,
 ) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client =
+    queryClient ??
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
   return render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={client}>
       <ThemeProvider theme={testTheme}>
         <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
       </ThemeProvider>
@@ -353,6 +365,7 @@ describe("PromoteDrawer", () => {
     );
 
     const select = screen.getByLabelText("Source workspace");
+    expect(select).toHaveTextContent("Select source workspace");
     fireEvent.mouseDown(select);
     fireEvent.click(await screen.findByRole("option", { name: "staging" }));
 
@@ -409,6 +422,95 @@ describe("PromoteDrawer", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("prompts/support-greeting");
     expect(alert.textContent).not.toContain("source_drifted");
+  });
+
+  it("marks createPromotePlan and applyConfigPlan as errorHandled so global mutation handler does not fire a duplicate error toast", async () => {
+    const queryClient = new QueryClient({
+      mutationCache: new MutationCache({
+        onError: (error, variables, context, mutation) =>
+          handleError(error, variables, context, mutation),
+      }),
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    apiMocks.createPromotePlan.mockRejectedValueOnce({
+      statusCode: 400,
+      code: "source_drifted",
+      result: "Source drifted",
+      response: {
+        data: {
+          code: "source_drifted",
+          drifted_keys: ["prompts/support-greeting"],
+        },
+      },
+    });
+
+    renderWithProviders(
+      <PromoteDrawer
+        open
+        targetWorkspaceId="ws-prod"
+        targetWorkspaceName="production"
+        workspaces={[
+          ...workspacesData.data,
+          { id: "ws-dev", name: "dev", display_name: "Dev" },
+        ]}
+        canApply
+        onClose={vi.fn()}
+      />,
+      ["/dashboard/settings/developer"],
+      queryClient,
+    );
+
+    fireEvent.mouseDown(screen.getByLabelText("Source workspace"));
+    fireEvent.click(await screen.findByRole("option", { name: "staging" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "prompts/support-greeting",
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    const pendingPromote = makePlan({
+      ref: "plan-99aabbcc",
+      origin: "promote",
+      workspace: { id: "ws-prod", name: "production" },
+      source_workspace: { id: "ws-dev", name: "dev" },
+      source_plan_ref: "plan-11223344",
+    });
+    apiMocks.createPromotePlan.mockResolvedValueOnce(pendingPromote);
+    apiMocks.applyConfigPlan.mockRejectedValueOnce({
+      statusCode: 409,
+      code: "plan_stale",
+      result: "Plan is out of date",
+      response: { data: { code: "plan_stale" } },
+    });
+
+    fireEvent.mouseDown(screen.getByLabelText("Source workspace"));
+    fireEvent.click(await screen.findByRole("option", { name: "dev" }));
+    expect(
+      await screen.findByText("prompts/refund-policy"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByPlaceholderText('Type "production" to confirm'),
+      { target: { value: "production" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promote to production" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMocks.applyConfigPlan).toHaveBeenCalled();
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    const mutations = queryClient.getMutationCache().getAll();
+    expect(mutations.length).toBeGreaterThanOrEqual(2);
+    for (const mutation of mutations) {
+      expect(mutation.options.meta).toEqual({ errorHandled: true });
+    }
   });
 });
 

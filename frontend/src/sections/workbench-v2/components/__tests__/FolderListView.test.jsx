@@ -32,6 +32,9 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// The SDK URLs come from their own shared query; keep it out of these reads.
+vi.mock("src/hooks/useSdkUrls", () => ({ useSdkUrls: () => null }));
+
 // ---- Mock auth ----
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "USER" }),

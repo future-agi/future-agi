@@ -131,7 +131,7 @@ export const WORKSPACE_COPY = {
   run: "Run simulation",
   // Run simulation ▾ (the design): run it here, or open Run from code.
   runHere: "Run here",
-  runHereHint: "Starts now — you watch it here, and it lands in Runs.",
+  runHereHint: "Starts now. You watch it here, and it lands in Runs.",
   runFromCode: "Run from code",
   runFromCodeHint:
     "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
@@ -233,6 +233,8 @@ export const WORKSPACE_COPY = {
     suitePrefix: "scenarios",
     // Labels the agent under test when versioning is off.
     testSubject: "Test subject",
+    noSubject: "None yet",
+    untilAgent: "Versions start once you connect an agent.",
     // The agent has no name on record; the Overview agent card says the same.
     unnamedAgent: "Agent",
     beforeVersioning: "before versioning",
@@ -442,7 +444,9 @@ export const VERSIONS_COPY = {
       tested: "being tested",
       latest: "latest",
       draft: "draft",
+      validating: "validating",
     },
+    unsaved: "unsaved changes",
   },
 };
 
@@ -789,11 +793,24 @@ export const DRAFTS_COPY = {
     "Unsaved changes aren't part of this run. Save them first to include them.",
 };
 
-// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5".
-const runsNamed = (ordinals) =>
-  ordinals.length > 1
-    ? `Runs ${ordinals.slice(0, -1).join(", ")} and ${ordinals.at(-1)}`
-    : `Run ${ordinals[0]}`;
+// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5", or named check runs.
+const runsNamed = (items) => {
+  if (items.every((one) => typeof one === "number")) {
+    return items.length > 1
+      ? `Runs ${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+      : `Run ${items[0]}`;
+  }
+  const names = items.map((one) =>
+    typeof one === "number" ? `Run ${one}` : one,
+  );
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : names[0];
+};
+const lowerFirst = (text) =>
+  text ? `${text[0].toLowerCase()}${text.slice(1)}` : "";
+const runRef = (target) =>
+  typeof target === "number" ? `Run ${target}` : target;
 
 // Comparing 2 to 8 finished runs of the same environment, picked on the Runs
 // tab, scenario by scenario. The first run picked is the baseline.
@@ -810,16 +827,19 @@ export const COMPARE_COPY = {
   compare: "Compare",
   clear: "Clear",
   back: "Back to runs",
-  subtitle: (runs, scenarios, changed) =>
-    `${runs} runs · ${scenarios} ${scenarios === 1 ? "task" : "tasks"} · ${changed} ended differently`,
   baseline: "baseline",
   runLabel: (agent, environment) =>
     [agent && `agent ${agent}`, environment && `environment ${environment}`]
       .filter(Boolean)
       .join(" × ") || "before versioning",
   run: (ordinal) => `Run ${ordinal}`,
-  removeRun: (ordinal) => `Remove run ${ordinal}`,
+  checkRun: (label) => `Check run ${label}`,
+  removeRun: (name) =>
+    `Remove ${typeof name === "number" ? `run ${name}` : lowerFirst(name)}`,
   removeFromComparison: "Remove from this comparison",
+  makeBaseline: "Make baseline",
+  makeRunBaseline: (name) =>
+    `Make ${typeof name === "number" ? `run ${name}` : lowerFirst(name)} the baseline`,
   addRun: "Add run",
   noMoreRuns: "No other finished runs",
   loading: "Comparing runs…",
@@ -835,12 +855,44 @@ export const COMPARE_COPY = {
   chartEval: "Evaluation",
   noScores: "No evaluation scores in these runs",
   tableTitle: "Scenario by scenario",
-  tableSubtitle: (changed, count, shown) =>
-    `${changed} of ${count} ended differently · showing ${shown}`,
   showDiff: "Show diff",
   showDiffHint:
     "Arrows show each call's change against the baseline run's call for the same trial.",
   notRun: "Not run",
+  // A run that ran the scenario, but fewer trials than the line shows.
+  ranTrials: (n) => `Ran ${n} ${n === 1 ? "trial" : "trials"}`,
+  trialCount: (n) => `${n} ${n === 1 ? "trial" : "trials"}`,
+  trialsEach: (n) => `${n} ${n === 1 ? "trial" : "trials"} each`,
+  envVersion: (label) => `env ${label}`,
+  scenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  notInEveryRun: (n) => `${n} not in every run`,
+  changedVs: (n, target) => `${n} changed vs ${runRef(target)}`,
+  numbersFor: "Numbers for",
+  baselineTag: "Baseline",
+  mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
+  // Only "not failed on the baseline" is known: it may not have run there.
+  mustPassRegressedTail: (n) =>
+    ` ${n === 1 ? "fails" : "fail"} now and didn't fail on the baseline`,
+  mustPassFailsIn: (runs) => `fails in ${runs.map(runRef).join(", ")}`,
+  show: "Show",
+  hide: "Hide",
+  comparingRuns: (n) => `Comparing ${n} runs`,
+  callId: "Call ID",
+  updating: "Updating the comparison",
+  simulatorTag: "Simulator",
+  simulatorTitle: "Simulated caller · not scored",
+  simulatorFix:
+    "A caller that won't follow the scenario isn't a test. Fix the scenario's simulator policy, not the agent.",
+  environmentTag: "Environment",
+  environmentTitle: "Environment broke · not scored",
+  environmentFix:
+    "The call broke on the environment's side, so it says nothing about the agent. Fix the environment, then run it again.",
+  copyCallId: "Copy call ID",
+  full: "Full width",
+  exitFull: "Exit full width",
+  voice: "Voice",
+  chat: "Chat",
+  vsRun: (target) => `vs ${runRef(target)}`,
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
   // `better` is null for a run that isn't comparable with the baseline.
@@ -849,9 +901,6 @@ export const COMPARE_COPY = {
       ? `${up ? "up" : "down"} ${text}`
       : `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
   scenarioColumn: "Scenario",
-  statusColumn: "Status",
-  scenarioCount: (n) => `${n} ${n === 1 ? "task" : "tasks"}`,
-  drawerTitle: "Calls across runs",
   openCall: "Open call",
   trial: (n) => `Trial ${n}`,
   edited: "Edited",
@@ -869,6 +918,10 @@ export const COMPARE_COPY = {
     `${runsNamed(ordinals)} ran other versions or another split than the baseline, so ${
       ordinals.length > 1 ? "their" : "its"
     } results don't show better or worse.`,
+  showTrials: "Show trials",
+  hideTrials: "Hide trials",
+  prevScenario: "Previous scenario (↑)",
+  nextScenario: "Next scenario (↓)",
 };
 
 const SPLIT_NAMES = { train: "Train", test: "Test" };
@@ -898,6 +951,10 @@ export const agentDiffersTag = (agentLabel, envLabel) => {
     ? `${agent} differs from ${env}`
     : "Agent differs from its environment version";
 };
+export const agentDiffersHint = (agentLabel, envLabel) =>
+  agentLabel && envLabel
+    ? `This run used agent ${agentLabel}. Environment ${envLabel} was built from a different agent version, so compare its results with older runs carefully.`
+    : "This run used a different agent version than the one its environment version was built from, so compare its results with older runs carefully.";
 
 // The review of unsaved changes, before they become a version.
 const SAVE_KIND = {
@@ -1058,6 +1115,7 @@ export const BUILD_STOPPED_COPY = {
     world: "The world couldn't be written for every use case.",
     scenarios: "Some use cases got no scenario that passed all three checks.",
     checks: "Couldn't reach your agent.",
+    agent: "Couldn't read the agent.",
     checksOther: "The release checks didn't finish.",
     ours: "An issue occurred while building. Nothing you set up was lost.",
     canceled: "You stopped the build before it finished.",

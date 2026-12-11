@@ -16,7 +16,11 @@ name: CI base gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    # ready_for_review too: a draft's Backend CI and E2E CI runs record no
+    # receipt, and marking it ready starts the runs that do. This verdict
+    # then waits for them while they are listed and running, as after a push;
+    # if it reads before GitHub lists them, it re-judges on the next event.
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 permissions:
   contents: read

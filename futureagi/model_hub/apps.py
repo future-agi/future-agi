@@ -21,6 +21,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "create_user",
         "createsuperuser",
         "reset_password",
+        # Lists the staff accounts the admin code step would refuse, before
+        # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
+        "admin_staff_without_authenticator",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -29,6 +32,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Read the migration table and the migration files; write nothing.
         "showmigrations",
         "sqlmigrate",
+        "rl_ready_roster",
+        "run_standalone_temporal_worker",
         "start_temporal_worker",
     }
 )
@@ -45,8 +50,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
+        # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
+        "bootstrap_postgres",
         "createcachetable",
         "drop_legacy_observation_span",
         "harness_versions_backfill",
@@ -63,6 +71,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
+        # Cloud receiver only: records one telemetry activation step.
+        "telemetry_record_act_step",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -331,6 +341,9 @@ class ModelHubConfig(AppConfig):
                     dispatch_uid="model_hub_seed_default_prompt_labels",
                 )
         logger.info("Mutation-free startup; no implicit seed or schema setup")
+        from evaluations.engine.version_switch import log_eval_version_switch_state
+
+        log_eval_version_switch_state()
 
 
 ##################################################

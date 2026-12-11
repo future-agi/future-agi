@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.db.models import Exists, F, JSONField, OuterRef, Q
 from django.db.models.expressions import RawSQL
 
 from simulate.models.test_execution import CallExecution
+
+
+class CallBinding(NamedTuple):
+    """Who owns a call execution, and what was stored on it at dispatch."""
+
+    organization_id: str
+    # The workflow stored at dispatch, or "" when none was.
+    workflow_id: str
+    provider_call_data: dict[str, Any] = {}
+    service_provider_call_id: str = ""
 
 
 class CallExecutionRepository:
@@ -33,6 +44,51 @@ class CallExecutionRepository:
             "ended_reason": ce.ended_reason or "",
             "duration_seconds": ce.duration_seconds,
         }
+
+    @staticmethod
+    async def get_call_binding(call_id: UUID | str) -> CallBinding | None:
+        """Return the owner and stored identifiers of a call execution.
+
+        Returns None if the call execution doesn't exist.
+        """
+        try:
+            rows = CallExecution.objects.filter(id=call_id).values_list(
+                "test_execution__run_test__organization_id",
+                "provider_call_data",
+                "service_provider_call_id",
+            )
+            row = await rows.afirst()
+        except (ValueError, ValidationError):
+            return None
+        if row is None:
+            return None
+        org_id, provider_call_data, service_provider_call_id = row
+        if not isinstance(provider_call_data, dict):
+            provider_call_data = {}
+        livekit = provider_call_data.get("livekit")
+        workflow_id = livekit.get("workflow_id") if isinstance(livekit, dict) else ""
+        if not isinstance(workflow_id, str):
+            workflow_id = ""
+        return CallBinding(
+            organization_id=str(org_id),
+            workflow_id=workflow_id,
+            provider_call_data=provider_call_data,
+            service_provider_call_id=service_provider_call_id or "",
+        )
+
+    @staticmethod
+    async def room_bound_to_another_call(call_id: UUID | str, room_name: str) -> bool:
+        """Whether a call execution other than ``call_id`` holds the room, as
+        its provider call id or as its stored LiveKit room."""
+        try:
+            call_uuid = UUID(str(call_id))
+        except ValueError:
+            return True
+        holders = CallExecution.objects.filter(
+            Q(service_provider_call_id=room_name)
+            | Q(provider_call_data__livekit__room_name=room_name)
+        ).exclude(id=call_uuid)
+        return await holders.aexists()
 
     @staticmethod
     async def get_call_id_by_room_name(room_name: str) -> str | None:

@@ -11,6 +11,7 @@ const PROVIDER_SECRET_FIELDS = {
   vapi: { apiKey: "VAPI_API_KEY" },
   retell: { apiKey: "RETELL_API_KEY" },
   retell_chat: { apiKey: "RETELL_API_KEY" },
+  cua_endpoint: { bearerToken: "CUA_ENDPOINT_TOKEN" },
   livekit: {
     apiKey: "LIVEKIT_API_KEY",
     apiSecret: "LIVEKIT_API_SECRET",
@@ -20,17 +21,18 @@ const PROVIDER_SECRET_FIELDS = {
 };
 
 /**
- * Strip raw secrets before anything is persisted. `apiKey`, `apiSecret` and
- * `envText` carry plaintext credentials; keeping them out avoids leaking into
- * the zustand store / devtools. The routing check's other inputs and its
- * preflight-only flag go too: they are used by that check alone and are not
- * part of the build. `secretFiles` is already `{name,size,secret_ref}` (no
- * contents) and `secret_refs` (staged file refs) is opaque, so both survive.
+ * Strip raw secrets before anything is persisted. `apiKey`, `apiSecret`,
+ * `bearerToken` and `envText` carry plaintext credentials; keeping them out
+ * avoids leaking into the zustand store / devtools. The routing check's other
+ * inputs and its preflight-only flag go too: they are used by that check alone
+ * and are not part of the build. `secretFiles` is already `{name,size,secret_ref}`
+ * (no contents) and `secret_refs` (staged file refs) is opaque, so both survive.
  */
 export function redactSource(source) {
   const safe = { ...(source ?? {}) };
   delete safe.apiKey;
   delete safe.apiSecret;
+  delete safe.bearerToken;
   delete safe.envText;
   delete safe.envValues;
   delete safe.verifyLivekitUrl;

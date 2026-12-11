@@ -42,7 +42,9 @@ func TestVideoHierarchyParityAndDirectSettlement(t *testing.T) {
 	if !reflect.DeepEqual(record.calls, expected) {
 		t.Fatal(record.calls)
 	}
-	rc.Metadata["video_settlement"] = "direct"
+	// The marker the durable video settlement sets (lifecycle settle.go) on
+	// the post-plugin run of spend it has already recorded.
+	rc.Metadata[models.MetadataVideoSettlement] = models.VideoSettlementDirect
 	p.ProcessResponse(context.Background(), rc)
 	if !reflect.DeepEqual(record.calls, expected) {
 		t.Fatal("direct settlement recorded twice")

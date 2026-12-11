@@ -66,6 +66,25 @@ describe("historyTimeline", () => {
     ]);
   });
 
+  it("shows a draft being validated as one row, marked validating", () => {
+    const entries = timelineEntries(
+      toVersions({
+        suite: [
+          v("c", null, "2026-11-03T10:01:00", {
+            status: "candidate",
+            candidate_state: "validating",
+          }),
+          v("d", null, "2026-11-03T10:00:00", { status: "draft" }),
+          v("s", "v1", "2026-11-01T10:00:00"),
+        ],
+      }),
+    );
+    expect(entries.filter((e) => !e.hidden).map((e) => e.badges)).toEqual([
+      ["draft", "validating"],
+      ["latest"],
+    ]);
+  });
+
   it("puts undated versions in an Earlier group after the dated days", () => {
     const entries = timelineEntries(
       toVersions({
@@ -121,5 +140,43 @@ describe("historyTimeline", () => {
       }),
     );
     expect(entry.originLine).toBe("From a prebuilt release");
+  });
+});
+
+
+describe("environment bundle provenance", () => {
+  it.each([
+    ["bundle", "2026-12-01T10:00:00Z", "Uploaded bundle (built locally at"],
+    ["bundle", null, "Uploaded bundle"],
+  ])("shows %s provenance through the API adapter", (sourceKind, builtAt, label) => {
+    const [entry] = timelineEntries(
+      toVersions({
+        environment: [
+          v("e", "v1", null, {
+            source_kind: sourceKind,
+            bundle_digest: "sha256:abc",
+            built_at: builtAt,
+          }),
+        ],
+      }),
+    );
+    expect(entry.originLine).toContain(label);
+    expect(entry.version.bundleDigest).toBe("sha256:abc");
+    if (builtAt) expect(entry.originLine).not.toContain("Invalid");
+  });
+
+  it.each([
+    ["authoring", "Built"],
+    ["extend", "Extended"],
+    ["chat", "Saved from chat"],
+    ["manual", "Edited"],
+    ["backfill", "Recorded from before versioning"],
+  ])("preserves the %s origin for a platform environment", (origin, label) => {
+    const [entry] = timelineEntries(
+      toVersions({
+        environment: [v("e", "v1", null, { origin, source_kind: "platform" })],
+      }),
+    );
+    expect(entry.originLine).toBe(label);
   });
 });

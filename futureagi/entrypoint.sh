@@ -95,6 +95,9 @@ ENABLE_GRPC=${ENABLE_GRPC:-true}
 # Enable/disable HTTP server (useful for running gRPC-only microservice)
 ENABLE_HTTP=${ENABLE_HTTP:-true}
 GRANIAN_THREADS=${GRANIAN_THREADS:-2}
+# Allow disabling file-watch --reload in non-prod environments (e.g., E2E) while
+# preserving live reload by default in local development.
+GRANIAN_RELOAD=${GRANIAN_RELOAD:-true}
 DB_WAIT_TIMEOUT=${DB_WAIT_TIMEOUT:-60}
 CELERY_QUEUE=${CELERY_QUEUE:-celery}
 
@@ -211,23 +214,54 @@ mkdir -p logs media static
 # Signal handling for graceful shutdown
 trap 'echo "Received shutdown signal, exiting gracefully..."; exit 0' TERM INT
 
+# Reduce failed database check output to one short line with credentials
+# removed: whole connection URIs, every password value (password=, passwd=,
+# pwd=, PGPASSWORD=, DSN pairs, 'password': '...') and user:secret@host.
+# Quoted values may contain escaped quotes; an unquoted or unterminated value
+# is redacted to the end of the line.
+db_error_summary() {
+    local output=$1
+    local line
+    # Prefer the final exception or FATAL line; libpq often ends with a hint.
+    line=$(printf '%s\n' "$output" \
+        | LC_ALL=C sed -n -E '/^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|ImproperlyConfigured)|FATAL/p' \
+        | LC_ALL=C tail -n 1)
+    if [ -z "$line" ]; then
+        line=$(printf '%s\n' "$output" | LC_ALL=C sed -E '/^[[:space:]]*$/d' | LC_ALL=C tail -n 1)
+    fi
+    # Order matters: the user:secret@ rule runs last so it cannot consume a
+    # password key before the password rule sees it.
+    line=$(printf '%s\n' "$line" | LC_ALL=C sed -E \
+        -e 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*#***#g' \
+        -e "s#(([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Ww][Dd])['\"]?[[:space:]]*[=:][[:space:]]*)('([^'\\\\]|\\\\.)*('|\\\\?\$)|\"([^\"\\\\]|\\\\.)*(\"|\\\\?\$)|[^'\"[:space:]].*)#\1***#g" \
+        -e 's#[^[:space:]"/@]+:[^[:space:]"@]*@#***@#g')
+    if [ -z "$line" ]; then
+        line="no output"
+    fi
+    printf '%s\n' "${line:0:300}"
+}
+
 # Function to wait for database with retry logic
 wait_for_db() {
     echo "Waiting for database connection..."
     local timeout=$DB_WAIT_TIMEOUT
     local count=0
+    local db_output
+    local db_error="no output"
 
     while [ $count -lt $timeout ]; do
-        if python manage.py check --database default >/dev/null 2>&1; then
+        if db_output=$(python manage.py check --database default 2>&1); then
             echo "Database is ready!"
             return 0
         fi
-        echo "Database not ready, waiting... ($count/$timeout)"
+        db_error=$(db_error_summary "$db_output")
+        printf 'Database not ready, waiting... (%ss/%ss): %s\n' "$count" "$timeout" "$db_error"
         sleep 2
         count=$((count + 2))
     done
 
     echo "ERROR: Database connection timeout after ${timeout}s"
+    printf 'Last database error: %s\n' "$db_error"
     exit 1
 }
 
@@ -253,6 +287,12 @@ create_cache_table() {
 
 # Function to collect static files with error handling
 collect_static() {
+    local marker="${STATIC_COLLECTED_MARKER:-/etc/futureagi/static-collected}"
+    local static_dir="${STATIC_ROOT_DIR:-${ENV_PROJECT_ROOT:-/app/backend}/static}"
+    if [ -f "$marker" ] && [ -d "$static_dir" ] && [ -n "$(ls -A "$static_dir" 2>/dev/null)" ]; then
+        echo "Static files already collected ($marker); skipping collectstatic"
+        return 0
+    fi
     echo "Collecting static files..."
     if ! python manage.py collectstatic --noinput --clear; then
         echo "WARNING: Static file collection failed, continuing..."
@@ -311,14 +351,18 @@ print_service_info
 # Run startup checks for services that need them (skip in FAST_STARTUP mode).
 # FAST_STARTUP controls validation latency only. Database mutation permission
 # is independently controlled by NO_STARTUP_DB_MUTATIONS.
+bootstrap_registered_schedules=false
 if [ "$FAST_STARTUP" != "true" ]; then
     case "$SERVICE_TYPE" in
-        "backend"|"worker"|"beat"|"grpc"|"bootstrap")
+        "backend"|"worker"|"beat"|"grpc")
             wait_for_db
             ;;
     esac
 
     if [ "$NO_STARTUP_DB_MUTATIONS" = "true" ]; then
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            wait_for_db
+        fi
         echo "NO_STARTUP_DB_MUTATIONS=true: skipping cache-table, migration, and seed writes"
         if [ "$SERVICE_TYPE" = "backend" ]; then
             collect_static
@@ -327,25 +371,35 @@ if [ "$FAST_STARTUP" != "true" ]; then
             fi
         fi
     else
-        case "$SERVICE_TYPE" in
-            "backend"|"worker"|"bootstrap")
-                create_cache_table
-                ;;
-        esac
-
-        if [ "$SERVICE_TYPE" = "backend" ] || [ "$SERVICE_TYPE" = "bootstrap" ]; then
-            run_migrations
-            if [ "$SERVICE_TYPE" = "bootstrap" ]; then
-                python manage.py seed_system_evals
-                python manage.py seed_system_personas
-                # Advisory, as in bootstrap_install: a ready environment that cannot be
-                # fetched or registered stays off the shelf until the next run.
-                python manage.py seed_ready_environments \
-                    || echo "seed_ready_environments failed (continuing)"
-            fi
-            collect_static
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            # Run Postgres wait, cache table, migrations, seeds, optional
+            # deployment checks, and optional Temporal schedule registration
+            # in one Django process. The one-shot bootstrap container never
+            # serves HTTP, so it skips ephemeral collectstatic.
+            bootstrap_args=(--wait-timeout "$DB_WAIT_TIMEOUT")
+            case "$(printf '%s' "${REGISTER_TEMPORAL_SCHEDULES:-}" | tr '[:upper:]' '[:lower:]')" in
+                true|1|yes|y|on|t)
+                    bootstrap_args+=(--with-temporal-schedules)
+                    bootstrap_registered_schedules=true
+                    ;;
+            esac
             if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                validate_django
+                bootstrap_args+=(--validate-deploy)
+            fi
+            python manage.py bootstrap_postgres "${bootstrap_args[@]}"
+        else
+            case "$SERVICE_TYPE" in
+                "backend"|"worker")
+                    create_cache_table
+                    ;;
+            esac
+
+            if [ "$SERVICE_TYPE" = "backend" ]; then
+                run_migrations
+                collect_static
+                if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
+                    validate_django
+                fi
             fi
         fi
     fi
@@ -390,7 +444,9 @@ should_register_temporal_schedules() {
     [ "$SERVICE_TYPE" = "backend" ]
 }
 
-if should_register_temporal_schedules; then
+if [ "${bootstrap_registered_schedules:-false}" = "true" ]; then
+    :
+elif should_register_temporal_schedules; then
     if ! python manage.py register_temporal_schedules; then
         if [ "$SERVICE_TYPE" = "bootstrap" ] || [ "$SERVICE_TYPE" = "temporal-schedules" ]; then
             echo "ERROR: Temporal schedule registration failed; $SERVICE_TYPE is incomplete"
@@ -471,8 +527,8 @@ case "$SERVICE_TYPE" in
 
         # Start HTTP server with Granian
         if [ "$ENABLE_HTTP" = "true" ]; then
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                echo "Starting production backend with Granian..."
+            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$GRANIAN_RELOAD" = "false" ]; then
+                echo "Starting backend with Granian (workers=$GRANIAN_WORKERS, threads=$GRANIAN_THREADS, reload=false)..."
                 granian --interface asgi tfc.asgi:application \
                     --workers $GRANIAN_WORKERS \
                     --runtime-threads $GRANIAN_THREADS \

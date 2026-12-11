@@ -364,6 +364,8 @@ const EvalPickerDrawer = ({
   // Opt-in: for hosts that can't grade a composite eval, "Create new" drops
   // its Composite mode.
   hideCompositeCreate = false,
+  // Opt-in: the context options a new eval starts with, ticked and untickable.
+  defaultContextOptions = null,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
   const covered = useDrawerCovered(open);
@@ -430,6 +432,7 @@ const EvalPickerDrawer = ({
         addedEvalAction={addedEvalAction}
         requireInputs={requireInputs}
         hideCompositeCreate={hideCompositeCreate}
+        defaultContextOptions={defaultContextOptions}
       >
         <EvalPickerContent
           onStepChange={setCurrentStep}
@@ -488,6 +491,7 @@ EvalPickerDrawer.propTypes = {
   }),
   requireInputs: PropTypes.bool,
   hideCompositeCreate: PropTypes.bool,
+  defaultContextOptions: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default EvalPickerDrawer;

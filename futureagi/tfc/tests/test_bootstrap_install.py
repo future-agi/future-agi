@@ -1111,7 +1111,7 @@ class _Users:
 def signups(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     """The sign-ups create_owner_account makes, with no user in the way."""
     created: list[dict] = []
-    monkeypatch.setattr("accounts.utils.User", _Users())
+    monkeypatch.setattr("accounts.utils.User.objects.filter", _Users().filter)
     monkeypatch.setattr("accounts.utils.first_signup", created.append)
     return created
 
@@ -1167,6 +1167,7 @@ def test_no_first_admin_without_an_email(signups) -> None:
         ({"FAGI_ADMIN_PASSWORD": "password"}, "too common"),
         ({"FAGI_ADMIN_PASSWORD": "qwertyuiop"}, "too common"),
         ({"FAGI_ADMIN_PASSWORD": "12345678"}, "entirely numeric"),
+        ({"FAGI_ADMIN_PASSWORD": "Owner@Example.com"}, "too similar"),
     ],
 )
 def test_first_admin_needs_a_name_and_a_password_the_validators_accept(

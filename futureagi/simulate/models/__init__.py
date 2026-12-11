@@ -25,7 +25,12 @@ from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
-from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .evidence_import import (
+    EvidenceImport,
+    EvidenceImportCase,
+    EvidenceReproduceRun,
+    HarnessScenarioLabel,
+)
 from .harness_benchmark import (
     BenchmarkAccessStatus,
     BenchmarkImportStatus,
@@ -37,12 +42,16 @@ from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
+from .harness_image_world import HarnessImageWorldInspection
 from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
 from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
 from .harness_release import (
     HarnessAgentBinding,
+    HarnessCatalogueExternalEntry,
+    HarnessCatalogueInterest,
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
@@ -86,6 +95,7 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
@@ -110,6 +120,7 @@ __all__ = [
     "AgentFixRun",
     "EvidenceImport",
     "EvidenceImportCase",
+    "EvidenceReproduceRun",
     "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
@@ -134,7 +145,10 @@ __all__ = [
     "HarnessPrivateBenchmarkListing",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
+    "HarnessImageWorldInspection",
     "HarnessAgentBinding",
+    "HarnessCatalogueExternalEntry",
+    "HarnessCatalogueInterest",
     "HarnessDesignDocument",
     "HarnessEnvironmentRelease",
     "HarnessRunManifest",
@@ -163,6 +177,8 @@ __all__ = [
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlEvaluation",
+    "RlEvaluationTrial",
     "RlSession",
     "RunTest",
     "SimulateEvalConfig",

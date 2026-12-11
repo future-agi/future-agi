@@ -13,6 +13,7 @@ irrelevant.
 
 import ipaddress
 import os
+import socket
 import ssl
 from urllib.parse import urlparse
 
@@ -22,9 +23,11 @@ import httpx
 
 from tfc.utils.ssrf_guard import (
     METADATA_HOSTNAMES,
+    HostNotResolved,
     SsrfBlocked,
     _reject_unsafe_ip,
     _resolve_pinned_ip,
+    _validated_ips,
 )
 
 # Names that only resolve inside a deployment: Kubernetes service names,
@@ -62,16 +65,32 @@ def refuse_internal_name(host: str, *, allow_private: bool = False) -> None:
         raise SsrfBlocked(f"URL host '{host}' is an internal name.")
 
 
-def pinned_address(host: str, *, allow_private: bool = False) -> str:
-    """The address to connect to for ``host``, after every check."""
+def _checked_literal(host: str, allow_private: bool) -> str | None:
     refuse_internal_name(host, allow_private=allow_private)
     literal = host.strip("[]")
     if _is_ip_literal(literal):
         _reject_unsafe_ip(literal, host, allow_private)
         return literal
+    return None
+
+
+def pinned_address(host: str, *, allow_private: bool = False) -> str:
+    """The address to connect to for ``host``, after every check."""
+    if literal := _checked_literal(host, allow_private):
+        return literal
     if allow_private:
         return _resolve_pinned_ip(host, True)
     return _resolve_pinned_ip(host)
+
+
+async def _async_pinned_addresses(host: str, allow_private: bool) -> list[str]:
+    if literal := _checked_literal(host, allow_private):
+        return [literal]
+    try:
+        infos = await anyio.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise HostNotResolved(f"Cannot resolve URL host '{host}': {exc}") from None
+    return _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)
 
 
 def check_outbound_url(
@@ -135,16 +154,28 @@ class _AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
     async def connect_tcp(
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
-        address = await anyio.to_thread.run_sync(
-            lambda: pinned_address(host, allow_private=self._allow_private)
-        )
-        return await self._inner.connect_tcp(
-            address,
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
-        )
+        try:
+            with anyio.fail_after(timeout) as budget:
+                addresses = await _async_pinned_addresses(host, self._allow_private)
+                for index, address in enumerate(addresses):
+                    remaining = None
+                    if timeout is not None:
+                        remaining = budget.deadline - anyio.current_time()
+                        if remaining <= 0:
+                            raise TimeoutError
+                    try:
+                        return await self._inner.connect_tcp(
+                            address,
+                            port,
+                            timeout=remaining,
+                            local_address=local_address,
+                            socket_options=socket_options,
+                        )
+                    except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                        if index == len(addresses) - 1:
+                            raise
+        except TimeoutError as exc:
+            raise httpcore.ConnectTimeout("Connect deadline exceeded") from exc
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise SsrfBlocked("Unix socket connections are not allowed.")

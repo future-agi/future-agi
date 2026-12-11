@@ -1,10 +1,13 @@
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
+from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
@@ -219,6 +222,26 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         )
 
 
+DELETED_WHILE_OPEN = (
+    "This API key was deleted while the form was open; the changes were not saved."
+)
+
+
+class OrgApiKeyAdminForm(forms.ModelForm):
+    """Refuses to submit an edit of a key deleted since the form was opened."""
+
+    class Meta:
+        model = OrgApiKey
+        fields = "__all__"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        deleted = OrgApiKey.all_objects.filter(pk=self.instance.pk, deleted=True)
+        if self.instance.pk and deleted.exists():
+            raise forms.ValidationError(DELETED_WHILE_OPEN)
+        return cleaned_data
+
+
 @admin.register(OrgApiKey)
 class OrgApiKeyAdmin(admin.ModelAdmin):
     list_display = [
@@ -251,6 +274,49 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             .select_related("organization", "user", "workspace")
         )
 
+    form = OrgApiKeyAdminForm
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        # The form loaded the row earlier, so a plain save would write its
+        # stale ``deleted`` flag over a delete made in the meantime. Re-read the
+        # row under a lock and write only the fields the form changed. The
+        # manager reads by key alone (no workspace scope, whose outer join
+        # Postgres cannot lock) and skips deleted rows.
+        with transaction.atomic():
+            current = (
+                OrgApiKey.no_workspace_objects.select_for_update()
+                .filter(pk=obj.pk)
+                .first()
+            )
+            if current is None:
+                request._org_api_key_save_refused = True
+                self.message_user(request, DELETED_WHILE_OPEN, messages.ERROR)
+                return
+            if form is None:
+                obj.save()
+                return
+            changed = [
+                name
+                for name in form.changed_data
+                if name in {field.name for field in OrgApiKey._meta.concrete_fields}
+            ]
+            if changed:
+                obj.save(update_fields=[*changed, "updated_at"])
+
+    def response_change(self, request, obj):
+        # A save refused above leaves only its error message: no "changed
+        # successfully" after it, and back to the list, as the key is gone.
+        if getattr(request, "_org_api_key_save_refused", False):
+            return HttpResponseRedirect(
+                reverse(
+                    f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist"
+                )
+            )
+        return super().response_change(request, obj)
+
 
 @admin.register(AuthToken)
 class AuthTokenAdmin(admin.ModelAdmin):
@@ -277,6 +343,43 @@ class AuthTokenAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related("user")
 
 
+# Prefixes of keys named by keyed digests rather than by an email or address,
+# with what the first digest of the key stands for. The blocked keys list shows
+# these identifiers as short labels; its delete form carries the whole key.
+_DIGEST_KEY_NAMES = {
+    "login_block_v2:": "address + email",
+    "login_attempts_v2:": "address + email",
+    "account_block_v2:": "email",
+    "account_attempts_v2:": "email",
+    "auth-admission:": "address",
+}
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _short_digest(part):
+    """A digest as "digest" and its first twelve characters; any other part of
+    an identifier (an admission route group) as it is."""
+    bare = part.strip("{}")
+    if len(bare) == 64 and set(bare) <= _HEX_DIGITS:
+        return f"digest {bare[:12]}..."
+    return part
+
+
+def _readable_identifier(identifier, prefix):
+    """The identifier of a listed key as the blocked keys list shows it.
+
+    An email or address shows as it is. A digest identifier shows what its
+    first digest stands for and the start of each digest, for example
+    "email: digest 3f9a1c2e4b5d..."; an admission window's route group
+    follows its address digest.
+    """
+    name = _DIGEST_KEY_NAMES.get(prefix)
+    if name is None:
+        return identifier
+    parts = " / ".join(_short_digest(part) for part in identifier.split(":"))
+    return f"{name}: {parts}"
+
+
 class BlockedKeysAdmin(admin.ModelAdmin):
     """Custom admin view to manage blocked IPs and users in Redis.
 
@@ -292,7 +395,17 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
-        # User account blocking (views/user.py - failed login)
+        # Sign-in counts and blocks (views/user.py - failed login), keyed on
+        # digests. Listed before "login_attempts_", which also matches
+        # "login_attempts_v2:" keys, so each key gets its own label.
+        ("login_block_v2:", "Blocked Sign-in (Address + Email)"),
+        ("login_attempts_v2:", "Failed Sign-ins (Address + Email)"),
+        ("account_block_v2:", "Blocked Account (All Addresses)"),
+        ("account_attempts_v2:", "Account Sign-in Attempts (All Addresses)"),
+        # Admission windows of the account routes (AuthMonitoringMiddleware in
+        # authentication.py), per address and per address and identity.
+        ("auth-admission:", "Account Route Admission Window"),
+        # User account blocks and counts written before the digest keys above
         ("user_blocked_", "Blocked User Account"),
         ("login_attempts_", "Failed Login Attempts"),
         # Auth monitoring middleware (tfc/middleware/auth_monitoring.py)
@@ -304,6 +417,24 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         # Signup rate limiting (views/signup.py)
         ("activate_account_rate:", "Account Activation Rate Limit"),
     ]
+
+    @staticmethod
+    def _identifier_for(raw_key, prefix):
+        """Return the identifier if `raw_key` is the cache key for `prefix`.
+
+        Only a key the default cache itself builds for `prefix` + identifier
+        matches, e.g. "futureagi:1:blocked_ip_192.168.1.1" for "blocked_ip_".
+        Anything else, including keys that merely contain the prefix, gives
+        None.
+        """
+        cache = caches["default"]
+        base = str(cache.make_key(prefix))
+        if not raw_key.startswith(base):
+            return None
+        identifier = raw_key[len(base) :]
+        if not identifier or str(cache.make_key(prefix + identifier)) != raw_key:
+            return None
+        return identifier
 
     def _get_all_blocked_keys(self):
         """Scan Redis for all blocked/rate-limit keys."""
@@ -321,21 +452,17 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                     key_str = key.decode() if isinstance(key, bytes) else key
                     if key_str in seen_keys:
                         continue
+                    # List only keys the delete action will accept.
+                    identifier = self._identifier_for(key_str, prefix)
+                    if identifier is None:
+                        continue
                     seen_keys.add(key_str)
-                    # Extract identifier by finding the prefix in the full key
-                    # Keys look like "futureagi:1:blocked_ip_192.168.1.1"
-                    # or "futureagi:1:2fa_challenge:abc123"
-                    idx = key_str.find(prefix)
-                    if idx >= 0:
-                        identifier = key_str[idx + len(prefix) :]
-                    else:
-                        identifier = key_str
                     ttl = conn.ttl(key)
                     results.append(
                         {
                             "raw_key": key_str,
                             "type": label,
-                            "identifier": identifier,
+                            "identifier": _readable_identifier(identifier, prefix),
                             "ttl": ttl if ttl > 0 else "No expiry",
                         }
                     )
@@ -361,6 +488,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
     def blocked_keys_view(self, request):
         from django.middleware.csrf import get_token
 
+        if not self.has_view_permission(request):
+            raise PermissionDenied("Blocked keys require superuser access.")
+
         keys = self._get_all_blocked_keys()
         csrf_token = get_token(request)
 
@@ -370,6 +500,11 @@ class BlockedKeysAdmin(admin.ModelAdmin):
             "IP Request Log (Login/Signup)": "badge-rate",
             "Rate Limited IP (Password Reset)": "badge-rate",
             "Rate Limit Request Log (Password Reset)": "badge-rate",
+            "Blocked Sign-in (Address + Email)": "badge-user",
+            "Failed Sign-ins (Address + Email)": "badge-attempts",
+            "Blocked Account (All Addresses)": "badge-user",
+            "Account Sign-in Attempts (All Addresses)": "badge-attempts",
+            "Account Route Admission Window": "badge-rate",
             "Blocked User Account": "badge-user",
             "Failed Login Attempts": "badge-attempts",
             "Failed Auth Attempts (Middleware)": "badge-attempts",
@@ -432,7 +567,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                 <thead>
                     <tr>
                         <th>Type</th>
-                        <th>Identifier (IP / Email)</th>
+                        <th>Identifier (IP / Email / Digest)</th>
                         <th>TTL</th>
                         <th>Action</th>
                     </tr>
@@ -457,6 +592,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         from django.http import HttpResponseBadRequest, HttpResponseNotAllowed
         from django_redis import get_redis_connection
 
+        if not self.has_delete_permission(request):
+            raise PermissionDenied("Blocked keys require superuser access.")
+
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
 
@@ -464,8 +602,11 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         if not raw_key:
             return HttpResponseBadRequest("Missing key")
 
-        # Validate the key contains a known prefix to prevent arbitrary key deletion
-        if not any(prefix in raw_key for prefix, _ in self.KEY_PREFIXES):
+        # Accept only a key the cache builds for one of the listed prefixes.
+        if not any(
+            self._identifier_for(raw_key, prefix) is not None
+            for prefix, _ in self.KEY_PREFIXES
+        ):
             return HttpResponseBadRequest("Invalid key")
 
         conn = get_redis_connection("default")
@@ -474,6 +615,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         return HttpResponseRedirect("../")
 
     def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
         return request.user.is_superuser
 
     def has_add_permission(self, request):

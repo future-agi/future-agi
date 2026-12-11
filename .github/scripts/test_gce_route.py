@@ -50,9 +50,11 @@ def iso(at):
 
 
 def gce_run(status="in_progress", conclusion=None, title=TITLE, run_id=GCE):
+    # GitHub's shape: a run with a run-name lists it as "name" too, not the
+    # workflow's name (read back from run 48050656168).
     return {
         "id": run_id,
-        "name": "Backend GCE shards",
+        "name": title,
         "path": ".github/workflows/backend-queue-gce.yml",
         "display_title": title,
         "run_attempt": 1,
@@ -1570,7 +1572,8 @@ class VerdictTest(Case):
     def accepts(self, shards, rerun, rerun_result):
         needs = {
             "changes": {"result": "success", "outputs": {
-                "backend": "true", "metrics": "true", "update_safety": "false", "executor_base": "false",
+                # SHARDS plans no Metrics leg, so the plan's Metrics flag is off.
+                "backend": "true", "metrics": "false", "update_safety": "false", "executor_base": "false",
                 "internal": "false", "shards": SHARDS}},
             "policy-self-test": {"result": "success"},
             "update-safety": {"result": "success"},
@@ -2518,14 +2521,23 @@ class ApiBudgetTest(unittest.TestCase):
         # This run's artifacts in 1 page of 100: every upload outside the
         # shard steps, the saved-dump upload of the database action, and per
         # rerun shard the shard steps' uploads that a merge group makes (the
-        # timing upload is for dev pushes only).
+        # timing and impact uploads are for dev pushes only). A job whose
+        # condition starts "!cancelled() && github.event_name == 'push'" (or
+        # 'pull_request') never runs in a merge group: its uploads are not
+        # in the listing.
         upload = "uses: actions/upload-artifact@"
         shard = ci.split("    steps: &backend_shard_steps\n", 1)[1].split("\n  saml-multiworker:\n", 1)[0]
         per_shard = sum(upload in step and "github.event_name == 'push'" not in step
                         for step in re.split(r"(?m)^      - ", shard))
         self.assertEqual(per_shard, 2)
         database = (SCRIPTS.parent / "actions/backend-test-packages/database/action.yml").read_text()
-        others = ci.count(upload) - shard.count(upload) + queue.count(upload) + database.count(upload)
+        other_events = sum(
+            body.count(upload)
+            for body in re.split(r"(?m)^  [\w-]+:\n", ci.split("\njobs:\n", 1)[1])
+            if re.search(r"(?m)^    if: \$\{\{ !cancelled\(\) && github\.event_name == '(push|pull_request)' && ", body)
+        )
+        self.assertEqual(other_events, 4)  # timings 2, impact-log 1, candidate-receipt 1
+        others = ci.count(upload) - shard.count(upload) - other_events + queue.count(upload) + database.count(upload)
         self.assertLessEqual(others + per_shard * route.MIN_GROUP_SHARDS, 100)
 
     def test_every_cap_covers_its_loop_at_every_allowed_timeout(self):

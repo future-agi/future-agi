@@ -1,9 +1,16 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import {
+  render,
+  screen,
+  fireEvent,
+  within,
+  userEvent,
+} from "src/utils/test-utils";
 
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
 import GuardrailConfigTab from "./GuardrailConfigTab";
+import { MASK_ACTION_WARNING } from "./guardrailChecks";
 
 vi.mock("src/utils/logger", () => ({
   logger: { warn: vi.fn() },
@@ -91,6 +98,94 @@ describe("GuardrailConfigTab -> dialog (TH-3989 repro)", () => {
       await screen.findByText("Configure: Presidio PII"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Configure: Presidio Pii")).toBeNull();
+  });
+});
+
+describe("GuardrailCheckDialog action", () => {
+  const pii = {
+    checkName: "pii-detection",
+    providerMeta: { label: "PII Detection" },
+  };
+  const savedMask = {
+    enabled: true,
+    action: "mask",
+    confidence_threshold: 0.6,
+    config: { remediation: "mask" },
+  };
+  const actionSelect = () => screen.getByRole("combobox", { name: "Action" });
+
+  it("offers Block, Warn and Log, not Mask, for a new rule", async () => {
+    renderDialog(pii);
+
+    expect(actionSelect()).toHaveTextContent("Block");
+    await userEvent.click(actionSelect());
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Block", "Warn", "Log"]);
+    expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+  });
+
+  it("shows a saved Mask with the warning and keeps it on an unrelated save", async () => {
+    const onSave = vi.fn();
+    renderDialog({ ...pii, onSave, initialData: savedMask });
+
+    expect(actionSelect()).toHaveTextContent("Mask");
+    expect(screen.getByText(MASK_ACTION_WARNING)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith("pii-detection", {
+      enabled: true,
+      action: "mask",
+      confidence_threshold: 0.6,
+    });
+
+    // Shown as saved, but not a choice.
+    await userEvent.click(actionSelect());
+    expect(screen.getByRole("option", { name: "Mask" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("drops the warning once a supported action is chosen", async () => {
+    const onSave = vi.fn();
+    renderDialog({ ...pii, onSave, initialData: savedMask });
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Log" }));
+    expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "pii-detection",
+      expect.objectContaining({ action: "log" }),
+    );
+  });
+
+  it("in a policy, applies nothing until a supported action replaces Mask", async () => {
+    const onSave = vi.fn();
+    renderDialog({
+      ...pii,
+      onSave,
+      initialData: savedMask,
+      selectedPolicyEditor: true,
+    });
+    expect(
+      screen.getByText(/Policies accept Block, Warn or Log; choose one to save/),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Warn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toMatchObject({
+      action: "warn",
+      confidence_threshold: 0.6,
+      config: { remediation: "mask" },
+    });
   });
 });
 

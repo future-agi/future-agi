@@ -102,6 +102,8 @@ AGENT_FIX_VARIATIONS_TICK_SECONDS = 60
 AGENT_FIX_ISSUE_TICK_SECONDS = 60
 # Sandbox-free verify-change run: wait between looks at its check run.
 AGENT_FIX_VERIFY_TICK_SECONDS = 15
+# Evidence import private reproduce run: wait between looks at chunk runs.
+EVIDENCE_REPRODUCE_TICK_SECONDS = 30
 
 
 # =============================================================================

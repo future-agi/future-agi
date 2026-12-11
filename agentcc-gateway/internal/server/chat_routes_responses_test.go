@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
 
-// Scheduled completions and batches call the provider outside the
-// /v1/chat/completions handler. The provider itself chooses the Responses
-// route, so they carry gpt-5.6 tools too.
+// Scheduled completions and batches carry gpt-5.6 tools over the Responses route.
 
 func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 	logs, wantLog := responseDropsLogger(t)
@@ -48,11 +47,10 @@ func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 	// The scheduler refuses loopback webhook URLs; this test's hook is local.
 	srv.scheduler.SetWebhookClient(&http.Client{Timeout: 5 * time.Second})
 
-	// Created through the store rather than POST /v1/scheduled: that handler
-	// encodes the job after handing it to the scheduler, which the race
-	// detector reports (an existing race, outside this change).
+	// This provider-translation test inserts a due job for the local owner.
 	job := &scheduled.ScheduledJob{
 		ID:          "sched-synthetic-gpt56",
+		Principal:   "local",
 		Status:      scheduled.StatusPending,
 		ScheduledAt: time.Now(),
 		CreatedAt:   time.Now(),
@@ -154,6 +152,56 @@ func TestGenAIResponseSchemaCarriedOverResponses(t *testing.T) {
 	}
 }
 
+func TestGenAIValidatedToolsOverResponses(t *testing.T) {
+	const schema = `{"type":"object","properties":{"city":{"type":"string","enum":["PARIS"]}},"required":["city"],"additionalProperties":false}`
+	const typed = `{"type":"OBJECT","properties":{"city":{"type":"STRING","enum":["PARIS"]}},"required":["city"],"additionalProperties":false}`
+	for _, tc := range []struct {
+		name, declaration, extraTool, wantSchema string
+	}{
+		{"JSON Schema", `"parametersJsonSchema":` + schema, "", schema},
+		{"native types", `"parameters":` + typed, "", schema},
+		{"null native parameters beside JSON Schema", `"parameters":null,"parametersJsonSchema":` + schema, "", schema},
+		{"server tool", `"parametersJsonSchema":` + schema, `,{"googleSearch":{}}`, schema},
+		{"required nullable string", `"parameters":{"type":"OBJECT","properties":{"city":{"type":"STRING","nullable":true}},"required":["city"],"additionalProperties":false}`, "",
+			`{"type":"object","properties":{"city":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["city"],"additionalProperties":false}`},
+		{"native alternatives", `"parameters":{"type":"OBJECT","properties":{"city":{"any_of":[{"type":"STRING"},{"type":"INTEGER"}]}},"required":["city"],"additionalProperties":false}`, "",
+			`{"type":"object","properties":{"city":{"anyOf":[{"type":"string"},{"type":"integer"}]}},"required":["city"],"additionalProperties":false}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, upstream := newResponsesBridgeServer(t)
+			body := `{"contents":[{"role":"user","parts":[{"text":"Weather?"}]}],"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}},"tools":[{"functionDeclarations":[{"name":"get_weather",` + tc.declaration + `}]}` + tc.extraTool + `]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gpt-5.6-terra:generateContent", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			if tc.extraTool != "" && w.Header().Get("x-agentcc-translation-drops") != "google_search_unsupported" {
+				t.Errorf("missing server-tool omission notice: %v", w.Header())
+			}
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+			}
+			checkHits(t, upstream, 0, 1)
+			var sent struct {
+				Tools []struct {
+					Name       string         `json:"name"`
+					Strict     bool           `json:"strict"`
+					Parameters map[string]any `json:"parameters"`
+				} `json:"tools"`
+			}
+			if err := json.Unmarshal(upstream.body("/v1/responses"), &sent); err != nil {
+				t.Fatal(err)
+			}
+			var want map[string]any
+			if err := json.Unmarshal([]byte(tc.wantSchema), &want); err != nil {
+				t.Fatal(err)
+			}
+			if len(sent.Tools) != 1 || sent.Tools[0].Name != "get_weather" || !sent.Tools[0].Strict || !reflect.DeepEqual(sent.Tools[0].Parameters, want) {
+				t.Fatalf("Responses tools = %+v, want strict get_weather with schema %s", sent.Tools, tc.wantSchema)
+			}
+		})
+	}
+}
+
 // A chat file part reaches the Responses API as an input_file.
 func TestChatCompletionsCarriesFilePartsOverResponses(t *testing.T) {
 	srv, upstream := newResponsesBridgeServer(t)
@@ -187,7 +235,7 @@ func TestChatCompletionsRefusesWhatResponsesCannotCarry(t *testing.T) {
 	for _, tt := range []struct{ name, body, want string }{
 		{"custom tool beside a function tool", `{"model":"gpt-5.6-terra",
 			"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}},{"type":"custom","custom":{"name":"run_sql"}}],
-			"messages":[{"role":"user","content":"Hi"}]}`, `"custom" tool`},
+			"messages":[{"role":"user","content":"Hi"}]}`, `a non-function tool`},
 		{"audio input", `{"model":"gpt-5.6-terra",
 			"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}],
 			"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}`, `"input_audio" content part`},

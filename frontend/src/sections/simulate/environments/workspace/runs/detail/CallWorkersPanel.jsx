@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircularProgress, Stack, Typography } from "@mui/material";
+import { Skeleton, Stack, Typography } from "@mui/material";
 import { keyframes } from "@mui/material/styles";
 import {
   useCallWorkers,
@@ -11,6 +11,7 @@ import { CALL_WORKERS_COPY as C } from "./callTraces.constants";
 import { PlacedChecks, WorkerChecks } from "./CallWorkersChecks";
 import CompareSequence from "./participants/CompareSequence";
 import ParticipantsHeader from "./participants/ParticipantsHeader";
+import { GUT, ROW } from "./participants/compareLayout";
 import SequenceDiagram from "./participants/SequenceDiagram";
 import {
   participantsFromRecord,
@@ -27,6 +28,37 @@ const easeIn = keyframes`
   from { opacity: 0; }
   to { opacity: 1; }
 `;
+
+/* While the record is read: lane heads and hand-off rows as bars. */
+function ParticipantsLoading() {
+  const bar = { bgcolor: "divider" };
+  return (
+    <Stack aria-busy="true" aria-label="Loading participants" sx={{ p: 1.5 }}>
+      <Stack direction="row" spacing={1.5} sx={{ pl: `${GUT}px`, mb: 1 }}>
+        {[0, 1, 2].map((i) => (
+          <Skeleton
+            key={i}
+            variant="rounded"
+            width={110}
+            height={40}
+            sx={bar}
+          />
+        ))}
+      </Stack>
+      {[38, 62, 24, 50, 70].map((w) => (
+        <Stack key={w} direction="row" alignItems="center" sx={{ height: ROW }}>
+          <Skeleton variant="rounded" width={36} height={10} sx={bar} />
+          <Skeleton
+            variant="rounded"
+            width={`${w}%`}
+            height={4}
+            sx={{ ...bar, ml: `${GUT - 36}px` }}
+          />
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
 
 export default function CallWorkersPanel({
   callExecutionId,
@@ -91,7 +123,7 @@ export default function CallWorkersPanel({
         {C.error}
       </Typography>
     ) : (
-      <CircularProgress size={20} sx={{ m: 2 }} />
+      <ParticipantsLoading />
     );
   // Why there is no record yet: still being collected, the read failed, or an earlier attempt was kept before records were.
   if (data.state !== "recorded")

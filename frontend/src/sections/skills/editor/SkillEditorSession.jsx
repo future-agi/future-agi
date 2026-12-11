@@ -28,6 +28,7 @@ import AssistPanel from '../assist/AssistPanel';
 import ContextLinksPanel from '../contexts/ContextLinksPanel';
 import HotfixHeadReview from './HotfixHeadReview';
 import RecoverableDraftChanges from './RecoverableDraftChanges';
+import CheckpointCapPanel, { isCheckpointCapError } from './CheckpointCapPanel';
 import J1MigrationDraftRecovery from './J1MigrationDraftRecovery';
 import DraftChecksPanel from "./DraftChecksPanel";
 import DraftConflictDialog from "./DraftConflictDialog";
@@ -70,6 +71,7 @@ const savingState = (session) => session.dirty || session.status === 'saving';
 const ASSIST_PARAMS = ['assist', 'run', 'case'];
 const contextReadOnly = (path) => /^(skills|\.futureagi)(\/|$)/i.test(path);
 const contextReserved = (path) => contextReadOnly(path) || /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i.test(path);
+const DELETION_OPERATION = 'checkpoint-delete:';
 
 function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', resourceApi, scopeKey = '', contextControls = {}, readOnlyFiles = [], readOnlyFileQuery, onSelectReadOnlyFile, onDraftRevisionChange, onReview }) {
   const isContext = kind === 'agent_context';
@@ -122,6 +124,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const publishPending = !isContext && (savingState(session) || !validation.current);
   const latestSession = useRef(session);
   const deletionCheckpoint = useRef(null);
+  // Edit sequence when the retained deletion checkpoint was first attempted.
+  const deletionSequence = useRef(null);
   latestSession.current = session;
   const guard = useUnsavedNavigation(session.dirty || session.status === 'saving', { ownedParams: ASSIST_PARAMS });
   const [selectedPath, setSelectedPath] = useState(root);
@@ -142,7 +146,27 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const detailPath = isContext ? paths.dashboard.skills.contextDetail(skill.id) : paths.dashboard.skills.detail(skill.id);
   const files = [...session.files, ...readOnlyFiles.filter((item) => !session.files.some((owned) => owned.path === item.path)).map((item) => ({ ...item, readOnly: true }))];
 
-  useEffect(() => { onDraftRevisionChange?.(session.revision); }, [session.revision, onDraftRevisionChange]);
+  const missingRoot = isContext && !session.files.some((item) => item.path === root);
+  const reservedPath = (path) => isContext && contextReserved(path) && !(missingRoot && path === root);
+  const canAddRoot = files.length < limits.MAX_FILES && !files.some(({ path }) => {
+    const lower = path.toLowerCase();
+    return lower === 'agents.md' || lower.startsWith('agents.md/');
+  });
+  const createFile = (path) => {
+    if (locked || reservedPath(path) || files.some((item) => item.path.toLowerCase() === path.toLowerCase())) return;
+    session.edit([...session.files, { path, content: '' }]);
+    setSelectedPath(path); setTarget(null); setMode('edit');
+  };
+  const showChecks = () => { setPanel('checks'); setMobilePanel('review'); };
+  // Only a saved context revision with a digest compiled: one without has no tree to list, compare or publish.
+  const incomplete = isContext && session.digest == null;
+  const previewHead = locked || incomplete || !contextControls.previewHead ? undefined : (saved) => {
+    if (saved.digest == null) throw Object.assign(new Error('Fix the errors in Checks before comparing with the latest version.'), { statusCode: 400 });
+    return contextControls.previewHead(saved);
+  };
+  useEffect(() => {
+    onDraftRevisionChange?.({ revision: session.revision, digest: session.digest });
+  }, [session.revision, session.digest, onDraftRevisionChange]);
   useEffect(() => { if (session.status === 'conflict') setConflictOpen(true); }, [session.status]);
   useEffect(() => {
     if (isLinked) onSelectReadOnlyFile?.(selectedPath, session.revision);
@@ -160,7 +184,10 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
       if (!saved) return;
       // The flushed draft is durable but this render may still carry dirty=true; navigating to
       // the review must not ask the author to confirm losing edits that were just saved.
-      if (isContext) { if (onReview) guard.allow(() => onReview(saved)); }
+      if (isContext) {
+        if (saved.digest == null) { showChecks(); return; }
+        if (onReview) guard.allow(() => onReview(saved));
+      }
       else setPublishDraft(saved);
     } catch { setOperationError('The review could not be opened. Your draft is retained; retry without changing its origin.'); }
     finally { setPreparing(false); }
@@ -187,7 +214,9 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     }
     finally { setPreparing(false); }
   };
-  const deleteFile = async (path) => {
+  // resume: Retry after the checkpoint cap refused this deletion. That refusal is definite, so once its
+  // retained checkpoint succeeds the deletion is applied, unless the author has typed since it was first tried.
+  const deleteFile = async (path, { resume = false } = {}) => {
     if (locked || path === root || !session.files.some((item) => item.path === path) || (isContext && contextReadOnly(path))) return;
     if (isContext && !resourceApi.checkpointDraft) { setOperationError('Recovery checkpoints are unavailable. No file was deleted.'); return; }
     setPreparing(true); setOperationError(null);
@@ -197,15 +226,19 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         const saved = await session.mutateDraft(async (draft) => {
           if (!/^sha256:[a-f0-9]{64}$/.test(draft.recoveryDigest || '')) throw new Error('Recovery identity unavailable');
           if (deletionCheckpoint.current?.path && deletionCheckpoint.current.path !== path) throw new Error('Recover the original deletion checkpoint first.');
-          deletionCheckpoint.current ||= { path, idempotencyKey: crypto.randomUUID(), input: { revision: draft.revision, expectedDigest: draft.recoveryDigest, reason: 'deletion', suspend: false } };
+          if (!deletionCheckpoint.current) {
+            deletionCheckpoint.current = { path, idempotencyKey: crypto.randomUUID(), input: { revision: draft.revision, expectedDigest: draft.recoveryDigest, reason: 'deletion', suspend: false } };
+            deletionSequence.current = latestSession.current.editSequence;
+          }
           const retained = deletionCheckpoint.current;
           sequence = latestSession.current.editSequence;
           await resourceApi.checkpointDraft(retained.input, { idempotencyKey: retained.idempotencyKey });
           deletionCheckpoint.current = null;
           if (draft.revision !== retained.input.revision || draft.recoveryDigest !== retained.input.expectedDigest) throw new Error('Checkpoint recovered, but the draft changed. Review deletion again.');
           return draft;
-        }, { operationKey: `checkpoint-delete:${path}` });
-        if (!saved || latestSession.current.editSequence !== sequence) { setOperationError('Deletion was not applied. Preserve the latest edits and retry the recovery checkpoint.'); return; }
+        }, { operationKey: `${DELETION_OPERATION}${path}` });
+        const expectedSequence = resume ? deletionSequence.current : sequence;
+        if (!saved || latestSession.current.editSequence !== expectedSequence) { setOperationError('Deletion was not applied. Preserve the latest edits and retry the recovery checkpoint.'); return; }
       }
       session.edit(latestSession.current.files.filter((item) => item.path !== path));
       if (selectedPath === path) setSelectedPath(root);
@@ -231,6 +264,12 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
 
   // One status slot at the left of the actions: the save state, or why Publish waits. It keeps its width so the buttons never move.
   const showLabel = hasEdited || session.status === 'error' || session.status === 'conflict';
+  // The 429 tells the author to save or delete a checkpoint; show their checkpoints for this draft.
+  const checkpointCap = session.status === 'error' && isCheckpointCapError(session.error);
+  // A file deletion whose recovery checkpoint hit the cap is still held by the session; Retry resumes it.
+  const retainedKey = session.retainedOperationKey;
+  const heldDeletion = retainedKey?.startsWith(DELETION_OPERATION) ? retainedKey.slice(DELETION_OPERATION.length) : null;
+  const cappedDeletion = checkpointCap && session.mutationError ? heldDeletion : null;
   const waitingForChecks = !isContext && !validation.current && !validation.error && !(showLabel && saveLabel !== 'Saved');
 
   if (migrationRecovery) return <J1MigrationDraftRecovery skill={skill} session={session}
@@ -250,11 +289,11 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
             : waitingForChecks ? <ActionReason id="editor-publish-reason" reason="Waiting for checks…" sx={{ flexBasis: 'auto' }} />
             : showLabel ? <Typography role="status" variant="s3" color="text.secondary">{saveLabel}</Typography> : null}
         </Box>
-        {session.status === 'error' && <Button size="small" disabled={Boolean(session.mutationError)} onClick={() => session.save()}>Retry</Button>}
+        {session.status === 'error' && <Button size="small" disabled={cappedDeletion ? locked : Boolean(session.mutationError)} onClick={() => (cappedDeletion ? deleteFile(cappedDeletion, { resume: true }) : session.save())}>Retry</Button>}
         {session.status === 'conflict' && <Button size="small" onClick={() => setConflictOpen(true)}>Resolve conflict</Button>}
         {!isContext && assistOn && <Box sx={{ display: { xs: 'none', sm: 'block' } }}><Tooltip title={!skill.permissions?.canRunTests ? 'You need test permissions to use AI assistance.' : locked ? 'Finish the current review first.' : ''}><span><Button variant="outlined" disabled={locked || !skill.permissions?.canRunTests} onClick={() => openAssist('draft')}>Draft with AI</Button></span></Tooltip></Box>}
         <Button sx={{ display: { xs: "none", sm: "inline-flex" } }} variant="outlined" disabled={locked || saving} onClick={() => setDiscardOpen(true)}>Discard draft</Button>
-        <Button aria-describedby={waitingForChecks ? "editor-publish-reason" : undefined} variant="contained" color="primary" disabled={locked || publishPending || session.status === 'conflict' || session.status === 'error' || (isContext && !onReview)} sx={{ order: { xs: -1, sm: 0 } }} onClick={startPublish}>{isContext ? 'Continue to publish' : 'Publish'}</Button>
+        <Button aria-describedby={waitingForChecks ? "editor-publish-reason" : undefined} variant="contained" color="primary" disabled={locked || publishPending || incomplete || session.status === 'conflict' || session.status === 'error' || (isContext && !onReview)} sx={{ order: { xs: -1, sm: 0 } }} onClick={startPublish}>{isContext ? 'Continue to publish' : 'Publish'}</Button>
         <IconButton aria-label="Draft actions" sx={{ display: { xs: 'inline-flex', sm: 'none' } }} onClick={(event) => setActionAnchor(event.currentTarget)}><Iconify icon="solar:menu-dots-bold" /></IconButton>
         <Menu anchorEl={actionAnchor} open={Boolean(actionAnchor)} onClose={() => setActionAnchor(null)}>
           {!isContext && assistOn && <MenuItem disabled={locked || !skill.permissions?.canRunTests} onClick={() => { setActionAnchor(null); openAssist('draft'); }}>Draft with AI</MenuItem>}
@@ -262,8 +301,10 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         </Menu>
       </Box>} sx={{ flexWrap: 'wrap', rowGap: 1.5, flexShrink: 0 }} />
     {operationError && <Alert severity="error">{operationError}</Alert>}
+    {checkpointCap && <CheckpointCapPanel kind={kind} resourceId={skill.id} scopeKey={scopeKey} refused={session.mutationError && session.retainedOperationSaved ? 'checkpoint' : 'save'} />}
+    {incomplete && <Alert severity="warning" sx={{ flexShrink: 0 }} action={<Button color="inherit" onClick={showChecks}>View checks</Button>}>Fix the errors in Checks before continuing to publish.</Alert>}
     {stale && <Alert severity="warning" sx={{ flexShrink: 0 }} action={!isContext ? <Button color="inherit" disabled={locked || saving || session.status === 'conflict'} onClick={compareLatest}>Compare</Button>
-      : !detailsOpen && <Button color="inherit" disabled={locked || !contextControls.previewHead || Boolean(session.mutationError)} onClick={() => { setDetailsOpen(true); setCompareRequest((count) => count + 1); }}>Compare with latest version</Button>}>
+      : !detailsOpen && <Button color="inherit" disabled={!previewHead || Boolean(session.mutationError)} onClick={() => { setDetailsOpen(true); setCompareRequest((count) => count + 1); }}>Compare with latest version</Button>}>
       {isContext ? `The content origin remains v${session.baseVersion}. Latest is v${skill.latestVersion}; review it separately without copying its files.` : `v${skill.latestVersion} was published after you started. Compare your saved draft with the latest version before publishing.`}
     </Alert>}
     {isContext && <Box data-slot="context-details" sx={{ flexShrink: 0, minWidth: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
@@ -281,7 +322,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         <Stack spacing={2} sx={{ minWidth: 0 }}>
           {detailsNotes.length > 0 && <Typography variant="s3" color="status.warning.fg" sx={{ display: { xs: 'block', sm: 'none' } }}>{detailsNotes.join(' · ')}</Typography>}
           <ContextLinksPanel scopeKey={scopeKey} session={session} availableSkills={contextControls.availableSkills} upstream={contextControls.upstream} onPreview={contextControls.previewDependencies} onApply={contextControls.applyDependencies} proposedLinks={contextControls.proposedLinks} readOnly={locked} />
-          <HotfixHeadReview scopeKey={scopeKey} session={session} compareRequest={compareRequest} onPreview={locked ? undefined : contextControls.previewHead} onAcknowledge={locked ? undefined : contextControls.acknowledgeHead} />
+          <HotfixHeadReview scopeKey={scopeKey} session={session} compareRequest={compareRequest} onPreview={previewHead} onAcknowledge={locked ? undefined : contextControls.acknowledgeHead} />
         </Stack>
       </Box>
     </Box>}
@@ -289,20 +330,22 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     <CustomTabs value={mobilePanel} onChange={(_, value) => setMobilePanel(value)} aria-label="Editor panels" sx={{ display: { xs: 'flex', md: 'none' }, flexShrink: 0 }}><Tab value="files" label="Files" /><Tab value="editor" label="Editor" /><Tab value="review" label="Checks and tests" /></CustomTabs>
     <Box data-slot="editor-grid" sx={{ display: 'grid', flex: 1, minHeight: 0, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '200px minmax(0, 1fr)', lg: '200px minmax(0, 1fr) 280px' }, gridTemplateRows: { xs: 'minmax(400px, 1fr)', md: 'minmax(0, 1fr) auto', lg: 'minmax(0, 1fr)' }, gap: 3, ...(isContext ? contextGridSx : {}) }}>
       <Box sx={{ display: { xs: mobilePanel === 'files' ? 'block' : 'none', md: 'block' }, minWidth: 0, minHeight: 0, overflowY: 'auto' }}>
-        <FileTree files={files} pinned={[root]} protectedPaths={[root]} {...(isContext ? { generatedFolders: ['.futureagi'], collapsedFolders: ['skills'] } : {})} maxFiles={limits.MAX_FILES} isPathReadOnly={isContext ? contextReserved : undefined} selectedPath={selectedPath} onSelect={(path) => { openFile(path); setMobilePanel('editor'); }} readOnly={locked}
-          onCreate={(path) => {
-            if (locked || (isContext && contextReserved(path)) || session.files.some((item) => item.path.toLowerCase() === path.toLowerCase())) return;
-            session.edit([...session.files, { path, content: '' }]); setSelectedPath(path); setTarget(null); setMode('edit');
-          }}
+        <FileTree files={files} pinned={[root]} protectedPaths={missingRoot ? [] : [root]} {...(isContext ? { generatedFolders: ['.futureagi'], collapsedFolders: ['skills'] } : {})} maxFiles={limits.MAX_FILES} isPathReadOnly={reservedPath} selectedPath={selectedPath} onSelect={(path) => { openFile(path); setMobilePanel('editor'); }} readOnly={locked}
+          onCreate={createFile}
           onRename={(from, to) => {
-            if (locked || from === root || (isContext && (contextReserved(from) || contextReserved(to))) || !session.files.some((item) => item.path === from) || files.some((item) => item.path.toLowerCase() === to.toLowerCase())) return;
+            // Retry deletes the held path; a renamed file would leave that deletion with nothing to apply.
+            if (!locked && from === cappedDeletion) { setOperationError('This file cannot be renamed until its deletion finishes. Your edits are still here.'); return; }
+            if (locked || from === root || (reservedPath(from) || reservedPath(to)) || !session.files.some((item) => item.path === from) || files.some((item) => item.path.toLowerCase() === to.toLowerCase())) return;
             session.edit(session.files.map((item) => item.path === from ? { ...item, path: to } : item)); setSelectedPath(to);
           }} onDelete={deleteFile} />
       </Box>
       {/* The Document form keeps 4px of room for focus rings inside its panel (Source and Preview have none); pull that panel out by the same 4px so labels and fields sit on the 16px gutter with the tabs above. */}
       <Stack spacing={1.5} sx={{ display: { xs: mobilePanel === 'editor' ? 'flex' : 'none', md: 'flex' }, minWidth: 0, minHeight: 0, '& [id$="-document-panel"]': { mx: -0.5 } }}>
         {linked && <Alert severity="info">Linked or generated content is read-only. Only the current saved draft revision is shown.</Alert>}
-        {!file && (readOnlyFileQuery?.error ? <ErrorState title="File unavailable" onRetry={readOnlyFileQuery.refetch} /> : linked ? <ContentSkeleton label="Loading the saved context file" /> : <Alert severity="info">Select a file in this draft.</Alert>)}
+        {missingRoot && <Alert severity="info" sx={{ flexShrink: 0 }} action={<Button color="inherit" disabled={locked || !canAddRoot} onClick={() => createFile(root)}>Add AGENTS.md</Button>}>
+          {files.length < limits.MAX_FILES ? 'This draft has no AGENTS.md, the file for your standing instructions.' : 'This draft has no AGENTS.md and is at the file limit. Remove a file to add it.'}
+        </Alert>}
+        {!file && !(missingRoot && selectedPath === root) && (readOnlyFileQuery?.error ? <ErrorState title="File unavailable" onRetry={readOnlyFileQuery.refetch} /> : linked ? <ContentSkeleton label="Loading the saved context file" /> : <Alert severity="info">Select a file in this draft.</Alert>)}
         {isMarkdown && file.path !== 'SKILL.md' && <SegmentedTabs value={mode} onChange={(_, value) => setMode(value)} aria-label="Markdown view" sx={{ flexShrink: 0 }}><Tab value="edit" label={fileReadOnly ? 'Source' : 'Edit'} /><Tab value="preview" label="Preview" /></SegmentedTabs>}
         {file?.path === 'SKILL.md' && <SkillDocumentEditor file={file} target={target} readOnly={fileReadOnly} onOpenPath={openFile} onChange={changeContent} />}
         {file && file.path !== 'SKILL.md' && (isMarkdown && mode === 'preview' ? <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}><SkillMarkdownPreview literal={isContext} content={file.content} currentPath={file.path} onOpenPath={openFile} /></Box> : <SkillFileEditor key={file.path} file={file} target={target} readOnly={fileReadOnly} onChange={changeContent} {...(isContext ? { minHeight: contextEditorLayout.editorFloor } : {})} />)}

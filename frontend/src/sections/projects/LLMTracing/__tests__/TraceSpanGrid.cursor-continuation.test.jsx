@@ -992,6 +992,128 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     });
   });
 
+  it("returns to page 1 without the old cursor when the date filter changes on page 3", async () => {
+    const pageRows = (pageIndex) =>
+      Array.from({ length: 25 }, (_, index) => {
+        const n = pageIndex * 25 + index;
+        return kind === "trace"
+          ? { trace_id: `trace-${n}`, project_id: "project-1" }
+          : {
+              span_id: `span-${n}`,
+              trace_id: `trace-${n}`,
+              project_id: "project-1",
+              start_time: `2026-08-08T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z`,
+            };
+      });
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(0),
+          hasMore: true,
+          nextCursor: "page-2",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(1),
+          hasMore: true,
+          nextCursor: "page-3",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(2),
+          hasMore: true,
+          nextCursor: "page-4",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows: pageRows(0) }));
+
+    const ref = React.createRef();
+    const props = baseProps();
+    const twelveMonths = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2025-12-06", "2026-12-06"],
+        },
+      },
+    ];
+    const thirtyDays = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2026-11-06", "2026-12-06"],
+        },
+      },
+    ];
+    const view = render(
+      renderGridSubject({ kind, ref, props, filters: twelveMonths }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const firstDataSource = gridState.props.serverSideDatasource;
+    await getRows(makeParams());
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    await getRows(makeParams(25, 50));
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("page-2");
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 3" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 3" }));
+    const thirdPage = makeParams(50, 75);
+    await getRows(thirdPage);
+    expect(getMock.mock.calls[2][1].params.cursor).toBe("page-3");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 3" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    // Replacing the date range is a new query: the pager and the grid both go
+    // back to page 1, and the new datasource reads its first page without the
+    // cursor that belonged to the old range's page 3.
+    view.rerender(renderGridSubject({ kind, ref, props, filters: thirtyDays }));
+    await waitFor(() =>
+      expect(gridState.props.serverSideDatasource).not.toBe(firstDataSource),
+    );
+    expect(thirdPage.api.paginationGoToFirstPage).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 1" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    const resetFirstPage = makeParams(0, 25);
+    await getRows(resetFirstPage);
+    expect(getMock).toHaveBeenCalledTimes(4);
+    const resetParams = getMock.mock.calls[3][1].params;
+    expect(resetParams).toEqual(expect.objectContaining({ page_number: 0 }));
+    expect(resetParams).not.toHaveProperty("cursor");
+    expect(JSON.parse(resetParams.filters)).toEqual(thirtyDays);
+    expect(resetFirstPage.success).toHaveBeenCalledWith(
+      expect.objectContaining({ rowData: pageRows(0) }),
+    );
+  });
+
   it("offers a bounded page-size selector and resets to 50 rows", async () => {
     getMock.mockResolvedValueOnce(listResponse({ rows: [] }));
     renderGrid(kind);
