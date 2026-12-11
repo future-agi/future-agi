@@ -41,13 +41,16 @@ def test_reads_the_region_as_is_cloud_env_does(
         ("DEV", "", "", "oss"),
         ("US", "wrong-secret", "", "oss"),
         ("EU", "", "ee-key", "ee"),
+        ("US", "wrong-secret", "ee-key", "ee"),
+        ("DEV", "invalid-secret", "ee-license-123", "ee"),
     ],
 )
 def test_cloud_deployment_fails_closed_when_secret_missing_or_invalid(
     monkeypatch, settings, deployment, secret, license_key, expected_mode
 ):
     """CLOUD_DEPLOYMENT without a valid CLOUD_DEPLOYMENT_SECRET must never
-    advertise cloud mode (billing routes are not mounted without a valid secret)."""
+    advertise cloud mode or enforced total-spend budgets (billing routes are
+    not mounted without a valid secret, even when an EE license key is set)."""
     monkeypatch.setenv("CLOUD_DEPLOYMENT", deployment)
     monkeypatch.setenv("CLOUD_DEPLOYMENT_SECRET", secret)
     monkeypatch.setenv("EE_LICENSE_KEY", license_key)
@@ -60,8 +63,69 @@ def test_cloud_deployment_fails_closed_when_secret_missing_or_invalid(
     )
 
     assert response.status_code == 200
-    assert response.data["result"]["mode"] == expected_mode
-    assert response.data["result"]["account_exists"] is True
+    result = response.data["result"]
+    assert result["mode"] == expected_mode
+    assert result["total_spend_budgets_enforced"] is False
+    assert result["budget_notices_delivered"] is False
+    assert result["account_exists"] is True
+
+
+def test_wrong_secret_with_ee_license_and_ee_cloud_package_still_disables_budgets(
+    monkeypatch, settings
+):
+    """Even when the optional Cloud billing package is importable and an EE
+    license key is configured, an invalid CLOUD_DEPLOYMENT_SECRET must report
+    mode='ee' and total_spend_budgets_enforced=False / budget_notices_delivered=False."""
+    monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
+    monkeypatch.setenv("CLOUD_DEPLOYMENT_SECRET", "wrong-secret")
+    monkeypatch.setenv("EE_LICENSE_KEY", "ee-license-key")
+    settings.CLOUD_DEPLOYMENT = "US"
+    settings.CLOUD_DEPLOYMENT_SECRET = "wrong-secret"
+    monkeypatch.setattr("tfc.views.deployment._account_exists", lambda: True)
+    monkeypatch.setattr(
+        "tfc.views.deployment.budget_support",
+        lambda: {
+            "total_spend_budgets_enforced": True,
+            "budget_notices_delivered": True,
+        },
+    )
+
+    response = DeploymentInfoView.as_view()(
+        APIRequestFactory().get("/api/deployment-info/")
+    )
+
+    assert response.status_code == 200
+    result = response.data["result"]
+    assert result["mode"] == "ee"
+    assert result["total_spend_budgets_enforced"] is False
+    assert result["budget_notices_delivered"] is False
+
+
+def test_valid_cloud_secret_reports_budget_enforcement_from_billing_package(
+    monkeypatch, settings
+):
+    """When CLOUD_DEPLOYMENT_SECRET validates, deployment-info delegates budget
+    support reporting to the installed Cloud billing package."""
+    monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
+    settings.CLOUD_DEPLOYMENT = "US"
+    monkeypatch.setattr(
+        "tfc.views.deployment.budget_support",
+        lambda: {
+            "total_spend_budgets_enforced": True,
+            "budget_notices_delivered": True,
+        },
+    )
+
+    with patch("ee.usage.deployment._validate_cloud_secret", return_value=True):
+        response = DeploymentInfoView.as_view()(
+            APIRequestFactory().get("/api/deployment-info/")
+        )
+
+    assert response.status_code == 200
+    result = response.data["result"]
+    assert result["mode"] == "cloud"
+    assert result["total_spend_budgets_enforced"] is True
+    assert result["budget_notices_delivered"] is True
 
 
 @pytest.mark.parametrize(

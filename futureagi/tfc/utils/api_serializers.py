@@ -240,6 +240,8 @@ class SdkUrlsSerializer(serializers.Serializer):
 
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
+    total_spend_budgets_enforced = serializers.BooleanField()
+    budget_notices_delivered = serializers.BooleanField()
     host_update_status = serializers.BooleanField()
     # Null on production Future AGI Cloud, where the SDK defaults are right.
     sdk_urls = SdkUrlsSerializer(allow_null=True)

@@ -136593,13 +136593,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentInfoResult: {
-      required: ["mode", "host_update_status", "sdk_urls"],
+      required: [
+        "mode",
+        "total_spend_budgets_enforced",
+        "budget_notices_delivered",
+        "host_update_status",
+        "sdk_urls",
+      ],
       type: "object",
       properties: {
         mode: {
           title: "Mode",
           type: "string",
           enum: ["oss", "ee", "cloud"],
+        },
+        total_spend_budgets_enforced: {
+          title: "Total spend budgets enforced",
+          type: "boolean",
+        },
+        budget_notices_delivered: {
+          title: "Budget notices delivered",
+          type: "boolean",
         },
         host_update_status: {
           title: "Host update status",

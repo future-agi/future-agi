@@ -4130,6 +4130,8 @@ export interface SdkUrlsApi {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  total_spend_budgets_enforced: boolean;
+  budget_notices_delivered: boolean;
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
   account_exists?: boolean | null;

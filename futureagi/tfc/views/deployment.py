@@ -1,3 +1,5 @@
+import functools
+import importlib
 import os
 
 import structlog
@@ -11,11 +13,60 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     DeploymentInfoResponseSerializer,
 )
+from tfc.utils.email import email_delivery_configured
 from tfc.utils.general_methods import GeneralMethods
 from tfc.views.setup_checks import _account_exists
 from tracer.utils.sdk_urls import sdk_urls
 
 logger = structlog.get_logger(__name__)
+
+_BUDGET_FEATURES = {
+    "total_spend_budgets_enforced": (
+        "ee.cloud.billing.budget_enforcement",
+        ("evaluate_total_spend_budgets_catchup",),
+        {"TOTAL_SPEND_BUDGET_MEASURE": "period_usage_charges"},
+    ),
+    "budget_notices_delivered": (
+        "ee.cloud.billing.notifications",
+        ("BUDGET_NOTICE_RECIPIENT_ROLES",),
+        {},
+    ),
+}
+
+
+def _billing_package_provides(
+    module_name: str, names: tuple[str, ...], values: dict[str, str]
+) -> bool:
+    """Whether the installed billing package exposes the expected symbols and constants."""
+    try:
+        module = importlib.import_module(module_name)
+        return all(hasattr(module, name) for name in names) and all(
+            getattr(module, name, None) == value for name, value in values.items()
+        )
+    except ImportError:
+        return False
+    except Exception:
+        logger.warning(
+            "budget_feature_check_failed",
+            module=module_name,
+            names=[*names, *values],
+            exc_info=True,
+        )
+        return False
+
+
+@functools.cache
+def budget_support() -> dict[str, bool]:
+    """Whether the installed Cloud billing package enforces total-spend budgets
+    and delivers budget e-mail notices."""
+    support = {
+        feature: _billing_package_provides(module_name, names, values)
+        for feature, (module_name, names, values) in _BUDGET_FEATURES.items()
+    }
+    support["budget_notices_delivered"] = (
+        support["budget_notices_delivered"] and email_delivery_configured()
+    )
+    return support
 
 
 def _is_effective_cloud(deployment: str | None) -> bool:
@@ -71,9 +122,18 @@ class DeploymentInfoView(APIView):
         else:
             mode = "oss"
         gm = GeneralMethods(request)
+        budgets = (
+            budget_support()
+            if cloud
+            else {
+                "total_spend_budgets_enforced": False,
+                "budget_notices_delivered": False,
+            }
+        )
         return gm.success_response(
             {
                 "mode": mode,
+                **budgets,
                 "host_update_status": supported_installation() is not None,
                 # Production Cloud regions never carry URLs, whatever the settings say.
                 "sdk_urls": (

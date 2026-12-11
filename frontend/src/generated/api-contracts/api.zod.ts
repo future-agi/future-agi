@@ -9559,6 +9559,8 @@ export const ApiDeploymentInfoListResponse = zod.object({
   status: zod.boolean().default(apiDeploymentInfoListResponseStatusDefault),
   result: zod.object({
     mode: zod.enum(["oss", "ee", "cloud"]),
+    total_spend_budgets_enforced: zod.boolean(),
+    budget_notices_delivered: zod.boolean(),
     host_update_status: zod.boolean(),
     sdk_urls: zod.union([
       zod.object({
