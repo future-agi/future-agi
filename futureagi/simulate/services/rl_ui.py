@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import Any
 
 import structlog
-from django.db.models import Count, Q, Value
+from django.db.models import Count, Q, TextField, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
@@ -1267,10 +1267,12 @@ def _hosted_fallback_log_counts(
             job_id__in=job_ids, source_scenario__isnull=False
         ).values("job_id", "source_scenario__scenario_key")
     )
+    empty = Value("", output_field=TextField())
     event_trial_key = Coalesce(
-        NullIf(KT("payload__execution_key"), Value("")),
-        NullIf(KT("payload__trial_key"), Value("")),
-        NullIf(KT("payload__scenario_key"), Value("")),
+        NullIf(KT("payload__execution_key"), empty),
+        NullIf(KT("payload__trial_key"), empty),
+        NullIf(KT("payload__scenario_key"), empty),
+        output_field=TextField(),
     )
     event_rows = (
         HostedHarnessEvent.no_workspace_objects.filter(
