@@ -472,9 +472,7 @@ export default function SourcesSection({ env, locked }) {
                   </Button>
                 }
               >
-                {KB_FILE_MISSING_COPY.message(
-                  sources.knowledge.map((item) => item.name).filter(Boolean),
-                )}
+                {KB_FILE_MISSING_COPY.message(sources.knowledge, create.error)}
               </Alert>
             ) : create.isError ? (
               <Alert

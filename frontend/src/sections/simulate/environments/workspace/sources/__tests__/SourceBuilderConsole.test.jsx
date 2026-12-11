@@ -239,6 +239,28 @@ describe("Builder chat source files", () => {
     expect(mocks.message).not.toHaveBeenCalled();
   });
 
+  it("names the file the server couldn't read when the error says which", async () => {
+    mocks.create.mockReset().mockRejectedValue({
+      error: "source_content_unavailable",
+      message: "Knowledge Base content could not be captured.",
+      details: { kb_id: "kb-1", file_id: "f-1", file_name: "Refunds.docx" },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <SourceBuilderConsole envId="env" onSend={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Send knowledge"));
+    expect(
+      await screen.findByText(
+        "Couldn't read Refunds.docx from Handbook. Upload it again in the Knowledge base, or pick another file.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("Choose another")).toBeVisible();
+  });
+
   it("upload off: the paperclip is disabled with the reason", () => {
     mocks.uploadCapability = { enabled: false, reason: "R" };
     try {

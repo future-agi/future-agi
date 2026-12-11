@@ -113,9 +113,7 @@ export default function SourceBuilderConsole({
       batch.running = false;
       setState({
         error: isKbFileMissing(err)
-          ? KB_FILE_MISSING_COPY.message(
-              batch.knowledge.map((item) => item.name).filter(Boolean),
-            )
+          ? KB_FILE_MISSING_COPY.message(batch.knowledge, err)
           : err.detail || err.message || "Could not prepare these files.",
         kbFileMissing: isKbFileMissing(err),
         names: batch.names,
