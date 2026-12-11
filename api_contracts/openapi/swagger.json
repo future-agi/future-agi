@@ -67641,6 +67641,123 @@
                 }
             ]
         },
+        "/model-hub/skills/{skill_id}/versions/{number}/labels/": {
+            "put": {
+                "operationId": "model-hub_skills_versions_labels_update",
+                "description": "Make the labels on one version exactly the supplied list, atomically.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SkillsHubSetVersionLabelsRequest"
+                        }
+                    },
+                    {
+                        "name": "skill_id",
+                        "in": "path",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "number",
+                        "in": "path",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsVersionLabelSetResultResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "skill_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "number",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/skills/{skill_id}/versions/{number}/restore/": {
             "post": {
                 "operationId": "model-hub_skills_versions_restore_create",
@@ -165156,6 +165273,13 @@
                     "title": "Release revision",
                     "type": "integer"
                 },
+                "protected_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "retry_at": {
                     "title": "Retry at",
                     "type": "string",
@@ -186293,6 +186417,154 @@
                 },
                 "result": {
                     "$ref": "#/definitions/SkillsHubFileChunk"
+                }
+            }
+        },
+        "SkillsHubSetVersionLabelsRequest": {
+            "required": [
+                "labels",
+                "expected_release_revision"
+            ],
+            "type": "object",
+            "properties": {
+                "labels": {
+                    "description": "The complete list of labels this version should have.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+                        "minLength": 1
+                    },
+                    "maxItems": 20
+                },
+                "expected_release_revision": {
+                    "title": "Expected release revision",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "expected_digest": {
+                    "title": "Expected digest",
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$",
+                    "minLength": 1
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 500
+                }
+            }
+        },
+        "SkillsHubVersionLabelSetResult": {
+            "required": [
+                "version",
+                "labels",
+                "added",
+                "moved",
+                "removed",
+                "unchanged",
+                "release_revision",
+                "changed"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "required": [
+                        "id",
+                        "number",
+                        "digest"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "title": "Id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "number": {
+                            "title": "Number",
+                            "type": "integer"
+                        },
+                        "digest": {
+                            "title": "Digest",
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "added": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "moved": {
+                    "type": "array",
+                    "items": {
+                        "required": [
+                            "label",
+                            "from_version"
+                        ],
+                        "type": "object",
+                        "properties": {
+                            "label": {
+                                "title": "Label",
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "from_version": {
+                                "title": "From version",
+                                "type": "integer"
+                            }
+                        }
+                    }
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unchanged": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "release_revision": {
+                    "title": "Release revision",
+                    "type": "integer"
+                },
+                "changed": {
+                    "title": "Changed",
+                    "type": "boolean"
+                }
+            }
+        },
+        "SkillsVersionLabelSetResultResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsHubVersionLabelSetResult"
                 }
             }
         },

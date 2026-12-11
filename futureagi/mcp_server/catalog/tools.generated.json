@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "6f0e2200a4b11b47e3db9ee7ad7bbb96165066cbc7d0efd95e4e0e99750bd9c8",
-  "tool_count": 249,
+  "tool_names_sha256": "5efd6972560a091f7c4cdfe2620acb2d25850cd6137fd77e743c9cbe6b5f944e",
+  "tool_count": 250,
   "tools": [
     {
       "name": "whoami",
@@ -23220,6 +23220,87 @@
       },
       "source": {
         "operationId": "model-hub_skills_labels_update"
+      }
+    },
+    {
+      "name": "replace_skill_version_labels",
+      "description": "Make the labels on one skill version exactly the list you send, in one atomic call. Read list_skills for release_revision and protected_label_names, and list_skill_versions for the version's current labels. Send the COMPLETE desired list in labels (an empty list is valid). Any unprotected label on the version that is not listed is removed, and a listed label that points at another version is moved here. Protected labels (production by default) are never added, moved or removed by this tool; restate a protected label already on the version to keep it, and use a release request to change one. Omitting a protected label that is on the version is refused. expected_release_revision is required on every call and a stale value returns release_conflict. Optional expected_digest binds the version content. Either every change is applied or none is, and the response lists added, moved, removed and unchanged labels. latest is virtual and cannot be assigned.",
+      "group": "skills",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "labels": {
+            "description": "The complete list of labels this version should have.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "expected_release_revision": {
+            "title": "Expected release revision",
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_digest": {
+            "title": "Expected digest",
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "minLength": 1
+          },
+          "note": {
+            "title": "Note",
+            "type": "string",
+            "default": "",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "skill_id",
+          "number",
+          "labels",
+          "expected_release_revision"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/model-hub/skills/{skill_id}/versions/{number}/labels/",
+        "parameters": {
+          "path": [
+            "skill_id",
+            "number"
+          ],
+          "query": [],
+          "body": [
+            "labels",
+            "expected_release_revision",
+            "expected_digest",
+            "note"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "model-hub_skills_versions_labels_update"
       }
     },
     {

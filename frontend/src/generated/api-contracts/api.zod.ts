@@ -53911,6 +53911,73 @@ export const ModelHubSkillsVersionsFilesListResponse = zod.object({
   }),
 });
 
+/**
+ * Make the labels on one version exactly the supplied list, atomically.
+ */
+
+export const ModelHubSkillsVersionsLabelsUpdateParams = zod.object({
+  skill_id: zod.string().uuid(),
+  number: zod.number().min(1),
+});
+
+export const modelHubSkillsVersionsLabelsUpdateBodyLabelsItemRegExp =
+  new RegExp("^[a-z0-9][a-z0-9-]{0,39}$");
+export const modelHubSkillsVersionsLabelsUpdateBodyLabelsMax = 20;
+
+export const modelHubSkillsVersionsLabelsUpdateBodyExpectedReleaseRevisionMin = 0;
+
+export const modelHubSkillsVersionsLabelsUpdateBodyExpectedDigestRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const modelHubSkillsVersionsLabelsUpdateBodyNoteDefault = ``;
+export const modelHubSkillsVersionsLabelsUpdateBodyNoteMax = 500;
+
+export const ModelHubSkillsVersionsLabelsUpdateBody = zod.object({
+  labels: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(modelHubSkillsVersionsLabelsUpdateBodyLabelsItemRegExp),
+    )
+    .max(modelHubSkillsVersionsLabelsUpdateBodyLabelsMax)
+    .describe("The complete list of labels this version should have."),
+  expected_release_revision: zod
+    .number()
+    .min(modelHubSkillsVersionsLabelsUpdateBodyExpectedReleaseRevisionMin),
+  expected_digest: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsVersionsLabelsUpdateBodyExpectedDigestRegExp)
+    .optional(),
+  note: zod
+    .string()
+    .max(modelHubSkillsVersionsLabelsUpdateBodyNoteMax)
+    .default(modelHubSkillsVersionsLabelsUpdateBodyNoteDefault),
+});
+
+export const ModelHubSkillsVersionsLabelsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    version: zod.object({
+      id: zod.string().uuid(),
+      number: zod.number(),
+      digest: zod.string().min(1),
+    }),
+    labels: zod.array(zod.string().min(1)),
+    added: zod.array(zod.string().min(1)),
+    moved: zod.array(
+      zod.object({
+        label: zod.string().min(1),
+        from_version: zod.number(),
+      }),
+    ),
+    removed: zod.array(zod.string().min(1)),
+    unchanged: zod.array(zod.string().min(1)),
+    release_revision: zod.number(),
+    changed: zod.boolean(),
+  }),
+});
+
 export const ModelHubSkillsVersionsRestoreCreateParams = zod.object({
   skill_id: zod.string().uuid(),
   number: zod.number().min(1),
