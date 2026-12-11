@@ -216,9 +216,12 @@ def rotate_secret(
 ) -> dict:
     """The new secret becomes active and is returned once; the active one becomes ``previous`` until
     ``now + overlap`` (0 revokes it at once); an existing previous is revoked now, so at most two live secrets."""
+    from webhooks.api_endpoints import _carries_admin_bodies
+
     caller.require(MANAGE, ep.workspace_id)
-    if secret is not None:
+    if secret is not None or _carries_admin_bodies(ep):
         caller.require(ADMIN, ep.workspace_id)
+    if secret is not None:
         check_secret(secret)
     require_keys()
     overlap = DEFAULT_OVERLAP_S if overlap_s is None else overlap_s
@@ -281,7 +284,11 @@ def rotate_secret(
 
 
 def revoke_previous(caller, ep: Endpoint) -> dict:
+    from webhooks.api_endpoints import _carries_admin_bodies
+
     caller.require(MANAGE, ep.workspace_id)
+    if _carries_admin_bodies(ep):
+        caller.require(ADMIN, ep.workspace_id)
     now = timezone.now()
     with transaction.atomic():
         note_write(caller, ep.workspace_id, ep)

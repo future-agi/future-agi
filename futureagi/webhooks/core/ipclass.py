@@ -36,6 +36,8 @@ NEVER_CIDRS = (
     "fe80::/10",
     "ff00::/8",
     "fd00:ec2::254/128",
+    # GCE IPv6 metadata service
+    "fd20:ce::254/128",
     # RFC 8215 local-use NAT64: the embedded address cannot be read reliably, so no CIDR may admit it.
     "64:ff9b:1::/48",
 )

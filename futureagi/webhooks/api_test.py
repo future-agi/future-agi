@@ -31,7 +31,7 @@ from webhooks.models import ApiAction, Attempt, Delivery, Event
 from webhooks.permissions import MANAGE, VIEW
 from webhooks.publish import notify
 
-TEST_WAIT_S = 20.0
+TEST_WAIT_S = 5.0
 TEST_POLL_S = 0.25
 TESTS_PER_MINUTE_PERSON = 5
 TESTS_PER_MINUTE_ORG = 30

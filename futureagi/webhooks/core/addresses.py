@@ -11,6 +11,7 @@ import ipaddress
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from .ipclass import NEVER, PRIVATE, Profile, classify, private_admitted
 
@@ -245,9 +246,25 @@ def url_decision(
     )
 
 
+def origin_only_url(url: str) -> str:
+    """Return only ``scheme://host[:port]`` so deleted endpoints retain no capability path or query."""
+    parsed = urlsplit(url or "")
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
 def display_url(url: str) -> str:
-    """``https://hooks.acme.ai/omega?token=…``: every query value masked (section 4.1, ``url_display``)."""
+    """``https://hooks.acme.ai/omega?token=…``: mask query values and capability-style path segments."""
     base, sep, query = url.partition("?")
+    parsed = urlsplit(base)
+    if parsed.scheme and parsed.netloc and parsed.path and parsed.path != "/":
+        segs = [s for s in parsed.path.split("/") if s]
+        if len(segs) > 1 or any(len(s) >= 16 for s in segs):
+            masked_path = "/" + "/".join(
+                segs[0:1] + ["…"] if len(segs) > 1 and len(segs[0]) < 16 else ["…"]
+            )
+            base = f"{parsed.scheme}://{parsed.netloc}{masked_path}"
     if not sep:
         return base
     parts = []

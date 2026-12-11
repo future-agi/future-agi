@@ -93,7 +93,14 @@ def reconcile_owner(organization_id, user_id) -> list[str]:
         status="enabled",
     ).order_by("id")
     for ep in eps:
-        ok, level = may_still_manage(user_id, ep)
+        try:
+            ok, level = may_still_manage(user_id, ep)
+        except Exception:  # noqa: BLE001 - fail closed: turn off endpoint if permission check fails
+            log.exception(
+                "webhooks offboarding permission check failed; failing closed",
+                extra={"endpoint_id": str(ep.id), "user_id": str(user_id)},
+            )
+            ok, level = False, 0
         if not ok and _turn_off(
             _org(organization_id, orgs), ep.id, member_id=str(user_id), level=level
         ):

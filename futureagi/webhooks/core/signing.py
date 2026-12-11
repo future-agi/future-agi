@@ -192,6 +192,11 @@ RESERVED_HEADER_NAMES = frozenset(
         "forwarded",
         "via",
         "x-real-ip",
+        "metadata-flavor",
+        "metadata",
+        "x-aws-ec2-metadata-token",
+        "x-aws-ec2-metadata-token-ttl-seconds",
+        "x-google-metadata-request",
     }
 )
 RESERVED_HEADER_PREFIXES = ("proxy-", "x-forwarded-", "webhook-", "x-futureagi-")

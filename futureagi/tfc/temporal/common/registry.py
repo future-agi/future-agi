@@ -584,6 +584,17 @@ def _ensure_workflows_registered() -> None:
             "could_not_load_monthly_closing_workflow", error=str(e)
         )
 
+    # Webhooks dispatcher loops (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_workflows as get_webhooks_workflows
+
+        register_for_queues(queues=[WEBHOOKS_QUEUE], workflows=get_webhooks_workflows())
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_webhooks_workflows", error=str(e))
+
     _workflows_registered = True
 
 
@@ -1102,6 +1113,17 @@ def _ensure_activities_registered() -> None:
 
     # Register usage metering activities (consumer, sync, monthly reset)
     _register_usage_temporal_activities(log)
+
+    # Webhooks dispatcher activities (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_activities as get_webhooks_activities
+
+        webhooks_activities = get_webhooks_activities()
+        register_for_queues(queues=[WEBHOOKS_QUEUE], activities=webhooks_activities)
+        log.info("registered_webhooks_activities", count=len(webhooks_activities))
+    except ImportError as e:
+        log.warning("could_not_load_webhooks_activities", error=str(e))
 
     _activities_registered = True
 

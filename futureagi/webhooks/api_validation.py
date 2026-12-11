@@ -28,6 +28,7 @@ HTTP_URL_WARNING_MESSAGE = (
 )
 
 MAX_ENDPOINTS_PER_ORG = 200
+MAX_ENDPOINTS_PER_HOST = 20
 WRITES_PER_MINUTE_PER_ORG = 120
 MAX_FILTER_VALUES = 100
 MAX_FILTER_VALUE_CHARS = 200
@@ -212,9 +213,11 @@ def check_subscriptions(subs) -> list[dict]:
     return out
 
 
-def check_endpoint_limits(organization_id, workspace_id) -> None:
-    """50 per workspace (the org policy's ``max_endpoints_per_workspace``), 200 per org (section 7.8). Called after
-    :func:`note_write`, under the organization's API lock, so two replicas cannot both pass the count."""
+def check_endpoint_limits(
+    organization_id, workspace_id, *, host: str | None = None
+) -> None:
+    """50 per workspace (the org policy's ``max_endpoints_per_workspace``), 200 per org, and 20 per destination
+    host (anti-fan-out cap). Called after :func:`note_write`, under the organization's API lock."""
     live = Endpoint.objects.filter(
         organization_id=organization_id, deleted=False
     ).exclude(kind="cli_listen")
@@ -223,6 +226,14 @@ def check_endpoint_limits(organization_id, workspace_id) -> None:
             "WEBHOOK_ENDPOINT_LIMIT",
             f"Your organization has {MAX_ENDPOINTS_PER_ORG} webhooks, the most it can have.",
         )
+    if host:
+        normalized_host = host.strip().lower()
+        host_count = live.filter(url_host__iexact=normalized_host).count()
+        if host_count >= MAX_ENDPOINTS_PER_HOST:
+            raise WebhookApiError(
+                "WEBHOOK_ENDPOINT_LIMIT",
+                f"Your organization already has {MAX_ENDPOINTS_PER_HOST} webhooks targeting {normalized_host}.",
+            )
     if workspace_id is not None:
         org, _ = policies(organization_id, None)
         cap = org.max_endpoints_per_workspace if org else 50

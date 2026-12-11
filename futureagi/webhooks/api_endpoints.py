@@ -32,7 +32,7 @@ from webhooks.api_validation import (
     note_write,
     require_keys,
 )
-from webhooks.core.addresses import display_url
+from webhooks.core.addresses import display_url, origin_only_url
 from webhooks.core.signing import new_secret, secret_tail
 from webhooks.models import (
     Delivery,
@@ -153,7 +153,7 @@ def create_endpoint(caller, data: dict) -> tuple[Endpoint, str, list[str]]:
         note_write(
             caller, workspace_id
         )  # the org's API lock first: the limit count below is atomic (S9)
-        check_endpoint_limits(caller.organization_id, workspace_id)
+        check_endpoint_limits(caller.organization_id, workspace_id, host=decision.host)
         ep = Endpoint(
             organization_id=caller.organization_id,
             workspace_id=workspace_id,
@@ -308,6 +308,7 @@ def delete_endpoint(caller, ep: Endpoint) -> int:
         Endpoint.objects.filter(id=ep.id).update(
             deleted=True,
             deleted_at=now,
+            url_display=origin_only_url(ep.url_display),
             url_encrypted=None,
             headers_encrypted=None,
             github_token_encrypted=None,
