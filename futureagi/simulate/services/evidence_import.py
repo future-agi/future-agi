@@ -291,8 +291,7 @@ def create_error_feed_import(
     repeat_reads = read_repeat_candidates(
         environment.id,
         keys=[
-            (_feed_unit(pick.unit), project.id, pick.source_id)
-            for pick in unique_picks
+            (_feed_unit(pick.unit), project.id, pick.source_id) for pick in unique_picks
         ],
         evidence=evidence,
     )
@@ -1116,7 +1115,8 @@ def read_repeat_candidates(
     copies = [
         case
         for case in promotable
-        if case.evidence_import_id != import_of[case.duplicate_of_id]
+        if case.duplicate_of_id is not None
+        and case.evidence_import_id != import_of[case.duplicate_of_id]
     ]
     _read_originals(
         [case for case in [*originals, *copies] if _needs_read(case)], reads
