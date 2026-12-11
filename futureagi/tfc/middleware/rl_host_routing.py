@@ -65,5 +65,5 @@ class RlHostRoutingMiddleware:
         if rl_hosts:
             host, _ = split_domain_port(request.get_host())
             if host.rstrip(".") in rl_hosts:
-                setattr(request, "urlconf", "simulate.rl_root_urls")
+                request.urlconf = "simulate.rl_root_urls"  # type: ignore[attr-defined]
         return self.get_response(request)
