@@ -295,22 +295,24 @@ function SummaryRow({
           spacing={1.25}
           sx={{ minWidth: 0 }}
         >
-          <Box
-            sx={{
-              width: 22,
-              height: 22,
-              borderRadius: "4px",
-              flexShrink: 0,
-              display: "grid",
-              placeItems: "center",
-              bgcolor: "action.selected",
-              color: runColor(row.ordinal),
-              typography: "s3",
-              fontWeight: 500,
-            }}
-          >
-            {row.ordinal}
-          </Box>
+          {row.ordinal != null && (
+            <Box
+              sx={{
+                width: 22,
+                height: 22,
+                borderRadius: "4px",
+                flexShrink: 0,
+                display: "grid",
+                placeItems: "center",
+                bgcolor: "action.selected",
+                color: runColor(row.ordinal),
+                typography: "s3",
+                fontWeight: 500,
+              }}
+            >
+              {row.ordinal}
+            </Box>
+          )}
           <Box minWidth={0}>
             <Stack
               direction="row"

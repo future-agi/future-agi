@@ -940,11 +940,19 @@ describe("automatic adaptation in the Runs table", () => {
     status,
   });
   it("keeps a durable job row without inventing an execution or measurements", () => {
-    const run = adaptationRun(job({ state: "provisioning" }));
+    const run = adaptationRun(
+      job({
+        state: "provisioning",
+        attempt_started_at: "2026-12-11T17:05:38Z",
+      }),
+    );
     expect(run).toMatchObject({
       id: "adapt-1",
       executionId: null,
       statusLabel: "Adapting",
+      label: "Selected scenarios",
+      runState: "booting",
+      startedAt: "2026-12-11T17:05:38Z",
       canCancel: true,
     });
     expect(buildSummaryRow(run)).toMatchObject({

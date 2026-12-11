@@ -422,14 +422,14 @@ export function adaptationRun(item) {
     adaptationJobId: job.job_id,
     compositionId: result.composition_id,
     executionId: null,
-    label: "Run",
+    label: "Selected scenarios",
     runState: canceled
       ? "cancelled"
       : failed
         ? "failed"
         : stopping
           ? "cancelling"
-          : "queued",
+          : "booting",
     statusLabel: canceled
       ? "Cancelled"
       : failed
@@ -448,7 +448,7 @@ export function adaptationRun(item) {
           : "Your selected scenarios will start automatically after adaptation. You can close this page."),
     canCancel:
       !canceled && !failed && !stopping && status.state !== "completed",
-    startedAt: status.created_at,
+    startedAt: status.attempt_started_at || status.created_at,
     scenarioCount: null,
     passRate: null,
   };
