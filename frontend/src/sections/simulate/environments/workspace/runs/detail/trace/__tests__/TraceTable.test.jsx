@@ -675,6 +675,161 @@ describe("TraceTable — sub-goal verdicts", () => {
     expect(groupTooltip).toHaveTextContent("Task stayed read-only.");
     expect(groupTooltip).not.toHaveTextContent("Worker mutated an order.");
   });
+
+  const workerSubjectSubGoalTable = () =>
+    table({
+      columns: new Set(["callDetails", "subGoalEvals"]),
+      subGoalEvals: [
+        {
+          id: "sg-worker-ro",
+          name: "read_only",
+          subjectKind: "worker",
+          subject: "worker:order_lookup",
+          workerId: "order_lookup",
+        },
+        {
+          id: "sg-task-ro",
+          name: "read_only",
+        },
+      ],
+      groups: [
+        {
+          label: "Worker checks",
+          count: 1,
+          agg: {
+            evals: {
+              "sg-worker-ro": { scored: 1, scoreSum: 0 },
+              "sg-task-ro": { scored: 1, scoreSum: 1 },
+            },
+          },
+          rows: [
+            {
+              ...row("w1"),
+              status: "failed",
+              subGoalResults: [
+                {
+                  name: "read_only",
+                  display_name: "read_only",
+                  subject_kind: "task",
+                  passed: true,
+                  verdict: "passed",
+                  reason: "Task stayed read-only.",
+                  cited_turn: 6,
+                },
+                {
+                  name: "read_only",
+                  display_name: "read_only (Order-lookup worker)",
+                  subject: "worker:order_lookup",
+                  subject_kind: "worker",
+                  worker_id: "order_lookup",
+                  passed: false,
+                  verdict: "failed",
+                  reason: "Worker mutated an order.",
+                  cited_turn: 2,
+                },
+              ],
+              evalResults: [
+                {
+                  id: "sg-worker-ro",
+                  kind: "sub_goal",
+                  name: "read_only",
+                  subjectKind: "worker",
+                  subject: "worker:order_lookup",
+                  workerId: "order_lookup",
+                  score: 0,
+                  passed: false,
+                  reason: "",
+                  status: "succeeded",
+                },
+                {
+                  id: "sg-task-ro",
+                  kind: "sub_goal",
+                  name: "read_only",
+                  subjectKind: "task",
+                  score: 1,
+                  passed: true,
+                  reason: "",
+                  status: "succeeded",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      activeCallId: "w1",
+    });
+
+  it("matches worker sub-goals by subject_kind on row cells instead of defaulting to task", async () => {
+    render(workerSubjectSubGoalTable());
+
+    fireEvent.mouseOver(within(activeRow()).getByText("0%"));
+    const workerTooltip = await screen.findByRole("tooltip");
+    expect(workerTooltip).toHaveTextContent("Failed");
+    expect(workerTooltip).toHaveTextContent("Worker mutated an order.");
+    expect(workerTooltip).toHaveTextContent("Turn 2");
+    expect(workerTooltip).not.toHaveTextContent("Task stayed read-only.");
+  });
+
+  it("matches worker sub-goals by subject_kind on group headers instead of defaulting to task", async () => {
+    render(workerSubjectSubGoalTable());
+
+    const groupRow = screen.getByText("Worker checks").closest("tr");
+    const cells = within(groupRow).getAllByRole("cell");
+    fireEvent.mouseOver(within(cells[1]).getByText("Avg · 1 scored"));
+    const groupTooltip = await screen.findByRole("tooltip");
+    expect(groupTooltip).toHaveTextContent("Failed");
+    expect(groupTooltip).toHaveTextContent("Worker mutated an order.");
+    expect(groupTooltip).not.toHaveTextContent("Task stayed read-only.");
+  });
+
+  it("does not show a task sub-goal tooltip in a worker column when no worker sub-goal matches", async () => {
+    render(
+      table({
+        columns: new Set(["callDetails", "subGoalEvals"]),
+        subGoalEvals: [
+          {
+            id: "sg-worker-ro",
+            name: "read_only",
+            subjectKind: "worker",
+            subject: "worker:order_lookup",
+            workerId: "order_lookup",
+          },
+        ],
+        groups: [
+          {
+            label: "Task-only row",
+            count: 1,
+            agg: { evals: {} },
+            rows: [
+              {
+                ...row("t1"),
+                status: "passed",
+                subGoalResults: [
+                  {
+                    name: "read_only",
+                    display_name: "read_only",
+                    subject_kind: "task",
+                    passed: true,
+                    verdict: "passed",
+                    reason: "Task stayed read-only.",
+                    cited_turn: 6,
+                  },
+                ],
+                evalResults: [],
+              },
+            ],
+          },
+        ],
+        activeCallId: "t1",
+      }),
+    );
+
+    const rowCells = within(activeRow()).getAllByRole("cell");
+    fireEvent.mouseOver(within(rowCells[1]).getByText("-"));
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Not applicable to this scenario");
+    expect(tooltip).not.toHaveTextContent("Task stayed read-only.");
+  });
 });
 
 describe("TraceTable — column group band", () => {

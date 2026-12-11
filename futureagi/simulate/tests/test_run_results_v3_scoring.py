@@ -767,3 +767,32 @@ def test_sub_goal_entries_mark_undecided_goals_pending_while_grading():
     assert entries[0]["reason"] == "Verified."
     assert "reason" not in entries[1]
     assert "reason" not in entries[2]
+
+
+def test_eval_rows_include_subject_kind_and_worker_subject():
+    call = SimpleNamespace(
+        eval_outputs={
+            "task-check": {
+                "name": "read_only",
+                "output": "Passed",
+                "output_type": "Pass/Fail",
+                "status": "completed",
+                "source": "harness",
+            },
+            "worker-check": {
+                "name": "read_only",
+                "output": "Failed",
+                "output_type": "Pass/Fail",
+                "subject": "worker:order_lookup",
+                "status": "completed",
+                "source": "harness",
+            },
+        }
+    )
+    rows = {row["id"]: row for row in eval_rows(call, {})}
+    assert rows["task-check"]["subject_kind"] == "task"
+    assert "subject" not in rows["task-check"]
+    assert "worker_id" not in rows["task-check"]
+    assert rows["worker-check"]["subject_kind"] == "worker"
+    assert rows["worker-check"]["subject"] == "worker:order_lookup"
+    assert rows["worker-check"]["worker_id"] == "order_lookup"

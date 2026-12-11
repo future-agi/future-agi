@@ -165,7 +165,19 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         score for entry in scored if (score := _numeric(entry.get("score"))) is not None
     ]
     first = entries[0]
-    return {
+    subject = next(
+        (entry["subject"] for entry in entries if entry.get("subject")), None
+    )
+    worker_id = next(
+        (entry["worker_id"] for entry in entries if entry.get("worker_id")), None
+    )
+    subject_kind = (
+        "worker"
+        if any(entry.get("subject_kind") == "worker" for entry in entries)
+        or worker_id is not None
+        else "task"
+    )
+    result: dict[str, Any] = {
         "id": str(first["id"]),
         "name": first.get("name") or str(first["id"]),
         "type": next((entry["type"] for entry in entries if entry.get("type")), ""),
@@ -179,6 +191,7 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
             [entry.get("status") for entry in entries], bool(scored)
         ),
         "reason": _scenario_eval_reason(entries, scored),
+        "subject_kind": subject_kind,
         # A tally of the choices picked, for an eval with no pass or fail.
         "values": (
             dict(
@@ -192,6 +205,11 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
             else {}
         ),
     }
+    if subject is not None:
+        result["subject"] = str(subject)
+    if worker_id is not None:
+        result["worker_id"] = str(worker_id)
+    return result
 
 
 def scenario_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

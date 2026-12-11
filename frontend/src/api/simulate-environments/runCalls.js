@@ -21,9 +21,18 @@ const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 function matchingSubGoal(row, name, data, col) {
   return findMatchingSubGoal(row?.sub_goal_results, [name], {
     subjectKind:
-      data?.subject_kind ?? col?.subject_kind ?? SUB_GOAL_SUBJECT_KIND.TASK,
+      data?.subject_kind ??
+      data?.subjectKind ??
+      col?.subject_kind ??
+      col?.subjectKind ??
+      SUB_GOAL_SUBJECT_KIND.TASK,
     subject: data?.subject ?? col?.subject ?? null,
-    workerId: data?.worker_id ?? col?.worker_id ?? null,
+    workerId:
+      data?.worker_id ??
+      data?.workerId ??
+      col?.worker_id ??
+      col?.workerId ??
+      null,
   });
 }
 
@@ -36,12 +45,24 @@ function liveEvalCell(col, data, row) {
       : null;
   const name = data.name || col.name || col.column_name || col.id;
   const kind = col.kind ?? "evaluation";
+  const subjectKind =
+    data.subject_kind ??
+    data.subjectKind ??
+    col.subject_kind ??
+    col.subjectKind ??
+    SUB_GOAL_SUBJECT_KIND.TASK;
+  const subject = data.subject ?? col.subject ?? null;
+  const workerId =
+    data.worker_id ?? data.workerId ?? col.worker_id ?? col.workerId ?? null;
   const matchedGoal =
     kind === "sub_goal" ? matchingSubGoal(row, name, data, col) : null;
   return {
     id: col.id,
     kind,
     name,
+    subjectKind,
+    ...(subject ? { subject } : {}),
+    ...(workerId ? { workerId } : {}),
     score: data.score ?? stored?.score ?? to01(data.value?.score) ?? null,
     passed: data.passed ?? stored?.passed ?? null,
     label: typeof data.value === "string" ? data.value : stored?.label ?? null,
@@ -216,7 +237,15 @@ export function taskFromCallDetail(detail) {
   if (!detail) return null;
   const columns = new Map();
   (detail.evaluations ?? []).forEach((evaluation) =>
-    columns.set(evaluation.id, { id: evaluation.id, name: evaluation.name }),
+    columns.set(evaluation.id, {
+      id: evaluation.id,
+      name: evaluation.name,
+      ...(evaluation.subject_kind
+        ? { subject_kind: evaluation.subject_kind }
+        : {}),
+      ...(evaluation.subject ? { subject: evaluation.subject } : {}),
+      ...(evaluation.worker_id ? { worker_id: evaluation.worker_id } : {}),
+    }),
   );
   Object.keys(detail.eval_metrics ?? {}).forEach((id) => {
     if (!columns.has(id)) columns.set(id, { id });
@@ -257,6 +286,9 @@ export function buildTraceColumns(columnOrder = []) {
     defaultOn: true,
     width: 150,
     group: c.kind === "sub_goal" ? "Sub-goal Results" : "Evaluations",
+    ...(c.subject_kind ? { subjectKind: c.subject_kind } : {}),
+    ...(c.subject ? { subject: c.subject } : {}),
+    ...(c.worker_id ? { workerId: c.worker_id } : {}),
   }));
   return [...staticCols, ...evalCols];
 }
@@ -387,6 +419,11 @@ export function scenarioEvaluation(evaluation) {
     passed: judged ? evaluation.failed === 0 : null,
     value: choiceLabel(evaluation.values),
     reason: evaluation.reason || "",
+    ...(evaluation.subject_kind
+      ? { subject_kind: evaluation.subject_kind }
+      : {}),
+    ...(evaluation.subject ? { subject: evaluation.subject } : {}),
+    ...(evaluation.worker_id ? { worker_id: evaluation.worker_id } : {}),
     trials: {
       passed: evaluation.passed ?? 0,
       failed: evaluation.failed ?? 0,

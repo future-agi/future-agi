@@ -527,6 +527,13 @@ class EvaluationResultSerializer(serializers.Serializer):
     required = serializers.BooleanField(  # type: ignore[assignment]  # the API field is named required, as Field's own
         help_text="Marked required on the environment: a failing score fails the call."
     )
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
+    )
 
     class Meta:
         ref_name = "SimulateRunV3EvaluationResult"
@@ -670,6 +677,13 @@ class EvaluationColumnSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
     kind = serializers.ChoiceField(choices=["evaluation", "sub_goal"])
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
+    )
 
 
 class GroupAggregatesSerializer(serializers.Serializer):
@@ -746,6 +760,13 @@ class ScenarioEvaluationSerializer(serializers.Serializer):
         required=False,
         allow_blank=True,
         help_text="Grader reason from the first failing trial, else the first trial with a reason.",
+    )
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
     )
     values = serializers.DictField(
         child=serializers.IntegerField(),

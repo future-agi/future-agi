@@ -1273,24 +1273,52 @@ describe("toScenarioRows", () => {
         reason: "Task stayed read-only in trial 2.",
       },
     ];
-    data.scenarios[0].evaluations.push({
-      id: "sg-read-only",
-      name: "read_only",
-      type: "Pass/Fail",
-      required: false,
-      passed: 2,
-      failed: 0,
-      scored: 2,
-      total: 2,
-      score_mean: 1,
-      status: "succeeded",
-      reason: "",
-      values: {},
-    });
+    data.scenarios[0].evaluations.push(
+      {
+        id: "sg-read-only",
+        name: "read_only",
+        type: "Pass/Fail",
+        required: false,
+        passed: 2,
+        failed: 0,
+        scored: 2,
+        total: 2,
+        score_mean: 1,
+        status: "succeeded",
+        reason: "",
+        subject_kind: "task",
+        values: {},
+      },
+      {
+        id: "sg-worker-read-only",
+        name: "read_only",
+        type: "Pass/Fail",
+        required: false,
+        passed: 1,
+        failed: 1,
+        scored: 2,
+        total: 2,
+        score_mean: 0.5,
+        status: "succeeded",
+        reason: "",
+        subject_kind: "worker",
+        subject: "worker:order_lookup",
+        worker_id: "order_lookup",
+        values: {},
+      },
+    );
 
     const task = mapCallRow(toScenarioRows(data).results[0], [
       ...evalColumns,
       { id: "sg-read-only", name: "read_only", kind: "sub_goal" },
+      {
+        id: "sg-worker-read-only",
+        name: "read_only",
+        kind: "sub_goal",
+        subject_kind: "worker",
+        subject: "worker:order_lookup",
+        worker_id: "order_lookup",
+      },
     ]);
 
     expect(task.subGoalResults).toHaveLength(2);
@@ -1311,11 +1339,92 @@ describe("toScenarioRows", () => {
     expect(subGoalCell).toMatchObject({
       kind: "sub_goal",
       name: "read_only",
+      subjectKind: "task",
       passed: true,
       verdict: "passed",
       reason: "Task stayed read-only.",
       citedTurn: 5,
     });
+    const workerSubGoalCell = task.evalResults.find(
+      (entry) => entry.id === "sg-worker-read-only",
+    );
+    expect(workerSubGoalCell).toMatchObject({
+      kind: "sub_goal",
+      name: "read_only",
+      subjectKind: "worker",
+      subject: "worker:order_lookup",
+      workerId: "order_lookup",
+      passed: false,
+      verdict: "failed",
+      reason: "Worker modified state.",
+      citedTurn: 2,
+    });
+  });
+
+  it("carries worker subject metadata on trace columns and skips task fallback for worker eval rows", () => {
+    const traceColumns = buildTraceColumns([
+      {
+        id: "sg-worker-ro",
+        name: "read_only",
+        kind: "sub_goal",
+        subject_kind: "worker",
+        subject: "worker:order_lookup",
+        worker_id: "order_lookup",
+      },
+    ]);
+    const workerColumn = traceColumns.find(
+      (column) => column.key === "sg-worker-ro",
+    );
+    expect(workerColumn).toMatchObject({
+      key: "sg-worker-ro",
+      label: "read_only",
+      group: "Sub-goal Results",
+      subjectKind: "worker",
+      subject: "worker:order_lookup",
+      workerId: "order_lookup",
+    });
+
+    const mapped = mapCallRow(
+      {
+        id: "c-worker-only-eval",
+        sub_goal_results: [
+          {
+            name: "read_only",
+            display_name: "read_only",
+            subject_kind: "task",
+            passed: true,
+            verdict: "passed",
+            reason: "Task stayed read-only.",
+            cited_turn: 5,
+          },
+        ],
+        evaluations: [
+          {
+            id: "sg-worker-ro",
+            name: "read_only",
+            score: 0,
+            passed: false,
+            reason: "",
+            status: "succeeded",
+            subject_kind: "worker",
+            subject: "worker:order_lookup",
+            worker_id: "order_lookup",
+          },
+        ],
+      },
+      [{ id: "sg-worker-ro", name: "read_only", kind: "sub_goal" }],
+    );
+
+    expect(mapped.evalResults[0]).toMatchObject({
+      id: "sg-worker-ro",
+      subjectKind: "worker",
+      subject: "worker:order_lookup",
+      workerId: "order_lookup",
+      passed: false,
+      reason: "",
+    });
+    expect(mapped.evalResults[0].citedTurn).toBeUndefined();
+    expect(mapped.evalResults[0].verdict).toBeUndefined();
   });
 
   it("counts a group's header over its rows under the result filter", () => {

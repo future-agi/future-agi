@@ -643,6 +643,7 @@ def test_a_pass_fail_eval_counts_the_trials_that_passed_and_failed():
         "score_mean": pytest.approx(0.6667),
         "status": "succeeded",
         "reason": "",
+        "subject_kind": "task",
         "values": {},
     }
 
@@ -676,6 +677,43 @@ def test_scenario_eval_picks_first_failing_reason_then_scored_then_unscored():
     truncated = _only(_rows([_eval(passed=False, score=0.0, reason="z" * 650)]))
     assert len(truncated["reason"]) == 500
     assert truncated["reason"] == "z" * 500
+
+
+def test_scenario_eval_preserves_worker_subject_kind_and_worker_id():
+    worker_eval = _only(
+        _rows(
+            [
+                _eval(
+                    id="worker-ro",
+                    name="read_only",
+                    passed=False,
+                    score=0.0,
+                    subject_kind="worker",
+                    subject="worker:order_lookup",
+                    worker_id="order_lookup",
+                )
+            ],
+            [
+                _eval(
+                    id="worker-ro",
+                    name="read_only",
+                    passed=True,
+                    score=1.0,
+                    subject_kind="worker",
+                    subject="worker:order_lookup",
+                    worker_id="order_lookup",
+                )
+            ],
+        )
+    )
+    assert worker_eval["subject_kind"] == "worker"
+    assert worker_eval["subject"] == "worker:order_lookup"
+    assert worker_eval["worker_id"] == "order_lookup"
+
+    task_eval = _only(_rows([_eval(id="task-ro", name="read_only", passed=True)]))
+    assert task_eval["subject_kind"] == "task"
+    assert "subject" not in task_eval
+    assert "worker_id" not in task_eval
 
 
 def test_a_numeric_eval_with_a_threshold_reads_its_verdicts_and_mean():

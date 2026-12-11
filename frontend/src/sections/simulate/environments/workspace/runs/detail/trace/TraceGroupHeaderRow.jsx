@@ -107,7 +107,13 @@ GroupMetricValue.propTypes = {
   aggregation: PropTypes.string,
 };
 
-function groupEvalSummary(rows, evalId, name, isSubGoal) {
+function groupEvalSummary(
+  rows,
+  evalId,
+  name,
+  isSubGoal,
+  { subjectKind = null, subject = null, workerId = null } = {},
+) {
   const candidates = [];
   (rows || []).forEach((row) => {
     const evalEntry = evalId
@@ -119,9 +125,11 @@ function groupEvalSummary(rows, evalId, name, isSubGoal) {
             subjectKind:
               evalEntry?.subjectKind ??
               evalEntry?.subject_kind ??
+              subjectKind ??
               SUB_GOAL_SUBJECT_KIND.TASK,
-            subject: evalEntry?.subject ?? null,
-            workerId: evalEntry?.workerId ?? evalEntry?.worker_id ?? null,
+            subject: evalEntry?.subject ?? subject ?? null,
+            workerId:
+              evalEntry?.workerId ?? evalEntry?.worker_id ?? workerId ?? null,
           })
         : null;
     if (evalEntry || goalEntry) {
@@ -194,13 +202,20 @@ function groupEvalSummary(rows, evalId, name, isSubGoal) {
 export function GroupEvalMean({
   name = null,
   isSubGoal = false,
+  subjectKind = null,
+  subject = null,
+  workerId = null,
   aggregate,
   rows = [],
   evalId = null,
   grading = false,
   sx,
 }) {
-  const summary = groupEvalSummary(rows, evalId, name, isSubGoal);
+  const summary = groupEvalSummary(rows, evalId, name, isSubGoal, {
+    subjectKind,
+    subject,
+    workerId,
+  });
   const label = name || evalId || "Sub-goal";
 
   if (!aggregate?.scored) {
@@ -369,6 +384,9 @@ export function GroupEvalMean({
 GroupEvalMean.propTypes = {
   name: PropTypes.string,
   isSubGoal: PropTypes.bool,
+  subjectKind: PropTypes.string,
+  subject: PropTypes.string,
+  workerId: PropTypes.string,
   aggregate: PropTypes.shape({
     scored: PropTypes.number,
     scoreSum: PropTypes.number,
@@ -620,6 +638,9 @@ export default function TraceGroupHeaderRow({
               <GroupEvalMean
                 name={e.name}
                 isSubGoal={e.kind === "sub_goal"}
+                subjectKind={e.subjectKind ?? e.subject_kind ?? null}
+                subject={e.subject ?? null}
+                workerId={e.workerId ?? e.worker_id ?? null}
                 aggregate={ea}
                 rows={group.rows}
                 evalId={e.id}

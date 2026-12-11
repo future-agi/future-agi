@@ -628,19 +628,24 @@ def eval_rows(
             status = derived.status if derived else normalize_eval_entry(data)
             if derived is not None and derived.reason is not None:
                 reason = derived.reason
-        rows.append(
-            {
-                "id": str(eval_id),
-                "name": data.get("name") or str(eval_id),
-                "type": data.get("output_type") or "",
-                "value": value,
-                "score": round(score, 4) if score is not None else None,
-                "passed": verdict,
-                "reason": reason,
-                "status": status,
-                "required": config is not None and is_required(config),
-            }
-        )
+        subject = data.get("subject")
+        worker = worker_subject_id(subject)
+        row: dict[str, Any] = {
+            "id": str(eval_id),
+            "name": data.get("name") or str(eval_id),
+            "type": data.get("output_type") or "",
+            "value": value,
+            "score": round(score, 4) if score is not None else None,
+            "passed": verdict,
+            "reason": reason,
+            "status": status,
+            "required": config is not None and is_required(config),
+            "subject_kind": "worker" if worker is not None else "task",
+        }
+        if worker is not None:
+            row["subject"] = str(subject)
+            row["worker_id"] = worker
+        rows.append(row)
     if scoring is not None:
         # An expected eval with nothing stored yet is shown as its own entry,
         # so a cell still being scored reads apart from one that has no data.
@@ -660,6 +665,7 @@ def eval_rows(
                         eval_id in live_eval_configs
                         and is_required(live_eval_configs[eval_id])
                     ),
+                    "subject_kind": "task",
                 }
             )
     return rows
@@ -824,17 +830,23 @@ def _harness_columns(execution: TestExecution) -> list[dict[str, str]]:
         found = cursor.fetchall()
     columns = []
     for eval_id, data, receipt in found:
-        name = str(json.loads(data).get("name") or eval_id)
+        parsed = json.loads(data)
+        name = str(parsed.get("name") or eval_id)
         sub_goal_names = receipt_sub_goal_names(
             {"hosted_harness_receipt": json.loads(receipt) if receipt else None}
         )
-        columns.append(
-            {
-                "id": eval_id,
-                "name": name,
-                "kind": "sub_goal" if name in sub_goal_names else "evaluation",
-            }
-        )
+        column: dict[str, str] = {
+            "id": eval_id,
+            "name": name,
+            "kind": "sub_goal" if name in sub_goal_names else "evaluation",
+        }
+        subject = parsed.get("subject")
+        worker = worker_subject_id(subject)
+        if worker is not None:
+            column["subject_kind"] = "worker"
+            column["subject"] = str(subject)
+            column["worker_id"] = worker
+        columns.append(column)
     return columns
 
 
@@ -843,7 +855,7 @@ def harness_columns_cache_key(execution: TestExecution) -> str | None:
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
     version = execution.completed_at or execution.updated_at
-    return f"simulate:v3:harness-eval-columns:v2:{execution.id}:{version.timestamp()}"
+    return f"simulate:v3:harness-eval-columns:v3:{execution.id}:{version.timestamp()}"
 
 
 def build_evaluation_catalog(
@@ -1132,27 +1144,39 @@ def build_call_rows(
             for goal in sub_goal_results
             if goal["subject_kind"] == "task"
         }
-        raw_eval_outputs = (
-            call.eval_outputs if isinstance(call.eval_outputs, dict) else {}
-        )
+        worker_sub_goals_by_key = {
+            (goal.get("worker_id"), goal["name"]): goal
+            for goal in sub_goal_results
+            if goal["subject_kind"] == "worker"
+        }
         outcome = call_outcome(call, live_eval_configs, specs)
         for evaluation in evaluations:
-            raw_eval = raw_eval_outputs.get(evaluation["id"])
-            is_worker_eval = isinstance(raw_eval, dict) and is_worker_subject(
-                raw_eval.get("subject")
-            )
+            is_worker_eval = evaluation["subject_kind"] == "worker"
             is_sub_goal = evaluation["name"] in receipt_sub_goals
-            if is_sub_goal and not is_worker_eval:
-                matched_goal = task_sub_goals_by_name.get(evaluation["name"])
+            if is_sub_goal:
+                matched_goal = (
+                    worker_sub_goals_by_key.get(
+                        (evaluation.get("worker_id"), evaluation["name"])
+                    )
+                    if is_worker_eval
+                    else task_sub_goals_by_name.get(evaluation["name"])
+                )
                 if matched_goal is not None:
                     if not matched_goal.get("reason") and evaluation["reason"]:
                         matched_goal["reason"] = truncate_reason(evaluation["reason"])
                     evaluation["reason"] = ""
-            harness_columns[evaluation["id"]] = {
+            harness_column: dict[str, str] = {
                 "id": evaluation["id"],
                 "name": evaluation["name"],
                 "kind": "sub_goal" if is_sub_goal else "evaluation",
             }
+            if is_worker_eval:
+                harness_column["subject_kind"] = "worker"
+                if evaluation.get("subject"):
+                    harness_column["subject"] = str(evaluation["subject"])
+                if evaluation.get("worker_id"):
+                    harness_column["worker_id"] = str(evaluation["worker_id"])
+            harness_columns[evaluation["id"]] = harness_column
         rows.append(
             {
                 "id": str(call.id),
