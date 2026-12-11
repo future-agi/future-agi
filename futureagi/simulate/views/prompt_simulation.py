@@ -256,6 +256,22 @@ class PromptSimulationListCreateView(APIView):
             if eval_groups is None:
                 return self.gm.not_found("Evaluation group not found.")
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    validated_data.get("evaluations_config", []),
+                    organization=user_organization,
+                    workspace=(
+                        getattr(request, "workspace", None) or prompt_template.workspace
+                    ),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
+
             # Create the simulation run
             with transaction.atomic():
                 # Get workspace from prompt template if available
