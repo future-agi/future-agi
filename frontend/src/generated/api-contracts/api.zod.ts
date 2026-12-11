@@ -60901,6 +60901,45 @@ export const SimulateApiAgentFixEngineCheckRunParams = zod.object({
 platform ship apart, and a newer template must still be heard by an older platform.
  * @summary The calls the improvement engine makes from its sandbox, for its one fix run.
  */
+export const SimulateApiAgentFixEngineCheckRunsCancelCheckRunParams =
+  zod.object({
+    id: zod.string(),
+    run_id: zod.string(),
+  });
+
+export const simulateApiAgentFixEngineCheckRunsCancelCheckRunBodyReasonMax = 64;
+
+export const SimulateApiAgentFixEngineCheckRunsCancelCheckRunBody = zod.object({
+  reason: zod
+    .string()
+    .max(simulateApiAgentFixEngineCheckRunsCancelCheckRunBodyReasonMax)
+    .optional(),
+});
+
+export const SimulateApiAgentFixEngineCheckRunsCancelCheckRunResponse =
+  zod.object({
+    run_id: zod.string().uuid(),
+    state: zod.enum([
+      "received",
+      "queued",
+      "admitted",
+      "provisioning",
+      "running",
+      "finalizing",
+      "cleaning_up",
+      "retry_wait",
+      "parked",
+      "completed",
+      "failed",
+      "canceled",
+    ]),
+  });
+
+/**
+ * Fields these routes do not know are ignored, not refused: the engine template and the
+platform ship apart, and a newer template must still be heard by an older platform.
+ * @summary The calls the improvement engine makes from its sandbox, for its one fix run.
+ */
 export const SimulateApiAgentFixEngineReportParams = zod.object({
   id: zod.string(),
 });
