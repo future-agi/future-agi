@@ -2903,12 +2903,16 @@ class RetrieveRunPromptOptionsView(APIView):
                 assert isinstance(model, dict)
                 available_models.append(model.copy())
 
-            # Get provider status
+            # Get provider status using workspace-first, organization-second precedence
             providers = LiteLlmModelProvider.get_choices()
-            existing_keys = ApiKey.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
-            ).values_list("provider", flat=True)
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            workspace = getattr(request, "workspace", None)
+            existing_keys = LiteLLMModelManager.get_available_providers(
+                getattr(organization, "id", None),
+                workspace_id=getattr(workspace, "id", None),
+            )
 
             # Create provider lookup dictionary directly
             provider_has_key = {
@@ -3089,15 +3093,12 @@ class LiteLLMModelListView(APIView):
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
-        # Optimization: Fetch all ApiKeys for the org and build a set of providers with valid keys/configs
-        # Do this early to avoid unnecessary model processing if we need to filter by availability
-        valid_providers = set(
-            ApiKey.objects.filter(organization=organization)
-            .filter(
-                Q(key__regex=r"^(?!\s*$).+")
-                | Q(config_json__regex=r"^(?!(\s*|{}|null)$).+")
-            )
-            .values_list("provider", flat=True)
+        # Use the same workspace-first, organization-second precedence as preview
+        # execution to compute provider availability without reading key material.
+        workspace = getattr(request, "workspace", None)
+        valid_providers = LiteLLMModelManager.get_available_providers(
+            organization.id,
+            workspace_id=getattr(workspace, "id", None),
         )
 
         valid_providers.update(
