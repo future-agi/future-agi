@@ -58948,6 +58948,8 @@ export const SimulateAgentsConnectCreateBody = zod.object({
           "target_provider",
           "simulator_provider",
           "source_checkout",
+          "browser_provider",
+          "target_site_login",
         ]),
       }),
     )
