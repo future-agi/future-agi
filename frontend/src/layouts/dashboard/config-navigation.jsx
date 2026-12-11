@@ -571,7 +571,7 @@ export function useNavSettingsData() {
     const orgItems = [];
     if (isCloud && canAccess(RoutesName.usageSummary)) {
       orgItems.push({
-        title: "Usage Summary",
+        title: "Usage & Billing",
         path: "/dashboard/settings/usage-summary",
         icon: SettingsIcons.Summary,
       });

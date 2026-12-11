@@ -62,7 +62,7 @@ const SettingsLayout = React.memo(() => {
               ? [
                   {
                     path: "/dashboard/settings/usage-summary",
-                    title: "Usage Summary",
+                    title: "Usage & Billing",
                     icon: ICONS.Summary,
                   },
                 ]

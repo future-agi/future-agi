@@ -735,7 +735,7 @@ export default function PricingPage() {
   return (
     <Box>
       <PageHeader
-        title="Plans & pricing"
+        title="Plans & Pricing"
         description="Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits."
         sx={{ mb: 3 }}
       />
