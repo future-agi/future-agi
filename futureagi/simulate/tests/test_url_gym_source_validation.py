@@ -806,9 +806,9 @@ def test_website_auth_secret_alias_with_inline_credential_values_passes_create_a
             "mode": "replay",
             "authorization_attested": True,
             "auth_secret_alias": "TARGET_SITE_LOGIN",
-        },
-        credential_values={"TARGET_SITE_LOGIN": "user@example.com:s3cr3t"},
+        }
     )
+    payload["credential_values"] = {"TARGET_SITE_LOGIN": "user@example.com:s3cr3t"}
     with patch(
         "tfc.utils.ssrf_guard.socket.getaddrinfo", return_value=_PUBLIC_IP_ADDRINFO
     ):
@@ -822,7 +822,9 @@ def test_website_auth_secret_alias_with_inline_credential_values_passes_create_a
 def test_remote_browser_credential_alias_with_inline_credential_values_gets_browser_provider_purpose() -> (
     None
 ):
-    from simulate.services.hosted_harness_gateway import _resolve_browser_provider_env
+    from simulate.services.hosted_harness_gateway import (
+        resolve_platform_browser_provider_secrets,
+    )
 
     payload = _website_job_payload(
         website={
@@ -836,8 +838,8 @@ def test_remote_browser_credential_alias_with_inline_credential_values_gets_brow
                 "credential_alias": "BROWSERBASE_API_KEY",
             }
         },
-        credential_values={"BROWSERBASE_API_KEY": "bb-key-123"},
     )
+    payload["credential_values"] = {"BROWSERBASE_API_KEY": "bb-key-123"}
     with patch(
         "tfc.utils.ssrf_guard.socket.getaddrinfo", return_value=_PUBLIC_IP_ADDRINFO
     ):
@@ -845,4 +847,4 @@ def test_remote_browser_credential_alias_with_inline_credential_values_gets_brow
         assert ser.is_valid(), ser.errors
         ref = ser.validated_data["agent"]["secret_refs"]["BROWSERBASE_API_KEY"]
         assert ref["purpose"] == "browser_provider"
-        assert _resolve_browser_provider_env(ser.validated_data) == {}
+        assert resolve_platform_browser_provider_secrets(ser.validated_data) == {}

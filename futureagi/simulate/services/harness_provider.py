@@ -2634,7 +2634,7 @@ def _mint_sandbox_values(request, minted: list | None = None) -> Response | None
         existing_ref = existing_refs.get(alias)
         purpose = (
             existing_ref.get("purpose")
-            if isinstance(existing_ref, Mapping) and existing_ref.get("purpose")
+            if isinstance(existing_ref, dict) and existing_ref.get("purpose")
             else infer_credential_purpose(alias, data)
         )
         grouped.setdefault(str(purpose), {})[alias] = secret_value
