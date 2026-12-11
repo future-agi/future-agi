@@ -1025,7 +1025,7 @@ def render_template(
             )
             rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
             if len(rendered) > _MAX_JINJA_RENDER_CHARS:
-                raise PromptRenderLimitError()
+                raise PromptRenderLimitError() from None
             return rendered
         remaining = _MAX_JINJA_RENDER_CHARS
         chunks = []
