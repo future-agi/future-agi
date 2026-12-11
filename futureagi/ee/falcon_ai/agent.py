@@ -239,7 +239,7 @@ class AgentLoop:
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
         # Plan verdicts for tools the model calls by name, kept for this run only.
-        self._entitlement_verdicts = {}
+        self._entitlement_verdicts: dict[str, bool] = {}
         if tools_override is not None:
             self.tools = list(tools_override)
         else:
