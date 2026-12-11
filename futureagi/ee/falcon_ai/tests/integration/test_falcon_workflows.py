@@ -80,6 +80,8 @@ class ToolCallRecord:
 class TestResult:
     """Outcome of a single test case."""
 
+    __test__ = False
+
     name: str
     level: int
     passed: bool
@@ -92,6 +94,8 @@ class TestResult:
 @dataclass
 class TestCase:
     """Definition of a test case."""
+
+    __test__ = False
 
     name: str
     level: int

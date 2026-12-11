@@ -26,6 +26,7 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from simulate.credential_validation import is_reserved_environment_name
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -373,6 +374,38 @@ def values_made_by_environment(names: Iterable[str], generated: set[str]) -> Non
         )
 
 
+# What a reading records for an agent that drives a web browser: a chat agent whose
+# contract needs a browser, and nothing here can name the sites it would visit.
+BROWSER_NEED = "browser"
+
+
+def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
+    """Before a build or rebuild spends anything: refuse a version whose stored
+    reading says its agent needs a browser. The kit refuses such a build only after
+    its sandbox started and read the agent again. A version with no stored reading
+    is let through."""
+    from simulate.services.agent_setup import stored_agent
+
+    if runtime is None:
+        return
+    document = stored_agent(
+        runtime.agent_version_id, with_raw_setup=True, include_stale=True
+    )
+    extension = (document or {}).get("extension")
+    contract = extension.get("contract") if isinstance(extension, Mapping) else None
+    if not isinstance(contract, Mapping):
+        return
+    needs = contract.get("environment_needs")
+    if isinstance(needs, list) and BROWSER_NEED in needs:
+        raise HostedHarnessError(
+            "agent_type_unsupported",
+            "Browser agents aren't supported yet, so this version can't be built"
+            " into an environment.",
+            status_code=409,
+            details={"environment_needs": [BROWSER_NEED]},
+        )
+
+
 # The bounds the scan path puts on names it takes from the sandbox
 # (FoundAgentSerializer.env_names): only a name the credentials form can save, and a list a
 # warning can carry.
@@ -438,7 +471,11 @@ def reading_required_names(
         names -= _names_the_run_supplies(runtime)
     except ValueError:
         return NoAnswer.UNREADABLE
-    return sorted(names - names_met_by_config(agent))
+    return sorted(
+        name
+        for name in (names - names_met_by_config(agent))
+        if not is_reserved_environment_name(name)
+    )
 
 
 def merge_required_names(
@@ -603,8 +640,12 @@ def apply_agent_version(
         agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
+    from simulate.services.harness_credentials import infer_credential_purpose
+
     agent["secret_refs"] = {
-        name: agent_version_secret_ref(name)
+        name: agent_version_secret_ref(
+            name, purpose=infer_credential_purpose(name, payload)
+        )
         for name in version_credential_names(runtime)
     }
     payload["agent"] = runtime_connection(runtime, agent)
@@ -2175,8 +2216,10 @@ def _preflight_payload(
     connector = _normalized_runtime_connector(
         runtime, str(agent.get("connector") or "auto")
     )
+    entry = str((runtime.agent_payload or {}).get("entry") or "").strip()
     return {
         "source": _payload_source(runtime),
+        **({"metadata": {"agent_entry": entry}} if entry else {}),
         "agent": {
             "connector": str(connector or "auto"),
             "mode": agent.get("mode"),
@@ -2194,6 +2237,7 @@ def _report(
     probe: Iterable[Mapping[str, Any]],
     error: str | None,
     scan: Mapping[str, Any] | None = None,
+    credential_choices: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Names, statuses and closed-set reason codes only: check details and probe messages are not stored."""
     probe_items = list(probe)
@@ -2213,9 +2257,24 @@ def _report(
             code = "unreachable"
         return {"reason_code": str(code)} if code in _SAFE_REASON_CODES else {}
 
+    choices = [
+        {
+            "id": str(choice.get("id") or ""),
+            "purpose": str(choice.get("purpose") or ""),
+            "satisfied": bool(choice.get("satisfied")),
+            "options": [
+                [str(alias) for alias in option]
+                for option in choice.get("options") or []
+            ],
+        }
+        for choice in credential_choices
+        if isinstance(choice, Mapping)
+    ]
+
     return {
         # What the source scan found, by name, so a credentials-only child reuses it.
         **({"source_scan": dict(scan)} if scan is not None else {}),
+        **({"credential_choices": choices} if choices else {}),
         "checks": [
             {
                 "id": check["id"],
@@ -2256,14 +2315,35 @@ def _report(
     }
 
 
+def _failed_only_on_unchecked_keys(
+    checks: Iterable[Mapping[str, Any]], probe: Iterable[Mapping[str, Any]]
+) -> bool:
+    """Whether the one failed check is the key check, and every key it failed could
+    not be checked (unreachable, or not told apart from a bad one) rather than refused."""
+    from simulate.services.harness_provider import is_key_probe
+
+    failed = [check for check in checks if check.get("status") == "failed"]
+    if not failed or any(check.get("id") != "credentials_valid" for check in failed):
+        return False
+    key_failures = [item for item in probe if not item.get("ok") and is_key_probe(item)]
+    return bool(key_failures) and all(
+        not item.get("rejected") and (item.get("retryable") or item.get("unverified"))
+        for item in key_failures
+    )
+
+
 def _run_preflight(
     organization: Any,
     secret_payload: dict[str, Any],
     scan: Mapping[str, Any] | None = None,
     workspace_id: Any = None,
+    *,
+    scan_required_envs: list[str] | None = None,
+    allow_unchecked_keys: bool = False,
 ) -> tuple[bool, dict]:
     """Check the source and the credentials; a ``scan`` already made of this source
-    stands for acquiring it again."""
+    stands for acquiring it again. ``allow_unchecked_keys`` passes a check whose only
+    failure is keys the provider could not be asked about."""
     from simulate.services.harness_provider import run_preflight_checks
 
     analysis = (
@@ -2273,17 +2353,32 @@ def _run_preflight(
             int(scan.get("scanned_files") or 0),
             list(scan.get("api_keys") or []),
             list(scan.get("optional_api_keys") or []),
+            list(scan.get("nullable_api_keys") or []),
         )
         if scan is not None
         else None
     )
     secret_checks, secret_readiness, secret_probe, source_error, analysis = (
         run_preflight_checks(
-            organization, secret_payload, analysis, workspace_id=workspace_id
+            organization,
+            secret_payload,
+            analysis,
+            workspace_id=workspace_id,
+            scan_required_envs=scan_required_envs,
         )
     )
-    detected, required_files, scanned, api_keys, optional_api_keys = analysis
-    passed = not any(check["status"] == "failed" for check in secret_checks)
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = analysis
+    passed = not any(check["status"] == "failed" for check in secret_checks) or (
+        allow_unchecked_keys
+        and _failed_only_on_unchecked_keys(secret_checks, secret_probe)
+    )
     error = source_error.code if source_error is not None else None
     found = (
         {
@@ -2292,12 +2387,22 @@ def _run_preflight(
             "scanned_files": int(scanned or 0),
             "api_keys": sorted(str(name) for name in api_keys),
             "optional_api_keys": sorted(str(name) for name in optional_api_keys),
+            **(
+                {"nullable_api_keys": sorted(str(name) for name in nullable_api_keys)}
+                if nullable_api_keys
+                else {}
+            ),
         }
         if source_error is None
         else None
     )
     return passed, _report(
-        secret_checks, secret_readiness["missing"], secret_probe, error, found
+        secret_checks,
+        secret_readiness["missing"],
+        secret_probe,
+        error,
+        found,
+        credential_choices=secret_readiness["report"].get("credential_choices") or (),
     )
 
 
@@ -2339,13 +2444,16 @@ def _probe_values(values: Mapping[str, str]) -> list[Any]:
 
 
 def _probed_with(wanted: set[str]) -> set[str]:
-    from simulate.services.harness_credential_probes import PROVIDER_PROBES
+    from simulate.services.harness_credential_probes import (
+        PROVIDER_PROBES,
+        probed_names,
+    )
 
     return {
         alias
-        for spec in PROVIDER_PROBES.values()
-        if wanted.intersection((*spec.aliases, *spec.base_aliases))
-        for alias in (*spec.aliases, *spec.base_aliases)
+        for provider in PROVIDER_PROBES
+        if wanted.intersection(probed_names(provider))
+        for alias in probed_names(provider)
     }
 
 
@@ -4099,19 +4207,30 @@ def check_creation_credentials(
     payload: Mapping[str, Any],
     submitted: SubmittedCredentials,
     source_analysis: Any,
+    workspace: Any = None,
 ) -> CreationCheck:
     """Check a creation's credentials live, reusing its source scan; refused with 422
     when they fail."""
     from simulate.services.harness_provider import (
         _connector_credential_readiness,
+        _scan_required_env_names,
         scan_parts,
     )
 
-    detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
+    workspace_id = getattr(workspace, "id", None)
+
+    (
+        detected,
+        required_files,
+        scanned,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = scan_parts(
         source_analysis
         if isinstance(source_analysis, tuple | list)
-        and len(source_analysis) in (3, 4, 5)
-        else ([], [], 0, [], [])
+        and len(source_analysis) in (3, 4, 5, 6)
+        else ([], [], 0, [], [], [])
     )
     scan = {
         "detected_connectors": sorted(str(name) for name in detected or []),
@@ -4119,18 +4238,30 @@ def check_creation_credentials(
         "scanned_files": int(scanned or 0),
         "api_keys": sorted(str(name) for name in api_keys or []),
         "optional_api_keys": sorted(str(name) for name in optional_api_keys or []),
+        **(
+            {"nullable_api_keys": sorted(str(name) for name in nullable_api_keys)}
+            if nullable_api_keys
+            else {}
+        ),
     }
+    submitted_values = {
+        **submitted.secret_set.env,
+        **submitted.provider_secrets,
+    }
+    scan_required_envs = _scan_required_env_names(
+        organization, payload, workspace_id=workspace_id
+    )
     try:
         passed, report = _run_preflight(
             organization,
             {
                 **payload,
-                "credential_values": {
-                    **submitted.secret_set.env,
-                    **submitted.provider_secrets,
-                },
+                "credential_values": submitted_values,
             },
             scan=scan,
+            workspace_id=workspace_id,
+            scan_required_envs=scan_required_envs,
+            allow_unchecked_keys=True,
         )
     except Exception as exc:  # noqa: BLE001 - its text may carry a value
         logger.warning("harness_creation_preflight_error error=%s", type(exc).__name__)
@@ -4150,6 +4281,10 @@ def check_creation_credentials(
         scan["scanned_files"],
         scan["required_files"],
         scan["api_keys"],
+        scan["optional_api_keys"],
+        scan.get("nullable_api_keys") or (),
+        values=submitted_values,
+        scan_required_envs=scan_required_envs,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
@@ -4166,7 +4301,11 @@ def check_creation_credentials(
 
 def _connector_agent_type(connector: str) -> str:
     Types = AgentDefinition.AgentTypeChoices
-    return Types.TEXT if connector in ("retell_chat", "auto") else Types.VOICE
+    return (
+        Types.TEXT
+        if connector in ("retell_chat", "auto", "cua_endpoint")
+        else Types.VOICE
+    )
 
 
 def connector_provider(connector: str) -> str:
@@ -5107,6 +5246,10 @@ def _bind_source_agent(
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),
         queue_check=False,
+        # Made by an environment build rather than connected on its own: its first
+        # version passes on the build's credential check without running the
+        # standalone reading workflow, so it must not wait on found_check.
+        found_checked=True,
     )
     if connected.created:
         if check.required_variable_names is None:

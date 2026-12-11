@@ -1019,6 +1019,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
+                support_session=bool(self.scope.get("support_session")),
             )
 
             # Resolve skill from DB if skill_id provided

@@ -61,6 +61,7 @@ def load_definitions():
         "custom_exception_handler",
         "DatabaseUnavailable",
         "_database_unavailable_metadata",
+        "_has_nul",
     }
     nodes = [
         node
@@ -72,9 +73,13 @@ def load_definitions():
     assert {node.name for node in nodes} >= names - {
         "DatabaseUnavailable",
         "_database_unavailable_metadata",
+        "_has_nul",
     }
     ns = {
         "BaseAuthentication": BaseAuthentication,
+        "primary_required": runpy.run_path(str(ROOT / "tfc/routers.py"))[
+            "primary_required"
+        ],
         "APIException": APIException,
         "AuthenticationFailed": AuthenticationFailed,
         "PermissionDenied": PermissionDenied,
@@ -494,6 +499,20 @@ class AuthenticationDatabaseTests(unittest.TestCase):
                 self.assertEqual(response["WWW-Authenticate"], "ApiKey")
                 self.get.assert_not_called()
                 self.assertEqual(self.ns["logger"].mock_calls, [])
+
+    def test_key_lookup_preserves_the_database_error(self):
+        lookup = self.keys.select_related.return_value.get
+        error = OperationalError("synthetic database failure")
+        lookup.side_effect = error
+        request = APIRequestFactory().get(
+            "/offline-auth-probe/",
+            HTTP_X_API_KEY="fixture-key",
+            HTTP_X_SECRET_KEY="fixture-secret",
+        )
+        with self.assertRaises(OperationalError) as raised:
+            self.auth.authenticate(request)
+        self.assertIs(raised.exception, error)
+        lookup.assert_called_once()
 
     def test_invalid_api_key_remains_401(self):
         self.keys.select_related.return_value.get.side_effect = self.missing()

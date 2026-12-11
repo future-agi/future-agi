@@ -21,7 +21,7 @@ from django.db.models.lookups import In
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.constants.run_outcome import ScenarioResult
-from simulate.services.run_results_v3 import OUTCOME_LABELS
+from simulate.services.run_results_v3 import OUTCOME_LABELS, truncate_reason
 from simulate.services.run_results_v3_expressions import _json_text
 
 if TYPE_CHECKING:
@@ -142,6 +142,21 @@ UNSCORED_EVAL_STATUSES = frozenset(
 )
 
 
+def _scenario_eval_reason(
+    entries: list[Mapping[str, Any]], scored: list[Mapping[str, Any]]
+) -> str:
+    for group in (
+        (entry for entry in scored if entry.get("passed") is False),
+        scored,
+        entries,
+    ):
+        for entry in group:
+            reason = truncate_reason(entry.get("reason"))
+            if reason:
+                return reason
+    return ""
+
+
 def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, Any]:
     scored = [entry for entry in entries if _scored_eval(entry)]
     passed = sum(entry.get("passed") is True for entry in scored)
@@ -150,7 +165,19 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         score for entry in scored if (score := _numeric(entry.get("score"))) is not None
     ]
     first = entries[0]
-    return {
+    subject = next(
+        (entry["subject"] for entry in entries if entry.get("subject")), None
+    )
+    worker_id = next(
+        (entry["worker_id"] for entry in entries if entry.get("worker_id")), None
+    )
+    subject_kind = (
+        "worker"
+        if any(entry.get("subject_kind") == "worker" for entry in entries)
+        or worker_id is not None
+        else "task"
+    )
+    result: dict[str, Any] = {
         "id": str(first["id"]),
         "name": first.get("name") or str(first["id"]),
         "type": next((entry["type"] for entry in entries if entry.get("type")), ""),
@@ -163,6 +190,8 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         "status": _aggregate_status(
             [entry.get("status") for entry in entries], bool(scored)
         ),
+        "reason": _scenario_eval_reason(entries, scored),
+        "subject_kind": subject_kind,
         # A tally of the choices picked, for an eval with no pass or fail.
         "values": (
             dict(
@@ -176,6 +205,11 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
             else {}
         ),
     }
+    if subject is not None:
+        result["subject"] = str(subject)
+    if worker_id is not None:
+        result["worker_id"] = str(worker_id)
+    return result
 
 
 def scenario_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -347,26 +381,21 @@ def scenario_interval(clusters: list[tuple[int, int]]) -> dict[str, Any] | None:
     """95% range for pass^1 with scenarios, not trials, as the sampling unit.
 
     Trials of one scenario share its script, persona and world, so they are not
-    independent draws. The spread of per-scenario rates (the variance a resample
-    of whole scenarios would show) sets the effective sample size, and a Wilson
-    interval on that keeps its width at 0% and 100%, where a percentile bootstrap
-    collapses to a point. ``clusters`` holds (passed, evaluated) per scenario;
-    scenarios with no conclusive trial are left out.
+    independent draws. Each scenario counts as one sample, weighted by its pass
+    rate, and a Wilson interval on that keeps its width at 0% and 100%, where a
+    percentile bootstrap collapses to a point. ``clusters`` holds (passed,
+    evaluated) per scenario; scenarios with no conclusive trial are left out.
     """
     clusters = [(passed, evaluated) for passed, evaluated in clusters if evaluated]
     scenarios = len(clusters)
     if scenarios < MIN_INTERVAL_SCENARIOS:
         return None
     evaluated = sum(n for _, n in clusters)
-    rates = [passed / n for passed, n in clusters]
-    p = sum(rates) / scenarios
-    variance = sum((rate - p) ** 2 for rate in rates) / (scenarios - 1) / scenarios
-    # Identical scenario rates carry no spread to measure, so fall back to one
-    # independent verdict per scenario. The tolerance absorbs float residue
-    # (e.g. ten 2/3 rates), which would otherwise read as near-infinite n.
+    p = sum(passed / n for passed, n in clusters) / scenarios
+    # The sample size stays at the scenario count whatever the spread of rates.
+    # Sizing it from that spread let one more failed trial narrow the range and
+    # lift its floor; at a fixed size the floor only falls as the rate falls.
     effective_n = float(scenarios)
-    if variance > 1e-12 and 0 < p < 1:
-        effective_n = min(float(evaluated), max(1.0, p * (1 - p) / variance))
     low, high = wilson(p * effective_n, effective_n)
     return {
         "low": round(low, 2),
@@ -442,7 +471,7 @@ def trial_passes(
             run_id: rollup["trial_pass"]
             for run_id, rollup in scan_run_verdicts(missed, specs).items()
         },
-        shape="trials:v1",
+        shape="trials:v2",
         key_inputs=key_inputs,
     )
 
@@ -666,7 +695,7 @@ def scenario_summaries(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
         # v4: a trial that never finished in an ended run is not scored.
-        shape="scenarios:v4",
+        shape="scenarios:v5",
         key_inputs=shared_keys,
     )
     trial_rates = {
@@ -797,7 +826,7 @@ def run_verdict_summaries(
     cached = cached_run_values(
         everyone,
         _read_missed,
-        shape="run-verdicts:v1",
+        shape="run-verdicts:v2",
         key_inputs=shared_keys,
     )
 
@@ -844,3 +873,125 @@ def run_verdict_summaries(
             ),
         }
     return trials, scenario_rollups, graded, run_numbers
+
+
+BASELINE_CANDIDATES_PER_PIN = 20
+VersionPin = tuple[str | None, str | None]  # (environment_version_id, suite_version_id)
+
+
+def pin_of(held: Mapping[str, Any] | None) -> VersionPin | None:
+    """A run's (environment version, suite version) ids; None when unpinned."""
+    env = ((held or {}).get("environment_version") or {}).get("id")
+    suite = ((held or {}).get("suite_version") or {}).get("id")
+    return (
+        (str(env) if env else None, str(suite) if suite else None)
+        if env or suite
+        else None
+    )
+
+
+def default_baseline_candidates(
+    run_test_id: Any, version_labels: Mapping[str, Mapping[str, Any]]
+) -> dict[VersionPin, list[Any]]:
+    """The earliest completed runs of the run test on each pin the page shows,
+    oldest first, at most BASELINE_CANDIDATES_PER_PIN each. Two queries."""
+    from simulate.models import HostedHarnessJob, TestExecution
+    from simulate.selectors.runs import user_executions
+
+    pins: set[VersionPin] = {
+        pin for held in version_labels.values() if (pin := pin_of(held)) is not None
+    }
+    if not pins:
+        return {}
+
+    env_ids = {env for env, _ in pins if env}
+    suite_ids = {suite for _, suite in pins if suite}
+    pin_filter = Q()
+    if env_ids:
+        pin_filter |= Q(environment_version_id__in=env_ids)
+    if suite_ids:
+        pin_filter |= Q(suite_version_id__in=suite_ids)
+
+    completed_ids = (
+        user_executions()
+        .filter(
+            run_test_id=run_test_id,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+        )
+        .values("id")
+    )
+    rows = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            pin_filter,
+            test_execution__in=completed_ids,
+        )
+        .exclude(
+            environment_version__isnull=True,
+            suite_version__isnull=True,
+            locked_version__isnull=True,
+        )
+        .order_by("test_execution__created_at", "test_execution_id", "created_at")
+        .values_list("test_execution_id", "environment_version_id", "suite_version_id")
+    )
+
+    newest: dict[Any, VersionPin] = {}
+    for execution_id, env_id, suite_id in rows:
+        newest[execution_id] = (
+            str(env_id) if env_id else None,
+            str(suite_id) if suite_id else None,
+        )
+
+    picked: dict[VersionPin, list[Any]] = defaultdict(list)
+    for execution_id, pin in newest.items():
+        if pin in pins and len(picked[pin]) < BASELINE_CANDIDATES_PER_PIN:
+            picked[pin].append(execution_id)
+
+    all_picked_ids = [
+        execution_id for group in picked.values() for execution_id in group
+    ]
+    if not all_picked_ids:
+        return {}
+
+    by_id = {
+        execution.id: execution
+        for execution in user_executions().filter(id__in=all_picked_ids)
+    }
+    return {
+        pin: [by_id[eid] for eid in ids if eid in by_id] for pin, ids in picked.items()
+    }
+
+
+def default_baselines(
+    version_labels: Mapping[str, Mapping[str, Any]],
+    candidates: Mapping[VersionPin, list[Any]],
+    scenario_rollups: Mapping[Any, Mapping[str, Any]],
+    graded: Mapping[Any, Mapping[str, Any]],
+    run_numbers: Mapping[Any, int | None],
+) -> dict[str, dict[str, Any] | None]:
+    """Each listed run's default baseline: the earliest completed, scored run on its pin."""
+    by_pin: dict[VersionPin, dict[str, Any] | None] = {}
+    for pin, group in candidates.items():
+        chosen: dict[str, Any] | None = None
+        for execution in group:
+            grade = graded.get(execution.id) or {}
+            rollup = scenario_rollups.get(execution.id) or {}
+            if (
+                grade.get("graded_pass_rate") is not None
+                or rollup.get("scenario_pass_rate") is not None
+            ):
+                chosen = {
+                    "id": str(execution.id),
+                    "run_number": run_numbers.get(execution.id),
+                    "graded_pass_rate": grade.get("graded_pass_rate"),
+                    "scenario_pass_rate": rollup.get("scenario_pass_rate"),
+                    "scenarios_flaky": rollup.get("scenarios_flaky"),
+                }
+                break
+        by_pin[pin] = chosen
+
+    return {
+        execution_id: (
+            by_pin.get(held_pin) if (held_pin := pin_of(held)) is not None else None
+        )
+        for execution_id, held in version_labels.items()
+    }

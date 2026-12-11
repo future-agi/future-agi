@@ -57,6 +57,30 @@ const FRAMEWORKS = [
   ],
   ["crewai", "CrewAI", { icon: "simple-icons:crewai" }, "crew ai python"],
   [
+    "playwright",
+    "Playwright",
+    { icon: "simple-icons:playwright" },
+    "browser page dom typescript python",
+  ],
+  [
+    "browser-use",
+    "Browser Use",
+    { icon: "solar:global-linear" },
+    "browser agent web automation python",
+  ],
+  [
+    "claude-computer-use",
+    "Claude Computer Use",
+    { icon: "simple-icons:claude" },
+    "anthropic cua screen desktop pixels mouse keyboard",
+  ],
+  [
+    "openai-cua",
+    "OpenAI Computer Use",
+    { icon: "simple-icons:openai" },
+    "openai cua computer_use_preview screen browser desktop",
+  ],
+  [
     "claude-agent-sdk",
     "Claude Agent SDK",
     { icon: "simple-icons:claude" },
@@ -219,7 +243,7 @@ const ALL_CATALOG_ITEMS = [
     next: "Up to 200 MB · built in our sandbox for every run",
     icon: "solar:upload-minimalistic-linear",
     keywords: "upload folder files local code",
-    setup: { panel: "upload", title: "Upload a folder", flush: true },
+    setup: { panel: "upload", title: "Upload a folder or ZIP", flush: true },
   },
   hosted(
     "vapi",
@@ -329,6 +353,27 @@ const ALL_CATALOG_ITEMS = [
     channels: ["voice"],
     setup: { panel: "phone", flush: true },
   },
+  {
+    id: "cua_endpoint",
+    tab: "other",
+    name: "Remote CUA endpoint",
+    next: "Connect an HTTPS computer-use agent over alk.cua-turn.v1",
+    icon: "solar:monitor-linear",
+    keywords: "cua browser desktop remote endpoint https computer use",
+    channels: ["chat"],
+    setup: { panel: "cuaEndpoint", title: "Remote CUA endpoint" },
+  },
+  {
+    id: "url_to_gym",
+    tab: "other",
+    name: "Website URL (URL-to-Gym)",
+    next: "Capture a live website into a sealed, RL-ready offline environment",
+    icon: "solar:global-linear",
+    keywords: "website url gym capture replay hybrid clone browser cua",
+    // Builds an environment from a website URL rather than connecting an external agent.
+    channels: [],
+    setup: { panel: "urlToGym", title: "Website URL (URL-to-Gym)" },
+  },
   closed(
     "sierra",
     "Sierra",
@@ -373,6 +418,8 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "cua_endpoint",
+  "url_to_gym",
 ]);
 
 export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>

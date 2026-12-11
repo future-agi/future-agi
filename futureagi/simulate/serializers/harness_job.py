@@ -1,13 +1,26 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any, get_args
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from drf_yasg import openapi
 from rest_framework import serializers
 
+from simulate.constants.url_gym import (
+    MAX_URL_GYM_EXTRA_ORIGINS,
+    MAX_URL_GYM_MAX_STATES,
+    MAX_URL_GYM_OPENAPI_BYTES,
+    MIN_URL_GYM_MAX_STATES,
+    URL_GYM_DEFAULT_MAX_STATES,
+    URL_GYM_MAX_URL_LENGTH,
+    CaptureWritePolicy,
+    UrlGymMode,
+    UrlGymTrack,
+)
 from simulate.credential_validation import (
     check_credential_values,
     check_variable_values,
@@ -30,7 +43,14 @@ from simulate.services.connected_agent_config import (
     ConnectionFieldError,
     validate_connection,
 )
-from simulate.services.harness_credentials import agent_version_secret_ref
+from simulate.services.harness_credentials import (
+    agent_version_secret_ref,
+    infer_credential_purpose,
+)
+from simulate.services.url_gym import (
+    validate_website_auth_secret_ref,
+    validate_website_source,
+)
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
@@ -107,13 +127,162 @@ class SecretReferenceSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=255)
     version = serializers.CharField(max_length=255, required=False, allow_null=True)
     purpose = serializers.ChoiceField(
-        choices=("target_provider", "simulator_provider", "source_checkout")
+        choices=(
+            "target_provider",
+            "simulator_provider",
+            "source_checkout",
+            "browser_provider",
+            "target_site_login",
+        )
     )
+
+
+class WebsiteSourceSerializer(StrictInputSerializer):
+    """Typed website-capture source payload for URL-to-Gym builds."""
+
+    url = serializers.URLField(max_length=URL_GYM_MAX_URL_LENGTH)
+    mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices,
+        default=UrlGymMode.AUTO,
+        required=False,
+    )
+    auth_secret_alias = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=False,
+        allow_null=True,
+    )
+    openapi_spec = serializers.CharField(
+        max_length=MAX_URL_GYM_OPENAPI_BYTES,
+        required=False,
+        allow_blank=False,
+        allow_null=True,
+    )
+    extra_origins = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=MAX_URL_GYM_EXTRA_ORIGINS,
+        required=False,
+        default=list,
+    )
+    max_states = serializers.IntegerField(
+        min_value=MIN_URL_GYM_MAX_STATES,
+        max_value=MAX_URL_GYM_MAX_STATES,
+        default=URL_GYM_DEFAULT_MAX_STATES,
+        required=False,
+    )
+    capture_write_policy = serializers.ChoiceField(
+        choices=CaptureWritePolicy.choices,
+        default=CaptureWritePolicy.BLOCK,
+        required=False,
+    )
+    authorization_attested = serializers.BooleanField()
+    target_is_test_tenant = serializers.BooleanField(default=False, required=False)
+
+
+class _FiniteFloatField(serializers.FloatField):
+    """FloatField that rejects ``NaN`` and infinite values."""
+
+    def to_internal_value(self, data: Any) -> float:
+        value = float(super().to_internal_value(data))
+        if not math.isfinite(value):
+            raise serializers.ValidationError("Value must be a finite number.")
+        return value
+
+
+class UrlGymProvenanceSerializer(serializers.Serializer):
+    """Typed schema validator for ``url-gym-provenance.json`` written by ALK authoring."""
+
+    schema_version = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    track = serializers.ChoiceField(choices=UrlGymTrack.choices)
+    reasons = serializers.ListField(
+        child=serializers.CharField(max_length=128),
+        required=False,
+        default=list,
+    )
+    target_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH, required=False, allow_null=True
+    )
+    final_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    redirect_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    requested_mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    capture_epoch_ms = serializers.IntegerField(
+        min_value=0,
+        max_value=9_223_372_036_854_775_807,
+        required=False,
+        allow_null=True,
+    )
+    origins = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        default=list,
+    )
+    origins_count = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    states = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    exchanges = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    miss_rate = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    critic_iterations = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    structural_score = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    structural_scores = serializers.DictField(
+        child=_FiniteFloatField(min_value=0.0, max_value=1.0),
+        required=False,
+        default=dict,
+    )
+    archive_digest = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise serializers.ValidationError(
+                "provenance payload must be a JSON object"
+            )
+        normalized = dict(data)
+        raw_origins = normalized.get("origins")
+        if isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
+            normalized.setdefault("origins_count", raw_origins)
+            normalized["origins"] = []
+        elif isinstance(raw_origins, list):
+            coerced_origins: list[Any] = []
+            for item in raw_origins:
+                if isinstance(item, Mapping) and isinstance(item.get("host"), str):
+                    coerced_origins.append(item["host"])
+                else:
+                    coerced_origins.append(item)
+            normalized["origins"] = coerced_origins
+        raw_scores = normalized.get("structural_scores")
+        if raw_scores == [] or raw_scores is None:
+            normalized["structural_scores"] = {}
+        return dict(super().to_internal_value(normalized))
 
 
 class HarnessSourceSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(
-        choices=("github", "archive", "bundle", "remote", "provider")
+        choices=("github", "archive", "bundle", "remote", "provider", "website")
     )
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
@@ -138,6 +307,7 @@ class HarnessSourceSerializer(serializers.Serializer):
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
+    website = WebsiteSourceSerializer(required=False, allow_null=True)
     visibility = serializers.ChoiceField(
         choices=("public", "private"), default="public"
     )
@@ -160,6 +330,10 @@ class HarnessSourceSerializer(serializers.Serializer):
         ):
             raise serializers.ValidationError(
                 {"subfolder": "not supported yet; builds use the repository root"}
+            )
+        if attrs.get("website") is not None and kind != "website":
+            raise serializers.ValidationError(
+                {"website": "only a website source accepts website configuration"}
             )
         if kind == "github":
             if not attrs.get("repository"):
@@ -186,6 +360,23 @@ class HarnessSourceSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"endpoint": "required for remote sources"}
             )
+        elif kind == "website":
+            website = attrs.get("website")
+            if not website:
+                raise serializers.ValidationError(
+                    {"website": "required for website sources"}
+                )
+            # When nested under HarnessJobCreateSerializer, secret_refs live on the
+            # sibling ``agent`` object and are cross-checked in its validate().
+            is_standalone = self.parent is None
+            try:
+                validate_website_source(
+                    website,
+                    secret_refs=self.context.get("secret_refs") or (),
+                    validate_secret_refs=is_standalone,
+                )
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({"website": exc.detail}) from exc
         return attrs
 
 
@@ -194,7 +385,15 @@ class HarnessSourceSerializer(serializers.Serializer):
 VOICE_CONNECTORS = ("livekit", "vapi", "retell", "phone")
 
 # Connectors that reach an already-running agent, so the run carries no source tree.
-PROVIDER_TARGET_CONNECTORS = {"vapi", "retell", "retell_chat", "phone", "livekit"}
+CUA_ENDPOINT = "cua_endpoint"
+PROVIDER_TARGET_CONNECTORS = {
+    "vapi",
+    "retell",
+    "retell_chat",
+    "phone",
+    "livekit",
+    CUA_ENDPOINT,
+}
 
 # Our own agent (contract §6.4): runs in the harness from a spec, so it has no source either.
 HOSTED_AGENT = "hosted_agent"
@@ -272,6 +471,7 @@ class HarnessAgentSerializer(serializers.Serializer):
             "auto",
             HOSTED_AGENT,
             MCP_CLIENT,
+            CUA_ENDPOINT,
         )
     )
     mode = serializers.ChoiceField(
@@ -354,9 +554,14 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "agent secret_refs only accept manager platform-vault"
                 )
-            if reference["purpose"] != "target_provider":
+            if reference["purpose"] not in (
+                "target_provider",
+                "browser_provider",
+                "target_site_login",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept purpose target_provider"
+                    "agent secret_refs only accept purpose target_provider, "
+                    "browser_provider, or target_site_login"
                 )
         return value
 
@@ -364,6 +569,15 @@ class HarnessAgentSerializer(serializers.Serializer):
         connector = attrs["connector"]
         mode = attrs.get("mode")
         config = attrs.get("config") or {}
+        if config.get("surface_access") in {"raw_cdp", "raw_vnc"}:
+            raise serializers.ValidationError(
+                {
+                    "config": (
+                        "remote_raw_surface_unsupported: use the alk.cua-turn.v1 "
+                        "protocol or run the agent in the sandbox"
+                    )
+                }
+            )
         if connector == HOSTED_AGENT:
             return self._validate_hosted_agent(attrs)
         if connector == MCP_CLIENT:
@@ -582,6 +796,22 @@ class HarnessSecuritySerializer(serializers.Serializer):
         return attrs
 
 
+class HarnessBrowserSerializer(serializers.Serializer):
+    """The browser an environment gives a browser agent. Its sites are checked, with a coded
+    refusal, where the run's egress is checked."""
+
+    allowed_sites = serializers.ListField(
+        child=serializers.CharField(max_length=253, allow_blank=True),
+        max_length=100,
+        help_text=(
+            "The sites the environment's browser may open, apart from the additional egress"
+            " domains. List every host the site needs: its sign-in, its API, its files. Host"
+            " names such as example.com, with no scheme, port, path or address. At least"
+            " one, at most 10."
+        ),
+    )
+
+
 class HarnessRetrySerializer(serializers.Serializer):
     max_infrastructure_attempts = serializers.IntegerField(
         default=2, min_value=1, max_value=5
@@ -645,6 +875,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     seed = serializers.IntegerField(required=False, allow_null=True)
     runtime = HarnessRuntimeSerializer(default=dict)
     security = HarnessSecuritySerializer(default=dict)
+    browser = HarnessBrowserSerializer(required=False)
     retry = HarnessRetrySerializer(default=dict)
     artifacts = HarnessArtifactSerializer()
     platform_run_id = serializers.CharField(
@@ -682,7 +913,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                 for name in sorted(secret_values):
                     if secret_values[name]:
                         # A given value wins over a ref under the same name.
-                        refs[name] = agent_version_secret_ref(name)
+                        refs[name] = agent_version_secret_ref(
+                            name, purpose=infer_credential_purpose(name, data)
+                        )
                 data = {**data, "agent": {**agent, "secret_refs": refs}}
         return super().to_internal_value(data)
 
@@ -730,6 +963,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "authoring_object_key",
             "sealed_bundle_object_key",
             "authoring_revision",
+            "authoring_frozen_evidence",
             "assembly",
             "seeded_contract",
             # Written by builds and default moves; they name each pair's kept archive.
@@ -740,6 +974,15 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "metadata contains reserved execution-control keys"
             )
+        from simulate.services.browser_surface import (
+            SurfaceValidationError,
+            validate_surface_metadata,
+        )
+
+        try:
+            validate_surface_metadata(value)
+        except SurfaceValidationError as exc:
+            raise serializers.ValidationError(exc.errors) from exc
         return value
 
     def validate(self, attrs):
@@ -798,9 +1041,66 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                 }
             )
         if attrs["source"]["kind"] == "remote" and agent["secret_refs"]:
-            raise serializers.ValidationError(
-                {"agent": "remote sources must own their target credentials"}
-            )
+            if connector == CUA_ENDPOINT:
+                refs = agent["secret_refs"]
+                if len(refs) > 1 or set(refs) != {"CUA_ENDPOINT_TOKEN"}:
+                    raise serializers.ValidationError(
+                        {
+                            "agent": {
+                                "secret_refs": (
+                                    "cua_endpoint accepts at most one secret ref named "
+                                    "CUA_ENDPOINT_TOKEN"
+                                )
+                            }
+                        }
+                    )
+            else:
+                raise serializers.ValidationError(
+                    {"agent": "remote sources must own their target credentials"}
+                )
+        from simulate.services.browser_surface import (
+            detect_surface_kind,
+            has_live_sites,
+            is_internal_or_single_label,
+            is_ip_literal,
+        )
+
+        surface_kind = detect_surface_kind(attrs, is_payload=True)
+        if connector == CUA_ENDPOINT:
+            if attrs["source"]["kind"] != "remote":
+                raise serializers.ValidationError(
+                    {"source": {"endpoint": "cua_endpoint_requires_https"}}
+                )
+            endpoint_raw = str(attrs["source"].get("endpoint") or "").strip()
+            parsed_endpoint = urlsplit(endpoint_raw)
+            endpoint_host = (parsed_endpoint.hostname or "").strip().lower().rstrip(".")
+            if (
+                parsed_endpoint.scheme.lower() != "https"
+                or not endpoint_host
+                or is_ip_literal(endpoint_host)
+                or is_internal_or_single_label(endpoint_host)
+            ):
+                raise serializers.ValidationError(
+                    {"source": {"endpoint": "cua_endpoint_requires_https"}}
+                )
+            if surface_kind not in {"browser", "desktop"}:
+                raise serializers.ValidationError(
+                    {"agent": {"connector": "cua_endpoint_requires_surface"}}
+                )
+        if surface_kind in {"browser", "desktop"}:
+            artifacts = attrs.get("artifacts")
+            if isinstance(artifacts, Mapping) and artifacts.get("level") not in {
+                "traces-and-recordings",
+                "full",
+            }:
+                raise serializers.ValidationError(
+                    {"artifacts": {"level": "cua_recordings_required"}}
+                )
+        if has_live_sites(attrs, is_payload=True):
+            attrs["metadata"] = {
+                **(attrs.get("metadata") or {}),
+                "rl_blocked_reason": "live_site",
+            }
         if self.reject_missing_credentials and attrs["source"]["kind"] != "remote":
             connector = agent["connector"]
             missing = missing_provider_credentials(agent)
@@ -816,6 +1116,44 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                         }
                     }
                 )
+        # Cross-field check: when browser.allowed_sites is supplied alongside metadata.browser_first_page,
+        # validate start URL against the canonical browser.allowed_sites list.
+        browser_block = attrs.get("browser")
+        metadata_block = attrs.get("metadata")
+        if isinstance(browser_block, dict) and isinstance(metadata_block, dict):
+            raw_browser_sites = browser_block.get("allowed_sites")
+            if raw_browser_sites is not None and metadata_block.get(
+                "browser_first_page"
+            ):
+                from simulate.services.browser_surface import (
+                    SurfaceValidationError,
+                    _canonical_allowed_sites,
+                    validate_surface_metadata,
+                )
+
+                normalized_sites, site_err = _canonical_allowed_sites(raw_browser_sites)
+                if site_err is None and normalized_sites is not None:
+                    try:
+                        validate_surface_metadata(
+                            metadata_block, allowed_sites=normalized_sites
+                        )
+                    except SurfaceValidationError as exc:
+                        raise serializers.ValidationError(
+                            {"metadata": exc.errors}
+                        ) from exc
+
+        # Cross-check website auth_secret_alias against agent.secret_refs (both operands live here).
+        if attrs["source"]["kind"] == "website":
+            try:
+                validate_website_auth_secret_ref(
+                    attrs["source"]["website"],
+                    secret_refs=attrs["agent"].get("secret_refs") or {},
+                )
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError(
+                    {"source": {"website": exc.detail}}
+                ) from exc
+
         # An alias may not appear in BOTH the inline plaintext
         # source.environment_values (Channel 1) and agent.secret_refs — only
         # here are both operands visible (secret_refs lives on the sibling agent).
@@ -868,6 +1206,28 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["max_duration_seconds"], execution_limit
         )
 
+    @staticmethod
+    def _reject_undersized_runtime(attrs) -> None:
+        """Refuse a runtime that cannot fit one world instead of failing at launch."""
+        from simulate.services.harness_capacity import (
+            InsufficientSandboxResourcesError,
+            configured_capacity,
+        )
+
+        try:
+            configured_capacity(attrs)
+        except InsufficientSandboxResourcesError as exc:
+            raise serializers.ValidationError(
+                {
+                    "runtime": (
+                        f"{exc}: cpu_units and memory_mb are too small to run one world"
+                    )
+                }
+            ) from exc
+        except ValueError:
+            # Other capacity problems are operator-side and surface at launch.
+            return
+
     def _apply_parallelism_belt(self, attrs, runtime):
         """Create-time W>1 admission belt (C4 §5 / §7 Channel 1, Track E).
 
@@ -882,6 +1242,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         """
         requested = runtime.get("parallelism") or 1
         if requested <= 1:
+            self._reject_undersized_runtime(attrs)
             return
         # Lazy import keeps the serializer module import-cycle-free.
         from simulate.services.hosted_harness import (
@@ -1608,6 +1969,12 @@ class HarnessScenarioSerializer(serializers.Serializer):
     use_case = serializers.CharField(allow_null=True, allow_blank=True, required=False)
     call_execution_id = serializers.UUIDField(allow_null=True, required=False)
     status = serializers.CharField(allow_null=True, required=False)
+    surface_kind = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    surface_task = serializers.JSONField(
+        allow_null=True, required=False, read_only=True
+    )
 
 
 class HarnessPlatformSerializer(serializers.Serializer):
