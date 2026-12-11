@@ -68,7 +68,7 @@ export const JUDGE_SCRIPT = [
   JUDGE_HARDENED,
   `${AS_ENTRY} ${JUDGE_SHELL} -c 'mkdir -p /work/hub && tar -xzf - -C /work && mv /work/entry "/work/hub/$OMEGA_HUB_ENTRY_ID" `
     + `&& { [ -z "$OMEGA_HUB_SOURCE" ] || mv /work/source "/work/$OMEGA_HUB_SOURCE"; }' 1>&2 || exit 72`,
-  `OHC_OUT=$(${judgeNode('/omega/packages/cli/dist/index.js hub check "$OMEGA_HUB_ENTRY_ID" --json')})`,
+  `OHC_OUT=$(timeout -s KILL "\${OMEGA_HUB_TIMEOUT_SECS:-240}" ${judgeNode('/omega/packages/cli/dist/index.js hub check "$OMEGA_HUB_ENTRY_ID" --json')})`,
   'OHC_CODE=$?',
   `printf '${FRAME} begin %s\\n%s\\n${FRAME} end %s %s\\n' "$OHC_NONCE" "$OHC_OUT" "$OHC_NONCE" "$OHC_CODE"`,
   'exit "$OHC_CODE"',

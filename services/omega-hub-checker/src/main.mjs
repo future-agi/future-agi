@@ -10,7 +10,7 @@ import { registryClient } from "./client.mjs";
 import { CHECKER_VERSION, VENDORED_HUB, loadConfig } from "./config.mjs";
 import { checkSubmission } from "./pipeline.mjs";
 import { JUDGE_LABEL } from "./judge.mjs";
-import { InfraError, dockerEnv, killAll, sandboxStep } from "./sandbox.mjs";
+import { InfraError, dockerEnv, killAll, reapOrphans, sandboxStep } from "./sandbox.mjs";
 import { startHealthServer } from "./health.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,17 +32,18 @@ export function runnerIdentity(image, env = process.env, docker = "docker") {
   return { runnerImage: id, omegaCommit: commit ?? "" };
 }
 
-export async function processJob(job, { client, config, identity, log = console.log, onProgress = () => {} }) {
+export async function processJob(job, { client, config, identity, log = console.log, onProgress = () => {}, isStopping = () => false }) {
   const checker = { version: CHECKER_VERSION, omegaCommit: identity.omegaCommit, runnerImage: identity.runnerImage, vendoredHub: VENDORED_HUB };
-  // A heartbeat the registry accepted renews the lease, and is the progress /healthz judges busy work by.
-  const beat = setInterval(
-    () => client.heartbeat(job).then(onProgress, (error) => log(`heartbeat failed: ${error.message}`)),
-    config.heartbeatMs,
-  );
+  const budgetDeadline = Date.now() + Math.max(config.timeoutMs * 2 + 60_000, config.heartbeatMs);
+  // A heartbeat only renews the lease while the job is within its total budget and not stopping.
+  const beat = setInterval(() => {
+    if (isStopping() || Date.now() > budgetDeadline) return;
+    client.heartbeat(job).then(onProgress, (error) => log(`heartbeat failed: ${error.message}`));
+  }, config.heartbeatMs);
   try {
     const raw = await client.bytes(job.bundleUrl);
     const registry = { context: (body) => client.context(job, body), previousBundle: () => client.bytes(job.previousBundleUrl) };
-    const sandbox = (args) => sandboxStep({ ...args, image: config.image, timeoutMs: config.timeoutMs });
+    const sandbox = (args) => sandboxStep({ ...args, attempt: job.attempt ?? 1, image: config.image, timeoutMs: config.timeoutMs, isStopping });
     const { report, bundle, log: runLog } = await checkSubmission({ job, raw, registry, sandbox, checker });
     const answer = await client.result(job, { report, bundle, log: runLog });
     log(`job ${job.job}: ${report.outcome} -> ${answer.submission ?? answer.status}`);
@@ -60,6 +61,7 @@ export async function processJob(job, { client, config, identity, log = console.
 
 async function main(argv) {
   const config = loadConfig();
+  reapOrphans();
   const identity = runnerIdentity(config.image);
   const client = registryClient(config);
   const state = {
@@ -100,7 +102,7 @@ async function main(argv) {
       state.lastClaimAt = Date.now();
       state.lastProgressAt = state.lastClaimAt;
       try {
-        await processJob(job, { client, config, identity, onProgress: () => { state.lastProgressAt = Date.now(); } });
+        await processJob(job, { client, config, identity, onProgress: () => { state.lastProgressAt = Date.now(); }, isStopping: () => stopping });
         state.completed += 1;
         state.lastCompletionAt = Date.now();
       } finally {

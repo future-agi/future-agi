@@ -45,8 +45,10 @@ export function opaqueReason(name, data) {
 
 function cleanPath(name) {
   if (name.includes("\\") || name.includes("\0")) return null;
-  const parts = name.replace(/^\.\//, "").split("/").filter((part, i, all) => part !== "" || i === all.length - 1);
-  if (name.startsWith("/") || parts.some((part) => part === ".." || part === ".")) return null;
+  const trimmed = name.replace(/^\.\//, "");
+  if (name.startsWith("/") || trimmed === "") return null;
+  const parts = trimmed.split("/").filter((part, i, all) => part !== "" || i === all.length - 1);
+  if (parts.some((part) => part === ".." || part === ".")) return null;
   return parts.join("/");
 }
 
@@ -83,6 +85,7 @@ export function unpack(raw, { tier }) {
     return out;
   }
   const files = new Map();
+  const dirs = new Set();
   for (const member of members) {
     if (IGNORED(member.name)) {
       notes.push(`ignored ${member.name} (macOS metadata)`);
@@ -93,13 +96,34 @@ export function unpack(raw, { tier }) {
       fail("path", member.name, "an absolute path, '..' or '.' segment, backslash or NUL in a path", "use plain relative paths");
       continue;
     }
-    if (member.type === "dir") continue;
+    if (member.type === "dir") {
+      const dirPath = name.replace(/\/+$/, "");
+      if (dirPath) dirs.add(dirPath);
+      continue;
+    }
     if (member.type !== "file") {
       fail("link", name, `${member.type === "link" ? "a link" : "a device or special file"} in the upload`, "replace it with a regular file");
       continue;
     }
+    if (name.endsWith("/")) {
+      fail("path", member.name, "a file path cannot end with '/'", "use plain file paths");
+      continue;
+    }
     if (files.has(name)) fail("duplicate", name, "the same path appears twice", "pack the folder again");
     files.set(name, member.data);
+  }
+  // Reject file/directory path conflicts (e.g. file `a` and `a/b`, or dir `a` and file `a`).
+  const impliedDirs = new Set(dirs);
+  for (const name of files.keys()) {
+    const parts = name.split("/");
+    for (let i = 1; i < parts.length; i += 1) {
+      impliedDirs.add(parts.slice(0, i).join("/"));
+    }
+  }
+  for (const name of files.keys()) {
+    if (impliedDirs.has(name)) {
+      fail("path", name, "path conflicts with a directory of the same name", "remove the conflicting file or folder");
+    }
   }
   if (findings.length) return out;
   const where = layout(files);

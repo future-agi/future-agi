@@ -203,17 +203,72 @@ function checkRunAndDemo(manifest, fail) {
     if (!(isRelativePath(demo.cast) && demo.cast.endsWith(".cast"))) fail("`demo.cast` must name a .cast file inside the entry", '"demo.cast"');
     if ("caption" in demo && !lengthIn(demo.caption, LENGTHS.caption)) fail("`demo.caption` must have 20 to 140 characters", "remove it to use the default caption");
     if ("redact" in demo) {
-      const valid = Array.isArray(demo.redact) && demo.redact.length <= COUNTS.redact[1] && demo.redact.every((source) => {
-        try {
-          return isString(source) && source.length > 0 && Boolean(new RegExp(source, "g"));
-        } catch {
-          return false;
-        }
-      });
-      if (!valid) fail("`demo.redact` must list at most 8 regular expressions", "escape special characters");
+      const valid = Array.isArray(demo.redact) && demo.redact.length <= COUNTS.redact[1] && demo.redact.every((source) => isSafeRedactPattern(source));
+      if (!valid) fail("`demo.redact` must list at most 8 safe, non-empty regular expressions without nested quantifiers", "use simple non-backtracking patterns under 128 characters");
     }
     for (const key of unknownKeys(demo, ["cast", "caption", "redact"])) fail(`\`demo.${key}\` is not a demo field`, "remove it");
   }
+}
+
+const MAX_REDACT_PATTERN_LENGTH = 128;
+
+/**
+ * Reject regex patterns prone to catastrophic backtracking (ReDoS) or empty-string matches.
+ * Checks length cap, balanced group quantifier nesting, and empty-string matching.
+ */
+export function isSafeRedactPattern(source) {
+  if (typeof source !== "string" || source.length === 0 || source.length > MAX_REDACT_PATTERN_LENGTH) return false;
+  let compiled;
+  try {
+    compiled = new RegExp(source, "g");
+  } catch {
+    return false;
+  }
+  // Reject patterns that match the empty string (causes infinite/degenerate redaction).
+  if (compiled.test("")) return false;
+  // Walk tokens to reject nested quantifiers like (a+)+, (\w*)*, (a|aa)+, (.+){2,}.
+  const stack = [];
+  let inClass = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, hasAlt: false });
+      continue;
+    }
+    if (ch === "|" && stack.length > 0) {
+      stack[stack.length - 1].hasAlt = true;
+      continue;
+    }
+    if (ch === ")") {
+      const group = stack.pop();
+      const next = source[i + 1];
+      const groupQuantified = next === "+" || next === "*" || next === "{";
+      if (group && groupQuantified && (group.hasQuantifier || group.hasAlt)) return false;
+      if (group && stack.length > 0 && (group.hasQuantifier || groupQuantified)) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === "+" || ch === "*" || ch === "{") {
+      // Reject back-to-back quantifiers like a++ or a*+
+      const prev = source[i - 1];
+      if (prev === "+" || prev === "*" || prev === "}") return false;
+      if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+    }
+  }
+  return true;
 }
 
 function checkInstall(manifest, fail) {

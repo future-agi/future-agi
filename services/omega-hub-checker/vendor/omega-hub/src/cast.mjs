@@ -7,6 +7,7 @@
  * output events after the same scrub and redact, CRLF as LF, trailing spaces trimmed.
  */
 
+import { isSafeRedactPattern } from "./manifest.mjs";
 import { LIMITS, finding } from "./schema.mjs";
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -63,6 +64,7 @@ export function scrubText(text, { entryDirs = [], tmpDirs = [], home } = {}) {
 export function redactText(text, patterns = []) {
   let out = String(text);
   for (const source of patterns) {
+    if (!isSafeRedactPattern(source)) continue;
     const pattern = new RegExp(source, "g");
     out = out.replace(pattern, (...args) => {
       const groups = args.at(-1);
