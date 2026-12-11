@@ -24,12 +24,14 @@ from django.db import transaction
 
 from sockets.org_scope import organization_membership_is_active
 from sockets.template_scope import template_workspace_access
+from sockets.workspace_access import workspace_membership_is_active
 
 logger = structlog.get_logger(__name__)
 
 # Close code for a socket whose organization no longer authorizes the user.
 # Shared with the connect refusal and the frontend's no-reconnect list.
 MEMBERSHIP_CLOSE_CODE = 4002
+WORKSPACE_ACCESS_CLOSE_CODE = 4403
 MEMBERSHIP_CHANGED_EVENT = "membership.changed"
 DEFAULT_REVALIDATE_SECONDS = 10
 TEMPLATE_REVALIDATE_SECONDS = 1
@@ -81,7 +83,9 @@ class MembershipSocketGuard:
     Mirrors ``SamlSocketGuard.ensure_live``: deliveries reuse a recent result
     for a short interval, and a notification forces a fresh check. SAML
     sockets are revalidated by their own guard, which already requires an
-    active membership, so only forced checks run for them here.
+    active membership, so deliveries on them reuse the last result here;
+    forced checks and fresh run-boundary checks read the membership for
+    them too.
 
     A forced check that does not complete (for example a database error)
     leaves the socket pending: every delivery, SAML or not, then checks again
@@ -92,6 +96,7 @@ class MembershipSocketGuard:
         self.consumer = consumer
         self.closed = False
         self.template_id: UUID | None = None
+        self.workspace_id: str | None = None
         self._subscription_revision = 0
         self._cached_template_frames = 0
         self._last_validated_at: float | None = None
@@ -117,6 +122,18 @@ class MembershipSocketGuard:
         # Even resubscribing to the same UUID invalidates an in-flight lookup.
         self._subscription_revision += 1
 
+    def set_workspace(self, workspace_id: str | None) -> None:
+        self.workspace_id = str(workspace_id) if workspace_id else None
+        self._subscription_revision += 1
+
+    def _resolved_workspace_id(self) -> str | None:
+        if self.workspace_id is not None:
+            return self.workspace_id
+        if getattr(self.consumer, "scope_mode", None) == "epochs":
+            ws_id = getattr(self.consumer, "workspace_id", None)
+            return str(ws_id) if ws_id else None
+        return None
+
     @property
     def check_version(self) -> tuple[int, int]:
         return self._generation, self._subscription_revision
@@ -124,8 +141,10 @@ class MembershipSocketGuard:
     def mark_validated(self, at: float | None = None) -> None:
         self._last_validated_at = time.monotonic() if at is None else at
 
-    async def ensure_member(self, *, force: bool = False) -> bool:
-        """Return whether the socket may deliver, closing it when it may not."""
+    async def ensure_member(self, *, force: bool = False, fresh: bool = False) -> bool:
+        """Check access. A fresh read skips the cache; a change notification
+        (force) also invalidates checks that were already running.
+        """
 
         if self.closed:
             return False
@@ -135,16 +154,18 @@ class MembershipSocketGuard:
             return False
 
         now = time.monotonic()
-        if force:
-            # Cleared only by a successful check, so an interrupted or failed
-            # check cannot fall back to a cached result.
+        if force or fresh:
+            # A fresh run boundary must read even while delivery may reuse a
+            # positive. Concurrent boundaries do not invalidate one another.
             self._revalidation_pending = True
-            self._generation += 1
+            if force:
+                self._generation += 1
         elif not self._revalidation_pending and self._can_reuse_validation(now):
             return True
 
         version = self.check_version
         template_id = self.template_id
+        workspace_id = self._resolved_workspace_id()
         try:
             # A positive template lookup includes organization membership. A
             # negative (including a vanished template) does not distinguish
@@ -160,6 +181,13 @@ class MembershipSocketGuard:
                 member = await database_sync_to_async(
                     organization_membership_is_active
                 )(user.id, organization_id)
+            workspace_allowed = True
+            if member and workspace_id is not None:
+                if self.closed or version != self.check_version:
+                    return False
+                workspace_allowed = await database_sync_to_async(
+                    workspace_membership_is_active
+                )(user.id, organization_id, workspace_id)
         except Exception as exc:  # noqa: BLE001 - skip delivery until a check succeeds
             self._last_validated_at = None
             logger.warning(
@@ -173,6 +201,9 @@ class MembershipSocketGuard:
             return False
         if not member:
             await self._close()
+            return False
+        if workspace_id is not None and not workspace_allowed:
+            await self._close(code=WORKSPACE_ACCESS_CLOSE_CODE)
             return False
         if template_id is not None and not template_allowed:
             if not await self.consumer._deny_subscription(template_id, version=version):
@@ -193,7 +224,10 @@ class MembershipSocketGuard:
                 return False
             self._cached_template_frames -= 1
             return True
-        if self.consumer.scope.get("auth_scope") is not None:
+        if (
+            self._resolved_workspace_id() is None
+            and self.consumer.scope.get("auth_scope") is not None
+        ):
             return True
         interval = getattr(
             settings, "SOCKET_MEMBERSHIP_REVALIDATE_SECONDS", DEFAULT_REVALIDATE_SECONDS
@@ -206,7 +240,7 @@ class MembershipSocketGuard:
     def stop(self) -> None:
         self.closed = True
 
-    async def _close(self) -> None:
+    async def _close(self, *, code: int = MEMBERSHIP_CLOSE_CODE) -> None:
         if self.closed:
             return
         self.closed = True
@@ -214,5 +248,6 @@ class MembershipSocketGuard:
             "socket_membership_closed",
             organization_id=str(self.consumer.organization_id),
             user_id=str(self.consumer.user.id),
+            close_code=code,
         )
-        await self.consumer.close(code=MEMBERSHIP_CLOSE_CODE)
+        await self.consumer.close(code=code)

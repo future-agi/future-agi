@@ -366,22 +366,26 @@ export default function ChooseStep({
 
   return (
     <Stack spacing={1.5}>
-      <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        Pick a benchmark to import with its own grader and pinned upstream
-        revision.
-      </Typography>
-
+      {/* The intro stays with the search and chips, so the list never
+          scrolls away from what it is for. */}
       <Stack
         spacing={1}
         sx={{
           position: "sticky",
-          top: 0,
+          // Stick over the drawer body's 16px top padding too, so no card
+          // shows above the header; the margin keeps its resting place.
+          top: (theme) => theme.spacing(-2),
+          mt: -2,
           zIndex: 1,
           bgcolor: "background.paper",
-          pt: 0.5,
+          pt: 2.5,
           pb: 1,
         }}
       >
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          Pick a benchmark to import with its own grader and pinned upstream
+          revision.
+        </Typography>
         <TextField
           size="small"
           fullWidth

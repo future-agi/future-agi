@@ -53,32 +53,46 @@ const exactResult = (result = {}) => ({
   ...result,
 });
 
-// The Usage tab's wiring: the picker sets the option and its range (a preset
-// clears the range), and the chart hook reads both. The option doubles as the
-// period, so each pick is its own request even when two send the same bounds.
-function PickerHarness() {
-  const [dateOption, setDateOption] = React.useState("30D");
-  const [dateFilter, setDateFilter] = React.useState(null);
-  useEvalUsageChart("t1", dateOption, dateOption, dateFilter);
+// Connects the date picker to the chart hook as EvalUsageTab does: picking a
+// preset stores that option and drops any stored range, and Done in the Custom
+// popover stores the picked range with the Custom option. Unlike the tab, the
+// option is also passed as the period, so every pick is a separate request
+// even when two picks send the same bounds.
+function UsageDatePickerHarness() {
+  const [option, setOption] = React.useState("30D");
+  const [range, setRange] = React.useState(null);
+  useEvalUsageChart("t1", option, option, range);
+
+  const selectOption = (next) => {
+    setOption(next);
+    if (next !== "Custom") setRange(null);
+  };
+
   return (
     <DateTimeRangePicker
-      dateOption={dateOption}
-      setDateOption={(option) => {
-        setDateOption(option);
-        if (option !== "Custom") setDateFilter(null);
-      }}
-      setParentDateFilter={setDateFilter}
-      dateFilter={dateFilter}
+      dateOption={option}
+      setDateOption={selectOption}
+      setParentDateFilter={setRange}
+      dateFilter={range}
     />
   );
 }
 
-// The params of the first request sent with this period.
-function sentFor(period) {
-  const call = mocks.get.mock.calls.find(
-    ([, options]) => options.params.period === period,
-  );
-  return call?.[1].params;
+// Clicks a picker button, or a button in its Custom popover, by its label.
+const clickPickerButton = (label) =>
+  fireEvent.click(screen.getByRole("button", { name: label }));
+
+// Waits for the first chart request with this period; returns its params.
+async function paramsSentFor(period) {
+  let sent;
+  await waitFor(() => {
+    const request = mocks.get.mock.calls.find(
+      ([, { params }]) => params.period === period,
+    );
+    expect(request).toBeDefined();
+    sent = request[1].params;
+  });
+  return sent;
 }
 
 afterEach(() => {
@@ -185,24 +199,21 @@ describe("useEvalUsage date params", () => {
       expect(new Date(2024, 8, 8).getHours()).toBe(1);
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2024-09-08T18:30:00.000Z"));
-      render(<PickerHarness />, { wrapper: createQueryWrapper() });
+      render(<UsageDatePickerHarness />, { wrapper: createQueryWrapper() });
 
-      fireEvent.click(screen.getByRole("button", { name: "Yesterday" }));
-      await waitFor(() => expect(sentFor("Yesterday")).toBeDefined());
-      expect(sentFor("Yesterday")).toMatchObject({
-        start_date: "2024-09-07T04:00:00.000Z",
-        end_date: "2024-09-08T04:00:00.000Z",
-      });
+      // Yesterday is 7 September, from its 00:00 to 8 September's 01:00.
+      clickPickerButton("Yesterday");
+      const yesterday = await paramsSentFor("Yesterday");
+      expect(yesterday.start_date).toBe("2024-09-07T04:00:00.000Z");
+      expect(yesterday.end_date).toBe("2024-09-08T04:00:00.000Z");
 
-      // Reopening Custom and applying it unedited keeps the same day.
-      fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-      fireEvent.click(screen.getByRole("button", { name: "Done" }));
-      await waitFor(() => expect(sentFor("Custom")).toBeDefined());
-      const picked = sentFor("Yesterday");
-      expect(sentFor("Custom")).toMatchObject({
-        start_date: picked.start_date,
-        end_date: picked.end_date,
-      });
+      // Opening Custom on Yesterday's window and pressing Done without
+      // changing a date sends the same bounds.
+      clickPickerButton("Custom");
+      clickPickerButton("Done");
+      const custom = await paramsSentFor("Custom");
+      expect(custom.start_date).toBe(yesterday.start_date);
+      expect(custom.end_date).toBe(yesterday.end_date);
     } finally {
       // Assigning undefined would set the zone to the string "undefined".
       if (previousZone === undefined) delete process.env.TZ;

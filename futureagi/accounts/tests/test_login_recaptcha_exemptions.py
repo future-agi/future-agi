@@ -1,12 +1,4 @@
-"""Which login requests skip reCAPTCHA.
-
-No email address skips it. Only a request to a local install (Host contains
-"localhost") does, and never on a hosted deployment (CLOUD_DEPLOYMENT set).
-A skip is logged with its reason and nothing else. Installs without
-reCAPTCHA keys keep working: verification is disabled there and passes.
-A refused token on login, refresh or sign-up is logged as a warning, not an
-error.
-"""
+"""Configured reCAPTCHA policy applies to login, refresh and signup."""
 
 import os
 from unittest.mock import MagicMock, patch
@@ -74,8 +66,8 @@ def test_no_email_address_skips_verification(api_client, organization, settings,
 
 @pytest.mark.integration
 @pytest.mark.api
-@pytest.mark.parametrize("deployment", ["US", "eu", "DEV", "staging"])
-def test_localhost_host_is_verified_on_hosted_deployments(
+@pytest.mark.parametrize("deployment", ["US", "eu", "DEV", "staging", ""])
+def test_localhost_host_is_verified_on_all_deployments(
     api_client, organization, settings, deployment
 ):
     settings.CLOUD_DEPLOYMENT = deployment
@@ -89,28 +81,25 @@ def test_localhost_host_is_verified_on_hosted_deployments(
 
 @pytest.mark.integration
 @pytest.mark.api
-@pytest.mark.parametrize("deployment", ["", "  "])
-def test_localhost_host_skips_on_local_installs_and_logs_only_the_reason(
-    api_client, organization, settings, deployment
+@pytest.mark.parametrize("environment,oss", [("local", False), ("test", True)])
+def test_signup_checks_configured_policy_before_creating_an_account(
+    db, api_client, environment, oss
 ):
-    settings.CLOUD_DEPLOYMENT = deployment
-    _account(organization, "member@example.com")
+    email = "new-member@example.test"
     with (
-        patch("accounts.views.user.verify_recaptcha") as verify,
-        capture_logs() as logs,
+        patch.dict(os.environ, {"ENV_TYPE": environment}),
+        patch("accounts.views.signup.is_oss", return_value=oss),
+        patch("accounts.views.signup.verify_recaptcha", return_value=False) as verify,
     ):
-        response = _login(api_client, "member@example.com", host="localhost:8000")
+        response = api_client.post(
+            "/accounts/signup/",
+            {"email": email, "full_name": "New Member", "recaptcha_response": "token"},
+            format="json",
+        )
 
-    verify.assert_not_called()
-    assert "LOGIN_RECAPTCHA_FAILED" not in response.content.decode()
-    skipped = [e for e in logs if e["event"] == "login_recaptcha_skipped"]
-    assert skipped == [
-        {
-            "event": "login_recaptcha_skipped",
-            "reason": "local_host",
-            "log_level": "info",
-        }
-    ]
+    verify.assert_called_once_with("token", action="signup")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert not User.objects.filter(email=email).exists()
 
 
 @pytest.mark.integration
@@ -128,21 +117,34 @@ def test_install_without_recaptcha_keys_still_signs_in(
 
 @pytest.mark.integration
 @pytest.mark.api
-@pytest.mark.parametrize("deployment", ["US", "DEV"])
-def test_token_refresh_does_not_skip_on_hosted_localhost(
-    api_client, settings, deployment
+@pytest.mark.parametrize(
+    "deployment,host,local_hint",
+    [
+        ("US", "localhost:8000", False),
+        ("", "localhost:8000", False),
+        ("DEV", "app.example.com", True),
+    ],
+)
+def test_refresh_always_checks_configured_policy(
+    api_client, settings, deployment, host, local_hint
 ):
     settings.CLOUD_DEPLOYMENT = deployment
+    settings.DEBUG = True
     with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
         response = api_client.post(
             "/accounts/token/refresh/",
-            {"refresh": "not-a-token", "recaptcha_response": "token"},
+            {
+                "refresh": "not-a-token",
+                "recaptcha_response": "token",
+                "localhost_bypass": local_hint,
+            },
             format="json",
-            HTTP_HOST="localhost:8000",
+            HTTP_HOST=host,
         )
 
-    verify.assert_called_once()
+    verify.assert_called_once_with("token", action="refresh")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["result"] == "Verification failed."
 
 
 # A refused token is the client's outcome, not a server fault: each view logs

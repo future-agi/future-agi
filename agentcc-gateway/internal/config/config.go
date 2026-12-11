@@ -513,7 +513,8 @@ type ProviderConfig struct {
 // ProviderCredentials lists the credential values of every configured
 // provider: API keys, AWS secret keys and session tokens, the private key of
 // a Google service account, and the values of headers whose name marks a
-// credential (with the token alone as well, for a "Bearer <token>" value).
+// credential (with the token alone as well, for a value that follows a known
+// scheme such as "Bearer <token>").
 // The gateway removes them from the error text it records, since an upstream
 // can quote its key back.
 func (c *Config) ProviderCredentials() []string {
@@ -533,8 +534,8 @@ func (c *Config) ProviderCredentials() []string {
 				continue
 			}
 			out = append(out, value)
-			if _, token, ok := strings.Cut(value, " "); ok {
-				out = append(out, strings.TrimSpace(token))
+			if token := schemeToken(value); token != "" {
+				out = append(out, token)
 			}
 		}
 	}
@@ -602,10 +603,49 @@ func (c *Config) AgentCredentials() []string {
 	return out
 }
 
+// credentialSchemes are the authorization schemes after which a header value
+// carries the token as its second word.
+var credentialSchemes = []string{"bearer", "basic", "token", "apikey", "digest", "key"}
+
+// nonCredentialHeaderSuffixes end the names of headers that carry an
+// identifier, a type, a version or a limit rather than a credential.
+var nonCredentialHeaderSuffixes = []string{
+	"-id", "-type", "-scheme", "-version", "-scope", "-scopes", "-limit", "-budget",
+}
+
+// nonCredentialHeaderNames are exact header names known to carry no
+// credential. Only whole names are listed, never a prefix.
+var nonCredentialHeaderNames = []string{"idempotency-key", "x-portkey-provider"}
+
+// schemeToken returns the token of a "<scheme> <token>" header value when the
+// scheme is a known one, or "" otherwise.
+func schemeToken(value string) string {
+	scheme, token, ok := strings.Cut(value, " ")
+	if !ok {
+		return ""
+	}
+	for _, known := range credentialSchemes {
+		if strings.EqualFold(scheme, known) {
+			return strings.TrimSpace(token)
+		}
+	}
+	return ""
+}
+
 // credentialHeaderName reports whether a configured header carries a
 // credential, such as Authorization, x-api-key or api-key.
 func credentialHeaderName(name string) bool {
-	lower := strings.ToLower(name)
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, known := range nonCredentialHeaderNames {
+		if lower == known {
+			return false
+		}
+	}
+	for _, suffix := range nonCredentialHeaderSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
+	}
 	for _, needle := range []string{"auth", "key", "token", "secret", "password", "credential", "signature", "cookie"} {
 		if strings.Contains(lower, needle) {
 			return true
@@ -622,11 +662,12 @@ type LoggingConfig struct {
 
 // RequestLoggingConfig controls per-request trace logging.
 type RequestLoggingConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	IncludeBodies bool     `yaml:"include_bodies" json:"include_bodies"`
-	BufferSize    int      `yaml:"buffer_size" json:"buffer_size"`
-	Workers       int      `yaml:"workers" json:"workers"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths"`
+	Enabled       bool          `yaml:"enabled" json:"enabled"`
+	IncludeBodies bool          `yaml:"include_bodies" json:"include_bodies"`
+	BufferSize    int           `yaml:"buffer_size" json:"buffer_size"`
+	Workers       int           `yaml:"workers" json:"workers"`
+	ExcludePaths  []string      `yaml:"exclude_paths" json:"exclude_paths"`
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
 }
 
 // CostTrackingConfig controls per-request cost calculation.
@@ -1040,6 +1081,10 @@ type OTelConfig struct {
 	// empty means "http/protobuf".
 	Protocol string `yaml:"protocol" json:"protocol"`
 
+	// FlushInterval overrides how often buffered spans flush to the collector.
+	// Zero keeps the exporter's default (5s).
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
 	// environment rather than in this file.
@@ -1127,7 +1172,8 @@ type AlertChannelConfig struct {
 }
 
 type AdminConfig struct {
-	Token string `yaml:"token" json:"-"`
+	Token         string `yaml:"token" json:"-"`
+	PreviousToken string `yaml:"previous_token" json:"-"`
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -1180,7 +1226,7 @@ const EnvAllowPrivateProviderURLs = "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS"
 // plane (not the ones in this file's providers section, which are trusted).
 type OrgProvidersConfig struct {
 	// AllowPrivateURLs lets an org provider's base_url point at private and
-	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, and host names such
+	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, fec0::/10, and host names such
 	// as Docker service names that resolve to them): a local Ollama or vLLM.
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
@@ -1582,8 +1628,11 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_LOG_LEVEL"); v != "" {
 		cfg.Logging.Level = v
 	}
-	if v := os.Getenv("AGENTCC_ADMIN_TOKEN"); v != "" {
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
 		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
 	}
 	envDuration("AGENTCC_DEFAULT_REQUEST_TIMEOUT", &cfg.Server.DefaultRequestTimeout)
 	envDuration("AGENTCC_MAX_REQUEST_TIMEOUT", &cfg.Server.MaxRequestTimeout)
@@ -1631,6 +1680,8 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
+	envDuration("AGENTCC_LOG_FLUSH_INTERVAL", &cfg.Logging.RequestLogging.FlushInterval)
+	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}

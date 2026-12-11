@@ -1,11 +1,14 @@
 """Training on a ready environment straight from the catalogue: no copy and no lock of the
 organization's own; the release's own stable split, and sessions record the release."""
 
+import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease, RlSession
+from simulate.selectors import rl_ready
 from simulate.services import harness_releases, rl_sessions
 from simulate.tests.test_rl_front_door import (
     BASE,
@@ -365,3 +368,85 @@ class TestReadySessionsSafety:
             row["session_id"]
             for row in trainer.get(f"{BASE}/sessions").json()["sessions"]
         ]
+
+    def test_withheld_world_not_listed(self, trainer, ready, settings):
+        settings.RL_READY_WITHHELD = [ENV]
+        listed = trainer.get(f"{BASE}/list_environments").json()
+        assert READY not in listed
+
+    def test_withheld_world_session_refused(self, trainer, ready, settings):
+        settings.RL_READY_WITHHELD = [ENV]
+        response = trainer.post(f"{BASE}/{READY}/tasks", {"split": "train"})
+        assert response.status_code == 404
+
+    def test_withheld_full_ready_name_matches(self, trainer, ready, settings):
+        settings.RL_READY_WITHHELD = [READY]
+        listed = trainer.get(f"{BASE}/list_environments").json()
+        assert READY not in listed
+        response = trainer.post(f"{BASE}/{READY}/tasks", {"split": "train"})
+        assert response.status_code == 404
+
+    def test_withheld_world_keeps_running_sessions_visible_in_ready_rl_access(
+        self, trainer, ready, provider, settings, user, workspace
+    ):
+        session_id = _open(trainer, READY)
+        assert (
+            _create(
+                trainer, session_id, {"split": "train", "index": 0}, env=READY
+            ).status_code
+            == 200
+        )
+
+        settings.RL_READY_WITHHELD = [READY]
+        client = _Client()
+        client.force_authenticate(user=user)
+        response = client.get(
+            f"/simulate/api/rl-access/ready/{ready.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert response.status_code == 200
+        body = response.json()
+        body = body.get("result", body)
+        assert [row["session_id"] for row in body["sessions"]] == [session_id]
+
+        # Once no live sessions remain on the withheld world, the access view 404s.
+        RlSession.no_workspace_objects.filter(id=session_id).update(
+            state=RlSession.State.CLOSED
+        )
+        after_close = client.get(
+            f"/simulate/api/rl-access/ready/{ready.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert after_close.status_code == 404
+
+    def test_ready_access_release_selector_filters_withheld_without_live_sessions(
+        self, trainer, ready, provider, settings, user, workspace
+    ):
+        fake_request = SimpleNamespace(
+            user=user, workspace=workspace, auth=None, META={}
+        )
+        # Not withheld: visible even with no live sessions.
+        found = rl_ready.ready_access_release(fake_request, ready.id)
+        assert found is not None
+        assert found[0].id == ready.id
+        assert list(found[1]) == []
+
+        session_id = _open(trainer, READY)
+        assert (
+            _create(
+                trainer, session_id, {"split": "train", "index": 0}, env=READY
+            ).status_code
+            == 200
+        )
+
+        # Withheld with a live session: still returned with that session.
+        settings.RL_READY_WITHHELD = [READY]
+        found_live = rl_ready.ready_access_release(fake_request, ready.id)
+        assert found_live is not None
+        assert [s.id for s in found_live[1]] == [uuid.UUID(session_id)]
+
+        # Withheld with only closed sessions: filtered out (returns None).
+        RlSession.no_workspace_objects.filter(id=session_id).update(
+            state=RlSession.State.CLOSED
+        )
+        assert rl_ready.ready_access_release(fake_request, ready.id) is None

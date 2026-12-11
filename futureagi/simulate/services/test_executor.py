@@ -249,6 +249,7 @@ except ImportError:
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
+from model_hub.utils.eval_input_validation import MissingEvalInputError
 from model_hub.views.utils.evals import run_eval_func
 from sdk.utils.helpers import _get_api_call_type
 from simulate.constants.persona_prompt_guides import (
@@ -316,6 +317,7 @@ from simulate.temporal.activities.xl import (
 from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
+    record_missing_eval_input,
     set_processing_skip_metadata,
 )
 from simulate.utils.recording_sources import RECORDING_KEYS
@@ -381,6 +383,8 @@ class TestExecutor:
     Original purpose: Service to execute test runs with multiple scenarios.
     Handles the orchestration of running scenarios, monitoring calls, and collecting results.
     """
+
+    __test__ = False
 
     def __init__(
         self,
@@ -3228,46 +3232,54 @@ class TestExecutor:
             transcript_data = transcript_object.get("transcripts")
 
             if transcript_data:
-                # Delete existing transcripts to avoid duplicates
-                CallTranscript.all_objects.filter(
-                    call_execution=call_execution
-                ).delete()
+                # Delete and recreate in one transaction so a concurrent
+                # reader sees the old transcript or the complete new one.
+                with transaction.atomic():
+                    # Delete existing transcripts to avoid duplicates
+                    CallTranscript.all_objects.filter(
+                        call_execution=call_execution
+                    ).delete()
 
-                # Store new transcripts
-                for item in transcript_data:
-                    try:
-                        # Use the actual timing data from Vapi
-                        start_time_ms = item.get("start_time_ms", 0)
-                        end_time_ms = item.get("end_time_ms", 0)
+                    # Store new transcripts
+                    for item in transcript_data:
+                        try:
+                            # Use the actual timing data from Vapi
+                            start_time_ms = item.get("start_time_ms", 0)
+                            end_time_ms = item.get("end_time_ms", 0)
 
-                        # Map speaker role to our choices
-                        speaker_role = item.get("speaker_role", "unknown")
-                        if speaker_role == "user":
-                            speaker_role = CallTranscript.SpeakerRole.USER
-                        elif speaker_role == "bot":
-                            speaker_role = CallTranscript.SpeakerRole.ASSISTANT
-                        elif speaker_role == "system":
-                            speaker_role = CallTranscript.SpeakerRole.SYSTEM
-                        elif speaker_role == "tool_calls":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
-                        elif speaker_role == "tool_call_result":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALL_RESULT
-                        else:
-                            speaker_role = CallTranscript.SpeakerRole.UNKNOWN
+                            # Map speaker role to our choices
+                            speaker_role = item.get("speaker_role", "unknown")
+                            if speaker_role == "user":
+                                speaker_role = CallTranscript.SpeakerRole.USER
+                            elif speaker_role == "bot":
+                                speaker_role = CallTranscript.SpeakerRole.ASSISTANT
+                            elif speaker_role == "system":
+                                speaker_role = CallTranscript.SpeakerRole.SYSTEM
+                            elif speaker_role == "tool_calls":
+                                speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
+                            elif speaker_role == "tool_call_result":
+                                speaker_role = (
+                                    CallTranscript.SpeakerRole.TOOL_CALL_RESULT
+                                )
+                            else:
+                                speaker_role = CallTranscript.SpeakerRole.UNKNOWN
 
-                        CallTranscript.objects.create(
-                            call_execution=call_execution,
-                            speaker_role=speaker_role,
-                            content=item.get("content", ""),
-                            start_time_ms=start_time_ms,
-                            end_time_ms=end_time_ms,
-                            confidence_score=item.get("confidence_score", 1.0),
-                        )
-                    except Exception as e:
-                        logger.error(f"Error creating transcript record: {str(e)}")
-                        traceback.print_exc()
+                            # Savepoint: a failed row must not abort the
+                            # outer transaction.
+                            with transaction.atomic():
+                                CallTranscript.objects.create(
+                                    call_execution=call_execution,
+                                    speaker_role=speaker_role,
+                                    content=item.get("content", ""),
+                                    start_time_ms=start_time_ms,
+                                    end_time_ms=end_time_ms,
+                                    confidence_score=item.get("confidence_score", 1.0),
+                                )
+                        except Exception as e:  # noqa: BLE001 - row skipped
+                            logger.error(f"Error creating transcript record: {str(e)}")
+                            traceback.print_exc()
 
-                # Perform branch analysis
+                # Perform branch analysis on the committed transcript
                 analyzer = BranchDeviationAnalyzer()
                 analysis = analyzer.analyze_call_execution_branch(call_execution)
 
@@ -4262,6 +4274,15 @@ class TestExecutor:
                 # when multiple async tasks complete simultaneously
                 try:
                     with transaction.atomic():
+                        # The run row before the call row, as the harness eval
+                        # queue and unstamp paths take them; the completion
+                        # check below updates the run while the call is held.
+                        (
+                            TestExecution.objects.select_for_update()
+                            .filter(id=call_execution.test_execution_id)
+                            .values_list("id", flat=True)
+                            .first()
+                        )
                         # Refresh again with select_for_update to get latest state
                         call_execution_locked = (
                             CallExecution.objects.select_for_update().get(
@@ -4545,7 +4566,10 @@ class TestExecutor:
     def _after_run_completed(self, test_execution_id):
         """Live update for a run the settle just completed."""
         try:
+            from simulate.models import AgentFixIssueJob, HostedHarnessJob
             from simulate.utils.websocket_notifications import (
+                notify_epoch_update,
+                notify_issue_epoch_update,
                 notify_simulation_update,
             )
 
@@ -4557,6 +4581,42 @@ class TestExecutor:
                 run_test_id=str(execution.run_test_id),
                 test_execution_id=str(execution.id),
             )
+            harness_job = (
+                HostedHarnessJob.no_workspace_objects.filter(
+                    test_execution_id=test_execution_id
+                )
+                .select_related("fix_run", "graded_for")
+                .first()
+            )
+            if harness_job is not None:
+                target = harness_job.graded_for or harness_job.fix_run
+                if target is not None and (
+                    harness_job.graded_for_id is not None
+                    or harness_job.graded_at is not None
+                ):
+                    notify_epoch_update(
+                        fix_run_id=target.id,
+                        organization_id=target.organization_id,
+                        environment_id=target.environment_id,
+                        workspace_id=target.workspace_id,
+                        event="eval_grading_updated",
+                        state=str(target.state),
+                        stage=str(target.stage or ""),
+                        step=str(target.step or ""),
+                    )
+                issue_job = AgentFixIssueJob.no_workspace_objects.filter(
+                    baseline_run_id=harness_job.id,
+                    fix_run__isnull=True,
+                    ending__isnull=True,
+                ).first()
+                if issue_job is not None:
+                    notify_issue_epoch_update(
+                        job_id=issue_job.id,
+                        organization_id=issue_job.organization_id,
+                        environment_id=issue_job.environment_id,
+                        workspace_id=issue_job.workspace_id,
+                        fix_run_id=issue_job.fix_run_id,
+                    )
         except Exception:
             logger.exception(
                 "simulate_run_completed_hooks_failed",
@@ -5794,6 +5854,15 @@ class TestExecutor:
         except EvaluationDenied as denial:
             record_evaluation_denial(call_execution, eval_config, denial)
             raise
+        except MissingEvalInputError as missing:
+            # An empty input on this call: not graded, and not an error.
+            record_missing_eval_input(call_execution, eval_config, missing)
+            logger.info(
+                "simulate_eval_input_missing",
+                call_execution_id=str(call_execution.id),
+                eval_config_id=str(eval_config.id),
+                fields=list(missing.fields),
+            )
         except Exception as e:
             logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
 

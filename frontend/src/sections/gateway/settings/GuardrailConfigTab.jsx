@@ -15,7 +15,11 @@ import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import InheritedBadge from "../components/InheritedBadge";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-import { GUARDRAIL_CHECKS } from "./guardrailChecks";
+import {
+  GUARDRAIL_CHECKS,
+  MASK_ACTION_WARNING,
+  storedCheckKey,
+} from "./guardrailChecks";
 
 // Future AGI star logo as inline SVG icon
 const FutureAGIIcon = ({ size = 20, enabled }) => (
@@ -753,22 +757,43 @@ function checksArrayToObject(checks) {
     const originalName = check.name;
     if (!originalName) continue;
     const catalogName = RULE_TO_CATALOG[originalName] || originalName;
-    normalized[catalogName] = {
-      ...check,
-      _originalName: originalName,
-    };
+    const entry = { ...check, _originalName: originalName };
+    // The gateway reads a list entry's `threshold`. The card, the check editor
+    // and the Rules save read `confidence_threshold`, so carry it over.
+    const { threshold } = entry;
+    delete entry.threshold;
+    if (threshold !== undefined && threshold !== null) {
+      entry.confidence_threshold = threshold;
+    }
+    normalized[catalogName] = entry;
   }
 
   return normalized;
 }
 
 /**
+ * The gateway reads `timeout_ms` and uses its own default unless the value is
+ * positive. A camelCase `timeoutMs` is renamed and a cleared value (0 or
+ * empty) is dropped, so the field shows the value a save sends.
+ */
+function withCanonicalTimeout(raw) {
+  const result = { ...raw };
+  const timeout = result.timeout_ms ?? result.timeoutMs;
+  delete result.timeout_ms;
+  delete result.timeoutMs;
+  if (Number(timeout) > 0) result.timeout_ms = timeout;
+  return result;
+}
+
+/**
  * Convert org-config "rules" array to "checks" object map that the UI uses.
  * Handles both formats: { rules: [...] } and { checks: { ... } }.
  */
-function normalizeGuardrails(raw) {
-  if (!raw) return { checks: {} };
-  // Already has checks as object map — use it directly
+function normalizeGuardrails(input) {
+  if (!input) return { checks: {} };
+  const raw = withCanonicalTimeout(input);
+  // Already has checks as object map — use it directly. Alias keys are kept:
+  // cards find them with storedCheckKey, and saves keep the stored name.
   if (
     raw.checks &&
     typeof raw.checks === "object" &&
@@ -812,6 +837,16 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
 
   const handlePipelineChange = (field, value) => {
     onChange({ ...config, [field]: value });
+  };
+
+  // An emptied field means unset, so the gateway uses its default. Only whole
+  // positive milliseconds are saved as an override.
+  const handleTimeoutChange = (value) => {
+    const next = { ...config };
+    delete next.timeout_ms;
+    const ms = Math.round(Number(value));
+    if (Number.isSafeInteger(ms) && ms > 0) next.timeout_ms = ms;
+    onChange(next);
   };
 
   const handleEdit = (checkName, meta) => {
@@ -863,7 +898,9 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
   };
 
   const renderCheckCard = ({ name, label, icon }, meta) => {
-    const check = checks[name];
+    // Edits, toggles and resets use the stored key, which may be an alias.
+    const key = storedCheckKey(checks, name);
+    const check = checks[key];
     const isCustom = Boolean(check);
     const enabled = check?.enabled ?? false;
     const action = check?.action || "block";
@@ -903,16 +940,16 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             <Switch
               size="small"
               checked={enabled}
-              onChange={(e) => handleToggleCheck(name, e.target.checked, meta)}
+              onChange={(e) => handleToggleCheck(key, e.target.checked, meta)}
             />
-            <IconButton size="small" onClick={() => handleEdit(name, meta)}>
+            <IconButton size="small" onClick={() => handleEdit(key, meta)}>
               <Iconify icon="solar:pen-linear" width={20} />
             </IconButton>
             {isCustom && (
               <Button
                 size="small"
                 color="inherit"
-                onClick={() => handleResetCheck(name)}
+                onClick={() => handleResetCheck(key)}
               >
                 Reset
               </Button>
@@ -938,6 +975,15 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
               </Typography>
             )}
           </Stack>
+        )}
+        {action === "mask" && (
+          <Typography
+            variant="caption"
+            color="status.warning.fg"
+            sx={{ display: "block", mt: 0.5, pl: 3.5 }}
+          >
+            {MASK_ACTION_WARNING}
+          </Typography>
         )}
       </Section>
     );
@@ -982,9 +1028,11 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             size="small"
             label="Timeout (ms)"
             type="number"
-            value={config.timeout_ms ?? config.timeoutMs ?? 5000}
-            onChange={(e) =>
-              handlePipelineChange("timeout_ms", Number(e.target.value))
+            value={config.timeout_ms ?? ""}
+            onChange={(e) => handleTimeoutChange(e.target.value)}
+            inputProps={{ min: 1, step: 1 }}
+            helperText={
+              config.timeout_ms === undefined ? "Gateway default" : undefined
             }
             sx={{ width: 120 }}
           />
