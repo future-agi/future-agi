@@ -312,7 +312,8 @@ def _migrate_legacy_observation_span(
         attname = getattr(rel.field, "attname", None)
         if not attname:
             continue
-        models.QuerySet(model=rel.related_model, using="default").filter(
+        related_model = cast(type[models.Model], rel.related_model)
+        models.QuerySet(model=related_model, using="default").filter(
             **{attname: legacy_id}
         ).update(**{attname: new_id})
     legacy_qs.delete()
