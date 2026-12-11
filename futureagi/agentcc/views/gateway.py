@@ -430,7 +430,7 @@ def _guardrail_check_fields(guardrail_config):
 
 
 def _require_supported_remediation(entry, name):
-    """Raise ValueError if an enabled builtin check has an unsupported remediation.
+    """Raise SettingsRefused if an enabled builtin check's remediation is unsupported.
 
     The same rule, and message, as the org-config serializer; a disabled
     check, a missing remediation and a custom check are left as they are.
@@ -438,7 +438,7 @@ def _require_supported_remediation(entry, name):
     if not isinstance(entry, dict):
         return
     if reason := guardrails_remediation_error({"rules": [{**entry, "name": name}]}):
-        raise ValueError(reason)
+        raise SettingsRefused(reason)
 
 
 def _require_runnable_check(entry, path, name, lookups=None):
