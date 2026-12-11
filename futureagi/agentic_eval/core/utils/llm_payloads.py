@@ -13,7 +13,6 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Union
 
-import requests
 import structlog
 
 from agentic_eval.core.utils.model_config import LiteLlmProvider
@@ -243,8 +242,8 @@ def build_pdf_content(
 
     - OpenAI: `file_data` (data URL) is required.
     - Vertex: `file_id` is required (must be a remotely accessible URL).
-    - Bedrock Anthropic: prefer `file_data` (data URL). If only `file_id` is provided and it
-      is a URL, we download and inline it as `file_data` to avoid Bedrock URL limitations.
+    - Bedrock Anthropic: prefer `file_data` (data URL) via `pdf_input`, or pass
+      `file_id` directly.
     """
     p = _provider_value(provider)
     if p == LiteLlmProvider.OPENAI.value:
@@ -305,23 +304,6 @@ def build_pdf_content(
                 },
             }
 
-        if file_id and str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
-            r.raise_for_status()
-            pdf_data_url = (
-                f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
-            )
-            return {
-                "type": "file",
-                "file": {
-                    "filename": filename,
-                    "file_data": pdf_data_url,
-                    "format": mime_type,
-                },
-            }
-
         if file_id:
             # Last resort: let LiteLLM try to route `file_id` (may fail on Bedrock for some URLs).
             return {"type": "file", "file": {"file_id": file_id, "format": mime_type}}
@@ -333,41 +315,6 @@ def build_pdf_content(
     raise NotImplementedError(
         f"Direct PDF payload not supported for provider={p}; extract text/OCR and send as text instead."
     )
-
-
-def build_file_reference_content(
-    *,
-    provider: Union[str, LiteLlmProvider],
-    file_id: str,
-    mime_type: str,
-) -> ContentBlock:
-    """
-    Generic reference to a remotely accessible file, for providers that support `file_id` references.
-    """
-    p = _provider_value(provider)
-    if p == LiteLlmProvider.VERTEX_AI.value:
-        return {"type": "file", "file": {"file_id": file_id, "format": mime_type}}
-    if p == LiteLlmProvider.ANTHROPIC.value:
-        # If it's a URL, omit `format` so LiteLLM can infer document_url.
-        if str(file_id).startswith(("http://", "https://")):
-            return {"type": "file", "file": {"file_id": file_id}}
-        return {"type": "file", "file": {"file_id": file_id, "format": mime_type}}
-    if p == LiteLlmProvider.AWS_BEDROCK_ANTHROPIC.value:
-        # Prefer inlining for Bedrock Claude to avoid URL limitations.
-        if str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
-            r.raise_for_status()
-            data_url = (
-                f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
-            )
-            return {
-                "type": "file",
-                "file": {"file_data": data_url, "format": mime_type},
-            }
-        return {"type": "file", "file": {"file_id": file_id, "format": mime_type}}
-    raise NotImplementedError(f"File reference payload not supported for provider={p}")
 
 
 def build_user_message(content: Sequence[ContentBlock]) -> Message:
