@@ -243,7 +243,7 @@ def _policy_checks(raw: object) -> object:
 
 
 def _policy_key_ids(
-    policy: dict[str, Any], organization: object
+    policy: dict[str, Any], organization: Any
 ) -> tuple[object, list[str]]:
     """The policy's key refs as the key-policy API names them, and the refs
     that did not name a gateway key ID of the organization."""
