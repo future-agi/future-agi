@@ -7,6 +7,7 @@ from tfc.utils.api_serializers import (
     ApiErrorObjectSerializer,
     ApiErrorResponseSerializer,
 )
+from tfc.utils.email_fields import IDNAEmailField
 from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
@@ -110,7 +111,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     # Switching from email to webhook explicitly clears the email channel.
     notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False, allow_empty=True
+        child=IDNAEmailField(), required=False, allow_empty=True
     )
 
     class Meta:
