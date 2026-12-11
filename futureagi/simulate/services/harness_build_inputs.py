@@ -489,7 +489,7 @@ def validate_and_apply_build_inputs(
 
     with transaction.atomic():
         locked = (
-            HostedHarnessJob.no_workspace_objects.select_for_update()
+            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
             .select_related("agent_version__agent_definition")
             .get(id=job.id)
         )

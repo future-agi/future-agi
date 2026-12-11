@@ -120,6 +120,13 @@ const RESUME_STAGE_DEFAULT_STEP = {
   checks: "connecting_agent",
 };
 
+export function atLeastResumePoint(step, status) {
+  const resumeStep = stepOfStage(
+    RESUME_STAGE_DEFAULT_STEP[status?.checkpoint?.resume_stage],
+  );
+  return step && resumeStep && resumeStep.no > step.no ? resumeStep : step;
+}
+
 export function stoppedStep(status, { events, outputs, designApproved } = {}) {
   let step = null;
   if (
@@ -217,14 +224,17 @@ export function phaseRows(
 ) {
   const phases = buildPhases(readsAgent || step.phase === "agent");
   const at = phases.findIndex((phase) => phase.id === step.phase);
-  const keptPhaseSet = retryFrom ? KEPT_PHASES_BY_RESUME[retryFrom] || null : null;
+  const keptPhaseSet = retryFrom
+    ? KEPT_PHASES_BY_RESUME[retryFrom] || null
+    : null;
   return phases.map((phase, index) => {
     const steps = BUILD_STEPS.filter((one) => one.phase === phase.id);
     const base = { id: phase.id, label: phase.label, range: rangeOf(steps) };
     if (index < at) {
       const made = madeNote(phase.id, counts);
       const isPhaseKept =
-        stopped && (kept || Boolean(keptPhaseSet && keptPhaseSet.has(phase.id)));
+        stopped &&
+        (kept || Boolean(keptPhaseSet && keptPhaseSet.has(phase.id)));
       const word = isPhaseKept ? "Kept" : "Done";
       return {
         ...base,
@@ -380,8 +390,8 @@ export function stopSentence(status, step) {
   }
   if (kind === "agentCode") {
     return (
-      status?.failure_summary?.title ||
       status?.failure_summary?.message ||
+      status?.failure_summary?.title ||
       words.agentCode
     );
   }

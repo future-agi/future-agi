@@ -168,12 +168,36 @@ def _normalize_member_path(name: str) -> str:
     return cleaned.lstrip("/")
 
 
-def inspect_checkpoint_artifacts(archive_bytes: bytes) -> dict[str, bool]:
+def _scenarios_complete(
+    index_bytes: bytes | None, scenario_files: set[str], expected: int | None
+) -> bool:
+    """Whether every scenario the index lists has its files, and the planned count is met.
+
+    A stop in the middle of scenario authoring leaves an index and a few scenario folders,
+    which must not be taken as a finished step.
+    """
+    if not index_bytes or not scenario_files:
+        return False
+    try:
+        index = json.loads(index_bytes)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(index, list):
+        return False
+    names = {str(one.get("name")) for one in index if isinstance(one, dict)}
+    if not names or not names <= scenario_files:
+        return False
+    return expected is None or expected <= 0 or len(names) >= expected
+
+
+def inspect_checkpoint_artifacts(
+    archive_bytes: bytes, *, expected_scenarios: int | None = None
+) -> dict[str, bool]:
     """Inspect a gzipped tar archive of ``/work/authoring`` to see which milestones exist."""
     has_contract = False
     has_world = False
-    has_scenarios_index = False
-    has_scenario_file = False
+    scenarios_index_bytes: bytes | None = None
+    scenario_files: set[str] = set()
     try:
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
             for member in tar.getmembers():
@@ -188,13 +212,14 @@ def inspect_checkpoint_artifacts(archive_bytes: bytes) -> dict[str, bool]:
                 ) and member.size > 0:
                     has_world = True
                 elif path == "scenarios.json" and member.size > 0:
-                    has_scenarios_index = True
+                    extracted = tar.extractfile(member)
+                    scenarios_index_bytes = extracted.read() if extracted else None
                 elif (
                     path.startswith("scenarios/")
                     and path.endswith("/scenario.json")
                     and member.size > 0
                 ):
-                    has_scenario_file = True
+                    scenario_files.add(path.split("/")[1])
     except (tarfile.TarError, OSError, EOFError):
         return {
             "has_contract": False,
@@ -204,12 +229,17 @@ def inspect_checkpoint_artifacts(archive_bytes: bytes) -> dict[str, bool]:
     return {
         "has_contract": has_contract,
         "has_world": has_world,
-        "has_scenarios": has_scenarios_index and has_scenario_file,
+        "has_scenarios": _scenarios_complete(
+            scenarios_index_bytes, scenario_files, expected_scenarios
+        ),
     }
 
 
 def infer_resume_stage(
-    archive_bytes: bytes, *, requested_stage: str | None = None
+    archive_bytes: bytes,
+    *,
+    requested_stage: str | None = None,
+    expected_scenarios: int | None = None,
 ) -> ResumePoint:
     """Determine the safest resume stage verified by the actual checkpoint archive.
 
@@ -217,7 +247,9 @@ def infer_resume_stage(
     ``requested_stage`` is explicitly earlier (for example, the build paused during
     ``world`` or ``scenarios``), honors the requested stage.
     """
-    artifacts = inspect_checkpoint_artifacts(archive_bytes)
+    artifacts = inspect_checkpoint_artifacts(
+        archive_bytes, expected_scenarios=expected_scenarios
+    )
     if artifacts["has_contract"] and artifacts["has_world"] and artifacts["has_scenarios"]:
         verified_max: ResumePoint = "validation"
     elif artifacts["has_contract"] and artifacts["has_world"]:
@@ -488,7 +520,9 @@ def park_build_for_input(
             )
         validate_workspace_archive(checkpoint_bytes)
         resume_stage = infer_resume_stage(
-            checkpoint_bytes, requested_stage=sanitized.get("resume_stage")
+            checkpoint_bytes,
+            requested_stage=sanitized.get("resume_stage"),
+            expected_scenarios=job.scenario_count,
         )
         with transaction.atomic():
             locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -603,7 +637,9 @@ def save_partial_failure_checkpoint(
         validate_workspace_archive(checkpoint_bytes)
     except Exception:
         return None
-    resume_stage = infer_resume_stage(checkpoint_bytes)
+    resume_stage = infer_resume_stage(
+        checkpoint_bytes, expected_scenarios=job.scenario_count
+    )
     if resume_stage == "start":
         return None
 
@@ -847,13 +883,19 @@ _SECRET_VALUE_LIKE_RE = re.compile(
     r"(?:sk-[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._\-]{16,})"
 )
 
-_AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+_SECRET_MATERIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"generated_runtime_secret_material_detected:.*"),
         "A hardcoded secret or key-like string was detected in your agent repository.",
     ),
+)
+
+_AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    *_SECRET_MATERIAL_PATTERNS,
     (
-        re.compile(r"runtime_node_package_manager_missing.*"),
+        re.compile(
+            r"(?:runtime_node_package_manager_missing|runtime_node_lock_required).*"
+        ),
         "Your Node.js agent repository is missing a valid package.json or lockfile.",
     ),
     (
@@ -973,6 +1015,7 @@ _CODE_OWNER_CODES = frozenset(
         "bundle_secret_material_detected",
         "generated_runtime_secret_material_detected",
         "runtime_node_package_manager_missing",
+        "runtime_node_lock_required",
         "runtime_dockerfile_unsupported",
         "managed_name_unsupported",
         "component_ambiguous",
@@ -1003,26 +1046,29 @@ def _sanitize_excerpt(text: str) -> str:
     return cleaned.strip()
 
 
-def _extract_code_evidence(raw_texts: list[str]) -> tuple[str | None, str | None]:
+def _extract_code_evidence(
+    raw_texts: list[str],
+    patterns: tuple[tuple[re.Pattern[str], str], ...] = _AGENT_CODE_ERROR_PATTERNS,
+) -> tuple[str | None, str | None]:
     """Return ``(friendly_message, sanitized_excerpt)`` for recognizable user-code errors."""
     for text in raw_texts:
         if not text:
             continue
         lines = [line.strip() for line in text.splitlines() if line.strip()]
-        for idx, line in enumerate(lines):
-            for pattern, friendly in _AGENT_CODE_ERROR_PATTERNS:
-                if pattern.search(line):
-                    # Include the preceding File/at line if it references user source for context.
-                    snippet_lines: list[str] = []
-                    if idx > 0 and (
-                        "File " in lines[idx - 1]
-                        or "/work/source/" in lines[idx - 1]
-                        or lines[idx - 1].startswith("at ")
-                    ):
-                        snippet_lines.append(lines[idx - 1])
-                    snippet_lines.append(line)
-                    excerpt = _sanitize_excerpt("\n".join(snippet_lines))[:400]
-                    return friendly, excerpt
+        for pattern, friendly in patterns:
+            for idx, line in enumerate(lines):
+                if not pattern.search(line):
+                    continue
+                snippet_lines: list[str] = []
+                if idx > 0 and (
+                    "File " in lines[idx - 1]
+                    or "/work/source/" in lines[idx - 1]
+                    or lines[idx - 1].startswith("at ")
+                ):
+                    snippet_lines.append(lines[idx - 1])
+                snippet_lines.append(line)
+                excerpt = _sanitize_excerpt("\n".join(snippet_lines))[:400]
+                return friendly, excerpt
     return None, None
 
 
@@ -1065,6 +1111,24 @@ def diagnose_build_failure(
     friendly_code_msg, excerpt = (
         (None, None) if harness_internal else _extract_code_evidence(raw_sources)
     )
+    secret_msg, secret_excerpt = (
+        (None, None)
+        if harness_internal
+        else _extract_code_evidence(raw_sources, _SECRET_MATERIAL_PATTERNS)
+    )
+    if secret_msg is not None:
+        return {
+            "owner": "agent_code",
+            "title": "Hardcoded secret in your agent code",
+            "message": secret_msg,
+            "action_hint": (
+                "Remove the hardcoded key or key-like string from the listed file, "
+                "load it from an environment variable instead, then rebuild."
+            ),
+            "evidence_excerpt": secret_excerpt,
+            "cause": cause or None,
+            "code": "generated_runtime_secret_material_detected",
+        }
 
     if code == "agent_type_unsupported":
         return {

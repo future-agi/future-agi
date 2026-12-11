@@ -90,7 +90,8 @@ export const jobStatusFor = (status, job) => {
 // animation never stopping). A failed/canceled stage is now BUILD_STATUS.FAILED.
 export const buildStatusFor = (stage) => {
   if (stage === HARNESS_STAGE.COMPLETED) return BUILD_STATUS.READY;
-  if (stage === AWAITING_USER_INPUT_STAGE) return BUILD_STATUS.NEEDS_INPUT;
+  if (stage === AWAITING_USER_INPUT_STAGE || stage === ENV_STATUS.NEEDS_INPUT)
+    return BUILD_STATUS.NEEDS_INPUT;
   if (stage === HARNESS_STAGE.FAILED || stage === HARNESS_STAGE.CANCELED)
     return BUILD_STATUS.FAILED;
   return BUILD_STATUS.BUILDING;

@@ -94,6 +94,7 @@ import BuildStoppedStrip from "./BuildStoppedStrip";
 import {
   buildStartTime,
   landedOf,
+  atLeastResumePoint,
   stepOfStage,
   stopSentence,
   stoppedStep,
@@ -563,7 +564,7 @@ export default function EnvironmentWorkspace() {
         designApproved: Boolean(env?.designApproved),
       })
     : building
-      ? stepOfStage(buildStage, { readsAgent })
+      ? atLeastResumePoint(stepOfStage(buildStage, { readsAgent }), jobStatus)
       : null;
   const stopStep = buildPausedOrFailed
     ? stoppedStep(jobStatus, {

@@ -7142,6 +7142,16 @@ class HostedHarnessGateway:
             else:
                 stage = "generating_scenarios"
         stage = _running_authoring_stage() or stage
+        if stage in {
+            "understanding_agent",
+            "generating_environment",
+            "generating_scenarios",
+        }:
+            from simulate.services.harness_build_checkpoint import build_checkpoint_of
+
+            resumed_at = str((build_checkpoint_of(job) or {}).get("resume_stage") or "")
+            if resumed_at == "validation":
+                stage = "validating_environment"
         HostedHarnessGateway._sync_adjustment_progress(job, sandbox)
         if not outputs:
             return

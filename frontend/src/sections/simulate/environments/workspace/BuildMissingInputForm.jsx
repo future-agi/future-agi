@@ -31,6 +31,8 @@ function extractValidationErrors(error) {
     error?.details ||
     error?.response?.data?.details ||
     error?.result?.details ||
+    error?.response?.data ||
+    error ||
     null;
   const fieldErrors =
     details && typeof details.field_errors === "object" && details.field_errors
@@ -55,7 +57,9 @@ function FileInputField({
 
   return (
     <Box>
-      <Typography sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}>
+      <Typography
+        sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}
+      >
         {field.label}
         {field.required ? " *" : ""}
       </Typography>
@@ -313,21 +317,39 @@ export default function BuildMissingInputForm({
             );
           }
 
-          if (field.kind === "choice" && Array.isArray(field.options) && field.options.length > 0) {
+          if (
+            field.kind === "choice" &&
+            Array.isArray(field.options) &&
+            field.options.length > 0
+          ) {
             return (
-              <FormControl key={field.key} error={Boolean(err)} disabled={!canEdit || busy}>
-                <Typography sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}>
+              <FormControl
+                key={field.key}
+                error={Boolean(err)}
+                disabled={!canEdit || busy}
+              >
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 500,
+                    color: "text.primary",
+                  }}
+                >
                   {field.label}
                   {field.required ? " *" : ""}
                 </Typography>
                 {field.description && (
-                  <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}>
+                  <Typography
+                    sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}
+                  >
                     {field.description}
                   </Typography>
                 )}
                 <RadioGroup
                   value={values[field.key] ?? ""}
-                  onChange={(event) => handleChange(field.key, event.target.value)}
+                  onChange={(event) =>
+                    handleChange(field.key, event.target.value)
+                  }
                   sx={{ mt: 0.75 }}
                 >
                   {field.options.map((opt) => (
@@ -337,11 +359,15 @@ export default function BuildMissingInputForm({
                       control={<Radio size="small" />}
                       label={
                         <Box>
-                          <Typography sx={{ typography: "s2", color: "text.primary" }}>
+                          <Typography
+                            sx={{ typography: "s2", color: "text.primary" }}
+                          >
                             {opt.label}
                           </Typography>
                           {opt.description && (
-                            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                            <Typography
+                              sx={{ typography: "s3", color: "text.tertiary" }}
+                            >
                               {opt.description}
                             </Typography>
                           )}
@@ -362,7 +388,9 @@ export default function BuildMissingInputForm({
           const helperParts = [
             err,
             !err && field.description,
-            !err && field.source_location ? `Source: ${field.source_location}` : null,
+            !err && field.source_location
+              ? `Source: ${field.source_location}`
+              : null,
           ].filter(Boolean);
 
           return (
@@ -472,7 +500,9 @@ export default function BuildMissingInputForm({
                     variant="text"
                     disabled={!canEdit || busy}
                     onClick={handleStartOver}
-                    startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+                    startIcon={
+                      <Iconify icon="solar:restart-linear" width={14} />
+                    }
                     sx={{ color: "text.secondary" }}
                   >
                     {C.startOver}

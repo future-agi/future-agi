@@ -209,10 +209,15 @@ export default function BuildStoppedStrip({
               <span>
                 <Button
                   size="small"
-                  variant="outlined"
+                  variant={showCodeCallout ? "contained" : "outlined"}
+                  color="primary"
                   disabled={!canEdit || retry.isPending}
                   onClick={() => onRetry({ startOver: true })}
-                  sx={secondarySx}
+                  sx={
+                    showCodeCallout
+                      ? { flexShrink: 0, whiteSpace: "nowrap" }
+                      : secondarySx
+                  }
                 >
                   {C.startOver}
                 </Button>
@@ -225,7 +230,7 @@ export default function BuildStoppedStrip({
                 <span>
                   <Button
                     size="small"
-                    variant="contained"
+                    variant={showCodeCallout ? "outlined" : "contained"}
                     color="primary"
                     disabled={!canEdit || retry.isPending}
                     onClick={() => onRetry()}
