@@ -78,6 +78,8 @@ RUN apt-get update \
         || pip install --no-cache-dir --no-deps channels-redis==4.3.0) \
     && useradd --system --uid 18060 --user-group --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin sandbox \
+    && useradd --system --uid 18061 --user-group --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin objects \
     && install -d -m 0700 -o root -g root /etc/futureagi/secrets
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector

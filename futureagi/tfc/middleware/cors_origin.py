@@ -1,32 +1,56 @@
+import re
+from urllib.parse import urlparse
+
+from django.conf import settings
+from django.http import HttpResponseForbidden
+
+
 class OriginCheckMiddleware:
+    """Enforce configured CORS origin allowlists on cross-origin requests.
+
+    When ``CORS_ALLOW_ALL_ORIGINS`` is True (the default for local installs
+    without explicit origins), requests pass through. When explicit origins or
+    regexes are configured (``CORS_ALLOW_ALL_ORIGINS`` is False), requests
+    carrying a disallowed cross-origin ``Origin`` header receive 403.
+    """
+
     def __init__(self, get_response):
         self.get_response = get_response
 
-        import re
+    @staticmethod
+    def _is_same_origin(request, origin: str) -> bool:
+        try:
+            parsed = urlparse(origin)
+            host = request.get_host()
+        except Exception:
+            return False
+        if not parsed.scheme or not parsed.netloc or not host:
+            return False
+        return parsed.netloc.lower() == host.lower()
 
-        from tfc.settings import settings
-
-        # Compile regex patterns once at initialization
-        self.allowed_origins = getattr(settings, "CORS_ALLOWED_ORIGINS", [])
-        self.regex_patterns = []
-        for pattern in getattr(settings, "CORS_ORIGIN_REGEX_WHITELIST", []):
-            self.regex_patterns.append(re.compile(pattern))
+    def _is_allowed_origin(self, request, origin: str) -> bool:
+        if getattr(settings, "CORS_ALLOW_ALL_ORIGINS", False):
+            return True
+        if self._is_same_origin(request, origin):
+            return True
+        allowed_origins = getattr(settings, "CORS_ALLOWED_ORIGINS", []) or []
+        if origin in allowed_origins:
+            return True
+        regex_list = (
+            getattr(settings, "CORS_ALLOWED_ORIGIN_REGEXES", None)
+            or getattr(settings, "CORS_ORIGIN_REGEX_WHITELIST", None)
+            or []
+        )
+        for pattern in regex_list:
+            compiled = re.compile(pattern) if isinstance(pattern, str) else pattern
+            if compiled.match(origin):
+                return True
+        return False
 
     def __call__(self, request):
         origin = request.headers.get("Origin")
-
-        # Only check if Origin header is present
-        if origin:
-            # Check against allowed origins
-            if origin not in self.allowed_origins:
-                # Check against regex patterns
-                for pattern in self.regex_patterns:
-                    if pattern.match(origin):
-                        break
-
-                # if not matches:
-                #     from django.http import HttpResponseForbidden
-
-                #     return HttpResponseForbidden("Invalid origin")
+        if origin and request.method != "OPTIONS":
+            if not self._is_allowed_origin(request, origin):
+                return HttpResponseForbidden("Invalid origin")
 
         return self.get_response(request)
