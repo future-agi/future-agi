@@ -1,5 +1,6 @@
 import math
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 import structlog
 from django.db import IntegrityError
@@ -91,6 +92,37 @@ def _resolve_host_url(service, host_url) -> str:
         if isinstance(normalized, str):
             resolved = normalized
     return resolved
+
+
+HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE = (
+    "Re-enter the connection credentials to change the host URL."
+)
+
+_UPDATE_CREDENTIAL_FIELDS = ("public_key", "secret_key")
+
+
+def _host_url_destination_key(
+    url: str,
+) -> tuple[str, str, int | str | None, str, str, str, str]:
+    """Canonical destination identity for comparing integration host URLs.
+
+    Treats trailing slash differences, scheme/hostname case, and explicit
+    default ports (80/443) as equivalent while treating any change to scheme,
+    host, port, userinfo, path, query, or fragment as a destination change.
+    """
+    raw = (url or "").strip()
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+    hostname = (parts.hostname or "").rstrip(".").lower()
+    try:
+        port: int | str | None = parts.port
+    except ValueError:
+        port = parts.netloc.rsplit(":", 1)[-1]
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        port = None
+    userinfo = parts.netloc.rpartition("@")[0] if "@" in parts.netloc else ""
+    path = parts.path.rstrip("/")
+    return (scheme, hostname, port, userinfo, path, parts.query, parts.fragment)
 
 
 BACKFILL_START_FAILED_MESSAGE = (
@@ -518,25 +550,74 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if "display_name" in data:
                 instance.display_name = data["display_name"]
 
-            # If keys are being updated, re-validate
-            if "public_key" in data or "secret_key" in data:
-                current_creds = CredentialManager.decrypt(
-                    bytes(instance.encrypted_credentials)
-                )
-                new_creds = {**current_creds}
-                if "public_key" in data:
-                    new_creds["public_key"] = data["public_key"]
-                if "secret_key" in data:
-                    new_creds["secret_key"] = data["secret_key"]
+            host_changed = False
+            resolved_host_url = instance.host_url
+            service = None
+            if "host_url" in data:
+                ensure_services_loaded()
+                service = get_integration_service(instance.platform)
+                resolved_current_host = _resolve_host_url(service, instance.host_url)
+                resolved_host_url = _resolve_host_url(service, data["host_url"])
+                current_dest = _host_url_destination_key(resolved_current_host)
+                new_dest = _host_url_destination_key(resolved_host_url)
+                host_changed = new_dest != current_dest
 
-                host_url = data.get("host_url", instance.host_url)
+            # Re-validate when credentials change or the destination host changes.
+            # Changing host_url requires re-entering every stored credential so no
+            # previously saved secret is reused or sent to a different destination.
+            if host_changed or "public_key" in data or "secret_key" in data:
+                try:
+                    raw_creds: object = CredentialManager.decrypt(
+                        bytes(instance.encrypted_credentials)
+                    )
+                except (ValueError, TypeError):
+                    if host_changed:
+                        return _error_response(
+                            HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE
+                        )
+                    raise
+
+                if not isinstance(raw_creds, dict):
+                    if host_changed:
+                        return _error_response(
+                            HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE
+                        )
+                    raise ValueError("Stored credentials are invalid.")
+                current_creds = raw_creds
+
+                if host_changed:
+                    stored_keys = {
+                        key
+                        for key, value in current_creds.items()
+                        if value is not None and str(value).strip() != ""
+                    }
+                    provided_creds = {
+                        field: data[field]
+                        for field in _UPDATE_CREDENTIAL_FIELDS
+                        if field in data and str(data[field]).strip() != ""
+                    }
+                    if not provided_creds or not stored_keys.issubset(provided_creds):
+                        return _error_response(
+                            HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE
+                        )
+                    new_creds = dict(provided_creds)
+                else:
+                    new_creds = {**current_creds}
+                    if "public_key" in data:
+                        new_creds["public_key"] = data["public_key"]
+                    if "secret_key" in data:
+                        new_creds["secret_key"] = data["secret_key"]
+
+                validation_host_url = (
+                    resolved_host_url if host_changed else instance.host_url
+                )
                 ca_cert = data.get("ca_certificate", instance.ca_certificate) or None
 
-                ensure_services_loaded()
-
-                service = get_integration_service(instance.platform)
+                if service is None:
+                    ensure_services_loaded()
+                    service = get_integration_service(instance.platform)
                 validation = service.validate_credentials(
-                    host_url=host_url,
+                    host_url=validation_host_url,
                     credentials=new_creds,
                     ca_certificate=ca_cert,
                 )
@@ -553,8 +634,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     instance.status = ConnectionStatus.ACTIVE
                     instance.status_message = ""
 
-            if "host_url" in data:
-                instance.host_url = data["host_url"]
+            if host_changed:
+                instance.host_url = resolved_host_url
             if "ca_certificate" in data:
                 instance.ca_certificate = data["ca_certificate"]
             if "sync_interval_seconds" in data:
