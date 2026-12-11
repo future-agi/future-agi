@@ -201,31 +201,26 @@ def _call_sinks_safe(
     """
     if not resolved_sinks:
         return
-    try:
-        from agent_playground.services.engine.output_sink import call_sinks
+    from agent_playground.services.engine.output_sink import call_sinks
 
-        resolved_exec_id = _resolve_graph_execution_id(graph_execution_id, metadata)
-        sink_metadata = dict(metadata or {})
-        if resolved_exec_id is not None:
-            sink_metadata["graph_execution_id"] = str(resolved_exec_id)
+    resolved_exec_id = _resolve_graph_execution_id(graph_execution_id, metadata)
+    sink_metadata = dict(metadata or {})
+    if resolved_exec_id is not None:
+        sink_metadata["graph_execution_id"] = str(resolved_exec_id)
 
-        call_sinks(
-            sink_configs=resolved_sinks,
-            context_kwargs={
-                "node_id": node_id,
-                "node_name": node_name,
-                "template_name": template_name,
-                "inputs": inputs,
-                "outputs": outputs,
-                "status": status,
-                "metadata": sink_metadata,
-                "graph_execution_id": resolved_exec_id,
-            },
-        )
-    except Exception as exc:
-        activity.logger.exception(
-            f"Unexpected error calling output sinks for node {node_id}: {exc}"
-        )
+    call_sinks(
+        sink_configs=resolved_sinks,
+        context_kwargs={
+            "node_id": node_id,
+            "node_name": node_name,
+            "template_name": template_name,
+            "inputs": inputs,
+            "outputs": outputs,
+            "status": status,
+            "metadata": sink_metadata,
+            "graph_execution_id": resolved_exec_id,
+        },
+    )
 
 
 def _execute_node_sync(

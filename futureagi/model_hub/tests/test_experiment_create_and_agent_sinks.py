@@ -102,13 +102,16 @@ class TestCallSinksSafe:
         assert len(sink.contexts) == 1
         assert sink.contexts[0].graph_execution_id is None
 
-    def test_unexpected_call_sinks_exception_is_logged_never_raised(self):
-        with patch(
-            "agent_playground.services.engine.output_sink.call_sinks",
-            side_effect=RuntimeError("boom"),
-        ):
+    def test_failing_sink_store_is_logged_never_raised(self):
+        class _FailingSink(BaseOutputSink):
+            def store(self, context: OutputSinkContext) -> None:
+                raise RuntimeError("boom")
+
+        clear_sinks()
+        register_sink("failing", _FailingSink())
+        try:
             _call_sinks_safe(
-                [{"name": "cell", "config": {}}],
+                [{"name": "failing", "config": {}}],
                 node_id="node-4",
                 node_name="Agent Node",
                 template_name="llm_prompt",
@@ -117,6 +120,8 @@ class TestCallSinksSafe:
                 status="SUCCESS",
                 graph_execution_id=uuid.uuid4(),
             )
+        finally:
+            clear_sinks()
 
 
 @pytest.mark.unit
