@@ -50,8 +50,7 @@ def _is_pure_json(value: Any, _depth: int = 0) -> bool:
         return all(_is_pure_json(item, _depth + 1) for item in value)
     if type(value) is dict:
         return all(
-            type(k) is str and _is_pure_json(v, _depth + 1)
-            for k, v in value.items()
+            type(k) is str and _is_pure_json(v, _depth + 1) for k, v in value.items()
         )
     return False
 
@@ -84,7 +83,7 @@ class SignedSafeCacheSerializer(BaseSerializer):
         tag = _sign(payload)
         return _HMAC_PREFIX + tag + b":" + payload
 
-    def loads(self, value: bytes) -> Any:
+    def loads(self, value: Any) -> Any:
         if not isinstance(value, (bytes, bytearray)):
             return None
         raw = bytes(value)
@@ -115,7 +114,14 @@ class SignedSafeCacheSerializer(BaseSerializer):
                 return None
             try:
                 return pickle.loads(payload)
-            except Exception:
+            except (
+                pickle.UnpicklingError,
+                EOFError,
+                AttributeError,
+                ImportError,
+                TypeError,
+                ValueError,
+            ):
                 logger.warning("redis_cache_signed_payload_unreadable")
                 return None
 

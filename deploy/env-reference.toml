@@ -2964,6 +2964,12 @@ nothing. Change what they are derived from instead, or use a
     text = "Only the bootstrap jobs change the database schema."
 
     [[part.section.row]]
+    keys = ["STARTUP_DB_MUTATION_MODE"]
+    default = "`operator`"
+    setups = ["S", "D"]
+    text = "Allows the standalone bootstrap job to run database migrations when `ENV_TYPE=production`."
+
+    [[part.section.row]]
     keys = ["FI_EMBEDDED_TEMPORAL_WORKER", "TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT"]
     default = "fixed"
     setups = ["S"]

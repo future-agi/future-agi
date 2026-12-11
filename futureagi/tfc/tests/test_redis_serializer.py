@@ -72,9 +72,7 @@ class TestSignedSafeCacheSerializer:
         assert ser.loads(b"v2:hmac:" + (b"a" * 64) + b"missing-colon") is None
 
     def test_settings_configures_signed_safe_cache_serializer(self):
-        settings_path = (
-            Path(__file__).resolve().parents[1] / "settings" / "settings.py"
-        )
+        settings_path = Path(__file__).resolve().parents[1] / "settings" / "settings.py"
         content = settings_path.read_text(encoding="utf-8")
         assert (
             '"SERIALIZER": "tfc.utils.redis_serializer.SignedSafeCacheSerializer"'

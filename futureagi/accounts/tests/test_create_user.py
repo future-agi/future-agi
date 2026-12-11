@@ -89,7 +89,10 @@ def test_create_user_defaults_to_non_staff_non_superuser():
         )
 
     create_mock.assert_called_once_with(
-        "regular@example.com", "Regular Owner", "Owner-Passw0rd!", telemetry_source="cli"
+        "regular@example.com",
+        "Regular Owner",
+        "Owner-Passw0rd!",
+        telemetry_source="cli",
     )
     assert user.is_staff is False
     assert user.is_superuser is False
