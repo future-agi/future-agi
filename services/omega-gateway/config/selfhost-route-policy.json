@@ -114,7 +114,13 @@
     "PUT /workspace/tool-policy/workspace"
   ],
   "rateClasses": {
-    "POST /workspace/sandboxes": "sandbox-create"
+    "POST /workspace/sandboxes": "sandbox-create",
+    "POST /workspace/sandboxes/{sandbox}/exec": "sandbox-exec",
+    "POST /workspace/sandboxes/{sandbox}/code": "sandbox-exec",
+    "PUT /workspace/sandboxes/{sandbox}/files/{filePath}": "sandbox-exec",
+    "PUT /workspace/sandboxes/{sandbox}/upload/{filePath}": "sandbox-exec",
+    "DELETE /workspace/sandboxes/{sandbox}/files/{filePath}": "sandbox-exec",
+    "POST /workspace/sandboxes/{sandbox}/move": "sandbox-exec"
   },
   "triggerSignature": [
     "POST /workspace/triggers/{id}/events"
