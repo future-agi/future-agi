@@ -2173,9 +2173,15 @@ class TestUserApi:
         _fix_run(source_run, state=AgentFixRun.State.READY)
         _fix_run(_run(second, key="second"), state=AgentFixRun.State.READY)
         _fix_run(_run(hidden, key="hidden"), state=AgentFixRun.State.READY)
-        # An adaptation that is not in review is no listed environment: its page 404s.
+        # An automatic adaptation whose run has started is no listed environment: its page 404s.
         HostedHarnessJob.no_workspace_objects.filter(id=hidden.id).update(
-            payload={**hidden.payload, "metadata": {"adaptation": {"mode": "run"}}}
+            payload={
+                **hidden.payload,
+                "metadata": {
+                    "adaptation": {"mode": "run"},
+                    "adaptation_result": {"run": {"id": "started"}},
+                },
+            }
         )
 
         def offered(**query):
