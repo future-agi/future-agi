@@ -509,7 +509,10 @@ def test_refs_stop_reading_blobs_at_the_size_limit(client, make_skill_files, dry
     assert len({file_sha256(text) for text in texts}) == len(texts)
     files = [
         make_skill_files(body="A changed instruction.")[0],
-        *[ref(f"references/doc-{number}.md", text) for number, text in enumerate(texts)],
+        *[
+            ref(f"references/doc-{number}.md", text)
+            for number, text in enumerate(texts)
+        ],
     ]
     before = all_counts()
     # Two files fit; the third passes the limit.

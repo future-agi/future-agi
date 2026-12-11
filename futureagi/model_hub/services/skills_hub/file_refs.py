@@ -211,9 +211,7 @@ def _locate(skill: HubSkill, hashes: list[str]) -> dict[str, _Source]:
             if row.version_id not in verdicts:
                 # Through the skill, so the version carries its tenant-scoped skill.
                 version = skill.versions.filter(pk=row.version_id).first()
-                verdicts[row.version_id] = version is not None and _is_eligible(
-                    version
-                )
+                verdicts[row.version_id] = version is not None and _is_eligible(version)
             if verdicts[row.version_id]:
                 chosen[sha256] = _Source(
                     version_id=row.version_id,

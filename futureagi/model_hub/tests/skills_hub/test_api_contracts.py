@@ -442,7 +442,9 @@ def test_file_refs_bodies_match_the_live_contract(client, settings, make_skill_f
     from model_hub.services.skills_hub.packages import file_sha256
 
     policy = "Policy."
-    files = make_skill_files(extra=[{"path": "references/policy.md", "content": policy}])
+    files = make_skill_files(
+        extra=[{"path": "references/policy.md", "content": policy}]
+    )
     created = assert_live_push_contract(
         client.post(BASE + "publish/", {"files": files}, format="json")
     )["result"]
