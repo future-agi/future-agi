@@ -71,8 +71,7 @@ def _legacy_json_links(doc: str) -> list[str]:
     for key in sr._NESTED_LINK_KEYS:
         path = (*sr._NESTED_LINK_PARENT, key)
         links.append(
-            f"if({_legacy_json_truthy(doc, path)}, "
-            f"{_legacy_json_text(doc, path)}, '')"
+            f"if({_legacy_json_truthy(doc, path)}, {_legacy_json_text(doc, path)}, '')"
         )
     return links
 
