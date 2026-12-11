@@ -123,7 +123,9 @@ def test_run_prompt_stats_view_empty_prompt_ids_returns_null_avg_time():
     dataset_qs.first.return_value = dataset
 
     with (
-        patch("model_hub.views.run_prompt.Dataset.objects.filter", return_value=dataset_qs),
+        patch(
+            "model_hub.views.run_prompt.Dataset.objects.filter", return_value=dataset_qs
+        ),
         patch("model_hub.views.run_prompt.RunPrompter.objects.filter", return_value=[]),
     ):
         resp = view.get(request, "ds-1")

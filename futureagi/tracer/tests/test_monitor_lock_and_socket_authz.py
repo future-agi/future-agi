@@ -19,7 +19,9 @@ def test_update_monitor_locks_row_inside_transaction_atomic():
     assert "select_for_update()" in source
 
     view = UserAlertMonitorView()
-    instance = MagicMock(pk=uuid4(), organization_id=uuid4(), workspace_id=None, created_by_id=None)
+    instance = MagicMock(
+        pk=uuid4(), organization_id=uuid4(), workspace_id=None, created_by_id=None
+    )
     locked_instance = MagicMock(
         pk=instance.pk,
         name="Latency Monitor",

@@ -2081,7 +2081,9 @@ print("no egress")
             for token in placeholders:
                 if token in text:
                     offending.append(f"{path.relative_to(ROOT)}: {token}")
-        self.assertEqual(offending, [], f"Placeholder UPDATE_SAFETY tokens found: {offending}")
+        self.assertEqual(
+            offending, [], f"Placeholder UPDATE_SAFETY tokens found: {offending}"
+        )
 
         # Verify the gate itself refuses placeholder reviewer/review declarations.
         bad_decl = {

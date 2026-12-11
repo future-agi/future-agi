@@ -83,7 +83,9 @@ def test_saml_sso_entitlement_denies_cloud_org_without_security_pack(cloud_saml_
 
 @pytest.mark.unit
 def test_saml_sso_entitlement_allows_cloud_org_with_security_pack(cloud_saml_gate):
-    cloud_saml_gate(location=DeploymentLocation.CLOUD, allowed=(EEFeature.SAML_SSO.value,))
+    cloud_saml_gate(
+        location=DeploymentLocation.CLOUD, allowed=(EEFeature.SAML_SSO.value,)
+    )
     _require_saml_sso_entitlement(uuid4())
 
 
