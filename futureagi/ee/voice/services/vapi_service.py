@@ -3,6 +3,7 @@ import gzip
 import io
 import json
 import os
+import re
 import threading
 import time
 import traceback
@@ -189,6 +190,66 @@ def _extract_vapi_message_content(item: dict, role: str) -> str:
     return content
 
 
+_PROVIDER_ERROR_CODE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_PROVIDER_ERROR_CODE_KEYS = ("code", "errorCode", "error_code")
+
+
+def _normalize_error_code(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        candidate = str(value)
+    elif isinstance(value, str):
+        candidate = value.strip()
+    else:
+        return None
+    if _PROVIDER_ERROR_CODE_RE.fullmatch(candidate):
+        return candidate
+    return None
+
+
+def _extract_vapi_error_code(response_text: Any) -> str | None:
+    """Extract a bounded provider error code from a JSON error body, or None."""
+    if not isinstance(response_text, str) or not response_text.strip():
+        return None
+    try:
+        data = json.loads(response_text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    for key in _PROVIDER_ERROR_CODE_KEYS:
+        code = _normalize_error_code(data.get(key))
+        if code is not None:
+            return code
+    nested_error = data.get("error")
+    if isinstance(nested_error, dict):
+        for key in _PROVIDER_ERROR_CODE_KEYS:
+            code = _normalize_error_code(nested_error.get(key))
+            if code is not None:
+                return code
+    return None
+
+
+def _log_vapi_api_error(
+    action: str,
+    status_code: int,
+    response_text: Any,
+    *,
+    error_type: str | None = None,
+) -> None:
+    log_fields: dict[str, Any] = {
+        "action": action,
+        "status_code": status_code,
+    }
+    error_code = _extract_vapi_error_code(response_text)
+    if error_code is not None:
+        log_fields["error_code"] = error_code
+    if error_type is not None:
+        log_fields["error_type"] = error_type
+    logger.error("vapi_api_error", **log_fields)
+
+
 class VapiService(VoiceServiceBlueprint):
     def __init__(self, api_key: str | None = None):
         self.api_key = api_key or os.getenv("VAPI_API_KEY")
@@ -213,7 +274,7 @@ class VapiService(VoiceServiceBlueprint):
         """
         Centralized error handler for VAPI API responses.
 
-        Optionally logs the response body for debugging, then raises VapiApiError.
+        Optionally logs the status and provider error code, then raises VapiApiError.
         When *use_provider_message* is True (outbound calls), extracts the
         provider's own error message from the JSON body so it is baked into
         str(e) — custom exception attributes like response_body can be lost
@@ -221,12 +282,7 @@ class VapiService(VoiceServiceBlueprint):
         """
         response_text = response.text
         if log_response:
-            logger.error(
-                "vapi_api_error",
-                action=action,
-                status_code=response.status_code,
-                response_body=response_text,
-            )
+            _log_vapi_api_error(action, response.status_code, response_text)
         provider_message = None
         if use_provider_message:
             try:
@@ -742,8 +798,22 @@ class VapiService(VoiceServiceBlueprint):
                 )
             return identified
 
+        except VapiApiError:
+            raise
+        except requests.HTTPError as e:
+            err_response: requests.Response | None = e.response
+            if err_response is not None:
+                _log_vapi_api_error(
+                    "get call",
+                    err_response.status_code,
+                    err_response.text,
+                    error_type=type(e).__name__,
+                )
+            else:
+                logger.error("fetch_call_failed", error_type=type(e).__name__)
+            raise
         except Exception as e:
-            logger.error(f"Error getting call: {str(e)}")
+            logger.error("fetch_call_failed", error_type=type(e).__name__)
             raise
 
     def list_calls(
