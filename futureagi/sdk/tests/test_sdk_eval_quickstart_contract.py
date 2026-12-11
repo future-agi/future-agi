@@ -55,7 +55,7 @@ def test_sdk_quickstart_sync_is_json_and_rouge_score(
         config={
             "eval_type_id": "RougeScore",
             "function_eval": True,
-            "required_keys": ["response", "expected_response"],
+            "required_keys": ["reference", "hypothesis"],
             "output": "score",
         },
     )
@@ -82,8 +82,8 @@ def test_sdk_quickstart_sync_is_json_and_rouge_score(
         {
             "eval_name": rouge_tpl.name,
             "inputs": {
-                "response": "the quick brown fox",
-                "expected_response": "the quick brown fox",
+                "reference": "the quick brown fox",
+                "hypothesis": "the quick brown fox",
             },
             "is_async": False,
         },

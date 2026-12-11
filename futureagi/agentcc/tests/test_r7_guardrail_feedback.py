@@ -321,6 +321,7 @@ class TestOneAnswerPerReviewer:
         # The reviewer who created the answer can delete their own row.
         delete_ok = auth_client.delete(f"{URL}{first_row['id']}/")
         assert delete_ok.status_code == status.HTTP_200_OK
-        assert AgentccGuardrailFeedback.objects.filter(
+        assert not AgentccGuardrailFeedback.objects.filter(id=first_row["id"]).exists()
+        assert AgentccGuardrailFeedback._base_manager.filter(
             id=first_row["id"], deleted=True
         ).exists()

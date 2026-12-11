@@ -28,10 +28,9 @@ def _observe_project(organization, workspace):
 
 
 def test_create_derived_metric_monitor_and_generic_500_on_unexpected_error(
-    api_client, user, organization, workspace
+    auth_client, organization, workspace
 ):
     project = _observe_project(organization, workspace)
-    api_client.force_authenticate(user=user)
     headers = {
         "HTTP_X_ORGANIZATION_ID": str(organization.id),
         "HTTP_X_WORKSPACE_ID": str(workspace.id),
@@ -49,7 +48,7 @@ def test_create_derived_metric_monitor_and_generic_500_on_unexpected_error(
         "notification_emails": ["alerts@example.test"],
     }
 
-    resp = api_client.post(ALERTS_URL, payload, format="json", **headers)
+    resp = auth_client.post(ALERTS_URL, payload, format="json", **headers)
     assert resp.status_code == 200, resp.content
     assert UserAlertMonitor.objects.filter(
         name=payload["name"],
@@ -64,7 +63,7 @@ def test_create_derived_metric_monitor_and_generic_500_on_unexpected_error(
         "save",
         side_effect=RuntimeError(secret_detail),
     ):
-        err_resp = api_client.post(
+        err_resp = auth_client.post(
             ALERTS_URL,
             {**payload, "name": f"Exploding Alert {uuid.uuid4().hex[:6]}"},
             format="json",
