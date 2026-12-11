@@ -1134,6 +1134,7 @@ def serialize_job(
             bounded_cached_world,
             composition_stage_outputs,
             numeric_sample_cell_dropped,
+            stored_large_integer_cells,
             world_cache_value,
         )
 
@@ -1148,14 +1149,10 @@ def serialize_job(
             if not stage_outputs:
                 stage_outputs = composition_stage_outputs(job, cache=True)
             elif trimmed or stage_outputs != cached:
-                stored = None
-                if trimmed:
-                    stored = (
-                        HostedHarnessJob.no_workspace_objects.filter(id=job.id)
-                        .values_list("stage_outputs", flat=True)
-                        .first()
-                    )
-                if numeric_sample_cell_dropped(stored, stage_outputs):
+                # A trimmed read fetches only where the stored samples hold
+                # large integers, so no sample left out of the budget crosses.
+                offsets = stored_large_integer_cells(job.id) if trimmed else []
+                if numeric_sample_cell_dropped(offsets, stage_outputs):
                     # The cache was written without the REAL marker and the
                     # projection nulled a valid number; rebuild from the sealed
                     # world rather than writing the nulls back.

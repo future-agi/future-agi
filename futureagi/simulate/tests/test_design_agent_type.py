@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -124,9 +125,12 @@ def test_complete_design_keeps_real_and_integer_samples_apart(
     (tmp_path / "result.json").write_text(
         json.dumps({"status": "completed", "attempt_id": str(attempt.id)})
     )
-    sample = [[1e16, 10**16, 1e300, "1e+16"]]
+    sample = [[1e16, 10**16, -1.5e18, "1e+16", 1e300]]
+    # The world output a sealed design adds, under the id design_world_outputs
+    # gives it.
     world = [
         {
+            "id": "release-environment",
             "kind": "environment",
             "title": "World",
             "data": {"tables": [{"name": "n", "sample": sample}]},
@@ -149,8 +153,15 @@ def test_complete_design_keeps_real_and_integer_samples_apart(
     assert finished.stage_outputs[-1]["data"]["tables"][0]["sample"] == sample
     finished.refresh_from_db()
     (stored,) = finished.stage_outputs[-1]["data"]["tables"][0]["sample"]
-    assert stored == sample[0]
-    assert [type(cell) for cell in stored] == [float, int, float, str]
+    # Every value is kept exactly.
+    assert json.loads(json.dumps(stored), parse_float=Decimal) == json.loads(
+        json.dumps(sample[0]), parse_float=Decimal
+    )
+    # Where a REAL shares its JSON integer form with a signed 64-bit INTEGER, it
+    # reads back as a float beside the integer. Past that range readers take the
+    # integer form as a REAL.
+    assert [type(cell) for cell in stored[:4]] == [float, int, float, str]
+    assert stored[:4] == sample[0][:4]
 
 
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "

@@ -2751,28 +2751,68 @@ def _sample_rows(output: Any) -> list[list[Any]]:
     return result
 
 
-def numeric_sample_cell_dropped(stored: Any, projected: Any) -> bool:
+# The [output, table, row, column] offsets of each stored sample cell that holds
+# a JSON integer of 17 to 19 digits: the cells numeric_sample_cell_dropped
+# checks. Only these offsets are returned, never a sample's text.
+_LARGE_INTEGER_CELLS_SQL = r"""(
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_array(o.n - 1, t.n - 1, r.n - 1, c.n - 1)), '[]'::jsonb)::text
+    FROM (VALUES (%(expressions)s)) AS cache(outputs)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(outputs) = 'array' THEN outputs END)
+        WITH ORDINALITY AS o(item, n)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(o.item #> '{data,tables}') = 'array'
+        THEN o.item #> '{data,tables}' END) WITH ORDINALITY AS t(entry, n)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(t.entry -> 'sample') = 'array'
+        THEN t.entry -> 'sample' END) WITH ORDINALITY AS r(cells, n)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+        WHEN jsonb_typeof(r.cells) = 'array' THEN r.cells END)
+        WITH ORDINALITY AS c(cell, n)
+    WHERE jsonb_typeof(c.cell) = 'number'
+        AND c.cell::text ~ '^-?[1-9][0-9]{16,18}$'
+)"""
+
+
+def stored_large_integer_cells(job_id: uuid.UUID) -> list[list[int]]:
+    """Where a job's stored samples hold a JSON integer of 17 to 19 digits."""
+    offsets = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .annotate(
+            large_integer_cells=Func(
+                "stage_outputs",
+                output_field=JSONField(),
+                template=_LARGE_INTEGER_CELLS_SQL,
+            )
+        )
+        .values_list("large_integer_cells", flat=True)
+        .first()
+    )
+    return offsets or []
+
+
+def numeric_sample_cell_dropped(
+    offsets: list[list[int]],
+    projected: list[Any],
+) -> bool:
     """Whether a projection nulled a cell only an unmarked cache could mislead.
 
-    A cache written without the REAL marker holds a large REAL as an integer in
-    the marked range, which the projection prices as 17 bytes and may null
-    though the sealed world's REAL fits. A marked cache stores such a cell as a
-    float, so a null there is the budget's answer and needs no reload.
+    ``offsets`` place the stored cells that hold a JSON integer of 17 to 19
+    digits (``stored_large_integer_cells``). A cache written without the REAL
+    marker holds a large REAL as such an integer, which the projection prices
+    as 17 bytes and may null though the sealed world's REAL fits. A marked
+    cache stores such a cell as a float, so a null there is the budget's
+    answer and needs no reload.
     """
-    for before, after in zip(stored or [], projected or [], strict=False):
-        old_tables, new_tables = _sample_rows(before), _sample_rows(after)
-        for old_rows, new_rows in zip(old_tables, new_tables, strict=False):
-            for old_row, new_row in zip(old_rows, new_rows, strict=False):
-                if not isinstance(old_row, list) or not isinstance(new_row, list):
-                    continue
-                for old, new in zip(old_row, new_row, strict=False):
-                    if (
-                        new is None
-                        and isinstance(old, int)
-                        and not isinstance(old, bool)
-                        and 10**16 <= abs(old) < 10**19
-                    ):
-                        return True
+    for output, table, row, column in offsets:
+        if output >= len(projected):
+            continue
+        tables = _sample_rows(projected[output])
+        rows = tables[table] if table < len(tables) else []
+        cells = rows[row] if row < len(rows) else None
+        if isinstance(cells, list) and column < len(cells) and cells[column] is None:
+            return True
     return False
 
 
