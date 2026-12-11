@@ -31,6 +31,7 @@ export function useDeploymentMode() {
   return {
     mode,
     hostUpdateStatus: data?.host_update_status === true,
+    accountExists: data?.account_exists === true,
     isCloud: mode === "cloud",
     isOSS: mode === "oss",
     isEE: mode === "ee",

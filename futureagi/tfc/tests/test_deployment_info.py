@@ -1,5 +1,7 @@
 """GET /api/deployment-info/: the mode the frontend gates Cloud and EE UI on."""
 
+from unittest.mock import patch
+
 import pytest
 from rest_framework.test import APIRequestFactory
 
@@ -23,12 +25,43 @@ def test_reads_the_region_as_is_cloud_env_does(
 ):
     monkeypatch.setenv("CLOUD_DEPLOYMENT", deployment)
     monkeypatch.setenv("EE_LICENSE_KEY", license_key)
+    monkeypatch.setattr("tfc.views.deployment._account_exists", lambda: False)
 
-    request = APIRequestFactory().get("/api/deployment-info/")
-    response = DeploymentInfoView.as_view()(request)
+    with patch("ee.usage.deployment._validate_cloud_secret", return_value=True):
+        request = APIRequestFactory().get("/api/deployment-info/")
+        response = DeploymentInfoView.as_view()(request)
 
     assert response.status_code == 200
     assert response.data["result"]["mode"] == mode
+
+
+@pytest.mark.parametrize(
+    "deployment, secret, license_key, expected_mode",
+    [
+        ("DEV", "", "", "oss"),
+        ("US", "wrong-secret", "", "oss"),
+        ("EU", "", "ee-key", "ee"),
+    ],
+)
+def test_cloud_deployment_fails_closed_when_secret_missing_or_invalid(
+    monkeypatch, settings, deployment, secret, license_key, expected_mode
+):
+    """CLOUD_DEPLOYMENT without a valid CLOUD_DEPLOYMENT_SECRET must never
+    advertise cloud mode (billing routes are not mounted without a valid secret)."""
+    monkeypatch.setenv("CLOUD_DEPLOYMENT", deployment)
+    monkeypatch.setenv("CLOUD_DEPLOYMENT_SECRET", secret)
+    monkeypatch.setenv("EE_LICENSE_KEY", license_key)
+    settings.CLOUD_DEPLOYMENT = deployment
+    settings.CLOUD_DEPLOYMENT_SECRET = secret
+    monkeypatch.setattr("tfc.views.deployment._account_exists", lambda: True)
+
+    response = DeploymentInfoView.as_view()(
+        APIRequestFactory().get("/api/deployment-info/")
+    )
+
+    assert response.status_code == 200
+    assert response.data["result"]["mode"] == expected_mode
+    assert response.data["result"]["account_exists"] is True
 
 
 @pytest.mark.parametrize(
@@ -44,6 +77,7 @@ def test_host_update_status_capability(
     monkeypatch.setenv("CLOUD_DEPLOYMENT", cloud_region)
     monkeypatch.delenv("EE_LICENSE_KEY", raising=False)
     monkeypatch.setenv("FI_EMBEDDED_TEMPORAL_WORKER", "true")
+    monkeypatch.setattr("tfc.views.deployment._account_exists", lambda: False)
     if kubernetes:
         monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
     else:
@@ -51,9 +85,10 @@ def test_host_update_status_capability(
     # Exercise the OSS distribution without an optional EE package.
     monkeypatch.setattr("tfc.host_updates.permissions.find_spec", lambda name: None)
 
-    response = DeploymentInfoView.as_view()(
-        APIRequestFactory().get("/api/deployment-info/")
-    )
+    with patch("ee.usage.deployment._validate_cloud_secret", return_value=True):
+        response = DeploymentInfoView.as_view()(
+            APIRequestFactory().get("/api/deployment-info/")
+        )
 
     assert response.status_code == 200
     assert response.data["result"]["host_update_status"] is supported
@@ -67,6 +102,7 @@ def test_self_hosted_hands_out_the_sdk_urls_before_sign_in(monkeypatch, settings
     settings.CLOUD_DEPLOYMENT = ""
     settings.FI_API_PUBLIC_URL = "https://fi.acme.test/"
     settings.FI_COLLECTOR_PUBLIC_URL = "https://otlp.acme.test"
+    monkeypatch.setattr("tfc.views.deployment._account_exists", lambda: False)
 
     response = DeploymentInfoView.as_view()(
         APIRequestFactory().get("/api/deployment-info/")
@@ -77,6 +113,7 @@ def test_self_hosted_hands_out_the_sdk_urls_before_sign_in(monkeypatch, settings
         "api_url": "https://fi.acme.test",
         "traces_url": "https://otlp.acme.test",
     }
+    assert response.data["result"]["account_exists"] is False
 
 
 @pytest.mark.parametrize("env_region, settings_region", [("US", "US"), ("EU", "")])
@@ -89,13 +126,15 @@ def test_cloud_hands_out_no_sdk_urls(
     settings.CLOUD_DEPLOYMENT = settings_region
     settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
 
-    response = DeploymentInfoView.as_view()(
-        APIRequestFactory().get("/api/deployment-info/")
-    )
+    with patch("ee.usage.deployment._validate_cloud_secret", return_value=True):
+        response = DeploymentInfoView.as_view()(
+            APIRequestFactory().get("/api/deployment-info/")
+        )
 
     assert response.status_code == 200
     assert response.data["result"]["mode"] == "cloud"
     assert response.data["result"]["sdk_urls"] is None
+    assert response.data["result"]["account_exists"] is None
 
 
 def test_dev_cloud_hands_out_api_url_without_localhost_collector(monkeypatch, settings):
@@ -105,9 +144,10 @@ def test_dev_cloud_hands_out_api_url_without_localhost_collector(monkeypatch, se
     settings.FI_API_PUBLIC_URL = "https://dev.api.futureagi.com/"
     settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
 
-    response = DeploymentInfoView.as_view()(
-        APIRequestFactory().get("/api/deployment-info/")
-    )
+    with patch("ee.usage.deployment._validate_cloud_secret", return_value=True):
+        response = DeploymentInfoView.as_view()(
+            APIRequestFactory().get("/api/deployment-info/")
+        )
 
     assert response.status_code == 200
     assert response.data["result"]["mode"] == "cloud"
@@ -115,3 +155,4 @@ def test_dev_cloud_hands_out_api_url_without_localhost_collector(monkeypatch, se
         "api_url": "https://dev.api.futureagi.com",
         "traces_url": "",
     }
+    assert response.data["result"]["account_exists"] is None
