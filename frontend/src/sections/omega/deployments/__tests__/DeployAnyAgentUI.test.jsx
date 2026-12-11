@@ -1,0 +1,118 @@
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+import { DeploymentsApiProvider } from "../api/DeploymentsApiContext";
+import DeployInstrumentStrip from "../components/DeployInstrumentStrip";
+import AnyAgentFrameworkPanel from "../new/AnyAgentFrameworkPanel";
+import CanaryDeckBar from "../detail/CanaryDeckBar";
+import LivePlaygroundPanel from "../detail/LivePlaygroundPanel";
+
+describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
+  const sampleDeployment = {
+    id: "dep-0123456789abcdef",
+    name: "support-triage-agent",
+    status: "live",
+    liveRevision: 3,
+    url: "https://agents.futureagi.com/dep-0123456789abcdef",
+    canary: {
+      status: "active",
+      stableRevision: 3,
+      canaryRevision: 4,
+      trafficPct: 25,
+      metrics: {
+        evalScorePct: 92.4,
+        p95Ms: 410,
+        errorRatePct: 0.25,
+        sampleCount: 120,
+      },
+    },
+  };
+
+  it("renders DeployInstrumentStrip with real operational telemetry", () => {
+    render(<DeployInstrumentStrip deployments={[sampleDeployment]} />);
+    expect(screen.getByTestId("deploy-instrument-strip")).toBeTruthy();
+    expect(screen.getByText(/1 live/)).toBeTruthy();
+    expect(screen.getByText(/1 active canary/)).toBeTruthy();
+    expect(screen.getByText(/13 frameworks/)).toBeTruthy();
+  });
+
+  it("renders AnyAgentFrameworkPanel with 13 frameworks, live auto-detect, and real omega CLI", () => {
+    const onSelect = vi.fn();
+    render(<AnyAgentFrameworkPanel onSelectFramework={onSelect} />);
+    expect(screen.getByTestId("framework-tile-omega")).toBeTruthy();
+    expect(screen.getByTestId("framework-tile-langgraph-py")).toBeTruthy();
+    expect(screen.getByTestId("framework-tile-crewai")).toBeTruthy();
+    expect(screen.getByTestId("framework-tile-mcp-server")).toBeTruthy();
+    expect(screen.getByText(/omega deploy --project \./)).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("any-agent-detect-input"), {
+      target: { value: '{"graphs": {"agent": "./src/graph.ts:graph"}}' },
+    });
+    expect(screen.getByTestId("any-agent-detect-evidence").textContent).toContain(
+      "LangGraph (JS/TS)",
+    );
+
+    fireEvent.click(screen.getByTestId("toggle-tier-limits"));
+    expect(screen.getByTestId("production-tier-limits-table")).toBeTruthy();
+  });
+
+  it("renders CanaryDeckBar idle state when no canary exists and wires API when active", async () => {
+    const api = {
+      canaryPromote: vi.fn().mockResolvedValue({
+        canary: { trafficPct: 50, status: "active" },
+      }),
+      canaryRollback: vi.fn().mockResolvedValue({
+        canary: { trafficPct: 0, status: "rolled_back" },
+      }),
+      invokeEndpoint: vi.fn().mockResolvedValue({
+        runId: "run_real_1",
+        output: "Real agent response",
+        latencyMs: 120,
+        spans: [{ name: "agent.invoke", ms: 120 }],
+      }),
+    };
+
+    const { rerender } = render(
+      <DeploymentsApiProvider api={api}>
+        <CanaryDeckBar deployment={{ ...sampleDeployment, canary: null }} />
+        <LivePlaygroundPanel deployment={{ ...sampleDeployment, status: "failed" }} />
+      </DeploymentsApiProvider>,
+    );
+    expect(screen.getByText("No active canary rollout")).toBeTruthy();
+    expect(screen.getByTestId("playground-unavailable-alert")).toBeTruthy();
+    expect(screen.getByTestId("playground-invoke-btn")).toBeDisabled();
+
+    rerender(
+      <DeploymentsApiProvider api={api}>
+        <CanaryDeckBar deployment={sampleDeployment} />
+        <LivePlaygroundPanel deployment={sampleDeployment} />
+      </DeploymentsApiProvider>,
+    );
+    expect(screen.getByTestId("canary-operations-deck")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("canary-promote-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("canary-notice").textContent).toContain("50%"),
+    );
+    expect(api.canaryPromote).toHaveBeenCalledWith(sampleDeployment.id, {
+      targetPct: 50,
+    });
+
+    fireEvent.click(screen.getByTestId("canary-rollback-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("canary-notice").textContent).toContain("Rolled back"),
+    );
+    expect(api.canaryRollback).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByTestId("playground-prompt-input"), {
+      target: { value: "Check health" },
+    });
+    fireEvent.click(screen.getByTestId("playground-invoke-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("playground-output").textContent).toContain(
+        "Real agent response",
+      ),
+    );
+    expect(api.invokeEndpoint).toHaveBeenCalledTimes(1);
+  });
+});
