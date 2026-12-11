@@ -99,7 +99,7 @@ class DatadogService(BaseIntegrationService):
                 "valid": False,
                 "error": "Connection to Datadog timed out. Please try again.",
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external Datadog validation boundary
             return validation_failure("datadog", e, logger)
 
     def fetch_traces(

@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 import structlog
+from cryptography.fernet import InvalidToken
 from django.db import IntegrityError
 from django.db.models import Q
 from django.http import Http404
@@ -80,7 +81,7 @@ def _credentials_are_unreadable(encrypted_blob) -> bool:
         return False
     try:
         CredentialManager.decrypt(encrypted_blob)
-    except Exception:
+    except (ValueError, TypeError, InvalidToken):
         return True
     return False
 
@@ -252,7 +253,7 @@ def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
 
     try:
         dispatch_connection_sync(str(connection.id))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - Temporal dispatch boundary maps already-started/transport errors to HTTP responses
         if claimed_at is not None:
             _release_sync_claim(connection, previous_status, claimed_at)
         if is_workflow_already_started(e):
@@ -372,7 +373,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     ],
                 }
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning(
                 "Error listing integration connections", **exception_fields(e)
             )
@@ -397,7 +398,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning(
                 "Error retrieving integration connection", **exception_fields(e)
             )
@@ -598,7 +599,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     )
 
                     start_backfill_workflow(str(connection.id))
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - backfill dispatch boundary marks connection ERROR instead of failing creation
                     logger.warning(
                         "Failed to start backfill workflow",
                         connection_id=str(connection.id),
@@ -645,7 +646,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "A connection with these settings already exists in this workspace."
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning(
                 "Error creating integration connection", **exception_fields(e)
             )
@@ -830,7 +831,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning(
                 "Error updating integration connection", **exception_fields(e)
             )
@@ -859,7 +860,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning(
                 "Error deleting integration connection", **exception_fields(e)
             )
@@ -916,7 +917,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             else:
                 return _error_response(result.get("error", "Invalid credentials."))
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - credential validation HTTP boundary returns sanitized error response
             logger.warning("Error validating credentials", **exception_fields(e))
             return _error_response(
                 "Validation failed. Please check your credentials and try again."
@@ -994,7 +995,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     sync_integration_connection.delay(str(instance.id), retry=True)
                 else:
                     sync_integration_connection.delay(str(instance.id))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - sync dispatch boundary logs transport failure
                 logger.warning(
                     "Failed to dispatch sync activity",
                     connection_id=str(instance.id),
@@ -1009,7 +1010,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning("Error triggering sync", **exception_fields(e))
             return _error_response(
                 "Failed to trigger sync.", status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -1046,7 +1047,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning("Error pausing connection", **exception_fields(e))
             return _error_response(
                 "Failed to pause connection.",
@@ -1092,7 +1093,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
             logger.warning("Error resuming connection", **exception_fields(e))
             return _error_response(
                 "Failed to resume connection.",

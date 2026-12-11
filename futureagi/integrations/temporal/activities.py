@@ -202,7 +202,7 @@ def poll_active_integrations():
         try:
             sync_integration_connection.delay(str(conn.id), **kwargs)
             return 1
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - scheduler dispatch boundary logs and continues remaining connections
             logger.warning(
                 "Failed to dispatch sync for connection",
                 connection_id=str(conn.id),
@@ -496,7 +496,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     # not a success and keeps its window (see the handler
                     # below), and each later trace would wait on the same read.
                     raise
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - per-trace sync boundary records failure and continues batch
                     failed_trace_ids.append(trace_summary["id"])
                     logger.warning(
                         "Failed to sync individual trace",

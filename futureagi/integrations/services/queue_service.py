@@ -54,7 +54,7 @@ class QueueService(BaseIntegrationService):
                 return self._validate_pubsub(credentials)
             else:
                 return {"valid": False, "error": f"Unknown queue type: {sub_platform}"}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external queue validation boundary
             return validation_failure("message_queue", e, logger)
 
     def _validate_sqs(self, credentials: dict) -> dict:
@@ -126,7 +126,7 @@ class QueueService(BaseIntegrationService):
             }
         except json.JSONDecodeError:
             return {"valid": False, "error": "Invalid service account JSON."}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external queue validation boundary
             return validation_failure("message_queue", e, logger)
 
     def fetch_traces(

@@ -184,7 +184,7 @@ class SyncLogViewSet(BaseModelViewSetMixin, ReadOnlyModelViewSet):
                     },
                 }
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns structured error envelope
             logger.warning("Error listing sync logs", **exception_fields(e))
             return Response(
                 build_error_envelope(

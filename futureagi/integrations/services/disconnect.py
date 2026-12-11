@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 def _after_commit(provider, revoke):
     try:
         status = revoke()
-    except Exception:
+    except Exception:  # noqa: BLE001 - post-commit revocation boundary must never propagate provider errors
         # Provider/transport exceptions can contain tokens. Never stringify them
         # or attach traceback/response/request objects to the outcome record.
         status = "REVOCATION_FAILED"
@@ -24,9 +24,8 @@ def _after_commit(provider, revoke):
             "credential_revocation",
             extra={"provider": provider, "status": status},
         )
-    except Exception:
-        # A broken log handler must not turn a committed delete into an error.
-        pass
+    except Exception:  # noqa: BLE001 - logging boundary must not turn a committed delete into an error
+        return
 
 
 def erase_and_delete(instance, *, clear, capture):
@@ -88,7 +87,7 @@ def capture_integration_revocation(connection):
         token = credentials.get("bot_token", "")
         if not isinstance(token, str):
             return provider, _failed
-    except Exception:
+    except Exception:  # noqa: BLE001 - missing key or corrupt ciphertext cannot prevent local erasure
         # A missing key or corrupt ciphertext cannot prevent local erasure.
         return provider, _failed
     if not token:

@@ -92,7 +92,7 @@ def _classify_single_provider_error(error):
 
     try:
         import litellm
-    except Exception:
+    except ImportError:
         return None
 
     auth_err = getattr(litellm, "AuthenticationError", None)
@@ -182,7 +182,7 @@ def get_run_prompt_error_message(error, *, phase=None):
     # copy with anything added to it is not trusted.
     try:
         message = str(error)
-    except Exception:
+    except (ValueError, TypeError, AttributeError, RuntimeError):
         message = None
     if _is_endpoint_copy(message):
         return message

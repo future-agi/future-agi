@@ -96,7 +96,7 @@ class PostHogService(BaseIntegrationService):
             }
         except SsrfBlocked:
             return {"valid": False, "error": outbound.HOST_URL_NOT_ALLOWED}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external PostHog validation boundary
             return validation_failure("posthog", e, logger)
 
     def fetch_traces(

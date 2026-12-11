@@ -108,7 +108,7 @@ class LinearService(BaseIntegrationService):
             return {"valid": False, "error": "Could not reach Linear API."}
         except requests.exceptions.Timeout:
             return {"valid": False, "error": "Linear API request timed out."}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - external Linear validation boundary
             return validation_failure("linear", exc, logger)
 
     def fetch_traces(self, host_url, credentials, **kwargs) -> dict:

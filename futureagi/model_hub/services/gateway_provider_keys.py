@@ -208,7 +208,7 @@ def _decrypt_gateway_credentials(cred) -> dict[str, Any] | None:
         from integrations.services.credentials import CredentialManager
 
         decrypted = CredentialManager().decrypt(bytes(raw))
-    except Exception:
+    except Exception:  # noqa: BLE001 - credential decryption boundary degrades gracefully on corrupt ciphertext
         logger.warning(
             "gateway_provider_credential_decrypt_failed",
             credential_id=str(getattr(cred, "id", "")),
@@ -527,7 +527,7 @@ def _active_model_hub_native_keys(
         if workspace_id:
             qs = qs.filter(workspace_id__in=[workspace_id, None])
         return list(qs.only("id", "provider", "config_json"))
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional catalog discovery boundary returns empty list on DB error
         return []
 
 
@@ -541,7 +541,7 @@ def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
             parsed = json.loads(raw_cfg)
             if isinstance(parsed, dict):
                 cfg = parsed
-        except Exception:
+        except (ValueError, TypeError):
             cfg = None
     if not cfg:
         return [], False

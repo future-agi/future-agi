@@ -1,5 +1,6 @@
 from urllib.parse import urlsplit
 
+from cryptography.fernet import InvalidToken
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
@@ -27,7 +28,7 @@ def _credentials_are_unreadable(encrypted_blob) -> bool:
         return False
     try:
         CredentialManager.decrypt(encrypted_blob)
-    except Exception:
+    except (ValueError, TypeError, InvalidToken):
         return True
     return False
 

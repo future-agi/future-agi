@@ -77,7 +77,7 @@ class PagerDutyService(BaseIntegrationService):
                 "valid": False,
                 "error": "Connection to PagerDuty timed out. Please try again.",
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external PagerDuty validation boundary
             return validation_failure("pagerduty", e, logger)
 
     def fetch_traces(

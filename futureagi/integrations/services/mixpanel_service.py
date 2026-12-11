@@ -118,7 +118,7 @@ class MixpanelService(BaseIntegrationService):
                 "valid": False,
                 "error": "Connection to Mixpanel timed out. Please try again.",
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external Mixpanel validation boundary
             return validation_failure("mixpanel", e, logger)
 
     def _validate_import(self, api_secret: str, payload: list[dict]) -> dict:

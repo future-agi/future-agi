@@ -115,7 +115,7 @@ class CloudStorageService(BaseIntegrationService):
                     "valid": False,
                     "error": f"Unknown storage type: {sub_platform}",
                 }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external storage validation boundary
             return validation_failure("cloud_storage", e, logger)
 
     def _validate_s3(self, credentials: dict) -> dict:
@@ -182,7 +182,7 @@ class CloudStorageService(BaseIntegrationService):
                 "valid": False,
                 "error": "azure-storage-blob is not installed on the server.",
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external storage validation boundary
             return validation_failure("cloud_storage", e, logger)
 
     def _validate_gcs(self, credentials: dict) -> dict:
@@ -222,7 +222,7 @@ class CloudStorageService(BaseIntegrationService):
             }
         except json.JSONDecodeError:
             return {"valid": False, "error": "Invalid service account JSON."}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external storage validation boundary
             return validation_failure("cloud_storage", e, logger)
 
     def fetch_traces(
