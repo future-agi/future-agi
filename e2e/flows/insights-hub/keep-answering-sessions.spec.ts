@@ -58,9 +58,9 @@ const NAV_ITEM = /^Insights/;
 // insights-hub/PickProject.jsx: the pick page's h2. Asserted instead of the landing URL, which is
 // the Reports pick page here and the Topics one where that tab is on.
 const PICK_TITLE = 'Pick a project';
-// insights-hub/HubFrame.jsx ProjectPicker: a select named "Project", one option per project,
-// labelled by its name.
-const PICKER = 'Project';
+// insights-hub/PickProject.jsx ProjectCards: <ul aria-label="Projects">; each card is a link named by
+// aria-label={project.name}.
+const PROJECTS = 'Projects';
 // insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs") and the
 // Ask tab's label; FixedTab.jsx names an allowed tab by its label alone.
 const TAB_ROW = 'Insights tabs';
@@ -252,10 +252,11 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
   }, { timeout: UI_READY });
 
-  await test.step('UI: the header\'s project picker opens the project in the hub', async () => {
-    await page.getByRole('combobox', { name: PICKER, exact: true }).click();
-    await page.getByRole('option', { name: projectName, exact: true }).click();
-    // Only the project: the tab it opens on is Reports here and Topics where that tab is on.
+  await test.step('UI: the project\'s card opens the project in the hub', async () => {
+    await page.getByRole('list', { name: PROJECTS, exact: true })
+      .getByRole('link', { name: projectName, exact: true }).click();
+    // Only the project: the card opens the pick page's tab, Topics where that tab is on and Reports
+    // where it is off.
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
   }, { timeout: UI_READY });
 

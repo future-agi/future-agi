@@ -20,11 +20,9 @@ const HUB = '/dashboard/insights';
 const NAV_ITEM = /^Insights/;
 // insights-hub/PickProject.jsx: the hub's pick page, titled by an h2.
 const PICK_TITLE = 'Pick a project';
-// insights-hub/HubFrame.jsx ProjectPicker: the header's picker (aria-label "Project"), one option
-// per project, named by the project's name (api/errorFeed/error-feed.js useObserveProjectList).
-// Locator as flows/insights-hub/hub.spec.ts pickProject; insights-hub/__tests__/InsightsHubPage.test.jsx
-// drives the same select by these roles.
-const PICKER = 'Project';
+// insights-hub/PickProject.jsx ProjectCards: <ul aria-label="Projects">; each card is a link named by
+// aria-label={project.name}.
+const PROJECTS = 'Projects';
 // insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs");
 // components/observe-tabs/FixedTab.jsx names an allowed tab by its label alone.
 const TAB_ROW = 'Insights tabs';
@@ -157,8 +155,8 @@ test('INSIGHTSHUB-E2E-020: start a new report from the Insights hub with a picke
   }, { timeout: UI_READY });
 
   await test.step('UI: picking the project opens it in the hub', async () => {
-    await page.getByRole('combobox', { name: PICKER }).click();
-    await page.getByRole('option', { name: projectName, exact: true }).click();
+    await page.getByRole('list', { name: PROJECTS, exact: true })
+      .getByRole('link', { name: projectName, exact: true }).click();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
   }, { timeout: UI_READY });
 

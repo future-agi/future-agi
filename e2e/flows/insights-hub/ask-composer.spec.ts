@@ -24,12 +24,16 @@ const HUB = '/dashboard/insights';
 // insightsHub.root), shown with VITE_INSIGHTS_HUB on. Locator as flows/insights-hub/hub.spec.ts
 // openHubFromNav.
 const NAV_ITEM = /^Insights/;
-// insights-hub/PickProject.jsx: EmptyState's h2 on a pick page, shown only once the project
+// insights-hub/PickProject.jsx ProjectCards' h2 on a pick page, shown only once the project
 // list has loaded with at least one project.
 const PICK_TITLE = 'Pick a project';
-// insights-hub/HubFrame.jsx ProjectPicker: the select's aria-label; each option is a project's
-// name (api/errorFeed/error-feed.js useObserveProjectList), and the select shows the open
-// project's name. Locator as hub.spec.ts pickProject.
+// insights-hub/PickProject.jsx ProjectCards: <ul aria-label="Projects">; each card is a link named by
+// aria-label={project.name}.
+const PROJECTS = 'Projects';
+// insights-hub/HubFrame.jsx ProjectPicker: an Autocomplete whose input is named "Project". Its
+// value is the open project's option, labelled by the project's name
+// (api/errorFeed/error-feed.js useObserveProjectList), and empty on a pick page, which has no
+// project. Only read here, as hub.spec.ts reads it.
 const PICKER = 'Project';
 // INSTANT_EVAL_CONFIRM_ROWS=3 on the test backend (e2e/stack/docker-compose.e2e.yml):
 // four traces are one past the confirm size. A fifth lands while the confirm is open,
@@ -116,7 +120,7 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
       'send 4 traces to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
       'sign in through the sign-in page',
-      'open Insights from the sidebar and pick the project in the header\'s project picker',
+      'open Insights from the sidebar and pick the project\'s card on the pick page',
       'open the Ask tab from the tab row and choose Ask about recent traces',
       'open the date menu, read each preset\'s count, and close the menu with Escape',
       'type a question and click Ask Jev',
@@ -190,15 +194,15 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
   }, { timeout: UI_READY });
 
-  await test.step('UI: the header\'s project picker opens the project in the hub', async () => {
-    await page.getByRole('combobox', { name: PICKER }).click();
-    await page.getByRole('option', { name: projectName, exact: true }).click();
+  await test.step('UI: the project\'s card on the pick page opens the project in the hub', async () => {
+    await page.getByRole('list', { name: PROJECTS, exact: true })
+      .getByRole('link', { name: projectName, exact: true }).click();
     // Any tab: the project opens on the tab the pick page was for.
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/[a-z]+(\\?|$)`));
     // The project's own frame (InsightsHubPage.jsx) is up before its tab row is clicked: only there
-    // does the picker show the project's name (HubFrame.jsx renderValue); the pick page's frame
-    // has no project (PickProject.jsx).
-    await ui(page.getByRole('combobox', { name: PICKER })).toHaveText(projectName);
+    // does the picker's input hold the project's name (HubFrame.jsx ProjectPicker value); the pick
+    // page's frame has no project (PickProject.jsx PickFrame).
+    await ui(page.getByRole('combobox', { name: PICKER })).toHaveValue(projectName);
   }, { timeout: UI_READY });
 
   await test.step('UI: the tab row\'s Ask opens Ask for the project', async () => {

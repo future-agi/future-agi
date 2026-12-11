@@ -98,7 +98,6 @@ flows/gateway/unpriced-request-cost.spec.ts	send gateway.get '/-/orgs/configs'	1
 flows/gateway/unpriced-request-cost.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/insights-hub/ask-composer.spec.ts	factory req=request	1	collector
 flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
-flows/insights-hub/hub.spec.ts	factory fresh=browser	1	browser; not an API context
 flows/insights-hub/keep-answering-sessions.spec.ts	factory req=request	2	collector
 flows/insights-hub/new-report.spec.ts	factory req=request	1	collector
 flows/knowledge-base/download-boundaries.spec.ts	binding scopeActors:scopes,scopeProbe,request	1	backendRequestContext

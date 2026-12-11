@@ -36,10 +36,9 @@ const ui = expect.configure({ timeout: UI_READY });
 const NAV_ITEM = /^Insights/;
 // insights-hub/PickProject.jsx: the pick page's h2, on whichever tab the hub lands.
 const PICK_TITLE = 'Pick a project';
-// insights-hub/HubFrame.jsx ProjectPicker: aria-label "Project"; its options are named by project
-// name. Matched as flows/insights-hub/hub.spec.ts pickProject does: the select by its name, the
-// option by the exact project name.
-const PICKER = 'Project';
+// insights-hub/PickProject.jsx ProjectCards: <ul aria-label="Projects">; each card is a link named by
+// aria-label={project.name}.
+const PROJECTS = 'Projects';
 // insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs");
 // components/observe-tabs/FixedTab.jsx names an allowed tab by its label alone.
 const TAB_ROW = 'Insights tabs';
@@ -121,8 +120,9 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
       'seed an Observe project with one saved report and one completed run whose findings were verified, one finding having no headline',
       'sign in through the sign-in page',
       'open Insights from the sidebar',
-      'pick the seeded project in the hub\'s Project picker',
+      'open the seeded project\'s card on the hub\'s pick page',
       'choose Reports in the hub\'s tab row',
+      'reload the report',
       'read the collapsed findings',
       'open the details of the finding that has no headline',
       'open "How this report was made"',
@@ -130,11 +130,12 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
     backendChecks: [
       'the capabilities API allows insights for the licensed org',
       'PG tracer_insight_run holds the run, completed, in the actor org and the seeded project, with verification status verified',
-      'the browser reads the report\'s latest run through the run detail API (200), and the response carries status completed and verification status verified',
+      'once the report is reloaded, its Reports page reads the report\'s latest run through the run detail API (200), and the response carries status completed and verification status verified',
     ],
     browserChecks: [
       'the sidebar\'s Insights links to /dashboard/insights and, with no remembered project, opens the "Pick a project" page',
-      'with the project picked, the tab row\'s Reports shows /dashboard/insights/:id/reports with the project\'s newest report open unasked: the URL names it, and its rail card "Open report <question>" is the current one (aria-current page)',
+      'with the project opened from its card, the tab row\'s Reports shows /dashboard/insights/:id/reports with the project\'s newest report open unasked: the URL names it, and its rail card "Open report <question>" is the current one (aria-current page)',
+      'a reload of that URL opens the same report, its rail card still the current one',
       'the findings list the high-severity finding first',
       'collapsed, the finding with no headline shows its first sentence and not the rest',
       'its Show details opens the rest and turns into Hide details',
@@ -143,14 +144,13 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // Nine UI_READY browser stages 540 s: the sign-in, counted twice (its goto under the default
-  // timeout and signInThroughPage's own wait); the sidebar to the pick page; the picker; the tab
-  // row's Reports; the findings list; the collapsed finding; Show details; "How this report was
-  // made". The run read is armed just before the picker with 2 * UI_READY: the page makes it as
-  // the report opens after the pick, so it has to answer within the picker and tab row stages'
-  // two budgets, and what is left of its window at the findings stage is time those two stages
-  // did not use, so it adds nothing. Seed (ORM in the backend container), API/PG and headroom 60 s.
-  test.setTimeout(600_000);
+  // Ten UI_READY browser stages 600 s: the sign-in, counted twice (its goto under the default
+  // timeout and signInThroughPage's own wait); the sidebar to the pick page; the project's card;
+  // the tab row's Reports; the reload; the findings list; the collapsed finding; Show details;
+  // "How this report was made". The run read is armed just before the reload with 2 * UI_READY:
+  // the reloaded page makes it as the report opens, so it has to answer within the reload and
+  // findings stages' two budgets. Seed (ORM in the backend container), API/PG and headroom 60 s.
+  test.setTimeout(660_000);
   page.setDefaultTimeout(UI_READY);
   const projectName = `e2e-hub-report-${testInfo.workerIndex}-${Date.now().toString(36)}`;
 
@@ -194,15 +194,10 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
   }, { timeout: UI_READY });
 
-  // Armed before the pick: with no report in the URL the hub opens the newest report and reads its
-  // latest run unasked (InsightsView.jsx, ReportPage.jsx). Two UI_READY: it spans the pick and the
-  // tab row's Reports.
-  const read = armed(browserRead(page, runRead(seeded.runId), 2 * UI_READY));
-
-  await test.step('UI: the hub\'s Project picker opens the seeded project', async () => {
-    await page.getByRole('combobox', { name: PICKER }).click();
-    await page.getByRole('option', { name: projectName, exact: true }).click();
-    // Unanchored: the picker keeps the pick page's tab (HubFrame.jsx setProject).
+  await test.step('UI: the seeded project\'s card on the pick page opens it in the hub', async () => {
+    await page.getByRole('list', { name: PROJECTS, exact: true })
+      .getByRole('link', { name: projectName, exact: true }).click();
+    // Unanchored: the card opens the pick page's tab (PickProject.jsx ProjectCard, hubPath(id, tab)).
     await ui(page).toHaveURL(new RegExp(`${HUB}/${seeded.projectId}/`));
   }, { timeout: UI_READY });
 
@@ -219,11 +214,26 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
     await ui(rail.getByRole('link', { name: OPEN_REPORT, exact: true })).toHaveAttribute('aria-current', 'page');
   }, { timeout: UI_READY });
 
+  // Armed just before the reload, which starts the page with an empty query cache, so the reloaded
+  // report's own read (ReportPage.jsx useInsightsRun) answers it. The Topics tab the card opened
+  // reads the same run under the same query key (topics/topicsApi.js useTopicsOverview, for this
+  // seed's sessions report on the failures lens), so a read armed before the card could be Topics',
+  // and one armed after the Reports click may never be sent while the cached run is still fresh.
+  // Two UI_READY: it spans the reload and the findings stage.
+  const read = armed(browserRead(page, runRead(seeded.runId), 2 * UI_READY));
+
+  await test.step('UI: a reload of the report opens it again, its rail card the current one', async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await ui(page).toHaveURL(
+      new RegExp(`${HUB}/${seeded.projectId}/reports\\?(.*&)?report=${seeded.configId}(&|$)`));
+    await ui(rail.getByRole('link', { name: OPEN_REPORT, exact: true })).toHaveAttribute('aria-current', 'page');
+  }, { timeout: UI_READY });
+
   const findings = page.getByRole('region', { name: FINDINGS });
   const items = findings.getByRole('listitem');
   const leadOnly = items.filter({ hasText: LEAD });
 
-  await test.step('UI + API: the browser reads the report\'s latest run, and the findings list most severe first', async () => {
+  await test.step('UI + API: the reloaded report reads its latest run, and the findings list most severe first', async () => {
     const response = await read;
     expect(response.status()).toBe(200);
     const body = await response.json() as RunBody;
