@@ -210,7 +210,9 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         account_pool_raw = params.get("account_pool_id")
         if account_pool_raw:
             account_pool_ids = [
-                part.strip() for part in str(account_pool_raw).split(",") if part.strip()
+                part.strip()
+                for part in str(account_pool_raw).split(",")
+                if part.strip()
             ]
             if account_pool_ids:
                 queryset = queryset.filter(

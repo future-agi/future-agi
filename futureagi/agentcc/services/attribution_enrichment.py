@@ -98,18 +98,20 @@ def resolve_api_keys(org_id, api_key_ids):
         resolved[str(row["id"])] = entry
 
     unresolved_uuids = [
-        uid for k in unique_ids if k not in resolved and (uid := _as_uuid(k)) is not None
+        uid
+        for k in unique_ids
+        if k not in resolved and (uid := _as_uuid(k)) is not None
     ]
     if unresolved_uuids:
         by_pk = AgentccAPIKey.no_workspace_objects.filter(
             organization_id=org_id,
             id__in=unresolved_uuids,
         ).values("id", "name", "key_prefix")
-        for row in by_pk:
-            pk_str = str(row["id"])
+        for pk_row in by_pk:
+            pk_str = str(pk_row["id"])
             resolved[pk_str] = {
-                "key_name": row["name"] or pk_str,
-                "key_prefix": row["key_prefix"] or "",
+                "key_name": pk_row["name"] or pk_str,
+                "key_prefix": pk_row["key_prefix"] or "",
             }
 
     return resolved

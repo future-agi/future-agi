@@ -164,7 +164,11 @@ def is_unreachable_or_placeholder_url(
         if allow_sandbox and host == "test.salesforce.com":
             return False
         return True
-    if not has_host_selector and not allow_sandbox and is_placeholder_or_demo_host(host):
+    if (
+        not has_host_selector
+        and not allow_sandbox
+        and is_placeholder_or_demo_host(host)
+    ):
         return True
     return False
 
@@ -250,7 +254,7 @@ def filter_app_providers(
     return result
 
 
-def summarize_catalog_counts(apps: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     """Compute honest dynamic catalog counts directly from live catalog records.
 
     Never fabricates verified counts for unreviewed ("listed") entries.
@@ -296,7 +300,7 @@ def summarize_catalog_counts(apps: Sequence[Mapping[str, Any]]) -> dict[str, int
 
 
 def search_and_paginate_catalog(
-    apps: Sequence[Mapping[str, Any]],
+    apps: Sequence[Any],
     *,
     query: str = "",
     category: str = "",

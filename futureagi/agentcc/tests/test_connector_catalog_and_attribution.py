@@ -54,7 +54,10 @@ def test_dead_and_placeholder_hosts_filtered_with_exemptions():
     tenant_provider = {
         "id": "tenant-rest",
         "url_template": "https://demo.vendor.io/v1",
-        "credential": {"kind": "api_key", "customer_parts": [{"kind": "host_selector"}]},
+        "credential": {
+            "kind": "api_key",
+            "customer_parts": [{"kind": "host_selector"}],
+        },
     }
     assert has_unreachable_host(tenant_provider) is False
 
@@ -68,10 +71,26 @@ def test_dead_and_placeholder_hosts_filtered_with_exemptions():
 
 
 def test_oauth_first_classification_and_ranking():
-    api_key_prov = {"id": "slack-key", "tier": "verified", "credential": {"kind": "api_key"}}
-    managed_prov = {"id": "slack-managed", "tier": "listed", "credential": {"kind": "managed"}}
-    oauth_listed = {"id": "slack-oauth-l", "tier": "listed", "credential": {"kind": "oauth2"}}
-    oauth_verified = {"id": "slack-oauth-v", "tier": "verified", "credential": {"kind": "oauth"}}
+    api_key_prov = {
+        "id": "slack-key",
+        "tier": "verified",
+        "credential": {"kind": "api_key"},
+    }
+    managed_prov = {
+        "id": "slack-managed",
+        "tier": "listed",
+        "credential": {"kind": "managed"},
+    }
+    oauth_listed = {
+        "id": "slack-oauth-l",
+        "tier": "listed",
+        "credential": {"kind": "oauth2"},
+    }
+    oauth_verified = {
+        "id": "slack-oauth-v",
+        "tier": "verified",
+        "credential": {"kind": "oauth"},
+    }
 
     assert classify_auth_mode(oauth_verified) == "oauth"
     assert is_oauth_first_provider(oauth_verified) is True
@@ -95,7 +114,11 @@ def test_filter_app_providers_marks_all_dead_as_coming_soon():
         "id": "dead-app",
         "name": "Dead App",
         "providers": [
-            {"id": "p1", "url_template": "https://api.alation.com/v1", "credential": {"kind": "api_key"}},
+            {
+                "id": "p1",
+                "url_template": "https://api.alation.com/v1",
+                "credential": {"kind": "api_key"},
+            },
         ],
     }
     filtered = filter_app_providers(app)
@@ -134,7 +157,9 @@ def test_honest_dynamic_catalog_counts_never_inflate_verified():
             "id": "held-app",
             "name": "Held App",
             "status": "coming_soon",
-            "providers": [{"id": "h-oauth", "tier": "verified", "credential": {"kind": "oauth"}}],
+            "providers": [
+                {"id": "h-oauth", "tier": "verified", "credential": {"kind": "oauth"}}
+            ],
         },
     ]
     counts = summarize_catalog_counts(apps)

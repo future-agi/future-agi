@@ -161,6 +161,8 @@ import type {
   AgentVersionRestoreResponseApi,
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
+  AgentccAnalyticsAttribution200,
+  AgentccAnalyticsAttributionParams,
   AgentccAnalyticsCostBreakdown200,
   AgentccAnalyticsCostBreakdownParams,
   AgentccAnalyticsErrorBreakdown200,
@@ -11796,6 +11798,67 @@ export const agentPlaygroundNodeTemplatesRead = async (
 ): Promise<agentPlaygroundNodeTemplatesReadResponse> => {
   return apiMutator<agentPlaygroundNodeTemplatesReadResponse>(
     getAgentPlaygroundNodeTemplatesReadUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAnalyticsAttributionResponse200 = {
+  data: AgentccAnalyticsAttribution200;
+  status: 200;
+};
+
+export type agentccAnalyticsAttributionResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAnalyticsAttributionResponseSuccess =
+  agentccAnalyticsAttributionResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAnalyticsAttributionResponseError =
+  agentccAnalyticsAttributionResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAnalyticsAttributionResponse =
+  | agentccAnalyticsAttributionResponseSuccess
+  | agentccAnalyticsAttributionResponseError;
+
+export const getAgentccAnalyticsAttributionUrl = (
+  params?: AgentccAnalyticsAttributionParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/analytics/attribution/?${stringifiedParams}`
+    : `/agentcc/analytics/attribution/`;
+};
+
+/**
+ * Per-user and per-API-key usage attribution with org-scoped enrichment.
+ */
+export const agentccAnalyticsAttribution = async (
+  params?: AgentccAnalyticsAttributionParams,
+  options?: RequestInit,
+): Promise<agentccAnalyticsAttributionResponse> => {
+  return apiMutator<agentccAnalyticsAttributionResponse>(
+    getAgentccAnalyticsAttributionUrl(params),
     {
       ...options,
       method: "GET",

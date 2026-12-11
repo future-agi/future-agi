@@ -305,7 +305,9 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
                     "total_requests": total_requests,
                     "error_count": error_count,
                     "error_rate": (
-                        round(error_count / total_requests, 4) if total_requests else 0.0
+                        round(error_count / total_requests, 4)
+                        if total_requests
+                        else 0.0
                     ),
                     "total_cost": float(totals["total_cost"] or 0),
                     "total_tokens": int(totals["total_tokens"] or 0),

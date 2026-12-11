@@ -63397,6 +63397,24 @@ export type AgentPlaygroundNodeTemplatesList200 = {
   results: NodeTemplateListApi[];
 };
 
+export type AgentccAnalyticsAttributionParams = {
+  /**
+   * A page number within the paginated result set.
+   */
+  page?: number;
+  /**
+   * Number of results to return per page.
+   */
+  limit?: number;
+};
+
+export type AgentccAnalyticsAttribution200 = {
+  count: number;
+  next?: string;
+  previous?: string;
+  results: AgentccRequestLogApi[];
+};
+
 export type AgentccAnalyticsCostBreakdownParams = {
   /**
    * A page number within the paginated result set.
