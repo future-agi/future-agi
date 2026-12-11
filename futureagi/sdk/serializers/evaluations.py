@@ -153,4 +153,22 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         except ValueError as e:
             raise serializers.ValidationError({"config": str(e)})  # noqa: B904
 
+        from model_hub.services.knowledge_base_scope import (
+            KnowledgeBaseUnavailable,
+            validate_scoped_knowledge_bases,
+        )
+
+        eval_type_id = (eval_template.config or {}).get("eval_type_id")
+        try:
+            validate_scoped_knowledge_bases(
+                data["config"],
+                organization_id=organization,
+                workspace_id=workspace,
+                inputs=inputs,
+                detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+                require_workspace=True,
+            )
+        except KnowledgeBaseUnavailable as e:
+            raise serializers.ValidationError({"config": str(e)}) from e
+
         return data

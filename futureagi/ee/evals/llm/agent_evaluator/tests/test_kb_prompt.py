@@ -106,6 +106,10 @@ def test_sdk_run_eval_passes_kb_id_to_unified_engine(monkeypatch):
         evaluations, "_log_and_deduct_cost_for_standalone_eval", fake_log
     )
     monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
+    monkeypatch.setattr(
+        "model_hub.services.knowledge_base_scope.validate_scoped_knowledge_bases",
+        lambda *args, **kwargs: [],
+    )
 
     template = SimpleNamespace(
         id="template-id",
