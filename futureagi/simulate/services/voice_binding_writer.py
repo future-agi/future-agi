@@ -211,14 +211,15 @@ def _is_source(agent):
     return agent_is_source(agent)
 
 
-def _unbound_plan(plan, source, data, authored, *, key, label, copy):
+def _unbound_plan(plan, source, data, authored, *, key, label, copy, moved=False):
     """Today's write for a provider with no voice binding: an unstamped row, which
     no voice reader accepts, so it never authorizes a voice destination."""
     if not (data.provider_was_provided or authored):
         return plan
     row = source.row
     owned = row and source.version and row.agent_version_id == source.version.pk
-    base = row if owned and (not copy or (key and is_masked(key))) else None
+    same_owner = owned and not moved and (not copy or (key and is_masked(key)))
+    base = row if same_owner else None
     if base is not None and base.provider_type != "vapi":
         base = None  # A provider change starts from an empty row, as before.
     if _fresh(key):
@@ -240,8 +241,9 @@ def _unbound_plan(plan, source, data, authored, *, key, label, copy):
         or (base.max_concurrency if base else None)
         or settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY,
     }
-    plan.reuse = base if not copy else None
+    plan.reuse = row if owned and not copy else None
     plan.stamp = False
+    plan.clear_fallback = bool(moved and source.agent.api_key)
     if data.provider_was_provided or "assistant_id" in authored:
         kept = source.assistant if logical(label) == source.provider else ""
         plan.assistant = typed if "assistant_id" in authored else kept
@@ -393,15 +395,20 @@ def plan_write(
     )
     if provider not in STORAGE:
         # Non-voice providers keep their compatibility fields on the definition;
-        # they do not have a version-owned binding to authenticate. A provider
-        # switch away from a voice destination with a key still needs re-entry.
+        # they do not have a version-owned binding to authenticate. Leaving a
+        # provider with stored secrets cannot carry those secrets to a new one.
         supplied_key = (
             key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
         )
-        leaving_voice = moved_provider and old_provider in STORAGE
-        if bound_move or (
-            reentry_enforced() and leaving_voice and (has_secrets or supplied_key)
-        ):
+        leaving_voice = (
+            old_provider in STORAGE
+            or logical(source.agent.provider) in STORAGE
+            or bool(row and row.provider_type in {"retell", "livekit"})
+        )
+        leaving_keyed = leaving_voice and has_secrets
+        enforced_leave = reentry_enforced() and leaving_voice and supplied_key
+        switched_keyed = moved_provider and has_secrets and not _fresh(key)
+        if bound_move or leaving_keyed or enforced_leave or switched_keyed:
             refuse(Reason.MOVED)
         # Until a key is typed, the save is today's: a resent mask keeps the
         # stored row, and nothing written here is read as a voice binding.
@@ -414,6 +421,7 @@ def plan_write(
                 key=key,
                 label=provider_label,
                 copy=copying,
+                moved=moved_provider,
             )
         # The definition's own key may be re-submitted as is (creation writes it
         # before the version row is synced); a different key would replace a
