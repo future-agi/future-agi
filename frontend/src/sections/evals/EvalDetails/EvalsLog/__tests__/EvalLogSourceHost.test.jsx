@@ -826,14 +826,19 @@ describe("eval-owned source host", () => {
     "S3 keeps the host's own failed %s read in its row, with no toast",
     async (kind) => {
       nav = { ...ready, kind };
-      destination = { statusCode: 404, result: "Trace not found." };
+      // A trace read's 404 means the source moved and is revalidated (S05),
+      // so the trace's own failure here is a refused read.
+      destination =
+        kind === "trace"
+          ? { statusCode: 403, result: "You do not have access." }
+          : { statusCode: 404, result: "Trace not found." };
       mount();
       await activate(kind);
       expect(await screen.findByText(unavailable)).toBeInTheDocument();
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      expect(screen.queryByText("Trace not found.")).not.toBeInTheDocument();
+      expect(screen.queryByText(destination.result)).not.toBeInTheDocument();
       expect(
         screen.queryByText("Something went wrong"),
       ).not.toBeInTheDocument();
