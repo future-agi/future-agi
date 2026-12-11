@@ -132527,6 +132527,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Marked required on the environment: a failing score fails the call.",
           type: "boolean",
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     SimulateRunV3FunctionCall: {
@@ -132652,6 +132668,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        verdict: {
+          title: "Verdict",
+          description:
+            "Sub-goal grading verdict: passed, failed, skipped, or pending.",
+          type: "string",
+          enum: ["passed", "failed", "skipped", "pending"],
+        },
         result: {
           title: "Result",
           type: "string",
@@ -132669,6 +132692,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        cited_turn: {
+          title: "Cited turn",
+          description:
+            "1-based transcript turn cited by the grader, when given.",
+          type: "integer",
+          minimum: 1,
         },
         subject: {
           title: "Subject",
@@ -145833,6 +145863,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["evaluation", "sub_goal"],
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     HarnessCompareGroup: {
@@ -150407,6 +150453,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           maxItems: 16,
+        },
+        cited_turn: {
+          title: "Cited turn",
+          type: "integer",
+          "x-nullable": true,
         },
         subject: {
           title: "Subject",
@@ -193378,6 +193429,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          description:
+            "Grader reason from the first failing trial, else the first trial with a reason.",
+          type: "string",
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
         },
         values: {
           title: "Values",

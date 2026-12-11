@@ -19,6 +19,7 @@ from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
+    HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
@@ -140,16 +141,41 @@ def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None
     return "This scenario can't be graded. Fix the scenario's sub-goals."
 
 
+def _truncate_sub_goal_reason(value: str) -> str:
+    if len(value) <= HARNESS_SUB_GOAL_REASON_MAX_LENGTH:
+        return value
+    return value[:HARNESS_SUB_GOAL_REASON_MAX_LENGTH].rstrip()
+
+
 def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
     """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
-    failure = body.get("failure")
+    result = body
+    failure = result.get("failure")
     if (
         isinstance(failure, dict)
         and failure.get("code") == "check_broken"
         and failure.get("domain") != "grading"
     ):
-        return {**body, "failure": {**failure, "domain": "grading"}}
-    return body
+        result = {**result, "failure": {**failure, "domain": "grading"}}
+    sub_goals = result.get("sub_goals")
+    if isinstance(sub_goals, list):
+        normalized_goals = []
+        changed = False
+        for goal in sub_goals:
+            if (
+                isinstance(goal, dict)
+                and isinstance(goal.get("reason"), str)
+                and len(goal["reason"]) > HARNESS_SUB_GOAL_REASON_MAX_LENGTH
+            ):
+                normalized_goals.append(
+                    {**goal, "reason": _truncate_sub_goal_reason(goal["reason"])}
+                )
+                changed = True
+            else:
+                normalized_goals.append(goal)
+        if changed:
+            result = {**result, "sub_goals": normalized_goals}
+    return result
 
 
 _ARTIFACT_KINDS = {
@@ -1810,7 +1836,7 @@ def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
                 "name": str(goal["name"]),
                 "kind": "judge" if goal.get("judged") else "checkpoint",
                 "passed": SUB_GOAL_PASSED.get(result),
-                "reason": str(goal.get("reason") or ""),
+                "reason": _truncate_sub_goal_reason(str(goal.get("reason") or "")),
                 **({"result": result} if result not in ("pass", "fail") else {}),
                 # A worker's own check, reported beside the task's: kept apart wherever results are listed.
                 **(

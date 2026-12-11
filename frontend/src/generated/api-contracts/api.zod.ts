@@ -78984,6 +78984,13 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
       id: zod.string().min(1),
       name: zod.string().min(1),
       kind: zod.enum(["evaluation", "sub_goal"]),
+      subject: zod.string().min(1).optional(),
+      subject_kind: zod.enum(["task", "worker"]).optional(),
+      worker_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The worker whose own check this is."),
     }),
   ),
   facets: zod.object({
@@ -79259,6 +79266,12 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                         zod.object({
                           name: zod.string().min(1),
                           passed: zod.boolean(),
+                          verdict: zod
+                            .enum(["passed", "failed", "skipped", "pending"])
+                            .optional()
+                            .describe(
+                              "Sub-goal grading verdict: passed, failed, skipped, or pending.",
+                            ),
                           result: zod
                             .enum([
                               "not_applicable",
@@ -79272,6 +79285,13 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                             .optional()
                             .describe(
                               "What the check was decided from: world_state, tool_calls, transcript, recording.",
+                            ),
+                          cited_turn: zod
+                            .number()
+                            .min(1)
+                            .optional()
+                            .describe(
+                              "1-based transcript turn cited by the grader, when given.",
                             ),
                           subject: zod.string().min(1).optional(),
                           subject_kind: zod
@@ -79381,6 +79401,13 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                             .describe(
                               "Marked required on the environment: a failing score fails the call.",
                             ),
+                          subject: zod.string().min(1).optional(),
+                          subject_kind: zod.enum(["task", "worker"]).optional(),
+                          worker_id: zod
+                            .string()
+                            .min(1)
+                            .optional()
+                            .describe("The worker whose own check this is."),
                         }),
                       ),
                       scoring_status: zod.enum([
@@ -102246,6 +102273,7 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
         )
         .max(simulateApiHarnessAttemptsResultsBodySubGoalsItemEvidenceMax)
         .optional(),
+      cited_turn: zod.number().optional(),
       subject: zod
         .string()
         .min(1)
@@ -112820,6 +112848,12 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     zod.object({
       name: zod.string().min(1),
       passed: zod.boolean().nullable(),
+      verdict: zod
+        .enum(["passed", "failed", "skipped", "pending"])
+        .optional()
+        .describe(
+          "Sub-goal grading verdict: passed, failed, skipped, or pending.",
+        ),
       result: zod
         .enum(["not_applicable", "inconclusive", "unmeasured"])
         .optional(),
@@ -112830,6 +112864,11 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
         .describe(
           "What the check was decided from: world_state, tool_calls, transcript, recording.",
         ),
+      cited_turn: zod
+        .number()
+        .min(1)
+        .optional()
+        .describe("1-based transcript turn cited by the grader, when given."),
       subject: zod.string().min(1).optional(),
       subject_kind: zod
         .enum(["task", "worker"])
@@ -112892,6 +112931,13 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
         .describe(
           "Marked required on the environment: a failing score fails the call.",
         ),
+      subject: zod.string().min(1).optional(),
+      subject_kind: zod.enum(["task", "worker"]).optional(),
+      worker_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The worker whose own check this is."),
     }),
   ),
   function_calls: zod.array(
@@ -117319,6 +117365,12 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             zod.object({
               name: zod.string().min(1),
               passed: zod.boolean().nullable(),
+              verdict: zod
+                .enum(["passed", "failed", "skipped", "pending"])
+                .optional()
+                .describe(
+                  "Sub-goal grading verdict: passed, failed, skipped, or pending.",
+                ),
               result: zod
                 .enum(["not_applicable", "inconclusive", "unmeasured"])
                 .optional(),
@@ -117328,6 +117380,13 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
                 .optional()
                 .describe(
                   "What the check was decided from: world_state, tool_calls, transcript, recording.",
+                ),
+              cited_turn: zod
+                .number()
+                .min(1)
+                .optional()
+                .describe(
+                  "1-based transcript turn cited by the grader, when given.",
                 ),
               subject: zod.string().min(1).optional(),
               subject_kind: zod
@@ -117418,6 +117477,13 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
                 .describe(
                   "Marked required on the environment: a failing score fails the call.",
                 ),
+              subject: zod.string().min(1).optional(),
+              subject_kind: zod.enum(["task", "worker"]).optional(),
+              worker_id: zod
+                .string()
+                .min(1)
+                .optional()
+                .describe("The worker whose own check this is."),
             }),
           ),
           scoring_status: zod.enum([
@@ -117532,6 +117598,19 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
                     .string()
                     .min(1)
                     .describe("pending while any trial's is."),
+                  reason: zod
+                    .string()
+                    .optional()
+                    .describe(
+                      "Grader reason from the first failing trial, else the first trial with a reason.",
+                    ),
+                  subject: zod.string().min(1).optional(),
+                  subject_kind: zod.enum(["task", "worker"]).optional(),
+                  worker_id: zod
+                    .string()
+                    .min(1)
+                    .optional()
+                    .describe("The worker whose own check this is."),
                   values: zod
                     .record(zod.string(), zod.number())
                     .describe(
@@ -117756,6 +117835,13 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       id: zod.string().min(1),
       name: zod.string().min(1),
       kind: zod.enum(["evaluation", "sub_goal"]),
+      subject: zod.string().min(1).optional(),
+      subject_kind: zod.enum(["task", "worker"]).optional(),
+      worker_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The worker whose own check this is."),
     }),
   ),
 });
