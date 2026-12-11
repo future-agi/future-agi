@@ -13,6 +13,7 @@ from django.core.cache import cache
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull
+from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
 from mcp_server import mcp_app
@@ -25,6 +26,7 @@ from mcp_server.oauth_provider import (
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
 )
+from mcp_server.usage_helpers import FILTERED_NAMES_KEY
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
 from tracer.models.dashboard import Dashboard
@@ -697,11 +699,36 @@ async def test_streamable_http_redacts_unknown_keys_of_publish_calls(
         )
     )()
     assert len(records) == 2
-    assert records[0].request_params["documents"] == "[Filtered]"
+    assert "documents" not in records[0].request_params
+    assert records[0].request_params[FILTERED_NAMES_KEY] == 1
     assert records[0].request_params["dry_run"] is True
-    assert records[1].request_params == {"bundle": "[Filtered]", "note": "n"}
+    assert records[1].request_params == {FILTERED_NAMES_KEY: 1, "note": "n"}
     for record in records:
         assert marker not in json.dumps(record.request_params) + record.error_message
+
+
+async def test_streamable_http_stores_and_logs_no_unknown_publish_argument_name(
+    protocol_client, user
+):
+    # A 32-hex key, as an organization API key is, starting with a letter: no
+    # secret pattern knows its shape.
+    key_like = "f" + uuid4().hex[1:]
+    with capture_logs() as logs:
+        async with protocol_client() as client:
+            result = await client.call_tool(
+                "publish_skill",
+                {"files": [{"path": "SKILL.md", "content": "x"}], key_like: 1},
+            )
+
+    assert result.isError is True
+    record = await sync_to_async(
+        lambda: MCPUsageRecord.objects.get(
+            session__user=user, tool_name="publish_skill"
+        )
+    )()
+    assert record.request_params[FILTERED_NAMES_KEY] == 1
+    assert key_like not in json.dumps(record.request_params) + record.error_message
+    assert key_like not in repr(logs)
 
 
 async def test_streamable_http_stores_generic_text_for_server_errors(

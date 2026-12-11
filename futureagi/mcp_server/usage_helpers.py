@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 import uuid
 
 import structlog
@@ -166,11 +165,8 @@ REDACTED = "[Filtered]"
 ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
 # Tools whose ``files`` argument carries whole file texts.
 FILE_TEXT_TOOLS = frozenset({"publish_skill"})
-# An argument name such a tool does not define is stored, with its value
-# filtered, only when it is a short plain name with no secret in it, and only
-# for this many names; every other name is counted under FILTERED_NAMES_KEY.
-PLAIN_ARGUMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
-MAX_STORED_UNKNOWN_NAMES = 16
+# Argument names such a tool does not define are never stored, only counted
+# under this key: a name can itself be text or a key.
 FILTERED_NAMES_KEY = "[Filtered names]"
 
 
@@ -304,8 +300,11 @@ def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
 
 
 def _without_secrets(text: str) -> str:
-    """The text with each secret the skills checker finds redacted, as it does in
-    its own messages."""
+    """The text with each match of the skills checker's secret patterns redacted.
+
+    Only known token shapes are caught: the checker also redacts secrets it found
+    elsewhere in the files, which this does not see.
+    """
     from model_hub.services.skills_hub.checks import _redact
 
     return _redact(text)
@@ -314,7 +313,7 @@ def _without_secrets(text: str) -> str:
 def _file_summary(item: object) -> object:
     """A file argument reduced to its path, size and sha256.
 
-    Only a path the skills API accepts is kept, and a secret in a kept path is
+    Only a path the skills API accepts is kept, with known token shapes in it
     redacted.
     """
     from model_hub.services.skills_hub.checks import path_is_valid
@@ -348,14 +347,6 @@ def _file_summaries(files: object) -> object:
     return summaries
 
 
-def _plain_argument_name(key: object) -> bool:
-    return (
-        isinstance(key, str)
-        and PLAIN_ARGUMENT_NAME.fullmatch(key) is not None
-        and _without_secrets(key) == key
-    )
-
-
 def _keep_file_digests_only(tool_name: str, params: object) -> object:
     """Drop the text of the files a publishing tool was called with.
 
@@ -365,10 +356,9 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     arguments before recording, so only the tool's own argument names keep
     their values, and only when the value fits that argument's schema (``note``
     is free text, kept as sent within its schema's length); any other value is
-    stored as REDACTED. A name the tool does not define is stored only when it
-    is plain (see PLAIN_ARGUMENT_NAME), up to MAX_STORED_UNKNOWN_NAMES of them;
-    the rest are only counted. Each file keeps its path (only a valid one, and
-    redacted, as in _file_summary), size and sha256.
+    stored as REDACTED. A name the tool does not define is not stored at all,
+    only counted under FILTERED_NAMES_KEY. Each file keeps its path (only a
+    valid one, and redacted, as in _file_summary), size and sha256.
     """
     if tool_name not in FILE_TEXT_TOOLS:
         return params
@@ -376,16 +366,12 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
         return params if not params else REDACTED
     allowed = _file_text_tool_keys(tool_name)
     kept: dict[object, object] = {}
-    unknown_names = 0
     filtered_names = 0
     for key, value in params.items():
         if key == "files":
             kept[key] = _file_summaries(value)
         elif key in allowed:
             kept[key] = value if _schema_accepts(tool_name, key, value) else REDACTED
-        elif unknown_names < MAX_STORED_UNKNOWN_NAMES and _plain_argument_name(key):
-            unknown_names += 1
-            kept[key] = REDACTED
         else:
             filtered_names += 1
     if filtered_names:
