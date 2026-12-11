@@ -1,8 +1,7 @@
 import uuid
 
 import structlog
-from django.db import models, transaction
-from django.utils import timezone
+from django.db import models
 
 from tfc.utils.base_model import BaseModel
 
@@ -256,28 +255,18 @@ class FalconMemory(BaseModel):
         unique_together = [("workspace", "key")]
 
     @classmethod
-    @transaction.atomic
     def save_value(cls, *, organization, workspace, key, value, source, user):
-        fields = {"value": value, "created_by": user, "source": source}
-        memory, created = cls.all_objects.select_for_update().get_or_create(
-            organization=organization, workspace=workspace, key=key, defaults=fields
+        from ee.falcon_ai.tools.context.memory_access import save_memory_value
+
+        return save_memory_value(
+            cls,
+            organization=organization,
+            workspace=workspace,
+            key=key,
+            value=value,
+            source=source,
+            user=user,
         )
-        if created:
-            return memory, True
-
-        if memory.deleted:
-            # Free the unique key without reusing the deleted memory's public ID.
-            memory.key = f"deleted-{uuid.uuid4().hex}"
-            memory.save(update_fields=["key"])
-            replacement = cls.all_objects.create(
-                organization=organization, workspace=workspace, key=key, **fields
-            )
-            return replacement, True
-
-        for field, new_value in fields.items():
-            setattr(memory, field, new_value)
-        memory.save(update_fields=[*fields, "updated_at"])
-        return memory, False
 
     def __str__(self):
         return f"{self.key}: {self.value[:50]}"
@@ -330,6 +319,9 @@ class MCPConnector(BaseModel):
         blank=True, default=""
     )  # encrypted in production
 
+    # Monotonic generation shared by every runtime credential-row writer.
+    credential_generation = models.PositiveBigIntegerField(default=0, editable=False)
+
     # OAuth 2.1 fields
     oauth_client_id = models.CharField(max_length=500, blank=True, default="")
     oauth_client_secret = models.TextField(blank=True, default="")
@@ -365,97 +357,10 @@ class MCPConnector(BaseModel):
     def __str__(self):
         return f"{self.name} ({self.server_url})"
 
-    @staticmethod
-    def credentials_follow_url(old, new) -> bool:
-        """Whether moving from ``old`` to ``new`` drops the stored credentials.
+    def delete(self, using=None, keep_parents=False):
+        from ee.falcon_ai.disconnect import disconnect_mcp
 
-        ``old`` and ``new`` are ``(server_url, transport)`` pairs. Any change to
-        either counts, a change of path alone included: credentials are bound
-        to the exact configured URL. They are never sent on to another server,
-        nor to another path on the same one (a connector holding credentials
-        is called at its configured URL only).
-        """
-        return tuple(old) != tuple(new)
-
-    def clear_credentials(self, *, keep_header_value: bool = False) -> list[str]:
-        """Forget the credentials that belong to the current server.
-
-        Clears the OAuth tokens and their expiry, any OAuth sign-in still in
-        progress (verifier and state), and the client registration and server
-        metadata from that server's authorization server, so the next sign-in
-        starts again from discovery. Clears ``auth_header_value`` too, unless
-        ``keep_header_value`` is set (the caller is storing a new one).
-
-        Nothing is saved; returns the cleared field names for ``update_fields``.
-        """
-        self.oauth_access_token = ""
-        self.oauth_refresh_token = ""
-        self.oauth_token_expires_at = None
-        self.oauth_code_verifier = ""
-        self.oauth_state = ""
-        self.oauth_client_id = ""
-        self.oauth_client_secret = ""
-        self.oauth_server_metadata = {}
-        cleared = [
-            "oauth_access_token",
-            "oauth_refresh_token",
-            "oauth_token_expires_at",
-            "oauth_code_verifier",
-            "oauth_state",
-            "oauth_client_id",
-            "oauth_client_secret",
-            "oauth_server_metadata",
-        ]
-        if not keep_header_value:
-            self.auth_header_value = ""
-            cleared.append("auth_header_value")
-        return cleared
-
-    def reset_verification(self) -> list[str]:
-        """Forget what was learned from the current server: verification and the
-        discovered and enabled tools, so the connector is not offered again
-        until a fresh discovery against its new server.
-
-        Nothing is saved; returns the reset field names for ``update_fields``.
-        """
-        self.is_verified = False
-        self.discovered_tools = []
-        self.enabled_tool_names = []
-        self.last_discovery_at = None
-        return [
-            "is_verified",
-            "discovered_tools",
-            "enabled_tool_names",
-            "last_discovery_at",
-        ]
-
-    def save_if_target_unchanged(self, loaded_target, fields, expected=None) -> bool:
-        """Save ``fields`` only while the row still points at ``loaded_target``.
-
-        ``loaded_target`` is the ``(server_url, transport)`` pair read before
-        any call to the server. ``expected`` maps further fields to the values
-        they must still hold (for example the sign-in state a callback
-        answers). The values written are this object's current ones, in the
-        form they are stored (already encrypted where they are).
-
-        When the row no longer matches (it was changed in the meantime) or is
-        gone, nothing is written, this object's credentials are cleared in
-        memory so nothing from the old server is used further, and False is
-        returned.
-        """
-        server_url, transport = loaded_target
-        now = timezone.now()
-        values = {field: getattr(self, field) for field in fields}
-        values["updated_at"] = now
-        written = MCPConnector.no_workspace_objects.filter(
-            pk=self.pk, server_url=server_url, transport=transport, **(expected or {})
-        ).update(**values)
-        if written:
-            self.updated_at = now
-            return True
-        logger.warning("mcp_connector_target_changed", connector_id=str(self.pk))
-        self.clear_credentials()
-        return False
+        return disconnect_mcp(self)
 
 
 class FalconFile(models.Model):

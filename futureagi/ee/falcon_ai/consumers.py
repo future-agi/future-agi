@@ -1,35 +1,25 @@
 import asyncio
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from typing import Any, cast
 from urllib.parse import parse_qs
 
 import structlog
-from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, transaction
 
 from ai_tools.base import ToolContext
+from ee.falcon_ai._compat import MemberSocketMixin, align_legacy_organization
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.snapshot_results import scrub_snapshot_result_event
 from ee.falcon_ai.stream_buffer import StreamBuffer
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import UsageEvent
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import emit
 from ee.usage.services.metering import check_usage
-from sockets.membership import (
-    MEMBERSHIP_CLOSE_CODE,
-    MembershipSocketGuard,
-    user_socket_group,
-)
-from sockets.org_scope import (
-    membership_organization,
-    organization_membership_is_active,
-)
+from sockets.membership import MEMBERSHIP_CLOSE_CODE, MembershipSocketGuard
 from sockets.saml_guard import SamlSocketGuard
 from tfc.ee_gating import (
     EEFeature,
@@ -39,11 +29,6 @@ from tfc.ee_gating import (
 )
 
 logger = structlog.get_logger(__name__)
-_URL_FETCH_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="falcon-url")
-# Frames a run sends as it starts work: a Falcon tool batch, or a
-# cluster-analysis step. Each is sent only once the run's access check
-# (FalconAIConsumer._run_may_continue) passes; otherwise the run stops.
-_RUN_STEP_FRAMES = frozenset({"tool_call_start", "rca_step_start"})
 
 # Close codes for a refused connection. A refusal is delivered after accepting
 # the handshake: a browser reports a close before acceptance as a dropped
@@ -67,7 +52,7 @@ UNEXPECTED_ERROR_CLOSE_CODE = 1011
 _INVALID_FRAME_ERROR = {"type": "error", "data": {"error": "Invalid message"}}
 
 
-class FalconAIConsumer(AsyncJsonWebsocketConsumer):
+class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     """
     WebSocket consumer for Falcon AI chat.
 
@@ -84,6 +69,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         self.organization = None
         self.workspace = None
         self.workspace_id = None
+        self._explicit_workspace_unavailable = False
         self.organization_id = None
         self._message_timestamps = []  # For rate limiting
         self._rate_limit = 10  # max messages per window
@@ -97,12 +83,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         self._refused = False
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
-        # Set once a check finds that the user can no longer use the socket's
-        # workspace; the socket is then closed.
-        self._workspace_closed = False
-        # Set once a run that went on after its socket closed finds that the
-        # user's access has ended.
-        self._detached_access_ended = False
 
     async def dispatch(self, message):
         """Close cleanly when a handler raises an unexpected error.
@@ -188,7 +168,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         self.workspace_id = params.get("workspace_id", [None])[0]
 
         # Resolve organization: prefer workspace_id (accurate), fall back to membership
-        resolved_at = time.monotonic()
         if self.workspace_id:
             org = await self._get_organization_from_workspace(self.workspace_id)
             if org is None:
@@ -210,6 +189,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
             return
         self.organization_id = str(self.organization.id)
+        # The chat's tools read the organization on the account object. Where
+        # the account does not act in the stored one, the object names this
+        # connection's organization instead; nothing is saved.
+        await database_sync_to_async(align_legacy_organization)(
+            self.user, self.organization
+        )
 
         try:
             await database_sync_to_async(check_ee_feature)(
@@ -229,14 +214,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # Resolve workspace. Without one, only organization-wide roles may chat:
         # tools treat a missing workspace as covering the whole organization.
         self.workspace = await self._get_workspace()
-        if self.workspace is None and not await self._has_global_workspace_access():
-            await self._refuse(WORKSPACE_ACCESS_CLOSE_CODE, "no_workspace_access")
-            return
-
-        # The per-user group lets membership changes close this socket.
-        self.user_group_name = user_socket_group(self.user.id)
-        await self.channel_layer.group_add(self.user_group_name, self.channel_name)
-        self._membership.mark_validated(resolved_at)
+        await self.join_member_group(self.organization_id)
         await self.accept()
         logger.info(
             "falcon_ai_ws_connected",
@@ -270,8 +248,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return
         if not await self._ensure_member():
             return
-        if self._workspace_closed:
-            return
         msg_type = content.get("type")
 
         # Always allow cancellation, but count stops that have nothing to cancel.
@@ -298,6 +274,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         if msg_type == "chat":
             await self._handle_chat(content)
         elif msg_type == "stop":
+            # A stop frame answers to the same account check as a feedback frame.
+            if not await self._chat_access_allowed():
+                await self._refuse_workspace_unavailable(content)
+                return
             await self._handle_stop()
         elif msg_type == "feedback":
             await self._handle_feedback(content)
@@ -313,13 +293,78 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 }
             )
 
-    async def _handle_chat(self, content):
-        # Workspace access was checked at connect; it can be revoked since.
-        # Check it again before any lookup, fetch, write or agent run.
-        if not await self._ensure_workspace():
-            return
+    @database_sync_to_async
+    def _chat_access_allowed(self):
+        return self._has_live_chat_access(self.workspace)
 
+    def _has_live_chat_access(self, workspace):
+        """Revalidate the persisted principal and a concrete resource's workspace."""
+        from accounts.models.user import User
+        from ee.falcon_ai._compat import acts_in_organization
+        from ee.falcon_ai.tool_scope import (
+            authenticated_tool_scope,
+            workspace_access_allowed,
+        )
+
+        context = ToolContext(self.user, self.organization, workspace)
+        try:
+            with authenticated_tool_scope(context):
+                # Socket principals are cached; deactivation can leave every
+                # membership active, so check the persisted user before either
+                # workspace or empty-landing authorization.
+                if (
+                    context.user is None
+                    or not User.objects.filter(
+                        pk=context.user.pk, is_active=True
+                    ).exists()
+                ):
+                    return False
+                return (
+                    workspace_access_allowed(context, context.workspace)
+                    if context.workspace is not None
+                    else acts_in_organization(context.user, context.organization)
+                )
+        except Exception:
+            # Database/authorization failures are not permission to use a cached
+            # membership. Do not expose credentials or context in a new log.
+            return False
+
+    async def _write_destination_available(self, content):
+        if not self._explicit_workspace_unavailable:
+            return True
+        await self._refuse_workspace_unavailable(content)
+        return False
+
+    async def _refuse_workspace_unavailable(self, content):
+        await self.send_json(
+            {
+                "type": "error",
+                "data": {
+                    "code": "workspace_unavailable",
+                    "error": "The selected workspace is unavailable. Select an accessible workspace and retry.",
+                    "conversation_id": content.get("conversation_id"),
+                    # A pre-turn refusal has no persisted assistant message yet.
+                    "client_message_id": content.get("client_message_id"),
+                },
+            }
+        )
+        await self.close(code=4003)
+
+    async def _handle_chat(self, content):
+        if not await self._write_destination_available(content):
+            return
+        # This is the interactive turn entry, before slash skills, files, URL
+        # fetching, message saves, AgentLoop memories and all usage/billing.
+        # Background AgentLoops are untouched; native tools still recheck live.
+        if not await self._chat_access_allowed():
+            await self._refuse_workspace_unavailable(content)
+            return
         conversation_id = content.get("conversation_id")
+        # Recovery can reconnect to a new landing while a client still names
+        # the old chat. Authorize that target before skills, files or URL work.
+        if conversation_id and not await self._owns_conversation(conversation_id):
+            await self._refuse_workspace_unavailable(content)
+            return
         message_content = content.get("message", "")
         # Context can be a string or an object {page: "...", path: "...", entity_type: "...", entity_id: "..."}
         raw_context = content.get("context", content.get("context_page", ""))
@@ -419,19 +464,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         url_context = ""
         if message_content:
             try:
-                from ee.falcon_ai.url_fetcher import (
-                    extract_urls,
-                    fetch_urls_from_message,
-                )
+                from ee.falcon_ai.url_fetcher import fetch_urls_for_chat
 
-                # This path does DNS/HTTP and in-memory text parsing only, not
-                # ORM work. Keep it off both the database and model-stream pools.
-                if extract_urls(message_content):
-                    url_context = await sync_to_async(
-                        fetch_urls_from_message,
-                        thread_sensitive=False,
-                        executor=_URL_FETCH_EXECUTOR,
-                    )(message_content)
+                url_context = await fetch_urls_for_chat(message_content)
             except Exception as e:
                 logger.warning("url_fetch_error", error=str(e))
 
@@ -443,15 +478,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             conversation_id, message_content, files_metadata
         )
         if user_message is None:
-            await self.send_json(
-                {
-                    "type": "error",
-                    "data": {
-                        "error": "Conversation not found",
-                        "conversation_id": conversation_id,
-                    },
-                }
-            )
+            await self._refuse_workspace_unavailable(content)
             return
 
         # Launch agent loop — pass full context + file context + images
@@ -470,11 +497,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     async def _close_if_workspace_unavailable(self):
         """Close the socket with 4404 when its workspace can no longer be used.
 
-        The socket's agent runs end too, and the refusal is recorded as for
-        any other workspace check (see ``_ensure_workspace``). Returns whether
-        it closed.
+        Stops the socket's agent runs first. Returns whether it closed.
         """
-        return not await self._ensure_workspace()
+        if await self._workspace_still_allowed():
+            return False
+        await self._stop_all_agent_runs()
+        await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
+        return True
 
     async def _close_for_unavailable_workspace_from_run(self):
         """Close with 4404 from inside a run that has finished its reply.
@@ -500,10 +529,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
 
     def _start_agent_run(self, coroutine):
-        task: Any = asyncio.create_task(coroutine)
-        # A cluster-analysis run keeps this as it starts and calls it from its
-        # worker thread right before each write, also once the task has ended.
-        task._run_access_refused = self._worker_access_refused
+        task = asyncio.create_task(coroutine)
         self._agent_task = task
         self._agent_runs.add(task)
         task.add_done_callback(self._agent_run_finished)
@@ -520,47 +546,25 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await self.send_json({"type": "stopped"})
 
     @staticmethod
-    def _request_agent_cancel(task, *, access_ended=False):
-        """Ask a run to stop; return whether it was still running.
-
-        ``access_ended`` marks a stop because the user's access ended or could
-        not be confirmed, as opposed to an explicit Stop: the run then saves no
-        answer and no partial text, and a cluster-analysis run stores no
-        diagnosis. It is marked even when the run is already stopping.
-        """
+    def _request_agent_cancel(task):
+        """Ask a run to stop; return whether it was still running."""
 
         if task is None or task.done():
             return False
-        if access_ended:
-            # Marked before the stop below, so the run never sees the stop
-            # without it.
-            task._run_access_ended = True
-            rca_access_ended = getattr(task, "_rca_access_ended", None)
-            if rca_access_ended is not None:
-                rca_access_ended.set()
-        # The thread also needs the signal when the coroutine is already
-        # unwinding. Setting it twice is safe; cancelling cleanup twice is not.
-        rca_stop_event = getattr(task, "_rca_stop_event", None)
-        if rca_stop_event is not None:
-            rca_stop_event.set()
+        # Request cancellation once: a second request would interrupt the
+        # run's own cleanup (partial save, usage, stream status).
         if not task.cancelling():
+            # A cluster-RCA run executes in a non-cancellable worker thread that
+            # keeps calling the LLM after the coroutine unwinds. The bridge stashes
+            # a threading.Event on the task; set it so the agent loop stops
+            # cooperatively and returns its partial result (with accumulated cost,
+            # which the bridge then bills from the thread). Set before cancel so the
+            # worker observes it; harmless no-op for non-RCA runs.
+            rca_stop_event = getattr(task, "_rca_stop_event", None)
+            if rca_stop_event is not None:
+                rca_stop_event.set()
             task.cancel()
         return True
-
-    @staticmethod
-    def _tell_worker_access_ended(task):
-        """Tell a cluster-analysis run's worker thread that access ended.
-
-        The run's task goes on until the socket ends it; its worker runs no
-        further step and stores nothing from now on.
-        """
-        # Marked first, so a worker that finds the run ended also finds why.
-        rca_access_ended = getattr(task, "_rca_access_ended", None)
-        if rca_access_ended is not None:
-            rca_access_ended.set()
-        rca_stop_event = getattr(task, "_rca_stop_event", None)
-        if rca_stop_event is not None:
-            rca_stop_event.set()
 
     async def _cancel_agent_task(self, task=None):
         task = self._agent_task if task is None else task
@@ -574,248 +578,33 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         except asyncio.CancelledError:
             pass
 
-    async def _ensure_member(self, *, force=False, fresh=False):
+    async def _ensure_member(self, *, force=False):
         """Whether this socket may still act for its organization.
 
         A socket whose membership ended is closed and its agent run stopped.
         """
 
-        if await self._membership.ensure_member(force=force, fresh=fresh):
+        if await self._membership.ensure_member(force=force):
             return True
         if self._membership.closed:
             await self._stop_all_agent_runs()
         return False
 
     async def _stop_all_agent_runs(self):
-        """Stop every run of the socket: the user's access has ended."""
-
         current = asyncio.current_task()
-        runs = []
-        for task in list(self._agent_runs):
-            if task is current:
-                continue
-            if self._request_agent_cancel(task, access_ended=True):
-                runs.append(task)
+        runs = [
+            task
+            for task in self._agent_runs
+            if task is not current and self._request_agent_cancel(task)
+        ]
         if current in self._agent_runs:
             # The calling run stops at its next await.
-            self._request_agent_cancel(current, access_ended=True)
+            self._request_agent_cancel(current)
         if runs:
             # Every run is asked to stop before any cleanup is awaited, so none
             # keeps working while another saves its partial result. wait() does
             # not cancel the runs again if this caller is itself cancelled.
             await asyncio.wait(runs)
-
-    async def _ensure_workspace(self) -> bool:
-        """Whether the user may still use this socket's workspace, read afresh.
-
-        Once the user can no longer use it, or it is no longer active, the
-        refusal is recorded, the socket closes and every run on it stops.
-        """
-
-        allowed = await self._workspace_still_allowed()
-        if self._workspace_closed:
-            # Another check closed the socket while this one ran.
-            return False
-        if allowed:
-            return True
-        # Recorded before any await, so a run's worker thread finds it at once
-        # whenever it reads the run's access: as a step is released, before
-        # frames kept back go out, and before each write. Each run's worker is
-        # also told before the close below is awaited, so one waiting for its
-        # step's check does not run that step.
-        self._workspace_closed = True
-        for task in list(self._agent_runs):
-            self._tell_worker_access_ended(task)
-        logger.info(
-            "falcon_ai_workspace_access_ended",
-            user_id=str(self.user.id) if self.user else None,
-            workspace_id=str(self.workspace.id) if self.workspace else None,
-        )
-        await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
-        await self._stop_all_agent_runs()
-        return False
-
-    def _access_refused(self) -> bool:
-        """Whether a check on this socket has found the user's access ended.
-
-        Plain flags, each set before the check's first await, so a run's worker
-        thread can read them too. A socket that only disconnected, or closed
-        because a check could not complete, has refused nothing.
-        """
-
-        refused: bool = (
-            self._workspace_closed
-            or self._membership.closed
-            or self._guard.revoked
-            or self._detached_access_ended
-        )
-        return refused
-
-    def _socket_closed(self) -> bool:
-        """Whether the socket has closed; its runs go on (see _run_may_continue)."""
-
-        closed: bool = self._guard.closed
-        return closed
-
-    def _worker_access_refused(self) -> bool:
-        """Whether a run's worker thread may no longer store its result.
-
-        A cluster-analysis worker calls this right before each write, also
-        after the run's task has ended (an explicit Stop ends the task while
-        the worker finishes its last turn). It reads the refusal a check on
-        this socket has recorded, including one recorded before the run itself
-        was asked to stop.
-
-        Read access afresh even when the socket is open. Inside the diagnosis
-        transaction, lock the rows that authorize the update until it commits.
-        The separate pre-publication read does not hold locks during posting.
-        """
-
-        if self._access_refused():
-            return True
-        try:
-            if transaction.get_connection().in_atomic_block:
-                self._lock_run_access_rows()
-            allowed = self._detached_access_allowed_now()
-        except DatabaseError as exc:
-            logger.warning(
-                "falcon_ai_run_access_check_failed", error_type=type(exc).__name__
-            )
-            return True
-        return not allowed
-
-    def _lock_run_access_rows(self):
-        """Lock the rows that authorize the run until the caller's transaction
-        ends, so a change to the user's access waits for the caller's write.
-
-        The order is the one the SAML sign-in and identity-provider changes
-        take: the identity provider first, then the account, the organization
-        membership, the workspace and its membership, and the SAML credential
-        last.
-        """
-        from django.db.models import QuerySet
-
-        from accounts.models.auth_token import AuthToken
-        from accounts.models.organization_membership import OrganizationMembership
-        from accounts.models.user import User
-        from accounts.models.workspace import Workspace, WorkspaceMembership
-        from saml2_auth.models import SAMLMetadataModel
-
-        if self.user is None:
-            return
-        rows: list[QuerySet[Any]] = []
-        token: QuerySet[Any] | None = None
-        if self.scope.get("auth_scope") is not None:
-            token = AuthToken.objects.filter(pk=self.scope.get("auth_token_id"))
-            # Read unlocked, so the identity provider's row is locked first.
-            idp_id = token.values_list("origin_idp_id", flat=True).first()
-            rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
-        # The user lock also orders new FK memberships against legacy access.
-        rows.extend(
-            [
-                User.objects.filter(pk=self.user.pk),
-                OrganizationMembership._base_manager.filter(
-                    user=self.user, organization_id=cast(str, self.organization_id)
-                ),
-            ]
-        )
-        if self.workspace is not None:
-            rows.extend(
-                [
-                    Workspace.no_workspace_objects.filter(pk=self.workspace.pk),
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=self.user, workspace=self.workspace
-                    ),
-                ]
-            )
-        if token is not None:
-            rows.append(token)
-        for qs in rows:
-            list(qs.select_for_update().order_by("pk").values_list("pk", flat=True))
-
-    async def _run_may_continue(self) -> bool:
-        """Whether a run may start its next tool batch or step, or save its answer.
-
-        While the socket is open, its own checks decide, as for an inbound
-        frame: the sign-in (a SAML credential is checked now), the
-        organization membership, and the workspace, read afresh. A run goes on
-        after its socket closes, so a client that reloads finds the answer;
-        its access is then read from the database instead (see
-        ``_detached_access_allowed_now``).
-
-        Once access has ended, the refusal is recorded and every run of the
-        socket stops. A check that cannot complete records nothing and returns
-        False, so only the run that asked stops.
-        """
-
-        if self._access_refused():
-            return False
-        try:
-            if not self._socket_closed():
-                if await self._socket_checks_pass():
-                    return True
-                if self._access_refused() or not self._socket_closed():
-                    return False
-            # The socket has closed, possibly while the checks above ran.
-            return await self._detached_run_may_continue()
-        except Exception as exc:  # noqa: BLE001 - unchecked is not allowed here
-            logger.warning(
-                "falcon_ai_run_access_check_failed", error_type=type(exc).__name__
-            )
-            return False
-
-    async def _socket_checks_pass(self) -> bool:
-        """The open socket's own checks, as ``_run_may_continue`` runs them."""
-
-        if not await self._ensure_live(inbound=True):
-            return False
-        if not await self._ensure_member(fresh=True):
-            return False
-        return await self._ensure_workspace()
-
-    async def _detached_run_may_continue(self) -> bool:
-        """``_run_may_continue`` for a run whose socket has closed."""
-
-        allowed = await self._detached_access_allowed()
-        if allowed:
-            return True
-        if not self._detached_access_ended:
-            # Recorded before any await, as for the socket's own checks.
-            self._detached_access_ended = True
-            logger.info(
-                "falcon_ai_run_access_ended",
-                user_id=str(self.user.id) if self.user else None,
-                workspace_id=str(self.workspace.id) if self.workspace else None,
-            )
-        await self._stop_all_agent_runs()
-        return False
-
-    async def _stop_run_unless_allowed(self) -> None:
-        """Stop the calling run unless ``_run_may_continue`` passes.
-
-        The run is marked as stopped because access ended or could not be
-        confirmed, so it saves nothing. Raises ``CancelledError`` in the run.
-        """
-
-        if await self._run_may_continue():
-            return
-        # A refusal may already have asked this run to stop; a run is asked
-        # once only, so its cleanup is not interrupted.
-        self._request_agent_cancel(asyncio.current_task(), access_ended=True)
-        await asyncio.sleep(0)
-        raise asyncio.CancelledError
-
-    def _run_was_refused(self) -> bool:
-        """Whether the calling run stopped because its access ended or could
-        not be confirmed, or a check on this socket found access ended."""
-
-        task = asyncio.current_task()
-        if getattr(task, "_run_access_ended", False):
-            return True
-        worker_refused = getattr(task, "_rca_access_ended", None)
-        if worker_refused is not None and worker_refused.is_set():
-            return True
-        return self._access_refused()
 
     async def _ensure_live(self, *, inbound):
         """Whether the sign-in behind this socket is still valid.
@@ -846,11 +635,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         await self._ensure_member(force=True)
 
     async def _handle_feedback(self, content):
-        # As for chat: workspace access can be revoked after connect, so it is
-        # checked again before the message is looked up or written.
-        if not await self._ensure_workspace():
+        if not await self._write_destination_available(content):
             return
-
+        if not await self._chat_access_allowed():
+            await self._refuse_workspace_unavailable(content)
+            return
         message_id = content.get("message_id")
         feedback = content.get("feedback", "")
 
@@ -874,13 +663,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     async def _handle_reconnect(self, content):
         """Replay buffered events for a conversation when a client reconnects."""
-        # As for chat: workspace access can be revoked after connect, so it is
-        # checked again before the buffered stream is read.
-        if not await self._ensure_workspace():
+        if not await self._chat_access_allowed():
+            await self._refuse_workspace_unavailable(content)
             return
-
         conversation_id = content.get("conversation_id")
-        if not conversation_id:
+        # Replay only the caller's own conversation; any other id answers as
+        # if nothing were buffered.
+        if not conversation_id or not await self._owns_conversation(conversation_id):
             await self.send_json(
                 {"type": "reconnect_status", "data": {"status": "none"}}
             )
@@ -928,10 +717,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # Replay every event — the frontend handlers (text_delta, tool_call_start, etc.)
         # work identically for replayed events
         for event in events:
-            # A check on another frame can end the user's access mid-replay;
-            # nothing more of the stream is sent after that.
-            if self._access_refused():
-                return
             await self.send_json(event)
 
         logger.info(
@@ -951,11 +736,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         file_images=None,
         skill_id=None,
     ):
-        # A cluster-analysis run bills its spend from its worker thread, under
-        # this conversation (see ee.agenthub.cluster_rca.falcon_bridge).
-        run_task: Any = asyncio.current_task()
-        if run_task is not None:
-            run_task._run_source_id = str(conversation_id)
+        # Revalidate before any buffer, skill or agent effects in the task too.
+        conversation, history = await self._get_conversation_and_history(
+            conversation_id
+        )
+        if conversation is None:
+            await self._refuse_workspace_unavailable(
+                {"conversation_id": conversation_id}
+            )
+            return
+
         # Set up Redis stream buffer for reconnection support
         stream_buffer = StreamBuffer(conversation_id)
         await database_sync_to_async(stream_buffer.clear)()
@@ -963,10 +753,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         async def buffered_send(event):
             """Send to WebSocket AND buffer in Redis for reconnection."""
-            if isinstance(event, dict) and event.get("type") in _RUN_STEP_FRAMES:
-                # The tool batch or step starts once this frame is sent,
-                # whether or not it is delivered: check the run's access first.
-                await self._stop_run_unless_allowed()
             # Tag every event with conversation_id so frontend can filter
             if (
                 isinstance(event, dict)
@@ -988,38 +774,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await self.send_json(event)
 
         agent = None
-        result = None
-        save_task = None
-        usage_task = None
-        pending_updates: dict[str, Any] = {}
-
-        async def bill_once(turn):
-            nonlocal usage_task
-            if usage_task is None:
-                usage_task = asyncio.create_task(
-                    self._emit_turn_usage(turn, conversation_id, agent)
-                )
-            # Stop may arrive during emission. Cleanup joins the same task.
-            await asyncio.shield(usage_task)
-
-        async def save_answer(turn):
-            # A summary made when the history was compacted is stored with any
-            # reply that is saved, a partial one too. A title is generated only
-            # once the run has finished, so a partial reply never carries one.
-            return await self._save_assistant_message(
-                conversation_id,
-                turn,
-                mode=turn.get("mode", ""),
-                pending_updates=pending_updates,
-            )
-
         try:
             # Build ToolContext
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
-                support_session=bool(self.scope.get("support_session")),
+                interactive_falcon_socket=True,
             )
 
             # Resolve skill from DB if skill_id provided
@@ -1084,6 +845,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                         "type": "error",
                         "data": {
                             "error": usage_check.reason or "Usage limit exceeded",
+                            # Lets the client offer the matching fix (e.g. a
+                            # budget link for BUDGET_PAUSED).
+                            "error_code": getattr(usage_check, "error_code", ""),
                             "conversation_id": conversation_id,
                         },
                     }
@@ -1093,40 +857,39 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
             # Run agent with buffered_send so events go to both WS and Redis.
             # One-time tool output (a new credential) goes to this socket only.
-            try:
-                result = await agent.run(
-                    user_message=agent_message,
-                    history_messages=history,
-                    send_callback=buffered_send,
-                    context_page=context_page,
-                    context_info=context_info or {},
-                    file_images=file_images or [],
-                    skill=skill,
-                    one_time_callback=live_only_send,
-                    pending_updates=pending_updates,
-                )
-            except asyncio.CancelledError:
-                if not run_task.cancelling() and self._run_was_refused():
-                    # The worker declined its write. A confirmed removal still
-                    # stops sibling runs; a recovered read cannot revive this one.
-                    await self._stop_run_unless_allowed()
-                raise
+            result = await agent.run(
+                user_message=agent_message,
+                history_messages=history,
+                send_callback=buffered_send,
+                context_page=context_page,
+                context_info=context_info or {},
+                file_images=file_images or [],
+                skill=skill,
+                one_time_callback=live_only_send,
+            )
 
-            # The run may have gone on after its socket closed: the answer is
-            # saved only while the user still has access. It is held back from
-            # before the check, as a refusal found elsewhere can stop this run
-            # while the check runs.
-            await self._stop_run_unless_allowed()
+            # Save assistant message to DB (includes mode update in same transaction)
             mode = result.get("mode", "")
-            save_task = asyncio.create_task(save_answer(result))
-            if await asyncio.shield(save_task) is None:
-                run_task._run_access_ended = True
-                raise asyncio.CancelledError
+            await self._save_assistant_message(conversation_id, result, mode=mode)
 
-            await bill_once(result)
-            if title := pending_updates.get("title"):
-                await buffered_send(
-                    {"type": "title_generated", "data": {"title": title}}
+            # Emit usage event for AI credit billing.
+            # The cluster-RCA agent tracks cost directly from gateway headers
+            # (no per-token pricing model); use the pre-computed cost_usd when
+            # present, otherwise fall through to the token-based path.
+            raw_cost_usd = result.get("cost_usd", 0)
+            if raw_cost_usd and raw_cost_usd > 0:
+                await database_sync_to_async(self._emit_chat_usage_from_cost)(
+                    raw_cost_usd,
+                    result.get("model_used", ""),
+                    str(conversation_id),
+                )
+            else:
+                await database_sync_to_async(self._emit_chat_usage)(
+                    result.get("input_tokens", 0),
+                    result.get("output_tokens", 0),
+                    result.get("model_used", ""),
+                    str(conversation_id),
+                    getattr(agent.llm_client, "_gateway_cost", 0),
                 )
 
             # Update conversation total_tokens for compaction tracking
@@ -1156,40 +919,35 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 await self._close_for_unavailable_workspace_from_run()
 
         except asyncio.CancelledError:
-            # User clicked Stop — save partial response if any, with the
-            # summary of a compacted history. Once the user's access ended or
-            # could not be confirmed, nothing is saved; the spend is still
-            # billed.
+            # User clicked Stop — save partial response if any
             logger.info("falcon_ai_agent_cancelled", conversation_id=conversation_id)
-            if agent is not None:
-                turn = result
-                if turn is None:
-                    turn = {
-                        "id": agent.assistant_message_id or str(uuid.uuid4()),
-                        "content": agent.partial_content,
-                        "tool_calls": agent.partial_tool_calls or [],
-                        "model_used": agent.model_used,
-                        "mode": agent.mode,
-                        "input_tokens": agent.total_input_tokens,
-                        "output_tokens": agent.total_output_tokens,
-                    }
-                if save_task is not None:
-                    await save_task
-                elif not self._run_was_refused() and (result or turn["content"]):
-                    await save_answer(turn)
-                await bill_once(turn)
+            if agent and agent.partial_content:
+                partial_result = {
+                    "id": agent.assistant_message_id or str(uuid.uuid4()),
+                    "content": agent.partial_content,
+                    "tool_calls": agent.partial_tool_calls or [],
+                    "completion_card": None,
+                    "model_used": "",
+                    "mode": agent.mode,
+                    "input_tokens": agent.total_input_tokens,
+                    "output_tokens": agent.total_output_tokens,
+                }
+                try:
+                    await self._save_assistant_message(
+                        conversation_id, partial_result, mode=agent.mode
+                    )
+                except Exception:
+                    logger.warning("Failed to save partial response on cancel")
+                # Emit usage for tokens consumed before cancellation
+                if agent.total_input_tokens or agent.total_output_tokens:
+                    await database_sync_to_async(self._emit_chat_usage)(
+                        agent.total_input_tokens,
+                        agent.total_output_tokens,
+                        "",
+                        str(conversation_id),
+                        getattr(agent.llm_client, "_gateway_cost", 0),
+                    )
             await database_sync_to_async(stream_buffer.set_status)("cancelled")
-            if (
-                self._run_was_refused()
-                and not self._access_refused()
-                and not self._socket_closed()
-            ):
-                delivered = await self._deliver_json(
-                    {"type": "cancelled", "data": {"conversation_id": conversation_id}}
-                )
-                if not (delivered or self._access_refused() or self._socket_closed()):
-                    # Delivery itself could not be checked; let the client reconnect.
-                    await self.close(code=1013)
             return
         except Exception as e:
             logger.exception("falcon_ai_agent_error", error=str(e))
@@ -1207,30 +965,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             except Exception:
                 pass
 
-    async def _emit_turn_usage(self, result, conversation_id, agent):
-        """Emit the AI credit usage event for a finished turn."""
-        # A result may carry a pre-computed cost_usd (gateway headers, no
-        # per-token pricing); otherwise the token-based path applies. A
-        # cluster-analysis run bills its own spend from its worker thread and
-        # hands back a cost of 0, so it is not billed here again.
-        raw_cost_usd = result.get("cost_usd", 0)
-        if raw_cost_usd and raw_cost_usd > 0:
-            await database_sync_to_async(self._emit_chat_usage_from_cost)(
-                raw_cost_usd,
-                result.get("model_used", ""),
-                str(conversation_id),
-                event_id=result["id"],
-            )
-        else:
-            await database_sync_to_async(self._emit_chat_usage)(
-                result.get("input_tokens", 0),
-                result.get("output_tokens", 0),
-                result.get("model_used", ""),
-                str(conversation_id),
-                getattr(agent.llm_client, "_gateway_cost", 0),
-                event_id=result["id"],
-            )
-
     async def disconnect(self, close_code):
         self._guard.stop()
         logger.info(
@@ -1238,12 +972,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             user_id=str(self.user.id) if self.user else None,
             close_code=close_code,
         )
+        await self.leave_member_group()
         # DON'T cancel the agent task on disconnect — let it finish and save the result.
         # The send_json wrapper handles disconnected sockets gracefully (logs warning, no crash).
         # When the user reconnects and loads the conversation, they'll see the completed response.
         # Only cancel if the user explicitly clicked "Stop" (handled in _handle_stop)
-        # or the user's access ended: a run checks it before each tool batch and
-        # before saving its answer, also after the socket closed (_run_may_continue).
+        # or the membership ended (handled in _ensure_member).
         if self.user_group_name:
             try:
                 await self.channel_layer.group_discard(
@@ -1257,53 +991,50 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 )
 
     async def send_json(self, content, close=False):
-        await self._deliver_json(content, close=close)
-
-    async def _deliver_json(self, content, close=False) -> bool:
-        if self._workspace_closed:
-            return False
         if not await self._ensure_live(inbound=False):
-            return False
+            return
         if not await self._ensure_member():
-            return False
+            return
         try:
-            await super().send_json(content, close=close)
-            return True
+            await super().send_json(scrub_snapshot_result_event(content), close=close)
         except Exception as e:
             logger.warning(
                 f"Failed to send WebSocket message (connection likely closed): {e}"
             )
-            return False
 
     # ---- Database helpers (all use @database_sync_to_async) ----
 
     @database_sync_to_async
     def _get_organization(self):
+        from accounts.models.organization_membership import OrganizationMembership
+
         try:
-            # A removed member's retained legacy FK must not reopen the
-            # former organization; see sockets.org_scope.
-            return membership_organization(self.user)
+            membership = (
+                OrganizationMembership.objects.filter(user=self.user, is_active=True)
+                .select_related("organization")
+                .first()
+            )
+            if membership:
+                return membership.organization
+            # The legacy field counts only for an account with no membership
+            # rows at all; an inactive membership grants nothing.
+            from ee.falcon_ai._compat import user_organization
+
+            return user_organization(self.user)
         except Exception:
             return None
 
     @database_sync_to_async
     def _get_organization_from_workspace(self, workspace_id):
-        """Resolve organization from workspace_id, verifying user membership."""
+        """Only an accessible selector may choose the socket's organization."""
         from accounts.models import Workspace
-        from accounts.models.organization_membership import OrganizationMembership
+        from ee.falcon_ai._compat import (
+            accessible_workspace_selections,
+        )
 
         try:
-            workspace = Workspace.objects.select_related("organization").get(
-                id=workspace_id, is_active=True
-            )
-            has_access = OrganizationMembership.objects.filter(
-                user=self.user,
-                organization=workspace.organization,
-                is_active=True,
-            ).exists()
-            if has_access:
-                return workspace.organization
-            return None
+            workspace = accessible_workspace_selections(self.user).get(id=workspace_id)
+            return workspace.organization
         except (Workspace.DoesNotExist, ValueError, ValidationError):
             return None
 
@@ -1316,66 +1047,30 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         the user can access it; with no accessible workspace this is None.
         """
         from accounts.models import Workspace
-        from accounts.models.workspace import WorkspaceMembership
 
         user = self.user
         if user is None or not self.organization_id:
             return None
 
-        # Prefer workspace_id from query params
+        # A failed explicit selector can still land for reads, never for writes.
         if self.workspace_id:
+            self._explicit_workspace_unavailable = True
             try:
-                workspace = Workspace.objects.get(
-                    id=self.workspace_id,
-                    organization_id=self.organization_id,
-                    is_active=True,
+                from ee.falcon_ai._compat import (
+                    accessible_workspace_selections,
                 )
-                if user.can_access_workspace(workspace):
-                    return workspace
-            except (Workspace.DoesNotExist, ValueError, ValidationError):
+
+                workspace = accessible_workspace_selections(self.user).get(
+                    id=self.workspace_id, organization_id=self.organization_id
+                )
+                self._explicit_workspace_unavailable = False
+                return workspace
+            except (Workspace.DoesNotExist, ValueError):
                 pass
 
-        # Fallback to user.config
-        user_config = getattr(user, "config", {}) or {}
-        preferred_workspace_id = user_config.get(
-            "currentWorkspaceId"
-        ) or user_config.get("defaultWorkspaceId")
+        from ee.falcon_ai._compat import resolve_user_workspace
 
-        if preferred_workspace_id:
-            try:
-                workspace = Workspace.objects.get(
-                    id=preferred_workspace_id,
-                    organization_id=self.organization_id,
-                    is_active=True,
-                )
-                if user.can_access_workspace(workspace):
-                    return workspace
-            except (Workspace.DoesNotExist, ValueError, ValidationError):
-                pass
-
-        # Fallback to the default workspace, when the user can access it
-        default_workspace = Workspace.objects.filter(
-            organization_id=self.organization_id, is_default=True, is_active=True
-        ).first()
-        if default_workspace and user.can_access_workspace(default_workspace):
-            return default_workspace
-
-        # Fallback to a workspace the user is a member of in this organization
-        membership = (
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=user,
-                workspace__organization_id=self.organization_id,
-                workspace__is_active=True,
-                workspace__deleted=False,
-                is_active=True,
-            )
-            .select_related("workspace")
-            .order_by("created_at", "id")
-            .first()
-        )
-        if membership and user.can_access_workspace(membership.workspace):
-            return membership.workspace
-        return None
+        return resolve_user_workspace(self.user, self.organization)
 
     @database_sync_to_async
     def _has_global_workspace_access(self) -> bool:
@@ -1394,19 +1089,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         connect, and deleting a workspace only marks it inactive. An
         organization-wide role would still pass ``can_access_workspace`` on
         that stale row, so a deleted workspace is refused here, as the REST
-        workspace resolver refuses it. The account is read again too.
+        workspace resolver refuses it.
         """
-        return self._workspace_allowed_now()
-
-    def _workspace_allowed_now(self) -> bool:
-        """``_workspace_still_allowed``, read synchronously."""
         from accounts.models import Workspace
-        from accounts.models.user import User
 
-        if self.user is None or self.organization is None:
-            return False
-        user = User.objects.filter(pk=self.user.pk, is_active=True).first()
-        if user is None:
+        user = self.user
+        if user is None or self.organization is None:
             return False
         if self.workspace is None:
             allowed: bool = user.has_global_workspace_access(self.organization)
@@ -1424,72 +1112,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         allowed = user.can_access_workspace(live)
         return allowed
 
-    @database_sync_to_async
-    def _detached_access_allowed(self) -> bool:
-        """``_detached_access_allowed_now``, read on a database thread."""
-        return self._detached_access_allowed_now()
-
-    def _detached_access_allowed_now(self) -> bool:
-        """Read the run's access independently of socket state, without writes.
-
-        Check the account is active and still a member of the
-        organization; for a SAML sign-in, the credential still passes the
-        socket's rules (see ``_saml_sign_in_valid_now``); and the user can
-        still use the socket's workspace. A missing row refuses.
-        """
-        user = self.user
-        if user is None or self.organization_id is None:
-            return False
-        if not organization_membership_is_active(user.id, self.organization_id):
-            return False
-        if self.scope.get("auth_scope") is not None:
-            if not self._saml_sign_in_valid_now():
-                return False
-        return self._workspace_allowed_now()
-
-    def _saml_sign_in_valid_now(self) -> bool:
-        """Whether the socket's SAML credential still passes the socket's rules.
-
-        The same reads as the socket's own check, but read only: a run that
-        goes on after its socket closed does not keep the sign-in in use, so
-        ``last_used_at`` is left as it is. A missing row refuses.
-        """
-        from django.utils import timezone
-
-        from accounts.models.auth_token import AuthToken
-        from accounts.saml_credential import (
-            SamlCredentialInvalid,
-            validate_saml_credential,
-        )
-
-        user = self.user
-        if user is None:
-            return False
-        token_row = (
-            AuthToken.objects.filter(id=self.scope.get("auth_token_id"))
-            .values(
-                "id",
-                "user_id",
-                "auth_type",
-                "is_active",
-                "last_used_at",
-                "scoped_organization_id",
-                "origin_idp_id",
-                "origin_idp_generation",
-            )
-            .first()
-        )
-        try:
-            validate_saml_credential(
-                dict(token_row) if token_row is not None else None,
-                str(user.id),
-                now=timezone.now(),
-                transport="websocket",
-            )
-        except SamlCredentialInvalid:
-            return False
-        return True
-
     def _conversation_filters(self, conversation_id):
         """Lookup filters for a conversation this socket may use.
 
@@ -1505,115 +1127,102 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             filters["workspace"] = self.workspace
         return filters
 
-    @database_sync_to_async
-    def _owns_conversation(self, conversation_id):
-        """Whether this socket's user owns the conversation.
-
-        Matches the stream-status endpoint: same user and organization, and
-        the socket's workspace when one was resolved.
-        """
+    def _get_chat_conversation(self, conversation_id):
+        """One scoped, live-authorized lookup for every socket chat operation."""
+        from ee.falcon_ai._compat import workspace_scope_q
         from ee.falcon_ai.models import Conversation
 
-        filters = self._conversation_filters(conversation_id)
+        # workspace_scope_q(None) is unscoped, not an empty-landing capability.
+        if self.workspace is None:
+            return None
         try:
-            return Conversation.no_workspace_objects.filter(**filters).exists()
-        except (ValueError, ValidationError):
-            return False
+            conversation = Conversation.no_workspace_objects.select_related(
+                "workspace"
+            ).get(
+                workspace_scope_q(self.workspace),
+                id=conversation_id,
+                user=self.user,
+                organization=self.organization,
+            )
+            if not self._has_live_chat_access(conversation.workspace or self.workspace):
+                return None
+            return conversation
+        except (Conversation.DoesNotExist, ValidationError, ValueError, TypeError):
+            return None
 
     @database_sync_to_async
     def _save_user_message(self, conversation_id, content, files_metadata=None):
-        from ee.falcon_ai.models import Conversation, Message
+        from ee.falcon_ai.models import Message
 
-        filters = self._conversation_filters(conversation_id)
-        try:
-            conversation = Conversation.no_workspace_objects.get(**filters)
-            message = Message(
-                conversation=conversation,
-                role="user",
-                content=content,
-                files=files_metadata or [],
-            )
-            message.save()
-            return message
-        # A malformed id is answered like an unknown conversation.
-        except (Conversation.DoesNotExist, ValueError, ValidationError):
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is None:
             return None
+        message = Message(
+            conversation=conversation,
+            role="user",
+            content=content,
+            files=files_metadata or [],
+        )
+        message.save()
+        return message
 
     @database_sync_to_async
-    def _save_assistant_message(
-        self, conversation_id, result, mode="", *, pending_updates=None
-    ):
-        from ee.falcon_ai.models import Conversation, Message
+    def _save_assistant_message(self, conversation_id, result, mode=""):
+        from django.db import transaction
 
-        # Nothing is saved once a check on this socket has found the user's
-        # access ended, also when that happened after the run's own check.
-        if self._access_refused():
-            return None
-        filters = self._conversation_filters(conversation_id)
-        try:
-            with transaction.atomic():
-                conversation = Conversation.no_workspace_objects.get(**filters)
-                # Held until the answer commits: a change to the user's access
-                # either committed before the read below or waits for it.
-                self._lock_run_access_rows()
-                if not self._detached_access_allowed_now() or self._access_refused():
-                    return None
-                message = Message(
-                    id=result["id"],
-                    conversation=conversation,
-                    role="assistant",
-                    content=result.get("content", ""),
-                    thoughts=[],  # deprecated — tool calls are now first-class
-                    tool_calls=result.get("tool_calls", []),
-                    completion_card=result.get("completion_card"),
-                    model_used=result.get("model_used", ""),
-                    input_tokens=result.get("input_tokens", 0),
-                    output_tokens=result.get("output_tokens", 0),
-                )
-                message.save()
-                updates = dict(pending_updates or {})
-                if mode:
-                    updates["mode"] = mode
-                if updates:
-                    for field, value in updates.items():
-                        setattr(conversation, field, value)
-                    conversation.save(update_fields=[*updates, "updated_at"])
-                return message
-        except Conversation.DoesNotExist:
-            return None
-        except DatabaseError:
-            logger.exception("falcon_ai_checked_answer_save_failed")
-            return None
+        from ee.falcon_ai.models import Message
+
+        with transaction.atomic():
+            conversation = self._get_chat_conversation(conversation_id)
+            if conversation is None:
+                return None
+            message = Message(
+                id=result["id"],
+                conversation=conversation,
+                role="assistant",
+                content=result.get("content", ""),
+                thoughts=[],  # deprecated — tool calls are now first-class
+                tool_calls=result.get("tool_calls", []),
+                completion_card=result.get("completion_card"),
+                model_used=result.get("model_used", ""),
+                input_tokens=result.get("input_tokens", 0),
+                output_tokens=result.get("output_tokens", 0),
+            )
+            message.save()
+            if mode:
+                conversation.mode = mode
+                conversation.save(update_fields=["mode", "updated_at"])
+            return message
+
+    @database_sync_to_async
+    def _owns_conversation(self, conversation_id):
+        """Whether this socket can still operate on the requested conversation."""
+        return self._get_chat_conversation(conversation_id) is not None
 
     @database_sync_to_async
     def _get_conversation_and_history(self, conversation_id):
-        from ee.falcon_ai.models import Conversation
-
-        filters = self._conversation_filters(conversation_id)
-        try:
-            conversation = Conversation.no_workspace_objects.get(**filters)
-            # Get recent messages for context (last 30), include tool_calls
-            # so the agent remembers what tools it used in previous turns
-            messages = list(
-                conversation.messages.order_by("created_at").values(
-                    "role", "content", "tool_calls"
-                )[:30]
-            )
-            return conversation, messages
-        except Conversation.DoesNotExist:
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is None:
             return None, []
+        # Get recent messages for context (last 30), include tool_calls
+        # so the agent remembers what tools it used in previous turns
+        messages = list(
+            conversation.messages.order_by("-created_at").values(
+                "role", "content", "tool_calls"
+            )[:30]
+        )
+        messages.reverse()  # Present the recent window in chronological order.
+        return conversation, messages
 
     @database_sync_to_async
     def _update_conversation_tokens(self, conversation_id, turn_tokens):
         """Accumulate token usage on the conversation for compaction tracking."""
         from django.db.models import F
 
-        from ee.falcon_ai.models import Conversation
-
-        filters = self._conversation_filters(conversation_id)
-        Conversation.no_workspace_objects.filter(**filters).update(
-            total_tokens=F("total_tokens") + turn_tokens
-        )
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is not None:
+            conversation.total_tokens = F("total_tokens") + turn_tokens
+            conversation.save(update_fields=["total_tokens"])
 
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
@@ -1692,15 +1301,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _update_conversation_mode(self, conversation_id, mode):
-        from ee.falcon_ai.models import Conversation
-
-        filters = self._conversation_filters(conversation_id)
-        try:
-            conversation = Conversation.no_workspace_objects.get(**filters)
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is not None:
             conversation.mode = mode
             conversation.save(update_fields=["mode", "updated_at"])
-        except Conversation.DoesNotExist:
-            pass
 
     def _emit_chat_usage(
         self,
@@ -1709,8 +1313,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         model_used: str,
         conversation_id: str,
         gateway_cost_usd: float = 0,
-        *,
-        event_id: str | None = None,
     ) -> None:
         """Calculate and emit an AI credit usage event for a Falcon AI turn.
 
@@ -1746,7 +1348,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
             emit(
                 UsageEvent(
-                    event_id=event_id or str(uuid.uuid4()),
                     org_id=self.organization_id,
                     event_type=BillingEventType.FALCON_AI_CHAT,
                     amount=credits,
@@ -1777,8 +1378,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         cost_usd: float,
         model_used: str,
         conversation_id: str,
-        *,
-        event_id: str | None = None,
     ) -> None:
         """Emit an AI credit usage event from a pre-computed USD cost.
 
@@ -1793,7 +1392,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
             emit(
                 UsageEvent(
-                    event_id=event_id or str(uuid.uuid4()),
                     org_id=self.organization_id,
                     event_type=BillingEventType.FALCON_AI_CHAT,
                     amount=credits,
@@ -1821,22 +1419,29 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         in this organization, and in the socket's workspace when one was
         resolved.
         """
+        from ee.falcon_ai._compat import workspace_scope_q
         from ee.falcon_ai.models import Message
 
-        filters = {
-            "id": message_id,
-            "conversation__user": self.user,
-            "conversation__organization": self.organization,
-        }
-        if self.workspace:
-            filters["conversation__workspace"] = self.workspace
+        # An empty landing is not an unscoped feedback capability.
+        if self.workspace is None:
+            return False
         try:
-            message = Message.no_workspace_objects.select_related("conversation").get(
-                **filters
+            message = Message.no_workspace_objects.select_related(
+                "conversation__workspace"
+            ).get(
+                workspace_scope_q(self.workspace, "conversation__workspace"),
+                id=message_id,
+                conversation__user=self.user,
+                conversation__organization=self.organization,
             )
+            # The socket gate ran before this lookup; membership or the target
+            # workspace may have changed since. Revalidate the resource itself.
+            if not self._has_live_chat_access(
+                message.conversation.workspace or self.workspace
+            ):
+                return False
             message.feedback = feedback
             message.save(update_fields=["feedback", "updated_at"])
             return True
-        # A malformed id is answered like an unknown message.
-        except (Message.DoesNotExist, ValueError, ValidationError):
+        except (Message.DoesNotExist, ValidationError, ValueError, TypeError):
             return False

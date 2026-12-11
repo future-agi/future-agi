@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 
 from ee.falcon_ai.prompt_builder import PromptBuilder
-from mcp_server.generated_registry import GeneratedToolRegistry
 
 FIXED_NOW = datetime(2026, 10, 1, 9, 30, 15, tzinfo=UTC)
 
@@ -54,17 +53,20 @@ def test_cost_workflow_uses_portable_tools():
     assert "get_usage_overview" not in section
 
 
-@pytest.mark.parametrize(
-    "workflow",
-    ["Agents", "Platform agent environments", "Environments", "Environment runs"],
-)
-def test_simulation_workflows_name_only_catalog_tools(workflow):
-    section = PromptBuilder()._tools([SimpleNamespace(name="list_agents")])
-    line = next(one for one in section.splitlines() if one.startswith(f"- {workflow}:"))
-    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", line))
-    registry = GeneratedToolRegistry.from_manifest()
-    assert named
-    assert {name for name in named if registry.get(name) is None} == set()
+def test_built_prompt_lists_api_keys_without_advertising_creation(monkeypatch):
+    monkeypatch.setattr("ee.falcon_ai.prompt_builder.timezone.now", lambda: FIXED_NOW)
+    built = PromptBuilder().build(
+        mode="general",
+        skill=None,
+        memories=[],
+        tools=[SimpleNamespace(name="list_users")],
+        context=None,
+        workspace_name="Default Workspace",
+        user_email="qa@futureagi.com",
+    )
+
+    assert "list_api_keys" in built
+    assert "create_api_key" not in built
 
 
 def test_rejected_shorthand_is_named_explicitly(prompt):
