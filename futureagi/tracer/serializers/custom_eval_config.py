@@ -31,7 +31,9 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
     )
 
     eval_group = serializers.SerializerMethodField()
-    pinned_version = serializers.PrimaryKeyRelatedField(read_only=True, allow_null=True)
+    pinned_version: serializers.PrimaryKeyRelatedField = (
+        serializers.PrimaryKeyRelatedField(read_only=True, allow_null=True)
+    )
 
     class Meta:
         model = CustomEvalConfig

@@ -544,14 +544,18 @@ def _spellings(value) -> set[str]:
     return found
 
 
-def _without_turns(result) -> dict:
+def _without_turns(result: object) -> dict:
     """A saved explanation's ``result`` with its example pair's quoted turns
     emptied. Each side's label and trace id, and every other part, stay."""
     result = result if isinstance(result, dict) else {}
     behaviour = result.get("behaviour")
     summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
     pair = summary.get("example_pair") if isinstance(summary, dict) else None
-    if not isinstance(pair, dict):
+    if not (
+        isinstance(behaviour, dict)
+        and isinstance(summary, dict)
+        and isinstance(pair, dict)
+    ):
         return result
     emptied = {
         side: {**run, "turns": []} if isinstance(run, dict) else run

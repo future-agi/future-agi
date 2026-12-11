@@ -1304,10 +1304,9 @@ def split_summary(view: RunView, split: Split, *, versions: bool) -> dict:
     group = ", ".join(str(i) for i in range(1, k + 2))
     if view.by_user:
         labels = "".join(f", r.l{i}" for i in range(k))
-        sql = (
-            f"WITH {_user_rollup(view)} SELECT {side}{labels}, count(*) "
-            f"FROM ur r GROUP BY {group}"
-        )
+        sql = f"""WITH {_user_rollup(view)} SELECT {side}{labels}, count(*)
+            FROM ur r GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
     else:
         joins = " ".join(
             f"LEFT JOIN tracer_instant_eval_answer a{i} ON a{i}.task_id = %(task)s "
@@ -1315,10 +1314,9 @@ def split_summary(view: RunView, split: Split, *, versions: bool) -> dict:
             for i in range(k)
         )
         labels = "".join(f", COALESCE(a{i}.label, '{PENDING}')" for i in range(k))
-        sql = (
-            f"SELECT {side}{labels}, count(*) FROM tracer_instant_eval_row r "
-            f"{joins} WHERE r.task_id = %(task)s GROUP BY {group}"
-        )
+        sql = f"""SELECT {side}{labels}, count(*) FROM tracer_instant_eval_row r
+            {joins} WHERE r.task_id = %(task)s GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
     counts = {True: 0, False: 0}
     answers: dict[bool, dict] = {True: {}, False: {}}
     for rec in _rows(sql, params):

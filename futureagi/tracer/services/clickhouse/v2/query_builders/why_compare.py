@@ -112,7 +112,8 @@ def _trace_spans(start) -> str:
             UNION ALL
             SELECT {columns}, tuple(attrs_string['fi.usage.contribution'] = 'none',
                 0, attrs_string['gen_ai.operation.name'] = 'invoke_agent') AS token_flags
-            FROM spans PREWHERE {hours} AND {marked}"""
+            FROM spans PREWHERE {hours} AND {marked}
+            """  # noqa: S608 - fragments built in code; values are bound
     return f"""
         SELECT trace_id, toStartOfDay(min(latest_start_time), 'UTC') AS first_day,
             {_RAN},
@@ -177,7 +178,8 @@ def _span_traces() -> str:
             GROUP BY trace_id
         ) AS reported
         LEFT JOIN ({_trace_spans("start")}
-        ) AS ran ON reported.trace_id = ran.trace_id"""
+        ) AS ran ON reported.trace_id = ran.trace_id
+        """  # noqa: S608 - fragments built in code; values are bound
 
 
 def _eval_traces(output) -> str:

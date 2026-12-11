@@ -118,7 +118,8 @@ def eval_hash_column_query(table) -> tuple[str, dict]:
     SELECT count() AS n
     FROM system.columns
     WHERE database = currentDatabase() AND table = %(table)s
-      AND name IN %(columns)s{STATEMENT_BOUNDS}"""
+      AND name IN %(columns)s{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
     params = {
         "table": table,
         "columns": EVAL_HASH_COLUMNS,
@@ -164,7 +165,8 @@ def eval_hash_query(config_ids, start, end, table=None) -> tuple[str, dict]:
     )
     WHERE row_live AND row_scored
     GROUP BY hour, config_id, definition_hash
-    ORDER BY hour{STATEMENT_BOUNDS}"""
+    ORDER BY hour{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
     params = bounded_params("", start, end)
     params.pop("project_id")
     params["config_ids"] = tuple(sorted(str(config_id) for config_id in config_ids))
@@ -193,7 +195,7 @@ def _scored_rows(config_id, start, end, output, table=None, column=None):
           AND created_at >= %(start)s AND created_at < %(end)s
         ORDER BY {eval_logger_version_column(table)} DESC
         LIMIT 1 BY id
-    )"""
+    )"""  # noqa: S608 - fragments built in code; values are bound
     params = bounded_params(config_id, start, end)
     params["config_id"] = params.pop("project_id")
     return source, params
@@ -201,11 +203,11 @@ def _scored_rows(config_id, start, end, output, table=None, column=None):
 
 def rescore_targets_query(config_id, start, end, output):
     source, params = _scored_rows(config_id, start, end, output)
-    return (
-        f"SELECT DISTINCT target_type FROM {source} WHERE row_live AND row_scored "
-        f"LIMIT 2{STATEMENT_BOUNDS}",
-        params,
-    )
+    sql = f"""
+    SELECT DISTINCT target_type FROM {source} WHERE row_live AND row_scored
+    LIMIT 2{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
+    return sql, params
 
 
 def rescore_sample_query(
@@ -228,7 +230,8 @@ def rescore_sample_query(
       AND toString(row_key) NOT IN ('', '{NIL_UUID}') {cursor}
     GROUP BY row_key
     ORDER BY cityHash64(row_id), row_id
-    LIMIT %(limit)s{STATEMENT_BOUNDS}"""
+    LIMIT %(limit)s{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
     params.update(target=unit.removesuffix("s"), limit=int(limit))
     return sql, params
 
@@ -262,7 +265,8 @@ def tool_shift_query(project_id, start, end) -> tuple[str, dict]:
     WHERE tupleElement(latest, 5) = 0 AND tupleElement(latest, 2) != ''
     GROUP BY hour, tool
     ORDER BY hour{STATEMENT_BOUNDS},
-        max_rows_to_group_by = %(group_rows)s, group_by_overflow_mode = 'throw'"""
+        max_rows_to_group_by = %(group_rows)s, group_by_overflow_mode = 'throw'
+    """  # noqa: S608 - fragments built in code; values are bound
     params = bounded_params(project_id, start, end)
     params["group_rows"] = MAX_RESULT_ROWS
     return sql, params

@@ -1350,7 +1350,8 @@ def write_rows(
             if versions:
                 InstantEvalRow.objects.bulk_create(chunk, ignore_conflicts=True)
             else:
-                InstantEvalRow.objects._insert(
+                # Django's private bulk INSERT; the stubs do not declare it.
+                InstantEvalRow.objects._insert(  # type: ignore[attr-defined]
                     chunk, fields=base, on_conflict=OnConflict.IGNORE
                 )
     if len(objs) >= ANALYZE_AFTER:

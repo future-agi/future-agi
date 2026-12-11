@@ -142,7 +142,8 @@ def _folded(grouped: str) -> str:
     GROUP BY rest, has_value, segment
     ORDER BY n0 + n1 DESC, rest, has_value, segment
     LIMIT %(segment_rows)s{_BOUNDS},
-        max_rows_in_set = %(group_rows)s, set_overflow_mode = 'throw'"""
+        max_rows_in_set = %(group_rows)s, set_overflow_mode = 'throw'
+    """  # noqa: S608 - fragments built in code; values are bound
 
 
 def _params(project_id, before, after) -> dict:
@@ -178,7 +179,8 @@ def _latest_spans(value, has_value, start, trace_filter=""):
                 FROM spans PREWHERE {project} AND NOT ({window})
             )
         )
-        WHERE version_rank = 1 AND is_deleted = 0"""
+        WHERE version_rank = 1 AND is_deleted = 0
+    """  # noqa: S608 - fragments built in code; values are bound
 
 
 def span_segments_query(
@@ -205,7 +207,8 @@ def span_segments_query(
         SELECT trace_id AS unit_trace, start_time AS unit_start,
             {unit} AS unit_value, own_flag, own_seg
         FROM ({_latest_spans(value, has_value, "start")})
-        WHERE start_time < %(before_end)s OR start_time >= %(after_start)s"""
+        WHERE start_time < %(before_end)s OR start_time >= %(after_start)s
+    """  # noqa: S608 - fragments built in code; values are bound
     source, set_flag, seg = f"({spans})", "own_flag", "own_seg"
     if segment_key != SERVICE_NAME:
         traces = f"""
@@ -213,7 +216,8 @@ def span_segments_query(
                 argMin(own_seg, start_time) AS trace_seg
             FROM ({_latest_spans(value, has_value, "trace_start")})
             WHERE own_flag AND trace_id != ''
-            GROUP BY trace_id"""
+            GROUP BY trace_id
+        """  # noqa: S608 - fragments built in code; values are bound
         # A span whose trace has no value misses the join, so it is not set.
         source = f"""({spans}) AS u
         LEFT JOIN ({traces}) AS tr ON tr.span_trace = u.unit_trace"""
@@ -223,7 +227,8 @@ def span_segments_query(
         SELECT {set_flag} AS set_flag, {seg} AS seg,
             {_sides("unit_value", "unit_start")}
         FROM {source}
-        GROUP BY set_flag, seg"""
+        GROUP BY set_flag, seg
+    """  # noqa: S608 - fragments built in code; values are bound
     params = _params(project_id, before, after)
     params["trace_start"] = naive_utc(before[0] - TRACE_LOOKBACK)
     return _folded(grouped), {**params, **key_params}
@@ -307,7 +312,7 @@ def cost_factors_query(project_id, before, after) -> tuple[str, dict]:
               AND (root_start < {before_end} OR root_start >= {after_start})
         ) AS cost_traces
         ARRAY JOIN trace_usage_metrics AS trace_usage
-    ){_BOUNDS}"""
+    ){_BOUNDS}"""  # noqa: S608 - fragments built in code; values are bound
     return sql, params
 
 
@@ -342,19 +347,22 @@ def eval_segments_query(
             LIMIT 1 BY id
         )
         WHERE row_live AND {counted}
-          AND (created_at < %(before_end)s OR created_at >= %(after_start)s)"""
-    trace_filter = f"AND trace_id IN (SELECT trace_key FROM ({rows}))"
+          AND (created_at < %(before_end)s OR created_at >= %(after_start)s)
+    """  # noqa: S608 - fragments built in code; values are bound
+    trace_filter = f"""AND trace_id IN (SELECT trace_key
+        FROM ({rows}))"""  # noqa: S608 - fragments built in code; values are bound
     traces = f"""
         SELECT trace_id AS span_trace, max(own_flag) AS trace_has_value,
             argMinIf(own_seg, start_time, own_flag) AS trace_segment
         FROM ({_latest_spans(value, has_value, "trace_start", trace_filter)})
-        GROUP BY trace_id"""
+        GROUP BY trace_id"""  # noqa: S608 - fragments built in code; values are bound
     grouped = f"""
         SELECT trace_has_value AS set_flag, trace_segment AS seg,
             {_sides(unit, "e.created_at")}
         FROM ({rows}) AS e
         LEFT JOIN ({traces}) AS s ON s.span_trace = e.trace_key
-        GROUP BY set_flag, seg"""
+        GROUP BY set_flag, seg
+    """  # noqa: S608 - fragments built in code; values are bound
     params = _params(project_id, before, after)
     params["config_id"] = str(config_id)
     params["trace_start"] = naive_utc(before[0] - TRACE_LOOKBACK)

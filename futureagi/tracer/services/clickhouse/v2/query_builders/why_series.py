@@ -136,7 +136,7 @@ def scoped_state_source(clause: str) -> str:
             WHERE winner.1 >= {window_start} AND winner.1 < {window_end}
               AND winner.2 = 0 AND winner.3 = 1
             GROUP BY hour, status
-        )"""
+        )"""  # noqa: S608 - fragments built in code; values are bound
 
 
 def system_series_query(

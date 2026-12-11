@@ -81,7 +81,7 @@ def _newest(extra: str = "") -> str:
                 LIMIT 1 BY trace_id, id
             )
             WHERE {_WINDOW}
-        )"""
+        )"""  # noqa: S608 - fragments built in code; values are bound
 
 
 _NEWEST = _newest()
@@ -108,7 +108,8 @@ _ROOTS = f"""
                     SELECT trace_id, argMin(id, start_time)
                     FROM {_NEWEST}
                     WHERE is_deleted = 0 AND parent_span_id = ''
-                    GROUP BY trace_id"""
+                    GROUP BY trace_id
+                """  # noqa: S608 - fragments built in code; values are bound
 # A run's cell: the service and name of its earliest root span and the name
 # of its earliest tool span (empty with none); whether it has a root span in
 # the window; and whether a span of it errored, as ``_MEASURES`` counts it.
@@ -179,7 +180,8 @@ def measures_query(project_id, start, end, candidate) -> tuple[str, dict]:
     )
     WHERE {member}
     GROUP BY day, had
-    ORDER BY day, had{_BOUNDS}"""
+    ORDER BY day, had{_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
     return sql, params
 
 
@@ -219,7 +221,7 @@ def path_query(project_id, start, end, candidate, days) -> tuple[str, dict]:
       AND has(CAST(%(days)s, 'Array(String)'), toString(toDate(day)))
     GROUP BY had, path, truncated
     ORDER BY traces DESC, path, truncated
-    LIMIT 1 BY had{_BOUNDS}"""
+    LIMIT 1 BY had{_BOUNDS}"""  # noqa: S608 - fragments built in code; values are bound
     return sql, params
 
 
@@ -293,7 +295,8 @@ def pairs_query(
                         LIMIT 1 BY scored_trace, target
                     )
                     GROUP BY scored_trace
-                ) AS scores ON runs.trace_id = scores.scored_trace"""
+                ) AS scores ON runs.trace_id = scores.scored_trace
+                """  # noqa: S608 - fragments built in code; values are bound
     sql = f"""
     SELECT day, a_trace, a_failed, b_trace, b_failed,
         cityHash64(b_trace) AS pair_hash
@@ -328,7 +331,8 @@ def pairs_query(
         HAVING count() = 2
     )
     ORDER BY pair_hash, b_trace
-    LIMIT %(pairs)s{_BOUNDS}"""
+    LIMIT %(pairs)s{_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
     return sql, params
 
 
@@ -362,7 +366,8 @@ def transcript_query(project_id, start, end, trace_ids) -> tuple[str, dict]:
     WHERE is_deleted = 0 AND observation_type IN ('llm', 'tool')
       AND {_WINDOW}
     ORDER BY trace_id, start_time, id
-    LIMIT %(spans)s BY trace_id{_BOUNDS}"""
+    LIMIT %(spans)s BY trace_id{_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
     return sql, params
 
 
@@ -382,5 +387,6 @@ def arrival_query(project_id, start, end, trace_ids) -> tuple[str, dict]:
     WHERE {_SCAN}
       AND trace_id IN %(trace_ids)s AND is_deleted = 0
     GROUP BY trace_id
-    ORDER BY trace_id{_BOUNDS}"""
+    ORDER BY trace_id{_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
     return sql, params

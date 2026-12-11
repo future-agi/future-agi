@@ -63,7 +63,7 @@ def _points(hours, metric) -> list[dict]:
     return points
 
 
-def _min_effect(metric, usual) -> float:
+def _min_effect(metric, usual: float | None) -> float:
     """The smallest step up that counts: a fixed rise in the error rate, or a
     share of the tool's ``usual`` latency (the floor when it is not known)."""
     if metric == ERRORS:

@@ -1,5 +1,6 @@
 """Change events of one project in a window, from every lane with a collector."""
 
+from collections.abc import Callable
 from datetime import timedelta
 
 from tracer.services.clickhouse.read_budget import (
@@ -9,7 +10,7 @@ from tracer.services.why import lanes
 from tracer.services.why.collectors import agent, model, prompt, tool
 from tracer.services.why.collectors import eval as eval_lane
 
-COLLECTORS = {
+COLLECTORS: dict[str, Callable[..., tuple[str, list[dict]]]] = {
     "prompt": prompt.collect,
     "model": model.collect,
     "agent": agent.collect,

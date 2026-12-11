@@ -128,7 +128,8 @@ def run_session_evals_query(
         WHERE latest.row_live
     )
     GROUP BY GROUPING SETS ((session_id), (day), ())
-    ORDER BY session_id, day{STATEMENT_SETTINGS}"""
+    ORDER BY session_id, day{STATEMENT_SETTINGS}
+    """  # noqa: S608 - fragments built in code; values are bound
     params = {
         "project_id": str(project_id),
         "config_id": str(config_id),

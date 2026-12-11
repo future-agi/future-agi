@@ -907,7 +907,7 @@ def change(delta=-12.0, before=91.0):
 
 
 def sources():
-    claimed = {lane: "from fixtures" for lane in lanes.LANES}
+    claimed = dict.fromkeys(lanes.LANES, "from fixtures")
     return lanes.source_states(claimed)
 
 
