@@ -77,7 +77,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	p.setAPIKey(httpReq)
+	sentSecret := p.setAPIKey(httpReq)
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
@@ -100,7 +100,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, "", parseGeminiError(resp.StatusCode, respBody)
+		return nil, "", p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiResponse

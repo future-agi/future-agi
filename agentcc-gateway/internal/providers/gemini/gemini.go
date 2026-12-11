@@ -221,23 +221,27 @@ func keepCredentialInOrigin(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// setAPIKey puts this provider's credential on the request.
+// setAPIKey puts this provider's credential on the request and returns the
+// Vertex bearer token placed on it, if any, so error handling can withhold an
+// upstream error body that echoes that per-request credential.
 //
 // The key goes in a header, never in the URL. A failed call surfaces as a
 // *url.Error carrying the whole URL, and that error reaches the client's 502
 // body and the request log — so a key in the query string is a key published
 // to anyone who can read either. The native pass-through path has always used
 // this header; everything else used to append ?key= and leak it.
-func (p *Provider) setAPIKey(req *http.Request) {
+func (p *Provider) setAPIKey(req *http.Request) string {
 	if p.vertexAI {
 		if tok := p.bearerToken(); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
+			return tok
 		}
-		return
+		return ""
 	}
 	if p.apiKey != "" {
 		req.Header.Set("x-goog-api-key", p.apiKey)
 	}
+	return ""
 }
 
 func (p *Provider) acquireSemaphore(ctx context.Context) error {
@@ -390,7 +394,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	p.setAPIKey(httpReq)
+	sentSecret := p.setAPIKey(httpReq)
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
@@ -414,7 +418,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gr2 geminiResponse
@@ -470,7 +474,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "text/event-stream")
-		p.setAPIKey(httpReq)
+		sentSecret := p.setAPIKey(httpReq)
 		for k, v := range p.headers {
 			httpReq.Header.Set(k, v)
 		}
@@ -497,7 +501,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseGeminiError(resp.StatusCode, respBody)
+			errs <- p.parseError(resp.StatusCode, respBody, sentSecret)
 			return
 		}
 
@@ -514,6 +518,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			data := strings.TrimPrefix(line, "data: ")
+
+			if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+				apiErr := p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
+				if apiErr.Status == http.StatusUnauthorized && p.tokenProvider != nil {
+					p.tokenProvider.Invalidate(sentToken(httpReq))
+				}
+				errs <- apiErr
+				return
+			}
 
 			chunk, err := state.parseStreamData(data)
 			if err != nil {
