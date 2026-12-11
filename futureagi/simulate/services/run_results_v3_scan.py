@@ -77,6 +77,7 @@ from simulate.services.run_results_v3_scoring import (
 )
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_sql
 from simulate.types import WORKER_SUBJECT_PREFIX
+from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
 
 # The orderings the scan reproduces, as ``apply_run_call_query`` writes them.
 ORDERINGS = {
@@ -229,6 +230,20 @@ def _errored(evals: Any, eval_id: str) -> Truth:
 def _skipped(evals: Any, eval_id: str) -> Truth:
     """``_eval_skipped_q``."""
     return _has_status(evals, eval_id, _STATUS_SKIPPED)
+
+
+def _input_missing(evals: Any, eval_id: str) -> Truth:
+    """``_eval_input_missing_q``."""
+    reason = _text(_get(evals, eval_id, "reason_code"))
+    return _and(
+        _has_key(evals, eval_id),
+        None if reason is None else reason == REASON_INPUT_MISSING,
+    )
+
+
+def _not_scored(evals: Any, eval_id: str) -> Truth:
+    """The ``errored_eval`` an outcome reads: an error, or an input that was empty."""
+    return _or(_errored(evals, eval_id), _input_missing(evals, eval_id))
 
 
 _NUMERIC_TEXT = re.compile(NUMERIC_TEXT_PATTERN)
@@ -572,7 +587,7 @@ def _outcome_by_required(
     return "inconclusive"
 
 
-_ENTRY_KEYS = ("status", "output", "output_type", "source")
+_ENTRY_KEYS = ("status", "output", "output_type", "source", "reason_code")
 # Entry text a memo may hold before it starts over; it only saves re-judging.
 _MEMO_TEXT_LIMIT = 16 * 1024 * 1024
 
@@ -624,7 +639,7 @@ class _Judge:
         self._natives = _Memo()
 
     def _entry(self, text: str) -> Any:
-        """One entry from its ``[status, output, output_type, source]`` text."""
+        """One entry from its ``[status, output, output_type, source, reason_code]`` text."""
         if (entry := self._parsed.get(text, MISSING)) is MISSING:
             values = _loads(text)
             # Absent keys read as JSON null here; no rule below tells them apart.
@@ -643,7 +658,7 @@ class _Judge:
         evals = self._single(eval_id, text)
         judged = (
             self.verdicts[eval_id](evals),
-            _errored(evals, eval_id),
+            _not_scored(evals, eval_id),
             _skipped(evals, eval_id),
         )
         self._verdicts.remember(key, text, judged)
@@ -741,7 +756,7 @@ class _Judge:
         return (
             scores,
             _or(*(verdict[2] for verdict in judged.values()), False),
-            _or(*(_errored(evals, eval_id) for eval_id in self.verdicts), False),
+            _or(*(_not_scored(evals, eval_id) for eval_id in self.verdicts), False),
             _or(*(verdict[1] for verdict in judged.values()), False),
             _or(
                 *(
@@ -753,7 +768,7 @@ class _Judge:
             ),
             _or(
                 *(
-                    _errored(evals, eval_id)
+                    _not_scored(evals, eval_id)
                     for eval_id in self.verdicts
                     if eval_id in self.required
                 ),
@@ -808,7 +823,8 @@ SELECT ce.id, ce.status, ce.duration_seconds,
       || COALESCE((e.value -> 'status')::text, 'null') || ','
       || COALESCE((e.value -> 'output')::text, 'null') || ','
       || COALESCE((e.value -> 'output_type')::text, 'null') || ','
-      || COALESCE((e.value -> 'source')::text, 'null') || ']',
+      || COALESCE((e.value -> 'source')::text, 'null') || ','
+      || COALESCE((e.value -> 'reason_code')::text, 'null') || ']',
       chr(30))
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
@@ -1270,7 +1286,8 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
       || COALESCE((e.value -> 'status')::text, 'null') || ','
       || COALESCE((e.value -> 'output')::text, 'null') || ','
       || COALESCE((e.value -> 'output_type')::text, 'null') || ','
-      || COALESCE((e.value -> 'source')::text, 'null') || ']',
+      || COALESCE((e.value -> 'source')::text, 'null') || ','
+      || COALESCE((e.value -> 'reason_code')::text, 'null') || ']',
       chr(30))
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.

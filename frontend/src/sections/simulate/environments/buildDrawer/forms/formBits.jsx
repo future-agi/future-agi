@@ -1,6 +1,6 @@
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { alpha } from "@mui/material/styles";
 import {
@@ -22,7 +22,6 @@ import {
   MAX_SCENARIOS,
   isValidScenarioCount,
 } from "../../panels/scenarioCountRules";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import {
   MAX_PARALLELISM,
   PARALLELISM_COPY,
@@ -30,9 +29,20 @@ import {
   isParallelismOverLimit,
 } from "../../parallelism.constants";
 import ParallelismLimitError from "../../panels/ParallelismLimitError";
+import {
+  DISABLED_FALLBACK,
+  choiceKeysHint,
+  requirementDetail,
+  unmetChoices,
+} from "../../panels/preflightCopy";
+import { isUncheckedProbe, keyGate } from "../../panels/keyGate";
+import { connectorLabel } from "src/sections/agent-playground/connect/frameworkLabels";
+import DisabledReason from "../../components/DisabledReason";
+import KeysNotChecked from "../../components/KeysNotChecked";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
+import TextLink from "./shared/TextLink";
 import {
   checkOfProbe,
   failedServerChecks,
@@ -42,6 +52,7 @@ import {
 import PreflightFixLink from "../../panels/PreflightFixLink";
 import {
   BTN_SX,
+  FILL_SX,
   INPUT_SX,
   ROW_BOX_SX,
   T12,
@@ -126,16 +137,23 @@ export function Field({
   inputProps,
   sx,
 }) {
+  const autoId = useId();
+  const inputId = inputProps?.id || autoId;
   return (
     <Box sx={{ minWidth: 0, ...sx }}>
       {label && (
         <Typography
           component="label"
+          htmlFor={inputId}
           sx={{ ...T12, fontWeight: 600, display: "block", mb: 0.5 }}
         >
           {label}
           {required && (
-            <Box component="span" sx={{ color: "error.main", ml: 0.5 }}>
+            <Box
+              component="span"
+              aria-hidden="true"
+              sx={{ color: "error.main", ml: 0.5 }}
+            >
               *
             </Box>
           )}
@@ -155,8 +173,10 @@ export function Field({
         autoComplete={type === "password" ? "new-password" : "off"}
         inputProps={{
           "aria-label": typeof label === "string" ? label : undefined,
+          ...(required && { "aria-required": true }),
           spellCheck: false,
           ...inputProps,
+          id: inputId,
         }}
         sx={{
           ...INPUT_SX,
@@ -545,10 +565,16 @@ ParallelRow.propTypes = { build: PropTypes.object.isRequired };
 const IDLE_TEXT =
   "Preflight checks the source and credentials before building.";
 
+const probeWord = (probe) => {
+  if (probe.ok) return "Verified";
+  if (probe.rejected) return "Rejected";
+  return isUncheckedProbe(probe) ? "Not checked" : "Failed";
+};
+
 // The rows a finished preflight lists, from the hosted preflight report.
 // The credential rows, then every check the server failed that they don't already show.
-function checksOf(result) {
-  const rows = credentialRowsOf(result);
+function checksOf(result, probeOutcomes) {
+  const rows = credentialRowsOf(result, probeOutcomes);
   const failedChecks = failedServerChecks(
     result,
     rows.some((row) => !row.ok),
@@ -558,12 +584,13 @@ function checksOf(result) {
     detail: check.detail,
     fix: check.fix,
     ok: false,
+    serverCheck: true,
     fields: fieldsOfCheck(check),
   }));
   return [...rows, ...failedChecks];
 }
 
-function credentialRowsOf(result) {
+function credentialRowsOf(result, probeOutcomes) {
   const credentials = result?.credentials;
   if (!credentials) {
     return [
@@ -576,13 +603,11 @@ function credentialRowsOf(result) {
     ];
   }
   const probes = credentials.probe || [];
-  const aliasesOf = (keep) =>
-    new Set(probes.filter(keep).flatMap((p) => p.aliases || []));
-  const accepted = aliasesOf((p) => p.ok);
-  const rejected = new Set([
-    ...(result.rejected || []).map(String),
-    ...aliasesOf((p) => p.rejected),
-  ]);
+  const accepted = new Set(
+    probes.filter((p) => p.ok).flatMap((p) => p.aliases || []),
+  );
+  const { rejectedBy } = keyGate(result);
+  const rejected = new Set(Object.keys(rejectedBy));
   const presentWord = (name) => {
     if (rejected.has(name)) return "Rejected";
     return accepted.has(name) ? "Verified" : "Provided";
@@ -592,29 +617,36 @@ function credentialRowsOf(result) {
     .map((r) => ({
       key: `req:${r.environment_name}:${r.purpose}`,
       label: r.environment_name,
-      detail: `${r.purpose}${r.kind === "file" ? " · Credential file" : ""}`,
+      detail: `${requirementDetail(r, rejectedBy)}${r.kind === "file" ? " · Credential file" : ""}`,
       ok: r.status !== "missing" && !rejected.has(r.environment_name),
+      missing: r.status === "missing",
       word:
         r.status === "missing" ? "Missing" : presentWord(r.environment_name),
     }));
-  const choices = (credentials.credential_choices || [])
-    .filter((c) => !c.satisfied)
-    .map((c) => ({
-      key: `choice:${c.id}`,
-      label: "Credential set",
-      detail: `Provide one: ${c.options.map((o) => o.join(" + ")).join(" or ")}`,
-      ok: false,
-      word: "Missing",
-    }));
+  const choices = unmetChoices(result).map((c) => ({
+    key: `choice:${c.id}`,
+    label: c.purpose || "Credential set",
+    detail: choiceKeysHint(c),
+    ok: false,
+    missing: true,
+    word: "Missing",
+  }));
   const probeRows = probes.map((p) => ({
     key: `probe:${p.provider}:${(p.aliases || []).join(",")}`,
     label: p.label,
     detail: p.message,
     ok: !!p.ok,
     fields: p.ok ? [] : fieldsOfCheck(checkOfProbe(result, p)),
+    ...(probeOutcomes && {
+      word: probeWord(p),
+      unreached: isUncheckedProbe(p),
+    }),
   }));
   return [...requirements, ...choices, ...probeRows];
 }
+
+const toneOf = (ok, warn) =>
+  ok ? "status.success.fg" : warn ? "status.warning.fg" : "status.danger.fg";
 
 /** The preflight row: a prompt to run it, then what it found. */
 export function PreflightRow({
@@ -623,115 +655,140 @@ export function PreflightRow({
   blockedReason,
   onRun,
   readyTitle = "Ready to build",
+  probeOutcomes = true,
+  connectorName = connectorLabel,
 }) {
   const { status } = build;
-  if (status === "idle" || status === "running") {
-    const running = status === "running";
-    return (
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1.25}
-        sx={{ ...ROW_BOX_SX, px: 1.5, py: 1.125 }}
-      >
-        {running ? (
-          <CircularProgress
-            size={14}
-            thickness={5}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
-        ) : (
-          <Iconify
-            icon="solar:shield-check-linear"
-            width={16}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
-        )}
-        <Typography
-          sx={{
-            ...T12,
-            flex: 1,
-            color: running ? "text.primary" : "text.secondary",
-          }}
-        >
-          {running
-            ? "Checking the source and credentials…"
-            : (!canRun && blockedReason) || IDLE_TEXT}
-        </Typography>
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          disabled={!canRun || running}
-          onClick={onRun}
-          sx={{ ...BTN_SX, flexShrink: 0 }}
-        >
-          Run preflight
-        </Button>
-      </Stack>
-    );
-  }
+  const settled = status !== "idle" && status !== "running";
+  const running = status === "running";
   const failedToRun = status === "error";
-  const checks = failedToRun ? [] : checksOf(build.result);
+  const checks =
+    settled && !failedToRun ? checksOf(build.result, probeOutcomes) : [];
   const failed = checks.filter((c) => !c.ok).length;
   const ready = build.readyToSubmit;
   const credentials = build.result?.credentials;
+  const missingOnly =
+    settled &&
+    !failedToRun &&
+    !ready &&
+    failed > 0 &&
+    checks.every((c) => c.ok || c.missing);
+  const unreachedOnly =
+    settled &&
+    !failedToRun &&
+    !ready &&
+    failed > 0 &&
+    checks.every((c) => c.ok || c.unreached);
+  // Only server checks failed: name them rather than count them.
+  const failedRows = checks.filter((c) => !c.ok);
+  const serverOnly = failedRows.every((c) => c.serverCheck);
   const title = failedToRun
     ? "Preflight couldn't run"
     : ready
       ? readyTitle
-      : failed
-        ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
-        : "Needs attention";
+      : missingOnly
+        ? `Add ${failed} required key${failed === 1 ? "" : "s"} to continue`
+        : unreachedOnly
+          ? "Couldn't finish the credential check, try again"
+          : failed && serverOnly
+            ? `Needs attention: ${failedRows.map((c) => c.label).join(", ")}`
+            : failed
+              ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
+              : "Needs attention";
+  const scannedFiles = credentials?.scanned_files ?? 0;
   const summary = failedToRun
     ? errorMessage(build.error)
     : credentials
-      ? `${credentials.scanned_files ?? 0} source files scanned${credentials.detected_connectors?.length ? ` · Detected: ${credentials.detected_connectors.join(", ")}` : ""}`
+      ? `${scannedFiles} source file${scannedFiles === 1 ? "" : "s"} scanned${credentials.detected_connectors?.length ? ` · Detected: ${credentials.detected_connectors.map(connectorName).join(", ")}` : ""}`
       : null;
   return (
-    <Box sx={{ ...ROW_BOX_SX, overflow: "hidden" }}>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        sx={{
-          px: 1.5,
-          py: 1,
-          borderBottom: checks.length ? "1px solid" : "none",
-          borderColor: "divider",
-        }}
-      >
-        <Iconify
-          icon={
-            ready ? "solar:check-circle-bold" : "solar:danger-triangle-bold"
-          }
-          width={16}
+    <Box data-testid="preflight-row" sx={{ ...ROW_BOX_SX, overflow: "hidden" }}>
+      {settled ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
           sx={{
-            color: ready ? BUILD_TONES.green : "error.main",
-            flexShrink: 0,
+            px: 1.5,
+            py: 1,
+            borderBottom: checks.length ? "1px solid" : "none",
+            borderColor: "divider",
           }}
-        />
-        <Box flex={1} minWidth={0}>
-          <Typography sx={{ ...T12, fontWeight: 600 }}>
-            <PreflightFixLink fields={ready ? [] : fixFields(build.result)}>
-              {title}
-            </PreflightFixLink>
-          </Typography>
-          {summary && (
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {summary}
-            </Typography>
-          )}
-        </Box>
-        <Button
-          size="small"
-          onClick={onRun}
-          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
-          sx={{ ...BTN_SX, color: "text.secondary", flexShrink: 0 }}
         >
-          Re-run
-        </Button>
-      </Stack>
+          <Iconify
+            icon={
+              ready ? "solar:check-circle-bold" : "solar:danger-triangle-bold"
+            }
+            width={16}
+            sx={{
+              color: toneOf(ready, missingOnly || unreachedOnly),
+              flexShrink: 0,
+            }}
+          />
+          <Box flex={1} minWidth={0}>
+            <Typography sx={{ ...T12, fontWeight: 600 }}>
+              <PreflightFixLink fields={ready ? [] : fixFields(build.result)}>
+                {title}
+              </PreflightFixLink>
+            </Typography>
+            {summary && (
+              <Typography sx={{ ...T12, color: "text.secondary" }}>
+                {summary}
+              </Typography>
+            )}
+          </Box>
+          <Button
+            size="small"
+            onClick={onRun}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+            sx={{ ...BTN_SX, color: "text.secondary", flexShrink: 0 }}
+          >
+            Re-run
+          </Button>
+        </Stack>
+      ) : (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.25}
+          sx={{ px: 1.5, py: 1.125 }}
+        >
+          {running ? (
+            <CircularProgress
+              size={14}
+              thickness={5}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+          ) : (
+            <Iconify
+              icon="solar:shield-check-linear"
+              width={16}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+          )}
+          <Typography
+            sx={{
+              ...T12,
+              flex: 1,
+              color: running ? "text.primary" : "text.secondary",
+            }}
+          >
+            {running
+              ? "Checking the source and credentials…"
+              : (!canRun && blockedReason) || IDLE_TEXT}
+          </Typography>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!canRun || running}
+            onClick={onRun}
+            sx={{ ...BTN_SX, flexShrink: 0 }}
+          >
+            Run preflight
+          </Button>
+        </Stack>
+      )}
       {checks.map((c, i) => (
         <Stack
           key={c.key}
@@ -773,7 +830,7 @@ export function PreflightRow({
               fontWeight: 600,
               pt: 0.25,
               flexShrink: 0,
-              color: c.ok ? BUILD_TONES.green : "error.main",
+              color: toneOf(c.ok, c.missing || c.unreached),
             }}
           >
             {c.word || (c.ok ? "Verified" : "Failed")}
@@ -789,6 +846,8 @@ PreflightRow.propTypes = {
   blockedReason: PropTypes.string,
   onRun: PropTypes.func.isRequired,
   readyTitle: PropTypes.string,
+  probeOutcomes: PropTypes.bool,
+  connectorName: PropTypes.func,
 };
 
 const UI_ONLY_NOTICE =
@@ -854,6 +913,7 @@ export function useUiOnlyBuild(sampleChecks = []) {
       : null,
     error: null,
     readyToSubmit: done,
+    canCommit: done,
     committing: false,
     parallelism: clampParallelism(parallelismInput),
     parallelismInput,
@@ -876,6 +936,75 @@ export function useUiOnlyBuild(sampleChecks = []) {
     creditExhaustion: { error: null, onUpgrade: () => {}, onDismiss: () => {} },
   };
 }
+
+export function SourceLine({ where, onChange }) {
+  return (
+    <Typography
+      component="div"
+      data-testid="form-source-line"
+      sx={{ ...T12, color: "text.secondary" }}
+    >
+      <Box component="span" sx={{ fontFamily: MONO, color: "text.primary" }}>
+        {where}
+      </Box>
+      {" · "}
+      <TextLink onClick={onChange}>Change</TextLink>
+    </Typography>
+  );
+}
+SourceLine.propTypes = {
+  where: PropTypes.node,
+  onChange: PropTypes.func.isRequired,
+};
+
+export function FormFooter({ start, hint, busyLabel, children }) {
+  return (
+    <Stack
+      data-testid="form-footer"
+      direction="row"
+      alignItems="center"
+      spacing={2}
+      sx={{
+        px: 2.5,
+        py: 1.5,
+        borderTop: "1px solid",
+        borderColor: "divider",
+        position: "sticky",
+        bottom: 0,
+        zIndex: 2,
+        bgcolor: "background.paper",
+      }}
+    >
+      {start}
+      <Box flex={1} />
+      {busyLabel ? (
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <CircularProgress
+            size={13}
+            thickness={5}
+            sx={{ color: "text.secondary" }}
+          />
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {busyLabel}
+          </Typography>
+        </Stack>
+      ) : (
+        hint && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {hint}
+          </Typography>
+        )
+      )}
+      {children}
+    </Stack>
+  );
+}
+FormFooter.propTypes = {
+  start: PropTypes.node,
+  hint: PropTypes.node,
+  busyLabel: PropTypes.node,
+  children: PropTypes.node,
+};
 
 /**
  * The card every setup form sits in: its intro, its fields, the scenario
@@ -901,6 +1030,7 @@ export function FormCard({
   hint,
   onBusyChange,
   uiOnly = false,
+  fill = false,
 }) {
   const connect = useConnectMode();
   // An environment's Connect agent (UI only) finishes with a sample agent.
@@ -917,6 +1047,7 @@ export function FormCard({
   );
   const { canEdit } = useSimulationAccess();
   const supported = !connect && !uiOnly;
+  const filled = fill && !connect;
   const reviewingSources = Boolean(build.sources?.selection);
   useEffect(() => {
     onBusyChange?.(build.committing);
@@ -937,26 +1068,47 @@ export function FormCard({
           ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
           : !parallelOk
             ? `Parallel worlds: 1 to ${MAX_PARALLELISM}`
-            : !build.readyToSubmit
-              ? build.valuesToFix?.length || build.agentValuesToFix?.length
-                ? "Update the values above to continue"
-                : build.status === "done" || build.status === "error"
-                  ? "Fix what preflight found, then run it again"
-                  : "Run preflight first"
+            : !build.canCommit
+              ? build.status === "done" &&
+                !build.valuesRefusedAtBuild &&
+                build.keys?.blocked
+                ? build.keys.reason
+                : build.valuesToFix?.length || build.agentValuesToFix?.length
+                  ? "Update the values above to continue"
+                  : build.status === "done" || build.status === "error"
+                    ? "Fix what preflight found, then run it again"
+                    : "Run preflight first"
               : null);
+  const uncheckedKeys =
+    build.status === "done" &&
+    !build.readyToSubmit &&
+    build.canCommit &&
+    build.keys?.unchecked?.length
+      ? build.keys.unchecked
+      : null;
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
+  const disabledReason =
+    footerHint ||
+    (!canEdit
+      ? "You don't have permission to build environments"
+      : DISABLED_FALLBACK);
 
   return (
     <Box
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: "8px",
-        bgcolor: "background.paper",
-        overflow: "clip",
-      }}
+      data-testid="form-card"
+      sx={
+        filled
+          ? FILL_SX
+          : {
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "8px",
+              bgcolor: "background.paper",
+              overflow: "clip",
+            }
+      }
     >
-      <Box sx={{ p: 2.5 }}>
+      <Box sx={{ p: 2.5, ...(filled && { flex: 1 }) }}>
         {connect ? (
           <UiOnlyNotice text={CONNECT_NOTICE} />
         ) : (
@@ -994,6 +1146,7 @@ export function FormCard({
                 blockedReason={blockedReason}
                 onRun={onRun}
               />
+              {uncheckedKeys && <KeysNotChecked names={uncheckedKeys} />}
               <RefusedValuesForm build={build} canEdit={canEdit} />
               <CreditExhaustionBanner
                 error={build.creditExhaustion.error}
@@ -1004,71 +1157,54 @@ export function FormCard({
           )}
         </Stack>
       </Box>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={2}
-        sx={{
-          px: 2.5,
-          py: 1.5,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          position: "sticky",
-          bottom: 0,
-          zIndex: 2,
-          bgcolor: "background.paper",
-        }}
+      <FormFooter
+        hint={disabled ? footerHint : null}
+        busyLabel={
+          build.committing
+            ? reviewingSources
+              ? "Preparing source review…"
+              : "Building the environment…"
+            : null
+        }
       >
-        <Box flex={1} />
-        {build.committing ? (
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <CircularProgress
-              size={13}
-              thickness={5}
-              sx={{ color: "text.secondary" }}
-            />
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {reviewingSources
-                ? "Preparing source review…"
-                : "Building the environment…"}
-            </Typography>
-          </Stack>
-        ) : (
-          disabled && (
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {footerHint}
-            </Typography>
-          )
-        )}
-        <Button
-          size="medium"
-          variant="contained"
-          color="primary"
-          disabled={disabled || build.committing}
-          onClick={
-            sampleConnect
-              ? () =>
-                  sampleConnect.onConnected(
-                    sampleAgentFor(sampleConnect.item, sampleConnect.modality),
-                  )
-              : build.commitBuild
-          }
-          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
-          sx={{ ...BTN_SX, flexShrink: 0 }}
+        <DisabledReason
+          disabled={disabled && !build.committing}
+          reason={disabledReason}
         >
-          {sampleConnect
-            ? "Connect agent"
-            : reviewingSources
-              ? "Review sources"
-              : "Connect and build environment"}
-        </Button>
-      </Stack>
+          <Button
+            size="medium"
+            variant="contained"
+            color="primary"
+            disabled={disabled || build.committing}
+            onClick={
+              sampleConnect
+                ? () =>
+                    sampleConnect.onConnected(
+                      sampleAgentFor(
+                        sampleConnect.item,
+                        sampleConnect.modality,
+                      ),
+                    )
+                : build.commitBuild
+            }
+            startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+            sx={{ ...BTN_SX, flexShrink: 0 }}
+          >
+            {sampleConnect
+              ? "Connect agent"
+              : reviewingSources
+                ? "Review sources"
+                : "Connect and build environment"}
+          </Button>
+        </DisabledReason>
+      </FormFooter>
     </Box>
   );
 }
 FormCard.propTypes = {
   // The design without its API yet: sample preflight, no real build.
   uiOnly: PropTypes.bool,
+  fill: PropTypes.bool,
   intro: PropTypes.node,
   children: PropTypes.node,
   build: PropTypes.object.isRequired,

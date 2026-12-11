@@ -26,6 +26,7 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from simulate.credential_validation import is_reserved_environment_name
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -470,7 +471,11 @@ def reading_required_names(
         names -= _names_the_run_supplies(runtime)
     except ValueError:
         return NoAnswer.UNREADABLE
-    return sorted(names - names_met_by_config(agent))
+    return sorted(
+        name
+        for name in (names - names_met_by_config(agent))
+        if not is_reserved_environment_name(name)
+    )
 
 
 def merge_required_names(
@@ -2207,8 +2212,10 @@ def _preflight_payload(
     connector = _normalized_runtime_connector(
         runtime, str(agent.get("connector") or "auto")
     )
+    entry = str((runtime.agent_payload or {}).get("entry") or "").strip()
     return {
         "source": _payload_source(runtime),
+        **({"metadata": {"agent_entry": entry}} if entry else {}),
         "agent": {
             "connector": str(connector or "auto"),
             "mode": agent.get("mode"),
@@ -2304,14 +2311,35 @@ def _report(
     }
 
 
+def _failed_only_on_unchecked_keys(
+    checks: Iterable[Mapping[str, Any]], probe: Iterable[Mapping[str, Any]]
+) -> bool:
+    """Whether the one failed check is the key check, and every key it failed could
+    not be checked (unreachable, or not told apart from a bad one) rather than refused."""
+    from simulate.services.harness_provider import is_key_probe
+
+    failed = [check for check in checks if check.get("status") == "failed"]
+    if not failed or any(check.get("id") != "credentials_valid" for check in failed):
+        return False
+    key_failures = [item for item in probe if not item.get("ok") and is_key_probe(item)]
+    return bool(key_failures) and all(
+        not item.get("rejected") and (item.get("retryable") or item.get("unverified"))
+        for item in key_failures
+    )
+
+
 def _run_preflight(
     organization: Any,
     secret_payload: dict[str, Any],
     scan: Mapping[str, Any] | None = None,
     workspace_id: Any = None,
+    *,
+    scan_required_envs: list[str] | None = None,
+    allow_unchecked_keys: bool = False,
 ) -> tuple[bool, dict]:
     """Check the source and the credentials; a ``scan`` already made of this source
-    stands for acquiring it again."""
+    stands for acquiring it again. ``allow_unchecked_keys`` passes a check whose only
+    failure is keys the provider could not be asked about."""
     from simulate.services.harness_provider import run_preflight_checks
 
     analysis = (
@@ -2328,7 +2356,11 @@ def _run_preflight(
     )
     secret_checks, secret_readiness, secret_probe, source_error, analysis = (
         run_preflight_checks(
-            organization, secret_payload, analysis, workspace_id=workspace_id
+            organization,
+            secret_payload,
+            analysis,
+            workspace_id=workspace_id,
+            scan_required_envs=scan_required_envs,
         )
     )
     (
@@ -2339,7 +2371,10 @@ def _run_preflight(
         optional_api_keys,
         nullable_api_keys,
     ) = analysis
-    passed = not any(check["status"] == "failed" for check in secret_checks)
+    passed = not any(check["status"] == "failed" for check in secret_checks) or (
+        allow_unchecked_keys
+        and _failed_only_on_unchecked_keys(secret_checks, secret_probe)
+    )
     error = source_error.code if source_error is not None else None
     found = (
         {
@@ -2405,13 +2440,16 @@ def _probe_values(values: Mapping[str, str]) -> list[Any]:
 
 
 def _probed_with(wanted: set[str]) -> set[str]:
-    from simulate.services.harness_credential_probes import PROVIDER_PROBES
+    from simulate.services.harness_credential_probes import (
+        PROVIDER_PROBES,
+        probed_names,
+    )
 
     return {
         alias
-        for spec in PROVIDER_PROBES.values()
-        if wanted.intersection((*spec.aliases, *spec.base_aliases))
-        for alias in (*spec.aliases, *spec.base_aliases)
+        for provider in PROVIDER_PROBES
+        if wanted.intersection(probed_names(provider))
+        for alias in probed_names(provider)
     }
 
 
@@ -4165,13 +4203,17 @@ def check_creation_credentials(
     payload: Mapping[str, Any],
     submitted: SubmittedCredentials,
     source_analysis: Any,
+    workspace: Any = None,
 ) -> CreationCheck:
     """Check a creation's credentials live, reusing its source scan; refused with 422
     when they fail."""
     from simulate.services.harness_provider import (
         _connector_credential_readiness,
+        _scan_required_env_names,
         scan_parts,
     )
+
+    workspace_id = getattr(workspace, "id", None)
 
     (
         detected,
@@ -4202,6 +4244,9 @@ def check_creation_credentials(
         **submitted.secret_set.env,
         **submitted.provider_secrets,
     }
+    scan_required_envs = _scan_required_env_names(
+        organization, payload, workspace_id=workspace_id
+    )
     try:
         passed, report = _run_preflight(
             organization,
@@ -4210,6 +4255,9 @@ def check_creation_credentials(
                 "credential_values": submitted_values,
             },
             scan=scan,
+            workspace_id=workspace_id,
+            scan_required_envs=scan_required_envs,
+            allow_unchecked_keys=True,
         )
     except Exception as exc:  # noqa: BLE001 - its text may carry a value
         logger.warning("harness_creation_preflight_error error=%s", type(exc).__name__)
@@ -4232,6 +4280,7 @@ def check_creation_credentials(
         scan["optional_api_keys"],
         scan.get("nullable_api_keys") or (),
         values=submitted_values,
+        scan_required_envs=scan_required_envs,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
