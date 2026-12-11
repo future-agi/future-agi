@@ -11331,7 +11331,8 @@
         "/agentcc/gateways/{id}/update-mcp-guardrails/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_guardrails",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Save the org's MCP guardrail settings.",
+                "description": "Text the config cannot store is refused before anything is written:\na NUL character, or text that is not valid UTF-8 (a lone surrogate),\nin a key or a value.",
                 "parameters": [
                     {
                         "name": "data",
@@ -192762,7 +192763,7 @@
                 }
             }
         },
-        "EvalTemplateSummary": {
+        "EvalBindingSummary": {
             "required": [
                 "name",
                 "id",
@@ -192774,7 +192775,7 @@
                 "name": {
                     "title": "Name",
                     "type": "string",
-                    "minLength": 1
+                    "x-nullable": true
                 },
                 "id": {
                     "title": "Id",
@@ -192788,6 +192789,61 @@
                 "output": {
                     "title": "Output",
                     "type": "object"
+                },
+                "avg_score": {
+                    "title": "Avg score",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EvalTemplateSummary": {
+            "required": [
+                "name",
+                "id",
+                "output_type",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalBindingSummary"
+                    }
+                },
+                "total_pass_rate": {
+                    "title": "Total pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_avg": {
+                    "title": "Total avg",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_choices_avg": {
+                    "title": "Total choices avg",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -196749,6 +196805,42 @@
             },
             "x-nullable": true
         },
+        "AgentFixQueue": {
+            "required": [
+                "position",
+                "ahead",
+                "reason",
+                "estimated_wait_seconds"
+            ],
+            "type": "object",
+            "properties": {
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "ahead": {
+                    "title": "Ahead",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "org_limit",
+                        "platform_capacity"
+                    ]
+                },
+                "estimated_wait_seconds": {
+                    "title": "Estimated wait seconds",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessVersionPerson": {
             "required": [
                 "id",
@@ -196840,6 +196932,59 @@
                 }
             }
         },
+        "AgentFixVariationsProgress": {
+            "required": [
+                "phase",
+                "target_count",
+                "submitted_count",
+                "written_count",
+                "checked_count",
+                "check_total",
+                "elapsed_seconds"
+            ],
+            "type": "object",
+            "properties": {
+                "phase": {
+                    "title": "Phase",
+                    "type": "string",
+                    "enum": [
+                        "writing",
+                        "checking"
+                    ]
+                },
+                "target_count": {
+                    "title": "Target count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "submitted_count": {
+                    "title": "Submitted count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "written_count": {
+                    "title": "Written count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "checked_count": {
+                    "title": "Checked count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "check_total": {
+                    "title": "Check total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "elapsed_seconds": {
+                    "title": "Elapsed seconds",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixOverride": {
             "required": [
                 "allowed",
@@ -196893,6 +197038,11 @@
                 },
                 "attempt": {
                     "title": "Attempt",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "display_number": {
+                    "title": "Display number",
                     "type": "integer",
                     "readOnly": true
                 },
@@ -197113,6 +197263,9 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "queue": {
+                    "$ref": "#/definitions/AgentFixQueue"
+                },
                 "notify_me": {
                     "title": "Notify me",
                     "type": "boolean",
@@ -197183,6 +197336,9 @@
                         "$ref": "#/definitions/AgentFixCheckRun"
                     },
                     "readOnly": true
+                },
+                "variations_progress": {
+                    "$ref": "#/definitions/AgentFixVariationsProgress"
                 },
                 "candidates": {
                     "type": "array",
@@ -198049,6 +198205,11 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 2000
+                },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -198270,6 +198431,11 @@
                 },
                 "attempt": {
                     "title": "Attempt",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "display_number": {
+                    "title": "Display number",
                     "type": "integer",
                     "readOnly": true
                 },
@@ -198574,6 +198740,9 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "queue": {
+                    "$ref": "#/definitions/AgentFixQueue"
+                },
                 "notify_me": {
                     "title": "Notify me",
                     "type": "boolean",
@@ -198644,6 +198813,9 @@
                         "$ref": "#/definitions/AgentFixCheckRun"
                     },
                     "readOnly": true
+                },
+                "variations_progress": {
+                    "$ref": "#/definitions/AgentFixVariationsProgress"
                 },
                 "candidates": {
                     "type": "array",
@@ -231624,6 +231796,39 @@
                 }
             }
         },
+        "RlEvaluationPerTask": {
+            "required": [
+                "task_id",
+                "trials",
+                "passed",
+                "failed",
+                "ungraded"
+            ],
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "ungraded": {
+                    "title": "Ungraded",
+                    "type": "integer"
+                }
+            }
+        },
         "RlReleaseRef": {
             "required": [
                 "name",
@@ -231677,6 +231882,7 @@
                 "running",
                 "waiting",
                 "ungraded_by",
+                "per_task",
                 "pass_rate",
                 "pass_rate_wilson_95",
                 "coverage_too_low",
@@ -231768,6 +231974,12 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "integer"
+                    }
+                },
+                "per_task": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlEvaluationPerTask"
                     }
                 },
                 "pass_rate": {

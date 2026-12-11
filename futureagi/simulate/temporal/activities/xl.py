@@ -1351,9 +1351,9 @@ def _run_evaluations_standalone(
                         f"{call_execution.id} - no-transcript payload not written"
                     )
                     continue
-                # The skipped payload's output_type is None; restore the
-                # derived KPI output_type so get_kpi_eval_metrics_query's
-                # `output_type IN (...)` filter still sees this row.
+                # The skipped payload's output_type is None; restore it to
+                # the template's derived type (derive_kpi_output_type), as
+                # the other eval writers stamp their rows.
                 skipped_payload = build_skipped_eval_output_payload(
                     eval_name=eval_config.name,
                     reason="No transcript data available",

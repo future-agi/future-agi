@@ -8,8 +8,8 @@ X-Forwarded-For on the way.
   those proxies. The header is walked from the right through listed addresses,
   and the first unlisted entry is the client. Any other connection is keyed on
   its own address.
-- Unset or empty: resolution is unchanged. The first valid X-Forwarded-For
-  entry is used, otherwise REMOTE_ADDR.
+- Unset or empty: no proxy is listed, so X-Forwarded-For is ignored and every
+  request is keyed on the address of its connection (REMOTE_ADDR).
 """
 
 import ipaddress
@@ -35,63 +35,12 @@ _MAX_FORWARDED_HOPS = 20
 _IPV4_MAPPED_NETWORK = ipaddress.IPv6Network("::ffff:0:0/96")
 
 
-def _parse_client_ip(value):
-    """
-    Return ``(host, address)`` for an address-like header value, or None.
-
-    Accepts a bare IPv4/IPv6 address, ``[ipv6]`` or ``[ipv6]:port``, and
-    ``ipv4:port``. ``host`` is the address text as sent (without brackets
-    or port), so valid values keep the exact string used before.
-    """
-    if not isinstance(value, str):
-        return None
-    host = value.strip()
-    candidates = [host]
-    if host.startswith("["):
-        closing = host.find("]")
-        if closing != -1:
-            candidates.append(host[1:closing])
-    elif host.count(":") == 1:
-        candidates.append(host.split(":", 1)[0])
-    for candidate in candidates:
-        try:
-            return candidate, ipaddress.ip_address(candidate)
-        except ValueError:
-            continue
-    return None
-
-
 def _is_routable(address):
     # Only the private IPv4 ranges count as non-routable.
     return not (
         address.version == 4
         and any(address in network for network in _PRIVATE_IPV4_NETWORKS)
     )
-
-
-def _forwarded_first_client_ip(request):
-    """The resolution used while no proxy is configured."""
-    parsed = None
-
-    # Try to get IP from X-Forwarded-For header first
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        # X-Forwarded-For header can contain multiple IPs
-        # First IP is the client's, followed by proxy IPs
-        for entry in x_forwarded_for.split(","):
-            parsed = _parse_client_ip(entry)
-            if parsed is not None:
-                break
-
-    if parsed is None:
-        # If no usable X-Forwarded-For entry, use REMOTE_ADDR
-        remote_addr = request.META.get("REMOTE_ADDR")
-        parsed = _parse_client_ip(remote_addr)
-        if parsed is None:
-            return remote_addr or "unknown", False
-
-    ip, address = parsed
-    return ip, _is_routable(address)
 
 
 def _address(value):
@@ -228,13 +177,10 @@ def get_client_ip(request):
     Get client IP address from request object.
     Returns tuple of (ip_address, is_routable).
 
-    With AUTH_TRUSTED_PROXY_CIDRS set, X-Forwarded-For is read only through
-    the listed proxies (see the module docstring). Without it, the first
-    valid X-Forwarded-For entry is used, as before. Malformed values never
-    raise.
+    X-Forwarded-For is read only on connections from the proxies listed in
+    AUTH_TRUSTED_PROXY_CIDRS (see the module docstring). With none listed,
+    the connection's own address is used. Malformed values never raise.
     """
-    if not trusted_proxies_configured():
-        return _forwarded_first_client_ip(request)
     address = _trusted_client_address(request)
     if address is None:
         return "unknown", False
