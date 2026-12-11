@@ -299,6 +299,58 @@ def test_dispatcher_without_organization_schedules_no_refresh(monkeypatch):
     assert result["query_status"] == "complete"
 
 
+def _fetch_session_cost_graph(monkeypatch, *, refresh, organization_id, workspace_id):
+    from tracer.services.clickhouse import session_graph
+
+    snapshot_calls = []
+
+    def spy(namespace, identity, **kwargs):
+        snapshot_calls.append({"identity": identity, **kwargs})
+        return _complete_graph("cost")
+
+    monkeypatch.setattr(session_graph, "read_or_schedule_exact_snapshot", spy)
+    result = session_graph.fetch_session_graph_ch(
+        analytics=MagicMock(),
+        project_id=PROJECT_ID,
+        filters=[],
+        interval="day",
+        req_data_config={"id": "cost", "type": "SYSTEM_METRIC"},
+        refresh=refresh,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    return result, snapshot_calls
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("refresh", [False, True])
+def test_session_system_graph_without_workspace_schedules_nothing(monkeypatch, refresh):
+    result, snapshot_calls = _fetch_session_cost_graph(
+        monkeypatch, refresh=refresh, organization_id=None, workspace_id=None
+    )
+
+    assert snapshot_calls == []
+    assert result["query_status"] == "degraded"
+    assert result["data"] == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("refresh", [False, True])
+def test_session_system_graph_with_workspace_still_schedules(monkeypatch, refresh):
+    result, snapshot_calls = _fetch_session_cost_graph(
+        monkeypatch,
+        refresh=refresh,
+        organization_id=ORG_ID,
+        workspace_id=WORKSPACE_ID,
+    )
+
+    assert result["query_status"] == "complete"
+    assert len(snapshot_calls) == 1
+    assert snapshot_calls[0]["refresh"] is refresh
+    assert snapshot_calls[0]["identity"]["organization_id"] == ORG_ID
+    assert snapshot_calls[0]["identity"]["workspace_id"] == WORKSPACE_ID
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "namespace",
