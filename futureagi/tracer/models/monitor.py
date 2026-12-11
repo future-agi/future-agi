@@ -1,4 +1,5 @@
 import uuid
+from urllib.parse import urlparse
 
 from django.contrib.postgres.fields import ArrayField
 from django.core.validators import MinValueValidator
@@ -6,8 +7,67 @@ from django.db import models
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from integrations.services.credentials import CredentialManager
 from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
+
+ENCRYPTED_DELIVERY_PREFIX = "enc:v1:"
+
+
+def encrypt_delivery_credential(value: str | None) -> str | None:
+    """Encrypt a monitor delivery credential at rest with Fernet (OME-1927)."""
+    if value is None or value == "":
+        return value
+    if not isinstance(value, str):
+        return value
+    if value.startswith(ENCRYPTED_DELIVERY_PREFIX):
+        return value
+    token = CredentialManager.encrypt({"v": value}).decode("ascii")
+    return f"{ENCRYPTED_DELIVERY_PREFIX}{token}"
+
+
+def decrypt_delivery_credential(value: str | None) -> str | None:
+    """Decrypt a monitor delivery credential (with legacy plaintext fallback)."""
+    if value is None or value == "":
+        return value
+    if not isinstance(value, str):
+        return value
+    if not value.startswith(ENCRYPTED_DELIVERY_PREFIX):
+        return value
+    raw = value[len(ENCRYPTED_DELIVERY_PREFIX) :].encode("ascii")
+    decoded = CredentialManager.decrypt(raw)
+    if isinstance(decoded, dict) and "v" in decoded:
+        return str(decoded["v"])
+    return value
+
+
+def mask_delivery_credential(value: str | None) -> str | None:
+    """Mask a delivery webhook URL or API token for safe API responses."""
+    if value is None or value == "":
+        return value
+    plain = decrypt_delivery_credential(value) or ""
+    if not plain:
+        return plain
+    parsed = urlparse(plain)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        tail = plain[-4:] if len(plain) >= 4 else plain
+        return f"{parsed.scheme}://{parsed.netloc}/****{tail}"
+    return CredentialManager.mask_key(plain)
+
+
+class EncryptedDeliveryField(models.TextField):
+    """TextField that stores monitor delivery secrets Fernet-encrypted at rest."""
+
+    def get_prep_value(self, value):
+        value = super().get_prep_value(value)
+        return encrypt_delivery_credential(value)
+
+    def from_db_value(self, value, expression, connection):
+        return decrypt_delivery_credential(value)
+
+    def to_python(self, value):
+        value = super().to_python(value)
+        return decrypt_delivery_credential(value)
 
 
 class ComparisonOperatorChoices(models.TextChoices):
@@ -141,11 +201,11 @@ class UserAlertMonitor(BaseModel):
 
     last_derived_run_id = models.UUIDField(null=True, blank=True, editable=False)
 
-    # Notification settings
+    # Notification settings (delivery URLs encrypted at rest — OME-1927)
     notification_emails: ArrayField = ArrayField(models.EmailField(), default=list)
-    slack_webhook_url = models.URLField(null=True, blank=True)
+    slack_webhook_url = EncryptedDeliveryField(null=True, blank=True)
     slack_notes = models.TextField(null=True, blank=True)
-    webhook_url = models.URLField(null=True, blank=True)
+    webhook_url = EncryptedDeliveryField(null=True, blank=True)
 
     # Monitor state and configuration
     is_mute = models.BooleanField(default=False)

@@ -364,7 +364,6 @@ class FileUploadView(APIView):
     ALLOWED_TYPES = {
         "text/plain",
         "text/csv",
-        "text/html",
         "text/markdown",
         "application/json",
         "application/pdf",
@@ -380,10 +379,14 @@ class FileUploadView(APIView):
     TEXT_TYPES = {
         "text/plain",
         "text/csv",
-        "text/html",
         "text/markdown",
         "application/json",
     }
+
+    # Extensions that browsers may execute as active HTML/SVG/script content (OME-1941).
+    BLOCKED_EXTENSIONS = frozenset(
+        {".html", ".htm", ".xhtml", ".shtml", ".svg", ".svgz", ".js", ".mjs", ".xml"}
+    )
 
     @swagger_auto_schema(
         request_body=no_body,
@@ -425,13 +428,18 @@ class FileUploadView(APIView):
         file_bytes = file.read()
 
         # Detect content type from extension if browser didn't set it.
-        content_type = file.content_type or "application/octet-stream"
+        ext = os.path.splitext(file_name)[1].lower()
+        if ext in self.BLOCKED_EXTENSIONS:
+            return _gm.bad_request("File type not allowed")
+
+        content_type = (
+            (file.content_type or "application/octet-stream").split(";")[0].strip().lower()
+        )
         if content_type == "application/octet-stream":
             ext_map = {
                 ".csv": "text/csv",
                 ".txt": "text/plain",
                 ".json": "application/json",
-                ".html": "text/html",
                 ".md": "text/markdown",
                 ".pdf": "application/pdf",
                 ".png": "image/png",
@@ -447,10 +455,17 @@ class FileUploadView(APIView):
                     ".wordprocessingml.document"
                 ),
             }
-            ext = os.path.splitext(file_name)[1].lower()
             content_type = ext_map.get(ext, content_type)
 
         if content_type not in self.ALLOWED_TYPES:
+            return _gm.bad_request("File type not allowed")
+
+        # Reject active HTML/SVG payloads even if mislabeled as text/plain (OME-1941).
+        head_lower = file_bytes[:512].lstrip().lower()
+        if any(
+            head_lower.startswith(marker)
+            for marker in (b"<!doctype html", b"<html", b"<script", b"<svg")
+        ):
             return _gm.bad_request("File type not allowed")
 
         # Check for dangerous file content signatures
@@ -496,6 +511,7 @@ class FileUploadView(APIView):
         else:
             storage_url = storage_client.get_object_url(UPLOAD_BUCKET_NAME, object_key)
 
+        safe_disp_name = re.sub(r'["\\\r\n]', "_", file_name)
         try:
             storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
             client.put_object(
@@ -504,6 +520,10 @@ class FileUploadView(APIView):
                 io.BytesIO(file_bytes),
                 len(file_bytes),
                 content_type=content_type,
+                metadata={
+                    "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
+                    "X-Content-Type-Options": "nosniff",
+                },
             )
         except (MinioException, StorageTransportError) as error:
             return _storage_unavailable(error)
@@ -511,7 +531,7 @@ class FileUploadView(APIView):
         # Extract text content for LLM context
         text_content = ""
         is_text = content_type in self.TEXT_TYPES or file_name.endswith(
-            (".csv", ".txt", ".json", ".md", ".html")
+            (".csv", ".txt", ".json", ".md")
         )
         if is_text:
             try:

@@ -1,5 +1,6 @@
 """Model-agnostic deterministic evaluation agent."""
 
+import base64
 import difflib
 import json
 import mimetypes
@@ -7,12 +8,8 @@ import re
 from typing import Any, Dict, List, Optional
 
 import structlog
-from ee.agenthub.deterministic_agent.prompts import (
-    ANALYSIS_PROMPT,
-    PLANNING_PROMPT,
-    VALIDATION_PROMPT,
-)
-from ee.turing.client import TuringClient
+from lxml import etree
+
 from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
@@ -20,7 +17,13 @@ from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.llm_payloads import standardize_to_data_uri
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_utils.json import JsonHelper
-from lxml import etree
+from ee.agenthub.deterministic_agent.prompts import (
+    ANALYSIS_PROMPT,
+    PLANNING_PROMPT,
+    VALIDATION_PROMPT,
+)
+from ee.turing.client import TuringClient
+from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import get_file_from_s3
 
 logger = structlog.get_logger(__name__)
@@ -100,16 +103,24 @@ class DeterministicAgent:
         return normalized
 
     @staticmethod
+    def _is_blocked_storage_uri(value: Any) -> bool:
+        """Return True for raw cloud storage URIs (gs://, s3://) that must never reach a judge provider."""
+        if not isinstance(value, str):
+            return False
+        text = value.strip().lower()
+        return text.startswith("gs://") or text.startswith("s3://")
+
+    @staticmethod
     def _is_url_like(value: Any) -> bool:
-        # Accept remote object references and already-encoded data URIs.
+        # Accept remote http(s) references and already-encoded data URIs.
+        # Raw cloud storage URIs (gs://, s3://) are explicitly rejected before
+        # reaching any judge provider (OME-1932).
         if not isinstance(value, str):
             return False
         text = value.strip().lower()
         return (
             text.startswith("http://")
             or text.startswith("https://")
-            or text.startswith("s3://")
-            or text.startswith("gs://")
             or text.startswith("data:")
         )
 
@@ -475,11 +486,45 @@ class DeterministicAgent:
 
             image_blocks: List[Dict[str, Any]] = []
             for image_number, img in enumerate(image_inputs, start=1):
-                url = (
-                    img
-                    if self._is_url_like(img)
-                    else standardize_to_data_uri(img, "image/jpeg")
-                )
+                if self._is_blocked_storage_uri(img):
+                    raise ValueError(
+                        "Unsupported cloud storage media URI (gs:// or s3://); "
+                        "provide a validated HTTPS URL or data URI instead."
+                    )
+                img_str = img.strip() if isinstance(img, str) else ""
+                if img_str.lower().startswith(("http://", "https://")):
+                    resp = safe_fetch(
+                        img_str,
+                        method="GET",
+                        timeout=30,
+                        total_timeout=30,
+                        max_bytes=20 * 1024 * 1024,
+                    )
+                    if not (200 <= resp.status_code < 300):
+                        raise ValueError(
+                            f"Failed to fetch image URL (HTTP {resp.status_code})"
+                        )
+                    ct = (
+                        (resp.headers.get("Content-Type") or "")
+                        .split(";", 1)[0]
+                        .strip()
+                        .lower()
+                    )
+                    mime = (
+                        ct
+                        if ct.startswith("image/")
+                        else (mimetypes.guess_type(img_str)[0] or "image/jpeg")
+                    )
+                    url = (
+                        f"data:{mime};base64,"
+                        f"{base64.b64encode(resp.content).decode('utf-8')}"
+                    )
+                else:
+                    url = (
+                        img
+                        if self._is_url_like(img)
+                        else standardize_to_data_uri(img, "image/jpeg")
+                    )
                 image_block = {"type": "image_url", "image_url": {"url": url}}
                 image_blocks.extend(
                     [
@@ -500,11 +545,43 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
 
-            url = (
-                input_val
-                if self._is_url_like(input_val)
-                else standardize_to_data_uri(input_val, "audio/mp3")
-            )
+            if self._is_blocked_storage_uri(input_val):
+                raise ValueError(
+                    "Unsupported cloud storage media URI (gs:// or s3://); "
+                    "provide a validated HTTPS URL or data URI instead."
+                )
+            val_str = input_val.strip() if isinstance(input_val, str) else ""
+            if val_str.lower().startswith(("http://", "https://")):
+                resp = safe_fetch(
+                    val_str,
+                    method="GET",
+                    timeout=30,
+                    total_timeout=30,
+                    max_bytes=25 * 1024 * 1024,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(
+                        f"Failed to fetch audio URL (HTTP {resp.status_code})"
+                    )
+                ct = (
+                    (resp.headers.get("Content-Type") or "")
+                    .split(";", 1)[0]
+                    .strip()
+                    .lower()
+                )
+                mime = (
+                    ct
+                    if ct.startswith("audio/")
+                    else (mimetypes.guess_type(val_str)[0] or "audio/mpeg")
+                )
+                b64_data = base64.b64encode(resp.content).decode("utf-8")
+                url = f"data:{mime};base64,{b64_data}"
+            else:
+                url = (
+                    input_val
+                    if self._is_url_like(input_val)
+                    else standardize_to_data_uri(input_val, "audio/mp3")
+                )
             audio_block = {"type": "image_url", "image_url": {"url": url}}
             return self._wrap_variable(
                 idx,
@@ -525,7 +602,31 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
 
-            if self._is_url_like(input_val):
+            if self._is_blocked_storage_uri(input_val):
+                raise ValueError(
+                    "Unsupported cloud storage media URI (gs:// or s3://); "
+                    "provide a validated HTTPS URL or data URI instead."
+                )
+            val_str = input_val.strip() if isinstance(input_val, str) else ""
+            if val_str.lower().startswith(("http://", "https://")):
+                resp = safe_fetch(
+                    val_str,
+                    method="GET",
+                    timeout=30,
+                    total_timeout=30,
+                    max_bytes=50 * 1024 * 1024,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(f"Failed to fetch PDF URL (HTTP {resp.status_code})")
+                data_uri = (
+                    "data:application/pdf;base64,"
+                    f"{base64.b64encode(resp.content).decode('utf-8')}"
+                )
+                pdf_block = {
+                    "type": "file",
+                    "file": {"file_data": data_uri, "format": "application/pdf"},
+                }
+            elif self._is_url_like(input_val) and not val_str.lower().startswith("data:"):
                 pdf_block = {
                     "type": "file",
                     "file": {"file_id": input_val, "format": "application/pdf"},

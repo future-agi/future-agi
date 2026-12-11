@@ -1,5 +1,8 @@
+import ipaddress
+import socket
 import time
 from io import BytesIO
+from urllib.parse import urlparse
 
 import av
 import requests
@@ -7,11 +10,90 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
+MAX_SERVING_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MiB
+MAX_SERVING_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MiB
 
-def download_audio_from_url(audio_url, max_retries=5, timeout=200):
+
+def _validate_public_media_url(url: str) -> None:
+    """Reject non-http(s) schemes and private/loopback/link-local/reserved IPs."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported media URL scheme: {parsed.scheme!r}")
+    host = (parsed.hostname or "").strip()
+    if not host:
+        raise ValueError("Media URL is missing a hostname")
+    if parsed.username or parsed.password:
+        raise ValueError("Media URL must not contain userinfo")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Could not resolve media URL host: {exc}") from exc
+    if not infos:
+        raise ValueError("Media URL host resolved to no addresses")
+    for info in infos:
+        addr = info[4][0]
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or not ip.is_global
+        ):
+            raise ValueError(f"Refused media URL resolving to non-public IP: {ip}")
+
+
+def safe_download_media_bytes(
+    url: str,
+    *,
+    max_bytes: int,
+    timeout: float = 15,
+    headers: dict | None = None,
+) -> tuple[bytes, dict]:
+    """Download media bytes with SSRF address checks, no redirects, and a hard byte cap."""
+    _validate_public_media_url(url)
+    with requests.get(
+        url,
+        timeout=timeout,
+        headers=headers,
+        allow_redirects=False,
+        stream=True,
+    ) as response:
+        if 300 <= response.status_code < 400:
+            raise ValueError(
+                f"Refused redirect ({response.status_code}) while fetching media URL"
+            )
+        response.raise_for_status()
+        cl = response.headers.get("Content-Length")
+        if cl is not None:
+            try:
+                if int(cl) > max_bytes:
+                    raise ValueError(
+                        f"Media payload exceeds {max_bytes} byte limit"
+                    )
+            except ValueError as exc:
+                if "exceeds" in str(exc):
+                    raise
+        buf = bytearray()
+        for chunk in response.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise ValueError(f"Media payload exceeds {max_bytes} byte limit")
+        return bytes(buf), dict(response.headers)
+
+
+def download_audio_from_url(
+    audio_url, max_retries=5, timeout=30, max_bytes=MAX_SERVING_AUDIO_BYTES
+):
     # PYTHONWARNINGS="error::AssertionError"
     """
-    Downloads an audio file from the provided URL with retries and error handling.
+    Downloads an audio file from the provided URL with SSRF validation,
+    no redirects, bounded size, retries, and error handling.
     Processes audio data in memory and converts to MP3 format if needed.
     """
     headers = {
@@ -22,13 +104,16 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
         )
     }
 
+    bounded_timeout = min(float(timeout), 30.0)
     for attempt in range(max_retries):
         try:
-            response = requests.get(audio_url, timeout=timeout, headers=headers)
-            if response.status_code == 200:
-                # Get the content directly
-                audio_data = response.content
-
+            audio_data, resp_headers = safe_download_media_bytes(
+                audio_url,
+                max_bytes=max_bytes,
+                timeout=bounded_timeout,
+                headers=headers,
+            )
+            if audio_data is not None:
                 # Check if the file is already in MP3 format
                 is_mp3 = False
                 try:
@@ -37,7 +122,7 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
                     # Check if it's already an MP3 file
                     if (
                         audio_url.lower().endswith(".mp3")
-                        or response.headers.get("Content-Type", "").lower()
+                        or resp_headers.get("Content-Type", "").lower()
                         == "audio/mpeg"
                     ):
                         # Verify it's a valid MP3 file
@@ -117,16 +202,20 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
                     # If conversion fails, return the original data
                     return audio_data
 
-            elif 500 <= response.status_code < 600:
+        except ValueError:
+            # SSRF refusal, unsupported scheme, redirect, or payload over max_bytes: fail fast.
+            raise
+        except requests.exceptions.HTTPError as e:
+            status_code = getattr(getattr(e, "response", None), "status_code", 0)
+            if 500 <= status_code < 600:
                 logger.error(
-                    f"Server error (status {response.status_code}). Retrying in {2**attempt} seconds..."
+                    f"Server error (status {status_code}). Retrying in {2**attempt} seconds..."
                 )
                 time.sleep(2**attempt)
             else:
                 raise ValueError(
-                    f"Failed to download audio. Status Code: {response.status_code}"
-                )
-
+                    f"Failed to download audio. Status Code: {status_code}"
+                ) from e
         except requests.exceptions.RequestException as e:
             logger.exception(f"Attempt {attempt + 1} failed with error: {e}")
             time.sleep(2**attempt)

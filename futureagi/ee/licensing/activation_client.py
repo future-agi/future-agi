@@ -168,13 +168,23 @@ def _activate() -> ServiceToken | None:
     try:
         import httpx
 
+        from ee.licensing.validator import derive_activation_proof
         from tfc.deployment_telemetry.config import get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
         state = get_or_create_telemetry_state()
-        payload = {"instance_id": str(state.instance_id), "version": get_version()}
+        instance_id = str(state.instance_id)
+        payload = {"instance_id": instance_id, "version": get_version()}
+        headers: dict[str, str] = {}
         if key_hash:
             payload["license_key_hash"] = key_hash
+            raw_key = _get_configured_license_key()
+            if raw_key:
+                ts = str(int(time.time()))
+                headers["X-FutureAGI-Activation-Timestamp"] = ts
+                headers["X-FutureAGI-Activation-Proof"] = derive_activation_proof(
+                    raw_key, instance_id, ts
+                )
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
         _failure_state.lookup_detail = "Could not prepare license activation"
@@ -184,7 +194,7 @@ def _activate() -> ServiceToken | None:
     retry_after = None
     status = None
     try:
-        response = httpx.post(url, json=payload, timeout=10.0)
+        response = httpx.post(url, json=payload, headers=headers or None, timeout=10.0)
         status = response.status_code
         if status == 200:
             token = _parse_service_token(response.json(), config)

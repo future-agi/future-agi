@@ -2899,15 +2899,19 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         move["rlds_digest"] = rlds_digest.strip()[:128]
     with transaction.atomic():
         session = RlSession.no_workspace_objects.select_for_update().get(id=session_id)
-        moves = list(session.moves or [])
+        prior_moves = list(session.moves or [])
+        prior_move_count = len(prior_moves)
+        moves = list(prior_moves)
         if len(moves) < _MAX_MOVES:
             moves.append(move)
         fields: dict[str, Any] = {"moves": moves}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
             metadata = output.get("metadata") or {}
             grading = metadata.get("futureagi_grading") or {}
-            billable = bool(grading.get("graded")) or bool(
-                (session.grading or {}).get("customer_spoke")
+            billable = (
+                bool(grading.get("graded"))
+                or bool((session.grading or {}).get("customer_spoke"))
+                or prior_move_count > 0
             )
             fields.update(
                 finished_at=timezone.now(),
@@ -2918,6 +2922,8 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                 session,
                 metadata.get("futureagi_usage"),
                 billable=billable,
+                server_move_count=prior_move_count,
+                server_platform_failure=False,
             )
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
@@ -3012,26 +3018,54 @@ def _judge_usage_record(session: RlSession) -> dict:
 
 
 def _emit_episode_usage(
-    session: RlSession, record: Any, *, billable: bool = False
+    session: RlSession,
+    record: Any,
+    *,
+    billable: bool = False,
+    server_move_count: int = 0,
+    server_platform_failure: bool = False,
 ) -> None:
-    """Put the sandbox's usage record for a finished episode on the billing rail, as
-    ``emit_harness_usage`` puts a simulation call's: the record's own action, amount, funding and
-    outcome, one event per session, nothing for a platform failure, an ungraded empty record, or
-    a record the simulation's own serializer refuses."""
+    """Emit server-authoritative usage for a finished RL episode.
+
+    Because built environments execute customer code inside the sandbox, the
+    sandbox's SSE answer (``metadata.futureagi_usage``) is untrusted:
+    - A sandbox-supplied ``failure_domain`` in ``PLATFORM_FAILURE_DOMAINS``
+      never cancels billing; only a server-observed platform failure
+      (``server_platform_failure=True``) waives the charge.
+    - When the server observed turns/grading (``billable`` or
+      ``server_move_count > 0``), a missing, malformed, or tiny sandbox usage
+      amount cannot reduce the charge below the server-observed minimum
+      (``max(1, server_move_count)``).
+    """
+    if server_platform_failure:
+        return
+    server_min_amount = max(1, int(server_move_count)) if (billable or server_move_count > 0) else 0
     if record is None:
-        if not billable:
+        if server_min_amount <= 0:
             return
         valid = _valid_usage_record(session, _judge_usage_record(session))
     else:
         valid = _valid_usage_record(session, record)
+        if valid is None:
+            if server_min_amount <= 0:
+                return
+            valid = _valid_usage_record(session, _judge_usage_record(session))
     if valid is None:
         return
+    # Never trust a sandbox-claimed platform failure domain to waive billing.
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
+        logger.warning(
+            "rl_usage_untrusted_platform_failure_domain_ignored",
+            session_id=str(session.id),
+            claimed_failure_domain=valid.get("failure_domain"),
+        )
+        valid["failure_domain"] = "agent"
+    amount = int(valid.get("amount") or 0)
+    if server_min_amount > 0:
+        amount = max(amount, server_min_amount)
+    if amount <= 0:
         return
-    if not valid["amount"]:
-        if not billable:
-            return
-        valid["amount"] = 1
+    valid["amount"] = amount
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
 
 

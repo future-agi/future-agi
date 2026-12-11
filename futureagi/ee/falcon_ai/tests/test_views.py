@@ -51,7 +51,7 @@ class FakeStorageSDK:
     def get_bucket_policy(self, bucket):
         return '{"Statement": []}'
 
-    def put_object(self, bucket, object_key, data, size, content_type):
+    def put_object(self, bucket, object_key, data, size, content_type, metadata=None):
         if self.put_error is not None:
             raise self.put_error
         self.put_calls.append(
@@ -61,6 +61,7 @@ class FakeStorageSDK:
                 "data": data.read(),
                 "size": size,
                 "content_type": content_type,
+                "metadata": metadata,
             }
         )
 

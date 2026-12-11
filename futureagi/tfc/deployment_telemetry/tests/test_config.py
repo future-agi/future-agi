@@ -4,9 +4,9 @@ import pytest
 
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
+    get_event_flush_seconds,
     get_telemetry_interval_hours,
     get_telemetry_jitter_seconds,
-    get_event_flush_seconds,
     get_version,
     is_self_hosted_deployment,
     telemetry_is_disabled,
@@ -16,13 +16,14 @@ from tfc.deployment_telemetry.config import (
 @pytest.mark.parametrize(
     ("do_not_track", "analytics", "legacy", "expected"),
     [
-        (None, None, None, False),
+        (None, None, None, True),
         ("1", None, None, True),
         ("true", None, None, True),
         ("false", "on", None, True),
-        ("0", None, None, False),
-        (" 0 ", None, None, False),
-        ("", None, None, False),
+        ("0", None, None, True),
+        (" 0 ", None, None, True),
+        ("", None, None, True),
+        ("0", "on", None, False),
         (None, "off", None, True),
         (None, "0", None, True),
         (None, "false", None, True),
@@ -32,7 +33,7 @@ from tfc.deployment_telemetry.config import (
         (None, "1", None, False),
         (None, "true", None, False),
         (None, " YES ", None, False),
-        (None, "", None, False),
+        (None, "", None, True),
         (None, "on", "true", True),
         (None, None, "1", True),
         (None, None, " TRUE ", True),
