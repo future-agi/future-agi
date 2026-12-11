@@ -157,9 +157,9 @@ providers:
   # Opt-in video provider. Pegasus answers video questions through the
   # standard /v1/chat/completions surface — pass the video as a public URL
   # in an image_url/video_url content part (or a TwelveLabs asset id).
-  # Marengo serves 512-dim multimodal embeddings through /v1/embeddings,
-  # letting you embed text queries in the same space as your video embeddings.
-  # Get a free API key at https://twelvelabs.io.
+  # Marengo serves 512-dim embeddings for text input through /v1/embeddings,
+  # in the same space as Marengo's video embeddings.
+  # API keys come from https://twelvelabs.io.
   # twelvelabs:
   #   type: "twelvelabs"            # auto-fills base_url + api_format
   #   api_key: "${TWELVELABS_API_KEY}"

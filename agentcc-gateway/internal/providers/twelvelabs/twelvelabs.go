@@ -43,6 +43,11 @@ const (
 	defaultMarengoModel = "marengo3.0"
 )
 
+// maxEmbeddingInputs bounds the texts one embeddings request may carry. The
+// /embed endpoint takes one text per call, so this is also the most calls one
+// request makes; 96 is the per-request text limit of Cohere's embed API.
+const maxEmbeddingInputs = 96
+
 // Provider implements the gateway Provider and EmbeddingProvider interfaces for
 // the TwelveLabs API.
 type Provider struct {
@@ -108,8 +113,8 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 func (p *Provider) ID() string { return p.id }
 
 // ClientTimeout reports the timeout on this provider's HTTP client. It bounds
-// the whole exchange, so it is a hard ceiling on any request this provider
-// serves.
+// each call to TwelveLabs: a chat request makes one, and an embeddings
+// request makes one per input (at most maxEmbeddingInputs).
 func (p *Provider) ClientTimeout() time.Duration { return p.httpClient.Timeout }
 
 func (p *Provider) acquireSemaphore(ctx context.Context) error {
@@ -260,6 +265,12 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	if len(texts) == 0 {
 		return nil, models.ErrBadRequest("invalid_request_error", "twelvelabs: embedding input is empty")
+	}
+	// TwelveLabs embeds one text per call, so each input is a separate
+	// upstream request; their number is bounded before any is sent.
+	if len(texts) > maxEmbeddingInputs {
+		return nil, models.ErrBadRequest("invalid_request_error",
+			fmt.Sprintf("twelvelabs: at most %d embedding inputs per request", maxEmbeddingInputs))
 	}
 
 	model := resolveModelName(req.Model)

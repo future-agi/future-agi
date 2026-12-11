@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -40,13 +41,20 @@ type analyzeResponse struct {
 // chat completion request. It extracts a video URL (or asset id) and the text
 // prompt from the messages.
 func translateAnalyzeRequest(req *models.ChatCompletionRequest) (*analyzeRequest, error) {
-	// Pegasus cannot call tools. A request that declares tools or a
-	// tool_choice is refused before any upstream work, as the other providers
-	// refuse tool settings they cannot carry, rather than answered without them.
-	// A tool_choice of JSON null is an absent one, as elsewhere in the gateway.
-	toolChoice := strings.TrimSpace(string(req.ToolChoice))
-	if len(req.Tools) > 0 || (toolChoice != "" && toolChoice != "null") {
+	// Pegasus cannot call tools. As the other providers refuse tool settings
+	// they cannot carry, a request that declares tools, or whose tool_choice
+	// asks for a tool, is refused before any upstream work rather than
+	// answered without them. A tool_choice that asks for none ("none", or
+	// "auto" with no tools, or unset) is accepted.
+	if len(req.Tools) > 0 {
 		return nil, models.ErrToolRefusal("unsupported_tool_policy", msgToolsUnsupported)
+	}
+	switch toolChoiceMode(req.ToolChoice) {
+	case "", "none", "auto":
+	case "required", "function":
+		return nil, models.ErrToolRefusal("unsupported_tool_policy", msgToolsUnsupported)
+	default:
+		return nil, models.ErrToolRefusal("invalid_tool_choice", msgToolChoiceInvalid)
 	}
 
 	model := resolveModelName(req.Model)
@@ -274,19 +282,48 @@ func resolveModelName(model string) string {
 	return model
 }
 
-// msgToolsUnsupported is the refusal for a request that carries tools or a
-// tool_choice. It names no request content.
-const msgToolsUnsupported = "twelvelabs cannot call tools; send the request without tools and tool_choice"
+// The refusals for tool settings Pegasus cannot carry. Neither names request
+// content.
+const (
+	msgToolsUnsupported  = `twelvelabs cannot call tools; send the request without tools, and with tool_choice unset, "none" or "auto"`
+	msgToolChoiceInvalid = `tool_choice must be "none", "auto", "required" or a named function`
+)
+
+// toolChoiceMode reads a request's tool_choice: "" when it is absent (unset or
+// JSON null, as elsewhere in the gateway), its value when it is a non-empty
+// JSON string, "invalid" for an empty string, and "function" for any other
+// value, which names a tool.
+func toolChoiceMode(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var mode string
+	if json.Unmarshal(raw, &mode) == nil {
+		if mode == "" {
+			return "invalid"
+		}
+		return mode
+	}
+	return "function"
+}
 
 // maxErrorMessage bounds the upstream text an error passes on.
 const maxErrorMessage = 500
 
-// truncateMessage cuts s to maxErrorMessage bytes, marking the cut.
+// truncateMessage bounds upstream text for the caller. Registered credentials
+// are removed first, so none is left half-redacted at the cut, and the cut
+// lands on a rune boundary.
 func truncateMessage(s string) string {
-	if len(s) > maxErrorMessage {
-		return s[:maxErrorMessage] + "..."
+	s = models.RedactForCaller(s)
+	if len(s) <= maxErrorMessage {
+		return s
 	}
-	return s
+	cut := maxErrorMessage
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 // parseError maps a TwelveLabs error envelope to an APIError. The envelope is
