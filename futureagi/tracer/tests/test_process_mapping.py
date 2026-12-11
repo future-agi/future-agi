@@ -531,9 +531,10 @@ def test_call_log_payload_error_is_a_logged_miss(provider, raw_log, error_type):
     assert warning["log_level"] == "warning"
     assert warning["span_id"] == "span-1"
     assert warning["error_type"] == error_type
-    assert warning["exc_info"] is True
-    # The payload carries phone numbers; the message can echo them.
+    # The payload carries phone numbers; the message can echo them, and so
+    # would a rendered traceback.
     assert "error" not in warning
+    assert "exc_info" not in warning
 
 
 def test_call_log_builder_bug_fails_the_eval(mocker):

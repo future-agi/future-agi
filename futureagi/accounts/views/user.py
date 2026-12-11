@@ -74,9 +74,9 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
-from tfc.settings import settings
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.client_ip import get_auth_peer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -89,17 +89,6 @@ def _hash_unknown_account_password(password):
     """Hash the submitted password for an address with no account, as a real
     check would, so every case does the same work: one hash."""
     make_password(password)
-
-
-def _local_host_request(request):
-    """A request to a local install (Host contains "localhost").
-
-    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
-    header cannot turn reCAPTCHA off there.
-    """
-    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
-        return False
-    return "localhost" in request.get_host()
 
 
 @transaction.atomic
@@ -222,21 +211,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            if not _local_host_request(request):
-                if not verify_recaptcha(recaptcha_token, action="login"):
-                    # A refused token is the client's outcome, not a server
-                    # fault; verify_recaptcha already logs outages at error.
-                    logger.warning("login_recaptcha_failed")
-                    return self._gm.bad_request(
-                        {
-                            "error": "reCAPTCHA verification failed",
-                            "error_code": "LOGIN_RECAPTCHA_FAILED",
-                        }
-                    )
-                else:
-                    logger.debug("recaptcha verification passed")
-            else:
-                logger.info("login_recaptcha_skipped", reason="local_host")
+            if not verify_recaptcha(recaptcha_token, action="login"):
+                logger.warning("login_recaptcha_failed")
+                return self._gm.bad_request(
+                    {
+                        "error": "reCAPTCHA verification failed",
+                        "error_code": "LOGIN_RECAPTCHA_FAILED",
+                    }
+                )
 
             # One attempt from the account count of the email, every peer's
             # together, reserved before the lookup and the password check.
@@ -442,21 +424,9 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = _local_host_request(request)
-            # Only allow localhost_bypass in DEBUG mode
-            localhost_bypass = (
-                validated_data.get("localhost_bypass", False) and settings.DEBUG
-            )
-
-            if not (is_localhost or localhost_bypass):
-                if not verify_recaptcha(recaptcha_token, action="refresh"):
-                    # Client outcome; outages are logged by verify_recaptcha.
-                    logger.warning("refresh_recaptcha_failed")
-                    return self._gm.bad_request("Verification failed.")
-                else:
-                    logger.debug("Refresh recaptcha verification passed")
-            else:
-                logger.info("refresh_recaptcha_skipped", reason="local_host")
+            if not verify_recaptcha(recaptcha_token, action="refresh"):
+                logger.warning("refresh_recaptcha_failed")
+                return self._gm.bad_request("Verification failed.")
 
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:
@@ -520,10 +490,12 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                # Create new access token
+                # Create new access token. It keeps the refresh token's
+                # origin, so a support session stays one after a refresh.
                 new_access_token = AuthToken.objects.create(
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
+                    auth_origin=refresh_token_obj.auth_origin,
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
@@ -676,7 +648,15 @@ def get_user_info(request):
         or user.config.get("defaultWorkspaceId")
     )
 
-    if current_workspace_id:
+    if has_no_workspace_access(request):
+        # Authentication resolved no workspace for this caller (below
+        # organization Admin, with no seat in a workspace of the organization),
+        # so none is named, not even the organization's default workspace.
+        data["default_workspace_id"] = None
+        data["default_workspace_name"] = None
+        data["default_workspace_display_name"] = None
+        data["default_workspace_role"] = None
+    elif current_workspace_id:
         try:
             current_workspace = Workspace.objects.get(
                 id=current_workspace_id, organization=current_org, is_active=True
