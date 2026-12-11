@@ -156,7 +156,9 @@ export default function AutoReloadSettingsCard() {
           </Stack>
           <Typography variant="body2" color="text.secondary">
             Automatically top up your credit wallet when your balance drops to
-            or below your threshold.
+            or below your threshold. Your single credit wallet (including $10
+            sign-up + $10 card-verified credits on your first organization)
+            applies across all platform usage.
           </Typography>
         </Box>
         <FormControlLabel

@@ -115,7 +115,7 @@ function TierCard({
         {isFree
           ? signupCreditEligible === false
             ? "Get started with core observability, evaluations, and dashboards. Additional organization — one-time sign-up credits apply to your first organization only."
-            : "Get started with core observability, evaluations, and dashboards. Usage capped at free tier limits."
+            : "Get started with $10 sign-up + $10 card-verified credits across all platform usage in one credit wallet. Usage capped at free tier limits."
           : "Everything in Free, with no usage caps. Pay only for what you use beyond the free allowance."}
       </Typography>
 

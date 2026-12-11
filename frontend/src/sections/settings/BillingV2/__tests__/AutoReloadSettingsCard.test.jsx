@@ -140,4 +140,22 @@ describe("AutoReloadSettingsCard", () => {
       screen.getByRole("button", { name: /Save auto-reload settings/i }),
     ).toBeDisabled();
   });
+
+  it("displays unified single credit wallet copy mentioning $10 sign-up + $10 card-verified credits (OME-1594)", async () => {
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+    );
+
+    expect(
+      screen.getByText(/\$10 sign-up \+ \$10 card-verified credits/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/single credit wallet/i),
+    ).toBeInTheDocument();
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -332,5 +332,55 @@ describe("BillingPageV2", () => {
       ).toBeInTheDocument();
     });
     expect(screen.queryByText(/gateway refuses requests/i)).toBeNull();
+  });
+
+  it("reads ?suggested_hard_cap= query param on Billing settings SpendLimitCard and saves via PUT (OME-1822)", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/settings/billing?suggested_hard_cap=700",
+    );
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve(MOCK_BILLING);
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("notifications"))
+        return Promise.resolve(MOCK_NOTIFICATIONS);
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      if (url.includes("spend-limit"))
+        return Promise.resolve({
+          data: { result: { hard_cap_usd: 450, alert_thresholds: [50, 80, 100] } },
+        });
+      return Promise.reject({ response: { status: 404 } });
+    });
+    mockPut.mockResolvedValue({
+      data: { result: { hard_cap_usd: 700, alert_thresholds: [50, 80, 100] } },
+    });
+
+    try {
+      const { default: BillingPageV2 } = await import("../BillingPage");
+      renderWithQuery(<BillingPageV2 />);
+
+      const banner = await screen.findByTestId("suggested-hard-cap-banner");
+      expect(banner).toHaveTextContent(/Suggested monthly spend limit/i);
+      expect(banner).toHaveTextContent(/\$700\.00/);
+
+      const capInput = screen.getByLabelText("Monthly hard cap (USD)");
+      expect(capInput).toHaveValue("700");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /Save spend limit/i }),
+      );
+
+      await waitFor(() => {
+        expect(mockPut).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
+          hard_cap_usd: 700,
+        });
+      });
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
   });
 });

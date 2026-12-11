@@ -246,6 +246,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledTimes(1);
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/preview/", {
+        period: expect.stringMatching(/^\d{4}-\d{2}$/),
         data_type: "traces",
         days: 365,
       });
@@ -376,6 +377,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/preview/", {
+        period: expect.stringMatching(/^\d{4}-\d{2}$/),
         gateway_log_storage_mode: "observe_100",
       });
     });
@@ -423,6 +425,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/preview/", {
+        period: expect.stringMatching(/^\d{4}-\d{2}$/),
         data_type: "simulation_recordings",
         days: 180,
       });
@@ -520,6 +523,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/preview/", {
+        period: expect.stringMatching(/^\d{4}-\d{2}$/),
         data_type: "traces",
         days: 540,
       });

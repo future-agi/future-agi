@@ -42,6 +42,7 @@ import BudgetManager from "./BudgetManager";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
+import SpendLimitCard from "./SpendLimitCard";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
 
 // Status badge colors
@@ -599,6 +600,11 @@ export default function BillingPageV2() {
       {/* Automatic credit reload */}
       <Box mt={4}>
         <AutoReloadSettingsCard />
+      </Box>
+
+      {/* Monthly spend limit (OME-1822: reads ?suggested_hard_cap=) */}
+      <Box mt={4}>
+        <SpendLimitCard />
       </Box>
 
       {/* Usage budgets */}

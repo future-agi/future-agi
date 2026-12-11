@@ -206,7 +206,10 @@ export default function RetentionChangeDialog({
     setPreviewError(false);
 
     const previewUrl = getBillingV2Endpoint("retentionPreview");
+    const now = new Date();
+    const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
     const payload = {
+      period: currentPeriod,
       ...(daysChanged
         ? {
             data_type: canonicalDataType(row.data_type),
