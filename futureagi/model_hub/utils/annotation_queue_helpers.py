@@ -226,6 +226,29 @@ def filter_available_source_ids_for_annotation(
     return available_ids, unavailable_count, message, previews_by_id
 
 
+def _organization_pk(value):
+    if value is None:
+        return None
+    return getattr(value, "pk", None) or getattr(value, "id", None) or value
+
+
+def _object_organization(obj):
+    if obj is None:
+        return None
+    org_id = getattr(obj, "organization_id", None)
+    if org_id is not None:
+        return org_id
+    return getattr(obj, "organization", None)
+
+
+def _matches_organization(actual_org, expected_org) -> bool:
+    actual_id = _organization_pk(actual_org)
+    expected_id = _organization_pk(expected_org)
+    if actual_id is None or expected_id is None:
+        return False
+    return str(actual_id) == str(expected_id)
+
+
 def source_project(source_obj, organization=None):
     """Return the PG ``Project`` for *source_obj*, or ``None``.
 
@@ -238,6 +261,10 @@ def source_project(source_obj, organization=None):
     """
     project = getattr(source_obj, "project", None)
     if project is not None:
+        if organization is not None:
+            project_org = _object_organization(project)
+            if not _matches_organization(project_org, organization):
+                return None
         return project
     project_id = getattr(source_obj, "project_id", None)
     if not project_id:
@@ -257,6 +284,21 @@ _TRACER_SOURCE_TYPES = frozenset(
         QueueItemSourceType.TRACE_SESSION.value,
     }
 )
+
+
+def resolve_source_organization_and_workspace(
+    source_type, source_obj, organization=None
+):
+    """Return ``(organization, workspace)`` for a PG or CH source object."""
+    source_org = _get_source_organization(source_obj)
+    source_workspace = _get_source_workspace(source_obj)
+    if source_org is None and source_type in _TRACER_SOURCE_TYPES:
+        project = source_project(source_obj, organization)
+        if project is not None:
+            source_org = getattr(project, "organization", None)
+            if source_workspace is None:
+                source_workspace = getattr(project, "workspace", None)
+    return source_org, source_workspace
 
 
 def tracer_project_id_for_source(source_type, source_obj):
@@ -303,13 +345,25 @@ def _resolve_default_queue_scope(source_type, source_obj, organization=None):
         dataset = getattr(source_obj, "dataset", None)
         if not dataset:
             return None, None
+        if organization is not None:
+            dataset_org = _object_organization(dataset)
+            if not _matches_organization(dataset_org, organization):
+                return None, None
         return {"dataset": dataset}, getattr(dataset, "name", None) or str(dataset)
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
+        if organization is not None:
+            source_org = _get_source_organization(source_obj)
+            if not _matches_organization(source_org, organization):
+                return None, None
         agent_def = getattr(
             getattr(source_obj, "test_execution", None), "agent_definition", None
         )
         if not agent_def:
             return None, None
+        if organization is not None:
+            agent_org = _object_organization(agent_def)
+            if not _matches_organization(agent_org, organization):
+                return None, None
         scope_name = (
             getattr(agent_def, "name", None)
             or getattr(agent_def, "agent_name", None)
@@ -336,6 +390,21 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         AnnotationQueue,
         AnnotationQueueStatusChoices,
     )
+
+    if organization is None:
+        return None
+
+    source_org, source_workspace = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if not _matches_organization(source_org, organization):
+        logger.warning(
+            "default_queue_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(_organization_pk(organization)),
+            actual_org=str(_organization_pk(source_org)) if source_org else None,
+        )
+        return None
 
     lookup, scope_name = _resolve_default_queue_scope(
         source_type, source_obj, organization=organization
@@ -370,9 +439,14 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         _ensure_default_queue_member_can_manage(archived, user)
         return archived
 
-    workspace = None
     scope_obj = next(iter(lookup.values()))
-    workspace = getattr(scope_obj, "workspace", None)
+    workspace = source_workspace
+    if workspace is None:
+        workspace = getattr(scope_obj, "workspace", None)
+    if workspace is not None:
+        ws_org = _object_organization(workspace)
+        if not _matches_organization(ws_org, organization):
+            workspace = None
 
     queue = AnnotationQueue.objects.create(
         is_default=True,
@@ -457,6 +531,21 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
     """
     from model_hub.models.annotation_queues import QueueItem
     from model_hub.models.choices import QueueItemStatus
+
+    if organization is None:
+        return None
+
+    source_org, _ = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if not _matches_organization(source_org, organization):
+        logger.warning(
+            "default_queue_item_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(_organization_pk(organization)),
+            actual_org=str(_organization_pk(source_org)) if source_org else None,
+        )
+        return None
 
     queue = resolve_default_queue_for_source(
         source_type, source_obj, organization, user
@@ -3981,7 +4070,10 @@ def _source_organization_q(source_type, model, organization):
     same owner the per-item check and the filtered selection use.
     """
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
-        return Q(test_execution__run_test__organization=organization)
+        return Q(
+            test_execution__run_test__organization=organization,
+            test_execution__run_test__deleted=False,
+        )
     if hasattr(model, "organization"):
         return Q(organization=organization)
     if hasattr(model, "project"):

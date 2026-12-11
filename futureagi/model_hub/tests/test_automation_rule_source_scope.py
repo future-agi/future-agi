@@ -23,7 +23,11 @@ from model_hub.models.annotation_queues import (
     AutomationRule,
     QueueItem,
 )
-from model_hub.models.choices import AnnotationQueueStatusChoices
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AutomationRuleTriggerFrequency,
+)
+from model_hub.tasks.annotation_automation import run_due_automation_rules
 from model_hub.utils.annotation_queue_helpers import (
     evaluate_rule,
     resolve_source_content,
@@ -34,6 +38,7 @@ from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 from simulate.models.test_execution import CallExecution
 from simulate.models.test_execution import TestExecution as SimulateTestExecution
+from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.observability_provider import ProviderChoices
 
 pytestmark = pytest.mark.django_db
@@ -357,3 +362,138 @@ def test_queue_item_hides_call_execution_of_another_organization(two_org_calls):
     own_content = resolve_source_content(own)
     assert "deleted" not in own_content
     assert own_content["call_id"] == str(seed["call_a"].id)
+
+
+def test_call_execution_rule_excludes_soft_deleted_run_test(
+    organization, workspace, user
+):
+    live_call = _create_call_in_workspace(
+        organization=organization,
+        workspace=workspace,
+    )
+    deleted_run_call = _create_call_in_workspace(
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test_id = deleted_run_call.test_execution.run_test_id
+    RunTest.no_workspace_objects.filter(pk=run_test_id).update(deleted=True)
+
+    queue = _create_unbound_queue(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    rule = _create_call_execution_rule(queue)
+
+    preview = evaluate_rule(rule, dry_run=True, user=rule.created_by)
+    assert "error" not in preview, preview
+    assert preview["matched"] == 1
+
+    result = evaluate_rule(rule, user=rule.created_by)
+    assert "error" not in result, result
+    assert result["matched"] == 1
+    assert result["added"] == 1
+    assert _queued_call_execution_ids(queue) == {str(live_call.id)}
+
+
+def test_scheduled_call_execution_rule_adds_only_own_organization_rows(
+    organization, workspace, two_org_calls
+):
+    seed = two_org_calls
+    deleted_run_call = _create_call_in_workspace(
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test_id = deleted_run_call.test_execution.run_test_id
+    RunTest.no_workspace_objects.filter(pk=run_test_id).update(deleted=True)
+
+    rule = _create_call_execution_rule(seed["queue"])
+    rule.trigger_frequency = AutomationRuleTriggerFrequency.HOURLY.value
+    rule.last_triggered_at = None
+    rule.save(update_fields=["trigger_frequency", "last_triggered_at"])
+
+    clear_workspace_context()
+    summary = run_due_automation_rules()
+
+    assert summary["errors"] == 0
+    assert summary["evaluated"] >= 1
+    assert _queued_call_execution_ids(seed["queue"]) == {str(seed["call_a"].id)}
+
+
+def test_filter_mode_call_execution_rule_keeps_only_own_organization_rows(
+    organization, workspace, user
+):
+    agent_a = _create_agent_definition(organization=organization, workspace=workspace)
+    call_a = _create_call_execution(
+        run_test_organization=organization,
+        run_test_workspace=workspace,
+        agent_definition=agent_a,
+    )
+    deleted_run_call = _create_call_execution(
+        run_test_organization=organization,
+        run_test_workspace=workspace,
+        agent_definition=agent_a,
+    )
+    run_test_id = deleted_run_call.test_execution.run_test_id
+    RunTest.no_workspace_objects.filter(pk=run_test_id).update(deleted=True)
+
+    org_b, workspace_b = _create_other_org(user, "Filter Mode Org B")
+    agent_b = _create_agent_definition(organization=org_b, workspace=workspace_b)
+    _create_call_execution(
+        run_test_organization=org_b,
+        run_test_workspace=workspace_b,
+        agent_definition=agent_b,
+    )
+    _create_call_execution(
+        run_test_organization=org_b,
+        run_test_workspace=workspace_b,
+        agent_definition=agent_a,
+    )
+
+    queue_own = _create_unbound_queue(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    rule_own = AutomationRule.objects.create(
+        name=f"filter own rule {_suffix()}",
+        queue=queue_own,
+        source_type="call_execution",
+        conditions={
+            "filter": [],
+            "scope": {"project_id": str(agent_a.id)},
+        },
+        enabled=True,
+        organization=organization,
+        created_by=user,
+    )
+
+    result_own = evaluate_rule(rule_own, user=user)
+    assert "error" not in result_own, result_own
+    assert result_own["matched"] == 1
+    assert result_own["added"] == 1
+    assert _queued_call_execution_ids(queue_own) == {str(call_a.id)}
+
+    queue_other_agent = _create_unbound_queue(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    rule_other_agent = AutomationRule.objects.create(
+        name=f"filter other agent rule {_suffix()}",
+        queue=queue_other_agent,
+        source_type="call_execution",
+        conditions={
+            "filter": [],
+            "scope": {"project_id": str(agent_b.id)},
+        },
+        enabled=True,
+        organization=organization,
+        created_by=user,
+    )
+
+    result_other = evaluate_rule(rule_other_agent, user=user)
+    assert "error" not in result_other, result_other
+    assert result_other["matched"] == 0
+    assert result_other["added"] == 0
+    assert _queued_call_execution_ids(queue_other_agent) == set()

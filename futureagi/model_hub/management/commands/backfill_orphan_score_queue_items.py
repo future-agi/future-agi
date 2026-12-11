@@ -30,6 +30,7 @@ from django.utils import timezone
 
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.utils.annotation_queue_helpers import (
+    _get_source_organization,
     resolve_default_queue_item_for_source,
 )
 
@@ -87,6 +88,7 @@ class Command(BaseCommand):
         stats = {
             "attached": 0,
             "skipped_no_scope": 0,
+            "skipped_org_mismatch": 0,
             "soft_deleted_collision": 0,
             "queues_created_or_reused": 0,
             "items_created_or_reused": 0,
@@ -100,6 +102,22 @@ class Command(BaseCommand):
                 stats["skipped_no_scope"] += len(scores)
                 continue
 
+            source_org = _get_source_organization(source_obj)
+            if source_org is None:
+                stats["skipped_no_scope"] += len(scores)
+                continue
+
+            matching_scores: list[Score] = []
+            for score in scores:
+                if score.organization_id == source_org.pk:
+                    matching_scores.append(score)
+                else:
+                    stats["skipped_org_mismatch"] += 1
+            if not matching_scores:
+                continue
+
+            sample = matching_scores[0]
+
             # Use the first score's annotator as the "creator" for any
             # auto-created queue. The queue is shared across annotators
             # anyway — created_by is only meta.
@@ -107,30 +125,26 @@ class Command(BaseCommand):
             if creator is None:
                 # SpanNotes/agent-auto can be annotator-less; fall back to
                 # one of the org's members via the organization owner.
-                creator = (
-                    sample.organization.owner
-                    if hasattr(sample.organization, "owner")
-                    else None
-                )
+                creator = source_org.owner if hasattr(source_org, "owner") else None
             if creator is None:
-                stats["skipped_no_scope"] += len(scores)
+                stats["skipped_no_scope"] += len(matching_scores)
                 continue
 
             with transaction.atomic():
                 queue_item = resolve_default_queue_item_for_source(
                     source_type,
                     source_obj,
-                    sample.organization,
+                    source_org,
                     creator,
                 )
                 if queue_item is None:
-                    stats["skipped_no_scope"] += len(scores)
+                    stats["skipped_no_scope"] += len(matching_scores)
                     if dry_run:
                         transaction.set_rollback(True)
                     continue
                 stats["items_created_or_reused"] += 1
 
-                for score in scores:
+                for score in matching_scores:
                     # Detect collisions up-front so dry-run reports
                     # accurately and the real run avoids round-tripping
                     # an IntegrityError.
@@ -180,6 +194,9 @@ class Command(BaseCommand):
         self.stdout.write(f"  Attached to default queue item:  {stats['attached']}")
         self.stdout.write(
             f"  Skipped (no resolvable scope):   {stats['skipped_no_scope']}"
+        )
+        self.stdout.write(
+            f"  Skipped (org mismatch):          {stats['skipped_org_mismatch']}"
         )
         self.stdout.write(
             f"  Soft-deleted (collision):        {stats['soft_deleted_collision']}"
