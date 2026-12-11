@@ -152,6 +152,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_objects_bulk,
     source_belongs_to_item_organization,
 )
+from model_hub.utils.score_recording_gate import ScoreRecordingGate
 from model_hub.utils.utils import send_message_to_channel
 from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
@@ -3903,24 +3904,27 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
 
         # Label distribution
-        label_dist_raw = (
-            Score.objects.filter(queue_item__queue=queue, deleted=False)
-            .values("label__id", "label__name", "label__type", "value")
-            .annotate(count=Count("id"))
-        )
-        label_dist = {}
-        for row in label_dist_raw:
-            lid = str(row["label__id"])
-            if lid not in label_dist:
-                label_dist[lid] = {
-                    "name": row["label__name"],
-                    "type": row["label__type"],
-                    "values": {},
-                }
-            val_key = (
-                str(row["value"]) if not isinstance(row["value"], str) else row["value"]
+        label_dist_rows = list(
+            Score.objects.filter(queue_item__queue=queue, deleted=False).values(
+                "label__id",
+                "label__name",
+                "label__type",
+                "value",
+                "source_type",
+                "observation_span_id",
+                "trace_id",
+                "call_execution_id",
+                "tracer_project_id",
+                "queue_item__source_type",
+                "queue_item__observation_span_id",
+                "queue_item__trace_id",
+                "queue_item__call_execution_id",
+                "queue_item__project_id",
             )
-            label_dist[lid]["values"][val_key] = row["count"]
+        )
+        label_dist = ScoreRecordingGate.for_request(request).label_distribution(
+            label_dist_rows
+        )
 
         return self._gm.success_response(
             {
