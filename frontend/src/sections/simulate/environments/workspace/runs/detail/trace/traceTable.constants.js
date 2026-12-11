@@ -371,8 +371,10 @@ export const CHECK_LINE_COPY = {
     `${failed} of ${total}${someApply ? " that apply" : ""} failed`,
   flakyOf: (failed, flaky, total, someApply) =>
     `${failed ? `${failed} failed · ` : ""}${flaky} flaky of ${total}${someApply ? " that apply" : ""}`,
-  // A sub-goal over several trials: met in how many of those that graded it.
-  tally: ({ met, failed }) => `${met}/${met + failed}`,
+  // The row's trial chips: every trial pooled, or one trial's own sub-goals.
+  allTrials: "All",
+  allTrialsTip: "All trials",
+  trialTip: (n, outcome) => `Trial ${n}, ${outcome}`,
   trialsLine: ({ met, failed, total, failedIn = [] }) => {
     const graded = met + failed;
     const parts = [`Met in ${met} of ${graded} trials`];

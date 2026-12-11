@@ -2,9 +2,11 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import {
   Box,
+  ButtonBase,
   Collapse,
   Link,
   Stack,
+  Tooltip,
   Typography,
   useMediaQuery,
 } from "@mui/material";
@@ -17,7 +19,11 @@ import {
   resolveSubGoalVerdict,
   subGoalTooltipAccessibleLabel,
 } from "./subGoalTooltip.constants";
-import { CHECK_LINE_COPY as C, subGoalLabel } from "./traceTable.constants";
+import {
+  CHECK_LINE_COPY as C,
+  runOutcome,
+  subGoalLabel,
+} from "./traceTable.constants";
 
 const SHOWN = 3;
 
@@ -198,21 +204,6 @@ function Row({ item }) {
               {C.critical}
             </Typography>
           )}
-          {item.trials && (
-            <Typography
-              aria-hidden="true"
-              sx={{
-                typography: "s3",
-                color: "text.tertiary",
-                flexShrink: 0,
-                ml: "auto !important",
-                pl: 1,
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {C.tally(item.trials)}
-            </Typography>
-          )}
         </Stack>
       </SubGoalTooltip>
     );
@@ -284,10 +275,100 @@ Row.propTypes = {
   }).isRequired,
 };
 
-function Group({ kind, items, notEvaluated }) {
+// Sized and styled as the call drawer's trial picker, plus "All".
+const CHIP_SX = (on) => ({
+  flexShrink: 0,
+  height: 22,
+  px: 0.75,
+  gap: 0.5,
+  borderRadius: "6px",
+  border: "1px solid",
+  borderColor: on ? "text.primary" : "divider",
+  typography: "s3",
+  fontWeight: on ? 600 : 400,
+});
+
+// Chips sit inside a clickable row: a pick must not open the call.
+const keepInRow = (event) => event.stopPropagation();
+
+function TrialChips({ trials, picked, onPick }) {
+  const chip = (key, on, tip, onClick, children) => (
+    <Tooltip key={key} arrow title={tip}>
+      <ButtonBase
+        aria-pressed={on}
+        aria-label={tip}
+        onClick={(event) => {
+          keepInRow(event);
+          onClick();
+        }}
+        onKeyDown={keepInRow}
+        sx={CHIP_SX(on)}
+      >
+        {children}
+      </ButtonBase>
+    </Tooltip>
+  );
+  return (
+    <Stack
+      direction="row"
+      spacing={0.5}
+      flexWrap="wrap"
+      useFlexGap
+      data-testid="trace-trial-chips"
+    >
+      {chip(
+        "all",
+        picked == null,
+        C.allTrialsTip,
+        () => onPick(null),
+        C.allTrials,
+      )}
+      {trials.map((trial) => {
+        const outcome = runOutcome(trial.outcome);
+        return chip(
+          trial.trialIndex,
+          picked === trial.trialIndex,
+          C.trialTip(trial.trialIndex, outcome.label),
+          () => onPick(trial.trialIndex),
+          <>
+            <Box
+              component="span"
+              sx={{
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                bgcolor: outcome.color,
+              }}
+            />
+            {trial.trialIndex}
+          </>,
+        );
+      })}
+    </Stack>
+  );
+}
+
+TrialChips.propTypes = {
+  trials: PropTypes.arrayOf(
+    PropTypes.shape({
+      trialIndex: PropTypes.number.isRequired,
+      outcome: PropTypes.string,
+    }),
+  ).isRequired,
+  picked: PropTypes.number,
+  onPick: PropTypes.func.isRequired,
+};
+
+function Group({ kind, items, notEvaluated, chips = null }) {
   const [open, setOpen] = useState(false);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  if (!items.length) return null;
+  // A picked trial without sub-goals keeps its chips, so "All" stays in reach.
+  if (!items.length)
+    return chips ? (
+      <Stack spacing={0.5} data-testid={`trace-check-group-${kind}`}>
+        {chips}
+      </Stack>
+    ) : null;
   const sorted = [...items].sort(byState);
   const allWaiting =
     kind === "evals" && sorted.every((one) => one.state === "waiting");
@@ -295,6 +376,7 @@ function Group({ kind, items, notEvaluated }) {
   const rest = sorted.slice(shown.length);
   return (
     <Stack spacing={0.5} data-testid={`trace-check-group-${kind}`}>
+      {chips}
       <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
         <Box component="span" sx={{ fontWeight: 600, color: "text.secondary" }}>
           {C.heading[kind]}
@@ -337,24 +419,36 @@ Group.propTypes = {
   kind: PropTypes.oneOf(["subGoals", "evals"]).isRequired,
   items: PropTypes.array.isRequired,
   notEvaluated: PropTypes.bool,
+  chips: PropTypes.node,
 };
 
 const hasFailure = (group) =>
   group.items.some((item) => item.state === "failed");
 
 export default function TraceCheckLines({
-  subGoals = [],
+  subGoals: allSubGoals = [],
+  trials = [],
   requiredEvals = [],
   notEvaluated = false,
   finished = false,
 }) {
+  // A scenario row with 2+ trials: "All" pools them, a trial shows its own.
+  const [picked, setPicked] = useState(null);
+  const pickable = trials.length > 1 && allSubGoals.length > 0;
+  const pickedTrial = pickable
+    ? trials.find((trial) => trial.trialIndex === picked)
+    : null;
+  const subGoals = pickedTrial ? pickedTrial.subGoalResults ?? [] : allSubGoals;
+  const chips = pickable ? (
+    <TrialChips trials={trials} picked={picked} onPick={setPicked} />
+  ) : null;
   // A finished call without sub-goals says so; an empty space read as "nothing to see".
   const noSubGoals = finished && !subGoals.length && (
     <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
       {C.noSubGoals}
     </Typography>
   );
-  if (!subGoals.length && !requiredEvals.length)
+  if (!subGoals.length && !requiredEvals.length && !chips)
     return noSubGoals ? (
       <Box sx={{ mt: 1 }} data-testid="trace-check-lines">
         {noSubGoals}
@@ -372,6 +466,7 @@ export default function TraceCheckLines({
           kind={group.kind}
           items={group.items}
           notEvaluated={notEvaluated}
+          chips={group.kind === "subGoals" ? chips : null}
         />
       ))}
       {noSubGoals}
@@ -399,6 +494,14 @@ TraceCheckLines.propTypes = {
       passed: PropTypes.bool,
       status: PropTypes.string,
       reason: PropTypes.string,
+    }),
+  ),
+  // A scenario row's trials, each with its own sub-goals.
+  trials: PropTypes.arrayOf(
+    PropTypes.shape({
+      trialIndex: PropTypes.number,
+      outcome: PropTypes.string,
+      subGoalResults: PropTypes.array,
     }),
   ),
   notEvaluated: PropTypes.bool,

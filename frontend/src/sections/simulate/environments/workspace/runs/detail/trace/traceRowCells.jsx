@@ -319,6 +319,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         notEvaluated={t.scoringStatus === "not_applicable"}
         finished={!isCallLive(t) && t.scenarioResult !== "running"}
         subGoals={t.subGoalResults}
+        trials={t.trials}
         requiredEvals={(t.evalResults || []).filter(
           (result) => result.required,
         )}
@@ -481,25 +482,21 @@ TraceCell.propTypes = {
 };
 
 function matchingSubGoal(task, column, result) {
-  return findMatchingSubGoal(
-    task.subGoalResults,
-    [result?.name, column.name],
-    {
-      subjectKind:
-        result?.subjectKind ??
-        result?.subject_kind ??
-        column.subjectKind ??
-        column.subject_kind ??
-        SUB_GOAL_SUBJECT_KIND.TASK,
-      subject: result?.subject ?? column.subject ?? null,
-      workerId:
-        result?.workerId ??
-        result?.worker_id ??
-        column.workerId ??
-        column.worker_id ??
-        null,
-    },
-  );
+  return findMatchingSubGoal(task.subGoalResults, [result?.name, column.name], {
+    subjectKind:
+      result?.subjectKind ??
+      result?.subject_kind ??
+      column.subjectKind ??
+      column.subject_kind ??
+      SUB_GOAL_SUBJECT_KIND.TASK,
+    subject: result?.subject ?? column.subject ?? null,
+    workerId:
+      result?.workerId ??
+      result?.worker_id ??
+      column.workerId ??
+      column.worker_id ??
+      null,
+  });
 }
 
 // One scored column (an evaluation or a sub-goal result) of a call row.

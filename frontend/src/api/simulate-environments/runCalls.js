@@ -187,6 +187,7 @@ export function mapCallRow(row, evalColumns = []) {
       trialIndex: trial.trial_index,
       callId: trial.call_id,
       outcome: trial.outcome,
+      subGoalResults: trial.sub_goal_results ?? [],
     })),
     cause: row?.cause ?? null,
     scenarioDetails: row?.scenario_details ?? null,
@@ -522,6 +523,9 @@ export function toScenarioRows(data) {
         trial_index: trial.trial_index,
         call_id: trial.call_execution_id,
         outcome: trial.outcome,
+        // The trial's own sub-goals, for the row's trial chips.
+        sub_goal_results:
+          calls.get(trial.call_execution_id)?.sub_goal_results ?? [],
       })),
       cause: scenario.cause ?? null,
       ...scenarioScores(scenario, trials, calls),
