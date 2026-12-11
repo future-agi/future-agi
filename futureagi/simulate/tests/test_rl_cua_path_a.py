@@ -313,6 +313,11 @@ def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and
                 rl_sessions.Playable, "of_session", return_value=fake_playable
             ),
             patch.object(rl_sessions, "_staged_archives", return_value=[]),
+            patch.object(
+                rl_sessions.rl_built,
+                "active_bundle_identity",
+                return_value=(None, None),
+            ),
             patch.object(rl_sessions.rl_built, "serve_secrets", return_value={}),
             patch.object(rl_sessions.rl_built, "remember_unserved"),
             patch.object(
