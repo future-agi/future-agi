@@ -214,10 +214,13 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
         metadata=[],
     )
 
-    class _ProviderAuthError(Exception):
-        status_code = 401
+    import litellm
 
-    auth_err = _ProviderAuthError("Incorrect API key provided: sk-bad")
+    auth_err = litellm.AuthenticationError(
+        message="Incorrect API key provided: sk-bad",
+        llm_provider="openai",
+        model="gpt-4o-mini",
+    )
     expected_msg = classify_safe_provider_error(auth_err)
     assert expected_msg is not None
 
