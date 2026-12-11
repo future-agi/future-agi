@@ -1,10 +1,12 @@
-import React, { useCallback } from "react";
-import { Box, Drawer } from "@mui/material";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Box, Button, Drawer } from "@mui/material";
 import { Helmet } from "react-helmet-async";
 import { useLocation, useNavigate, useOutlet } from "react-router";
 import EvalsListView from "src/sections/evals/components/EvalsListView";
 import PageHeader from "src/components/page-header";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { EvalDrawerContext } from "./evalDrawerContext";
 
 const Evals = () => {
   const outlet = useOutlet();
@@ -14,10 +16,41 @@ const Evals = () => {
   const drawerOpen =
     Boolean(outlet) && normalizedPath !== "/dashboard/evaluations";
   const covered = useDrawerCovered(drawerOpen);
+  const [drawerDirty, setDrawerDirty] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
-  const handleCloseDrawer = useCallback(() => {
+  useEffect(() => {
+    if (!drawerOpen) {
+      setDrawerDirty(false);
+      setConfirmDiscardOpen(false);
+    }
+  }, [drawerOpen]);
+
+  const closeImmediately = useCallback(() => {
+    setDrawerDirty(false);
+    setConfirmDiscardOpen(false);
     navigate("/dashboard/evaluations");
   }, [navigate]);
+
+  const handleCloseDrawer = useCallback(() => {
+    if (drawerDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    closeImmediately();
+  }, [closeImmediately, drawerDirty]);
+
+  const handleKeepEditing = useCallback(() => {
+    setConfirmDiscardOpen(false);
+  }, []);
+
+  const drawerContextValue = useMemo(
+    () => ({
+      setDrawerDirty,
+      requestCloseDrawer: handleCloseDrawer,
+    }),
+    [handleCloseDrawer],
+  );
 
   return (
     <>
@@ -64,8 +97,26 @@ const Evals = () => {
           }),
         }}
       >
-        {outlet}
+        <EvalDrawerContext.Provider value={drawerContextValue}>
+          {outlet}
+        </EvalDrawerContext.Provider>
       </Drawer>
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        onClose={handleKeepEditing}
+        title="Discard unsaved changes?"
+        content="You have unsaved changes to this evaluation. Discard them and close the drawer?"
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            onClick={closeImmediately}
+          >
+            Discard
+          </Button>
+        }
+      />
     </>
   );
 };
