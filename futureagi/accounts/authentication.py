@@ -37,6 +37,7 @@ from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenOrigin,
     AuthTokenType,
@@ -348,6 +349,40 @@ def is_browser_session(request) -> bool:
         and bool(request.auth)
         and getattr(request, "org_api_key", None) is None
     )
+
+
+def is_support_session(request) -> bool:
+    """Whether ``request``'s bearer is a session support started for the user.
+
+    Its access row carries ``SOS_ORIGIN``. A cached session does not say how it
+    began, so the row is read here. A bearer whose row is not the user's own
+    counts as one too. A request with no bearer, such as an API key or a call
+    forced in, is not one."""
+    authenticator = getattr(request, "successful_authenticator", None)
+    token = getattr(request, "auth", None)
+    if not isinstance(authenticator, APIKeyAuthentication):
+        return False
+    if not isinstance(token, str) or not token:
+        return False
+    return bearer_is_support_session(request.user, token)
+
+
+def bearer_is_support_session(user, token: str) -> bool:
+    """Whether ``token``, a bearer already accepted for ``user``, is a session
+    support started for the user, read from its access row. A bearer that
+    cannot be read or whose row is not the user's own counts as one."""
+    try:
+        token_id = decrypt_message(token).get("id")
+    except AuthenticationFailed:
+        return True
+    if token_id is None:
+        return True
+    own_sign_in = (
+        AuthToken.objects.filter(id=token_id, user_id=user.pk)
+        .exclude(auth_origin=SOS_ORIGIN)
+        .exists()
+    )
+    return not own_sign_in
 
 
 class APIKeyAuthentication(BaseAuthentication):

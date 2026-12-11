@@ -174,6 +174,7 @@ export function issueJob(ids: Ids, phase: IssuePhase): Json {
             step: "done",
             failure_code: null,
             retryable: false,
+            continuable: false,
             limited_validation: false,
             pull_request_url: null,
           }

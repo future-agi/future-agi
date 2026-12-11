@@ -8,8 +8,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from clickhouse_driver.errors import ServerException
+from rest_framework.response import Response
 
 from tracer.models.dashboard import Dashboard, DashboardWidget
+from tracer.serializers.dashboard import DashboardQuerySerializer
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
@@ -20,6 +22,7 @@ from tracer.views.dashboard import (
     DashboardWidgetViewSet,
     ReservedDashboardQueryError,
     _canonicalize_persisted_dashboard_query_filters_for_read,
+    _normalize_dashboard_query_filters,
     _read_public_dashboard_query,
     _refuse_reserved_dashboard_query,
 )
@@ -188,6 +191,72 @@ def _canonical_numeric_operator_query(project_id):
         }
     ]
     return query
+
+
+@pytest.mark.parametrize("operator, predicate", [("in", "IN"), ("not_in", "NOT IN")])
+def test_global_scalar_membership_matches_singleton_list(operator, predicate):
+    query = _trace_query(uuid.uuid4())
+    query["metrics"].append({"name": "error_rate", "type": "system_metric"})
+    config = {
+        "filter_type": "text",
+        "filter_op": operator,
+        "filter_value": "OK",
+        "col_type": "SYSTEM_METRIC",
+    }
+    query["filters"] = [{"column_id": "status", "filter_config": config}]
+    assert not DashboardQuerySerializer(data=query).is_valid()
+    scalar = DashboardReadQuerySerializer(data=query)
+    assert scalar.is_valid(), scalar.errors
+    assert config["filter_value"] == "OK"
+
+    query["filters"] = [
+        {"column_id": "status", "filter_config": {**config, "filter_value": ["OK"]}}
+    ]
+    singleton = DashboardReadQuerySerializer(data=query)
+    assert singleton.is_valid(), singleton.errors
+    assert scalar.validated_data == singleton.validated_data
+    builder = DashboardQueryBuilderV2(
+        _normalize_dashboard_query_filters(scalar.validated_data)
+    )
+    assert len(builder.metrics) == 2
+    for metric in builder.metrics:
+        sql, params = builder.build_metric_query(metric)
+        assert f"status {predicate} %(f_0_val)s" in sql
+        assert params["f_0_val"] == ["OK"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operator", ["in", "not_in"])
+def test_preview_passes_global_membership_as_singleton(
+    auth_client, dashboard, observe_project, operator
+):
+    query = _canonical_filtered_trace_query(observe_project.id)
+    query["filters"][0]["filter_config"]["filter_op"] = operator
+    result = {
+        "metrics": [],
+        "time_range": {"start": "2026-08-01", "end": "2026-08-02"},
+        "granularity": "day",
+    }
+    with (
+        patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True),
+        patch.object(
+            DashboardWidgetViewSet,
+            "_execute_ch_query_config",
+            return_value=Response({"status": True, "result": result}),
+        ) as execute,
+    ):
+        response = auth_client.post(
+            f"/tracer/dashboard/{dashboard.id}/widgets/preview/",
+            {"query_config": query},
+            format="json",
+        )
+
+    assert response.status_code == 200
+    execute.assert_called_once()
+    filters = execute.call_args.args[0]["filters"]
+    assert len(filters) == 1
+    assert filters[0]["filter_config"]["filter_op"] == operator
+    assert filters[0]["filter_config"]["filter_value"] == ["32"]
 
 
 def _malformed_dashboard_collection_query(project_id, location, malformed_value):

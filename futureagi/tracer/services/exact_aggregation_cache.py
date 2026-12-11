@@ -35,6 +35,9 @@ logger = structlog.get_logger(__name__)
 # 6: dashboard snapshots computed for skill file-read evidence keys (labels
 #    holding stored evidence values) are no longer served.
 _CACHE_VERSION = 6
+SOURCE_SCOPED_DASHBOARD_NAMESPACE = "dashboard-query-source-scoped-v1"
+ORDERED_DASHBOARD_NAMESPACE = "dashboard-query-selection-order-v1"
+GROUPED_FILTER_DASHBOARD_NAMESPACE = "dashboard-query-filter-groups-v1"
 # Admission is a shared resource guard, not a result contract. Preserve its
 # deployed key across semantic cache bumps so rolling workers do not each get
 # an independent allowance for the same project's expensive queries.
@@ -902,6 +905,16 @@ def _refresh_status_timeout_seconds() -> float:
     )
     # Reconciliation runs on an HTTP poll. Keep Temporal impairment bounded.
     return min(2.0, max(0.05, configured))
+
+
+def exact_refresh_workers_ready(namespace: str) -> bool:
+    if namespace in {
+        ORDERED_DASHBOARD_NAMESPACE,
+        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+        GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    }:
+        return settings.DASHBOARD_V1_REFRESH_WORKERS_READY
+    return True
 
 
 def _configured_exact_aggregation_task_queue() -> str | None:
@@ -2093,10 +2106,8 @@ def read_or_schedule_exact_snapshot(
         )
 
     task_queue = _configured_exact_aggregation_task_queue()
-    if task_queue is None:
-        # A typo must never create a long-lived claim for a queue with no
-        # worker. Preserve an existing exact snapshot, otherwise expose only
-        # the existing sanitized failed-refresh envelope.
+    if task_queue is None or not exact_refresh_workers_ready(namespace):
+        # Claim work only when the configured queue can serve this namespace.
         if previous is not None:
             return _decorate_refresh_state(previous, "failed")
         return _decorate_refresh_state(pending_payload, "failed")
@@ -2183,6 +2194,7 @@ __all__ = [
     "begin_exact_refresh",
     "claim_single_flight_slot",
     "exact_refresh_state",
+    "exact_refresh_workers_ready",
     "exact_payload_is_complete",
     "finish_exact_refresh",
     "mark_refresh_failed",

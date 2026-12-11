@@ -2161,7 +2161,10 @@ def test_catalog_serves_an_allowed_url_outside_the_value_sample(
     seen[url] = (oldest, oldest)
     catalog_sources.index(scope, seen)
 
-    pages = _read_all(catalog_sources.reader(organization), scope, page_size=50)
+    def new_reader():
+        return catalog_sources.reader(organization)
+
+    pages = _read_all(new_reader(), scope, page_size=50, new_reader=new_reader)
 
     served = _served(pages)
     assert url in served and len(set(served)) == len(served) == 200
@@ -2556,7 +2559,11 @@ def test_catalog_decides_each_url_again_on_every_read(
     trace = uuid4().hex
     catalog_sources.span(project, trace, at=_AT, value=url)
     catalog_sources.index(scope, {url: (_AT, _AT)})
-    reader = catalog_sources.reader(organization)
+    # One reader for both reads, on purpose: its read budget is given room for
+    # two reads, as each request's reader has room for one.
+    reader = catalog_sources.reader(
+        organization, deadline=read_budget.ReadDeadline.start(20_000)
+    )
     assert _served(_read_all(reader, scope)) == [url]
 
     # Another span of the same trace now links a call whose run keeps no
@@ -2581,12 +2588,14 @@ def test_catalog_verifies_a_fixed_number_of_urls_per_read_and_continues_by_curso
     for url in urls:
         catalog_sources.span(project, uuid4().hex, at=_AT, value=url)
     catalog_sources.index(scope, dict.fromkeys([*urls, "plain"], (_AT, _AT)))
-    reader = catalog_sources.reader(organization)
 
     pages = []
     cursor = None
     for _ in range(10):
         catalog_sources.sent.clear()
+        # Each page is read by a reader of its own, as each request builds one:
+        # a reader's read budget is one request's.
+        reader = catalog_sources.reader(organization)
         page = reader.read_page(
             scope=scope, query=_URL_QUERY, page_size=10, cursor_token=cursor
         )
@@ -2864,6 +2873,7 @@ def test_catalog_source_statement_reaches_the_store_with_its_own_settings(
         value="attrs_string[%(sv_key)s]",
         held="mapContains(attrs_string, %(sv_key)s)",
         traces=limit,
+        resource_mark=simulation_recordings.recording_resource_path_sql(),
     )
     # Its own settings, sent verbatim, as the evidence statements send theirs.
     expected = simulation_recordings.evidence_statement_settings(limit)
