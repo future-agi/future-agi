@@ -129,10 +129,11 @@ def _run_links_allowed(graph_execution) -> bool:
 
 def _refuse_run(graph_execution) -> dict:
     """
-    Mark a run refused before start, and the module node run that started
-    it, as FAILED with the fixed message. The run is not marked as started
-    and stores no input, so no node of it runs. Returns the result of the
-    input step.
+    Mark a run refused at its input step, and the module node run that
+    started it, as FAILED with the fixed message. This step stores no input
+    and marks nothing as started, so no node runs from it. A run refused on
+    a later attempt keeps what an earlier attempt already recorded, such as
+    its start time and inputs. Returns the result of the input step.
     """
     from agent_playground.models import GraphExecution, NodeExecution
     from agent_playground.models.choices import (
