@@ -395,7 +395,9 @@ class TraceObserveListResultSerializer(serializers.Serializer):
         child=serializers.DictField(child=JsonValueField(allow_null=True)),
         help_text=(
             "Observe eval bool and choice cells are counts of completed attempts; "
-            "a detail eval_rollup separately selects the latest completed row per span."
+            "a detail eval_rollup separately selects the latest completed row per span. "
+            "Rows also include an `issues` list of linked Error Feed issue summaries "
+            "(cluster_id, title, severity, status, origin_span_id, symptom_span_id)."
         ),
     )
     config = TraceObserveColumnConfigSerializer(many=True)
@@ -698,6 +700,16 @@ class TraceDetailQuerySerializer(RunScopeQueryMixin):
 
     project_id = serializers.UUIDField(
         required=False, help_text=_DETAIL_PROJECT_ID_HELP
+    )
+    cluster_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=128,
+        help_text=(
+            "Optional Error Feed issue cluster ID to focus causal key-path "
+            "annotations when a trace has multiple linked issues."
+        ),
     )
 
     def validate(self, attrs):
@@ -1256,6 +1268,17 @@ class TraceDetailSpanSerializer(serializers.Serializer):
     annotations = serializers.ListField(child=serializers.JSONField(), required=False)
 
 
+class TraceErrorFeedIssueSerializer(serializers.Serializer):
+    """Compact Error Feed issue linked to a trace."""
+
+    cluster_id = serializers.CharField()
+    title = serializers.CharField()
+    severity = serializers.CharField()
+    status = serializers.CharField()
+    origin_span_id = serializers.CharField(required=False, allow_null=True)
+    symptom_span_id = serializers.CharField(required=False, allow_null=True)
+
+
 class TraceDetailResultSerializer(serializers.Serializer):
     """Envelope payload for the trace-detail endpoint (CH-assembled)."""
 
@@ -1265,6 +1288,8 @@ class TraceDetailResultSerializer(serializers.Serializer):
     cost_coverage = CostCoverageSerializer(required=False)
     capture_coverage = CaptureCoverageSerializer(required=False)
     graph = serializers.JSONField()
+    issues = TraceErrorFeedIssueSerializer(many=True, required=False)
+    active_cluster_id = serializers.CharField(required=False)
 
 
 class TraceDetailResponseSerializer(serializers.Serializer):

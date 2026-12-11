@@ -271,10 +271,30 @@ class TestTheBuilderMessage:
         assert "setup.py" in command.content
         assert "ready.py" in command.content
         assert "do not call `save_changes`" in command.content
-        # ALK refuses a scenario whose coverage and sub-goals both equal another's, so
-        # a variation keeps the failure's levels and moves to a cell of its own.
+        # Calls aim_for with variations=True and asked_for before briefing parallel
+        # writers, prefers unused cells when available, and reuses cells on a narrow grid.
+        assert "aim_for" in command.content
+        assert "variations=True" in command.content
+        assert "every `aim_for` call" in command.content
+        assert "aim_for(axes=...)" in command.content
+        assert "asked_for" in command.content
+        assert '{"task": [...], "disposition": [...]}' in command.content
+        assert "not to call `aim_for`" in command.content
+        assert "narrow-grid cell-reuse rule" in command.content
+        assert command.content.index('read_skill("write-variations")') < (
+            command.content.index("`aim_for`")
+        )
+        assert command.content.index("`aim_for`") < (
+            command.content.index("`scenario_writer`")
+        )
         assert "coverage cell of its own" in command.content
         assert "interface, interaction or counterparty" in command.content
+        assert "reuse a cell with a distinct caller" in command.content
+        assert "instead of refusing for grid capacity limits" in command.content
+        assert (
+            "whose coverage and sub-goals both equal another scenario's."
+            not in command.content
+        )
         assert "sub_goals, use_case, max_turns" in command.content
         assert "sub_goals, use_case, coverage" not in command.content
         lines = command.content.splitlines()
@@ -521,6 +541,19 @@ class TestTheBuilderMessage:
             digest="sha256:" + "e" * 64,
             emitted_at=timezone.now(),
         )
+
+        assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
+        fix_run.refresh_from_db()
+        assert (fix_run.state, fix_run.failure["code"]) == (
+            AgentFixRun.State.FAILED,
+            "fix_variations_failed",
+        )
+
+    def test_a_builder_command_that_failed_ends_the_fix_as_failed(self, fix_run):
+        command = _command(fix_run)
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=command.id
+        ).update(state=HostedHarnessConversationMessage.State.FAILED)
 
         assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
         fix_run.refresh_from_db()
@@ -834,10 +867,44 @@ class TestThePrivateSuite:
 
         fix_run.refresh_from_db()
         assert (fix_run.state, fix_run.failure["code"], fix_run.suite_version_id) == (
-            AgentFixRun.State.FAILED,
-            "fix_variations_failed",
+            AgentFixRun.State.TOO_FEW_CASES,
+            "fix_variations_none",
             None,
         )
+        assert fix_run.failure["message"] == (
+            "The run had 1 failing case. The builder wrote no usable variations of"
+            " them, and an epoch needs 4."
+        )
+        assert fix_run.request["variations_pending"] is False
+        assert fix_run.request["variation_parents"] == {}
+
+    def test_end_zero_variations_is_atomic_when_close_fails(self, fix_run):
+        assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.request["variations_pending"] is True
+
+        with patch.object(variations, "_end", side_effect=RuntimeError("db blip")):
+            with pytest.raises(RuntimeError, match="db blip"):
+                variations._end_zero_variations(fix_run)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.request["variations_pending"] is True
+
+    def test_end_zero_variations_returns_writing_when_suite_already_landed(
+        self, environment, fix_run, storage
+    ):
+        _land(fix_run, storage, _builder_save(environment))
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.suite_version_id is not None
+
+        assert variations._end_zero_variations(fix_run) == VariationsStep.WRITING
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.request["variations_pending"] is True
 
 
 class TestTheStepsTime:

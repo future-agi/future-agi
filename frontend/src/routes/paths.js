@@ -135,6 +135,7 @@ export const paths = {
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {
       root: `${ROOTS.DASHBOARD}/error-feed`,
+      alerts: `${ROOTS.DASHBOARD}/error-feed/alerts`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
     },
     // The Insights hub (behind the insightsHub flag). Not the Observe
