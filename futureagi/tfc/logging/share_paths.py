@@ -62,10 +62,10 @@ def redact_share_payload(value):
         changed = any(safe[key] is not item for key, item in value.items())
         return safe if changed else value
     if type(value) in (list, tuple):
-        safe = [redact_share_payload(item) for item in value]
-        if all(new is old for new, old in zip(safe, value, strict=True)):
+        safe_seq = [redact_share_payload(item) for item in value]
+        if all(new is old for new, old in zip(safe_seq, value, strict=True)):
             return value
-        return safe if type(value) is list else tuple(safe)
+        return safe_seq if type(value) is list else tuple(safe_seq)
     return value
 
 
