@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync, cpSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -21,7 +21,7 @@ const runPlaywright = (args, opts) => new Promise((resolve) => {
   });
 });
 
-describe('typesafe live timeout lifecycle', { concurrency: 4 }, () => {
+describe('typesafe live timeout lifecycle', { concurrency: Math.min(4, availableParallelism()) }, () => {
 for (const [mode, bodyVerdict, cleanupVerdict, error] of [
   ['timeout-rate', 'FAIL', 'PASS', 'Test timeout'],
   ['timeout-budget', 'FAIL', 'PASS', 'Test timeout'],

@@ -11,6 +11,7 @@ import {
   mkdirSync,
   writeFileSync,
   rmSync,
+  realpathSync,
   renameSync,
   readFileSync,
   symlinkSync,
@@ -115,32 +116,35 @@ function run({
   gitConfig = [],
   template = "lib1",
   cli = false,
+  args = null,
 }) {
   const tpl =
     template === "lib2"
       ? getTemplate("lib2", { ...LIB, ...LIB2 })
       : getTemplate("lib1", LIB);
   const root = mkdtempSync(path.join(tmpdir(), "journey-"));
+  const realRoot = realpathSync(root);
   try {
-    cpSync(tpl.dir, root, { recursive: true });
-    for (const [k, v] of gitConfig) git(root, "config", k, v);
+    cpSync(tpl.dir, realRoot, { recursive: true });
+    for (const [k, v] of gitConfig) git(realRoot, "config", k, v);
     let baseSha = tpl.sha;
     if (Object.keys(base).length > 0) {
-      write(root, base);
-      git(root, "add", "-A");
-      git(root, "commit", "-q", "--allow-empty", "-m", "base-extra");
-      baseSha = git(root, "rev-parse", "HEAD");
+      write(realRoot, base);
+      git(realRoot, "add", "-A");
+      git(realRoot, "commit", "-q", "--allow-empty", "-m", "base-extra");
+      baseSha = git(realRoot, "rev-parse", "HEAD");
     }
-    change(root);
-    if (commit !== "none") git(root, "add", "-A");
-    if (commit === "commit") git(root, "commit", "-q", "--allow-empty", "-m", "change");
+    change(realRoot);
+    if (commit !== "none") git(realRoot, "add", "-A");
+    if (commit === "commit") git(realRoot, "commit", "-q", "-m", "change");
+    const cliArgs = args ?? ["--base", baseSha];
     const r = cli
       ? (() => {
           const spawned = spawnSync(
             process.execPath,
-            [SCRIPT, "--base", baseSha],
+            [SCRIPT, ...cliArgs],
             {
-              cwd: root,
+              cwd: realRoot,
               encoding: "utf8",
             },
           );
@@ -150,7 +154,7 @@ function run({
             stderr: spawned.stderr,
           };
         })()
-      : runJourneyCheck(["--base", baseSha], root);
+      : runJourneyCheck(cliArgs, realRoot);
     const lines = r.stdout.split("\n");
     return {
       code: r.code,
@@ -169,7 +173,7 @@ const add = (files) => (root) => write(root, files);
 const has = (r, rule, where) =>
   r.found.some((l) => l.includes(` ${rule} `) && (!where || l.includes(where)));
 
-test("CLI entrypoint exits 0 on a clean journey and 1 on a finding", () => {
+test("CLI entrypoint exits 0 on a clean journey, 1 on a finding, and 2 on bad options", () => {
   const pass = run({
     cli: true,
     change: add({
@@ -187,6 +191,14 @@ test("CLI entrypoint exits 0 on a clean journey and 1 on a finding", () => {
   });
   assert.equal(fail.code, 1, fail.out);
   assert.ok(has(fail, "goto", "cli-fail.spec.ts:5"), fail.out);
+  const badOpt = run({
+    cli: true,
+    commit: "none",
+    change: () => {},
+    args: ["--bogus"],
+  });
+  assert.equal(badOpt.code, 2, badOpt.out);
+  assert.match(badOpt.out, /unknown option --bogus/);
 });
 
 test("a new test that signs in through the page and clicks through passes", () => {
