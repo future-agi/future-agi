@@ -254,7 +254,12 @@ class TestTheBuilderMessage:
         assert command.payload["_origin"] == "fix"
         assert command.payload["_fix_run_id"] == str(fix_run.id)
         assert f"1. {PARENT}: refunded" in command.content
-        assert "<parent key>-var1, <parent key>-var2, <parent key>-var3" in (
+        assert (
+            "<parent key>-var1, <parent key>-var2, <parent key>-var3,"
+            " <parent key>-var4, <parent key>-var5, <parent key>-var6"
+            in command.content
+        )
+        assert "Add 6 new scenarios: 6 variations of each of the 1 scenarios" in (
             command.content
         )
         assert "Write every variation in this turn" not in command.content
@@ -917,9 +922,9 @@ class TestTheStepsTime:
 
     @pytest.mark.parametrize(
         ("environment_seconds", "minutes"),
-        # The builder's 60, the run's own limit, and the 15-minute grace. The failing case
-        # and its three variations take at least 4 x 6 minutes.
-        [(600, 60 + 24 + 15), (3 * 3600, 60 + 180 + 15)],
+        # The builder's 60, the run's own limit, and the 15-minute grace. At floor 4,
+        # 1 failing case oversamples to 6 variations, so the check run takes at least 7 x 6 min.
+        [(600, 60 + 42 + 15), (3 * 3600, 60 + 180 + 15)],
     )
     def test_before_its_run_it_is_the_limit_that_run_will_get(
         self, environment, fix_run, environment_seconds, minutes
@@ -1698,7 +1703,7 @@ class TestVariationsProgress:
         initial = variations_progress(fix_run)
         assert initial is not None
         assert initial.phase == "writing"
-        assert initial.target_count == 3
+        assert initial.target_count == 6
         assert initial.submitted_count == 0
         assert initial.written_count == 0
         assert initial.check_total == 0
@@ -1759,7 +1764,7 @@ class TestVariationsProgress:
         during = variations_progress(fix_run)
         assert during is not None
         assert during.phase == "writing"
-        assert during.target_count == 3
+        assert during.target_count == 6
         assert during.submitted_count == 2
         assert 180 <= during.elapsed_seconds <= 200
 
@@ -1776,7 +1781,7 @@ class TestVariationsProgress:
             digest="sha256:" + f"{1:064d}",
             emitted_at=turn_at,
         )
-        for seq in range(2, 7):
+        for seq in range(2, 10):
             HostedHarnessConversationEvent.no_workspace_objects.create(
                 event_id=f"var-clamp-{fix_run.id}-tool-{seq}",
                 conversation=conv,
@@ -1788,8 +1793,8 @@ class TestVariationsProgress:
             )
         progress = variations_progress(fix_run)
         assert progress is not None
-        assert progress.target_count == 3
-        assert progress.submitted_count == 3
+        assert progress.target_count == 6
+        assert progress.submitted_count == 6
 
     def test_tracks_checking_progress_and_handles_deleted_source_run(
         self, environment, fix_run, storage
@@ -1801,7 +1806,7 @@ class TestVariationsProgress:
         before = variations_progress(fix_run)
         assert before is not None
         assert before.phase == "checking"
-        assert before.target_count == 3
+        assert before.target_count == 6
         assert before.written_count == 3
         assert before.submitted_count == 0
         assert before.check_total == check_run.scenario_count
@@ -1835,7 +1840,7 @@ class TestVariationsProgress:
         )
         after_delete = preloaded[fix_run.id]
         assert after_delete is not None
-        assert after_delete.target_count == 3
+        assert after_delete.target_count == 6
         assert after_delete.checked_count == 2
 
 
@@ -1849,3 +1854,275 @@ def test_budget_stops_variations_before_starting_the_engine(fix_run):
     assert fix_run.failure["code"] == "fix_budget_exhausted"
     assert fix_run.sandbox_attempt == 0
     assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
+
+
+class TestDynamicOversamplingFlow:
+    """End-to-end variation lifecycle at the real floor of 12 across n=3,4,5,6 failing cases:
+    launch options -> launch -> builder prompt -> landing/parser cap -> progress target_count
+    -> variation check run -> settling with realistic partial reproduction rates."""
+
+    def _suite_env(self, user, workspace, storage, count):
+        from simulate.services.harness_versioning.versions import record_authoring
+
+        names = [f"case-{idx}" for idx in range(1, count + 1)]
+        documents = [_scenario(name, sub_goals=["refunded"]) for name in names]
+        body = _authoring(
+            names,
+            **{
+                "scenarios.json": json.dumps(documents),
+                **{
+                    f"scenarios/{one['name']}/scenario.json": json.dumps(one)
+                    for one in documents
+                },
+            },
+        )
+        env = _environment(user, workspace, f"oversample-env-{count}", storage)
+        record_authoring(env, body, origin="manual", user=user)
+        env.refresh_from_db()
+        prove_pair(env)
+        return env, names
+
+    def _builder_save_multi(self, env, parents, numbers):
+        files = archives.compose(
+            drafts.piece_files(env, "environment", env.environment_version),
+            drafts.piece_files(env, "suite", env.suite_version),
+        )
+        documents = json.loads(files["scenarios.json"])
+        for parent in parents:
+            for n in numbers:
+                written = f"{parent}-var{n}"
+                document = {
+                    "name": written,
+                    "scenario_key": written,
+                    "folder": f"scenarios/{written}",
+                    "instruction": f"variation {n} of {parent}",
+                    "tests": "t",
+                    "sub_goals": ["refunded"],
+                }
+                documents.append(document)
+                files[f"scenarios/{written}/scenario.json"] = json.dumps(
+                    document
+                ).encode()
+                files[f"scenarios/{written}/ready.py"] = (
+                    b"def ready(world):\n    return 1\n"
+                )
+        files["scenarios.json"] = json.dumps(documents).encode()
+        return archives.pack_archive(files)
+
+    def test_refuses_two_failing_cases_even_with_oversampling(
+        self, user, workspace, storage, settings
+    ):
+        from simulate.selectors.agent_fix import launch_options
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        env, names = self._suite_env(user, workspace, storage, 3)
+        run = _run(env, keys=names)
+        _receipts(
+            run,
+            {
+                names[0]: {"refunded": False},
+                names[1]: {"refunded": False},
+                names[2]: {"refunded": True},
+            },
+        )
+        options = launch_options(run)
+        assert options.limits.scenarios_min == 3
+        assert options.limits.variations_per_case == 3
+        assert options.limits.variations_per_case_max == 6
+        assert options.limits.verified_cases_min == 6
+
+        with pytest.raises(HostedHarnessError) as refused:
+            launch_fix_run(
+                run,
+                target_scenario_keys=names[:2],
+                surfaces=[Surface.PROMPT],
+                locked_paths=[],
+                budget_usd=5.0,
+                max_minutes=30,
+                user=user,
+            )
+        assert refused.value.code == "fix_targets_too_few"
+
+    @pytest.mark.parametrize(
+        ("failing_count", "expected_per_case", "needed_var_failures"),
+        [
+            # n=3: 6 each (18 written), 9/18 = 50% repro clears 12
+            (3, 6, 9),
+            # n=4: 5 each (20 written), 8/20 = 40% repro clears 12
+            (4, 5, 8),
+            # n=5: 4 each (20 written), 7/20 = 35% repro clears 12 (solves 0650998f)
+            (5, 4, 7),
+            # n=6: 3 each (18 written), 6/18 = 33.3% repro clears 12 (unchanged)
+            (6, 3, 6),
+        ],
+    )
+    def test_full_variation_lifecycle_oversamples_and_settles(
+        self,
+        user,
+        workspace,
+        storage,
+        settings,
+        failing_count,
+        expected_per_case,
+        needed_var_failures,
+    ):
+        from simulate.selectors.agent_fix import launch_options
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        total_suite = failing_count + 2
+        env, names = self._suite_env(user, workspace, storage, total_suite)
+        failing_keys = names[:failing_count]
+        passing_keys = names[failing_count:]
+        run = _run(env, keys=names)
+        _receipts(
+            run,
+            {
+                **{key: {"refunded": False} for key in failing_keys},
+                **{key: {"refunded": True} for key in passing_keys},
+            },
+        )
+        expected_total_vars = failing_count * expected_per_case
+
+        # 1. Launch options expose limits and pass total_suite + oversampled variations to default_max_minutes.
+        with patch(
+            "simulate.selectors.agent_fix.default_max_minutes",
+            side_effect=lambda cases: cases,
+        ):
+            options = launch_options(run)
+        assert options.limits.scenarios_min == 3
+        assert options.limits.cases_min == 12
+        assert options.limits.variations_per_case == 3
+        assert options.limits.variations_per_case_max == 6
+        assert options.limits.verified_cases_min == 6
+        assert options.defaults.max_minutes == total_suite + expected_total_vars
+
+        # 2. Launch Epoch locks variations_per_case and passes total_suite + oversampled variations to default_max_minutes.
+        with patch(
+            "simulate.services.agent_fix_runs.default_max_minutes",
+            side_effect=lambda cases: cases,
+        ):
+            fix_run = launch_fix_run(
+                run,
+                target_scenario_keys=failing_keys,
+                surfaces=[Surface.PROMPT],
+                locked_paths=[],
+                budget_usd=10.0,
+                max_minutes=None,
+                user=user,
+            )
+        assert fix_run.request["max_minutes"] == total_suite + expected_total_vars
+        assert fix_run.request["variations_pending"] is True
+        assert fix_run.request["variations_per_case"] == expected_per_case
+
+        # 3. Advance to writing: prompt asks for expected_per_case variations per parent.
+        assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+        fix_run.refresh_from_db()
+        command = _command(fix_run)
+        assert (
+            f"Add {expected_total_vars} new scenarios: {expected_per_case} variations"
+            f" of each of the {failing_count} scenarios" in command.content
+        )
+        expected_keys = ", ".join(
+            f"<parent key>-var{n}" for n in range(1, expected_per_case + 1)
+        )
+        assert f"- Key: {expected_keys}." in command.content
+        assert f"<parent key>-var{expected_per_case + 1}" not in command.content
+
+        # 4. Writing-phase progress reports dynamic target_count.
+        writing_progress = variations_progress(fix_run)
+        assert writing_progress is not None
+        assert writing_progress.phase == "writing"
+        assert writing_progress.target_count == expected_total_vars
+
+        # 5. Builder writes 1..(expected_per_case + 1); parser keeps 1..expected_per_case only.
+        body = self._builder_save_multi(
+            env, failing_keys, range(1, expected_per_case + 2)
+        )
+        _land(fix_run, storage, body)
+        private = _private(fix_run)
+        landed = private.documents["variations"]
+        assert len(landed) == expected_total_vars
+        tag = fix_run.id.hex[:8]
+        for parent in failing_keys:
+            for n in range(1, expected_per_case + 1):
+                assert landed[f"{parent}-fix{tag}-v{n}"] == parent
+            assert f"{parent}-fix{tag}-v{expected_per_case + 1}" not in landed
+
+        # 6. Check run starts with all failing parents + all oversampled variations.
+        check_run = _base_run(fix_run)
+        fix_run.refresh_from_db()
+        assert check_run.scenario_count == failing_count + expected_total_vars
+        checking_progress = variations_progress(fix_run)
+        assert checking_progress is not None
+        assert checking_progress.phase == "checking"
+        assert checking_progress.target_count == expected_total_vars
+        assert checking_progress.written_count == expected_total_vars
+        assert checking_progress.check_total == failing_count + expected_total_vars
+
+        # 7. Check run finishes with only needed_var_failures variations failing; settles DONE!
+        landed_keys = list(landed)
+        failed_vars = set(landed_keys[:needed_var_failures])
+        _receipts(
+            check_run,
+            {
+                key: {"refunded": not (key in failing_keys or key in failed_vars)}
+                for key in check_run.payload["metadata"]["selected_scenario_keys"]
+            },
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=check_run.id).update(
+            state="completed"
+        )
+        assert variations.advance(str(fix_run.id)) == VariationsStep.DONE
+        fix_run.refresh_from_db()
+        settled = FixRequest.model_validate(fix_run.request)
+        assert settled.variations_pending is False
+        assert len(settled.target_scenario_keys) == 12
+        assert len(settled.variation_parents) == needed_var_failures
+
+    def test_pre_deploy_request_without_variations_per_case_stays_at_three(
+        self, user, workspace, storage, settings
+    ):
+        """A fix launched before oversampling (no variations_per_case in request) keeps
+        base 3 per case across prompt, progress, minutes, and landing even at n=5/floor=12."""
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        env, names = self._suite_env(user, workspace, storage, 6)
+        failing_keys = names[:5]
+        run = _run(env, keys=names)
+        _receipts(
+            run,
+            {
+                **{key: {"refunded": False} for key in failing_keys},
+                names[5]: {"refunded": True},
+            },
+        )
+        fix_run = launch_fix_run(
+            run,
+            target_scenario_keys=failing_keys,
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=10.0,
+            max_minutes=180,
+            user=user,
+        )
+        # Simulate a pre-deploy FixRequest row that has no variations_per_case key.
+        legacy_request = {
+            k: v for k, v in fix_run.request.items() if k != "variations_per_case"
+        }
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            request=legacy_request
+        )
+        fix_run.refresh_from_db()
+
+        assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+        fix_run.refresh_from_db()
+        command = _command(fix_run)
+        assert "Add 15 new scenarios: 3 variations of each of the 5 scenarios" in (
+            command.content
+        )
+        progress = variations_progress(fix_run)
+        assert progress is not None
+        assert progress.target_count == 15
+
+        body = self._builder_save_multi(env, failing_keys, range(1, 5))
+        _land(fix_run, storage, body)
+        assert len(_private(fix_run).documents["variations"]) == 15

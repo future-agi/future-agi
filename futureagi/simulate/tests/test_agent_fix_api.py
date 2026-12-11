@@ -1452,6 +1452,7 @@ class TestUserApi:
             "scenarios_min": 1,
             "cases_min": 1,
             "variations_per_case": 3,
+            "variations_per_case_max": 6,
             "verified_cases_min": 6,
             "scenarios_max": 200,
         }
@@ -5097,3 +5098,191 @@ def test_relaunched_candidates_serialize_sequential_display_numbers(
     second = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, attempt=102)
     standalone = AgentFixCandidateSerializer(second).data
     assert (standalone["attempt"], standalone["display_number"]) == (102, 2)
+
+
+def test_oversampled_variations_http_api_e2e_flow(
+    auth_client, user, workspace, storage, settings, django_capture_on_commit_callbacks
+):
+    """HTTP API E2E proof on real Postgres + Redis: launch-options -> POST launch ->
+    variation prompt (4 each for n=5 at floor=12) -> GET detail target_count=20 ->
+    land v1..v4 (v5 ignored) -> check run -> settle DONE with 7/20 failing variations."""
+    from simulate.services import agent_fix_variations as fix_variations
+    from simulate.services.harness_versioning import archives, drafts
+    from simulate.services.hosted_harness_conversation import (
+        promote_conversation_checkpoint,
+    )
+    from simulate.temporal.types.agent_fix import VariationsStep
+    from simulate.tests.test_harness_versioning_record import _authoring, _scenario
+    from simulate.tests.test_hosted_harness_conversation import (
+        _put_conversation_checkpoint,
+    )
+
+    settings.AGENT_FIX_MIN_FAILING_CASES = 12
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+
+    names = [f"api-case-{idx}" for idx in range(1, 8)]
+    documents = [_scenario(name, sub_goals=["refunded"]) for name in names]
+    body = _authoring(
+        names,
+        **{
+            "scenarios.json": json.dumps(documents),
+            **{
+                f"scenarios/{one['name']}/scenario.json": json.dumps(one)
+                for one in documents
+            },
+        },
+    )
+    env = _environment(user, workspace, "api-oversample-env", storage)
+    record_authoring(env, body, origin="manual", user=user)
+    env.refresh_from_db()
+    prove_pair(env)
+
+    failing_keys = names[:5]
+    run = _run(env, keys=names, key="api-oversample-source")
+    _receipts(
+        run,
+        {
+            **{key: {"refunded": False} for key in failing_keys},
+            **{key: {"refunded": True} for key in names[5:]},
+        },
+    )
+
+    # 1. GET /launch-options/ exposes base + max variation limits and passes oversampled count to default_max_minutes
+    with patch(
+        "simulate.selectors.agent_fix.default_max_minutes",
+        side_effect=lambda cases: cases,
+    ):
+        opts_resp = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+    assert opts_resp.status_code == 200, opts_resp.content
+    opts = opts_resp.json()
+    assert opts["limits"]["scenarios_min"] == 3
+    assert opts["limits"]["cases_min"] == 12
+    assert opts["limits"]["variations_per_case"] == 3
+    assert opts["limits"]["variations_per_case_max"] == 6
+    assert opts["limits"]["verified_cases_min"] == 6
+    assert opts["defaults"]["max_minutes"] == len(names) + 20
+
+    # 2. POST / launches Epoch with 5 failing targets and oversampled default max_minutes
+    with patch(
+        "simulate.services.agent_fix_runs.default_max_minutes",
+        side_effect=lambda cases: cases,
+    ):
+        launch_resp = auth_client.post(
+            f"{BASE}/",
+            data=json.dumps(
+                {
+                    "source_run_id": str(run.test_execution_id),
+                    "target_scenario_keys": failing_keys,
+                    "protected_scenario_keys": names[5:],
+                    "surfaces": ["prompt"],
+                    "budget_credits": 1000,
+                }
+            ),
+            content_type="application/json",
+        )
+    assert launch_resp.status_code == 201, launch_resp.content
+    fix_id = launch_resp.json()["id"]
+    assert launch_resp.json()["request"]["max_minutes"] == len(names) + 20
+
+    # 3. Advance to writing and verify prompt + HTTP detail target_count == 20
+    with patch(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+    ):
+        assert fix_variations.advance(fix_id) == VariationsStep.WRITING
+
+    cmd = HostedHarnessConversationMessage.no_workspace_objects.get(
+        conversation__job_id=env.id,
+        client_request_id=f"fix-{fix_id}-variations",
+    )
+    assert (
+        "Add 20 new scenarios: 4 variations of each of the 5 scenarios" in cmd.content
+    )
+    assert "<parent key>-var4" in cmd.content
+    assert "<parent key>-var5" not in cmd.content
+
+    detail_writing = auth_client.get(f"{BASE}/{fix_id}/").json()
+    assert detail_writing["variations_progress"]["phase"] == "writing"
+    assert detail_writing["variations_progress"]["target_count"] == 20
+
+    # 4. Builder writes var1..var5 per parent; landing accepts only var1..var4 (20 total)
+    files = archives.compose(
+        drafts.piece_files(env, "environment", env.environment_version),
+        drafts.piece_files(env, "suite", env.suite_version),
+    )
+    docs = json.loads(files["scenarios.json"])
+    for parent in failing_keys:
+        for num in range(1, 6):
+            written = f"{parent}-var{num}"
+            doc = {
+                "name": written,
+                "scenario_key": written,
+                "folder": f"scenarios/{written}",
+                "instruction": f"variant {num} of {parent}",
+                "tests": "t",
+                "sub_goals": ["refunded"],
+            }
+            docs.append(doc)
+            files[f"scenarios/{written}/scenario.json"] = json.dumps(doc).encode()
+            files[f"scenarios/{written}/ready.py"] = (
+                b"def ready(world):\n    return 1\n"
+            )
+    files["scenarios.json"] = json.dumps(docs).encode()
+    HostedHarnessConversationEvent.no_workspace_objects.create(
+        event_id=f"turn-{cmd.id}",
+        conversation=cmd.conversation,
+        sequence=1001,
+        kind="turn_completed",
+        payload={"command_message_id": str(cmd.id), "outcome": "success"},
+        digest="sha256:" + "e" * 64,
+        emitted_at=timezone.now(),
+    )
+    obj_key, digest = _put_conversation_checkpoint(
+        cmd.conversation, storage, archives.pack_archive(files)
+    )
+    promote_conversation_checkpoint(
+        cmd.conversation,
+        object_key=obj_key,
+        digest=digest,
+        sequence=1,
+        expected_revision=cmd.payload["_environment_revision"],
+        command=cmd,
+    )
+
+    # 5. Start check run and verify HTTP checking progress (target=20, written=20, total=25)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert fix_variations.advance(fix_id) == VariationsStep.CHECKING
+
+    detail_checking = auth_client.get(f"{BASE}/{fix_id}/").json()
+    assert detail_checking["variations_progress"]["phase"] == "checking"
+    assert detail_checking["variations_progress"]["target_count"] == 20
+    assert detail_checking["variations_progress"]["written_count"] == 20
+    assert detail_checking["variations_progress"]["check_total"] == 25
+
+    # 6. Complete check run with 7/20 variations failing (35% repro -> 5 + 7 = 12) and settle DONE
+    check_run = HostedHarnessJob.no_workspace_objects.get(
+        fix_run_id=fix_id, fix_label="variations"
+    )
+    fix_run = AgentFixRun.no_workspace_objects.get(id=fix_id)
+    landed_vars = list(fix_run.suite_version.documents["variations"])
+    assert len(landed_vars) == 20
+    failed_vars = set(landed_vars[:7])
+    _receipts(
+        check_run,
+        {
+            key: {"refunded": not (key in failing_keys or key in failed_vars)}
+            for key in check_run.payload["metadata"]["selected_scenario_keys"]
+        },
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=check_run.id).update(
+        state="completed"
+    )
+    assert fix_variations.advance(fix_id) == VariationsStep.DONE
+    fix_run.refresh_from_db()
+    assert fix_run.request["variations_pending"] is False
+    assert len(fix_run.request["target_scenario_keys"]) == 12
+    assert len(fix_run.request["variation_parents"]) == 7

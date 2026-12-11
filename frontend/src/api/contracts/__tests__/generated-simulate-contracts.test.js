@@ -141,6 +141,13 @@ describe("generated launch options contract", () => {
     expect(SimulateApiAgentFixRunsLaunchOptionsResponse.parse(body)).toEqual(
       body,
     );
+    const withMax = {
+      ...body,
+      limits: { ...body.limits, variations_per_case_max: 6 },
+    };
+    expect(SimulateApiAgentFixRunsLaunchOptionsResponse.parse(withMax)).toEqual(
+      withMax,
+    );
   });
 });
 
