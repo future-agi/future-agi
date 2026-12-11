@@ -23,20 +23,11 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.tests.sandbox_reads import reading_exec
 
 
-class _FakeSandboxFS:
-    def __init__(self, files: dict[str, bytes]) -> None:
-        self._files = dict(files)
-
-    def download_file(self, path: str, timeout: int = 30) -> bytes:
-        if path not in self._files:
-            raise FileNotFoundError(path)
-        return self._files[path]
-
-
 def _make_sandbox(files: dict[str, bytes]) -> SimpleNamespace:
-    # Progress documents are read through bounded execs, not downloads.
+    # Progress documents are read through bounded execs. The file system
+    # offers no download, so a whole-file read fails the test.
     return SimpleNamespace(
-        fs=_FakeSandboxFS(files),
+        fs=SimpleNamespace(),
         process=SimpleNamespace(exec=reading_exec(files)),
     )
 

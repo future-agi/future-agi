@@ -250,7 +250,6 @@ def test_lock_persists_unserved_from_certify_report(
         process=SimpleNamespace(exec=lambda *_a, **_kw: SimpleNamespace(exit_code=0)),
         fs=SimpleNamespace(
             upload_file=lambda *_a, **_kw: None,
-            download_file=lambda *_a, **_kw: b"tar",
             download_file_stream=lambda *_a, **_kw: iter([b"tar"]),
         ),
     )

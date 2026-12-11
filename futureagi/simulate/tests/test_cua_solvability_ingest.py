@@ -21,16 +21,6 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.tests.sandbox_reads import reading_exec
 
 
-class _FakeSandboxFS:
-    def __init__(self, files: dict[str, bytes]) -> None:
-        self._files = dict(files)
-
-    def download_file(self, path: str, timeout: int = 30) -> bytes:
-        if path not in self._files:
-            raise FileNotFoundError(path)
-        return self._files[path]
-
-
 def test_solvability_step_added_only_for_non_live_cua_jobs(settings) -> None:
     cua_job = SimpleNamespace(
         stage_outputs=[
@@ -122,9 +112,10 @@ def test_sync_stores_coverage_archives_impossible_once_per_digest_and_chunks(
             proc_doc
         ).encode("utf-8")
     }
-    # Progress documents are read through bounded execs, not downloads.
+    # Progress documents are read through bounded execs. The file system
+    # offers no download, so a whole-file read fails the test.
     sandbox = SimpleNamespace(
-        fs=_FakeSandboxFS(files),
+        fs=SimpleNamespace(),
         process=SimpleNamespace(exec=reading_exec(files)),
     )
 
