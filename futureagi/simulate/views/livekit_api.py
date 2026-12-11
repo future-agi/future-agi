@@ -21,6 +21,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+import jwt
 import structlog
 from django.conf import settings
 from drf_yasg import openapi
@@ -1338,6 +1339,17 @@ class LiveKitWebhookView(AsyncAPIView):
             event = receiver.receive(
                 body=request.body.decode("utf-8"),
                 auth_token=token,
+            )
+        except jwt.exceptions.PyJWTError as exc:
+            logger.warning(
+                "livekit_webhook_verification_failed",
+                error_type=type(exc).__name__,
+                error_msg=str(exc),
+            )
+            return _gm.custom_error_response(
+                status.HTTP_401_UNAUTHORIZED,
+                f"Webhook verification failed: {type(exc).__name__}: {exc}",
+                code="not_authenticated",
             )
         except Exception as exc:
             logger.exception(
