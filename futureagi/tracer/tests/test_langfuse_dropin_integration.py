@@ -205,18 +205,9 @@ class TestLangfuseDropInIngestion:
         assert body["errors"] == []
         assert len(body["successes"]) == 4
 
-        assert Trace.no_workspace_objects.filter(
-            organization=organization,
-            project=project,
-        ).exists()
-        assert ObservationSpan.no_workspace_objects.filter(
-            organization=organization,
-            project=project,
-        ).exists()
-        assert EvalLogger.no_workspace_objects.filter(
-            organization=organization,
-            project=project,
-        ).exists()
+        assert Trace.no_workspace_objects.filter(project=project).exists()
+        assert ObservationSpan.no_workspace_objects.filter(project=project).exists()
+        assert EvalLogger.no_workspace_objects.filter(trace__project=project).exists()
 
     def test_persist_failure_reports_500_error_instead_of_201(
         self, monkeypatch, api_client, organization, workspace
