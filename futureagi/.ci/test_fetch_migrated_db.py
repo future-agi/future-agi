@@ -43,6 +43,7 @@ RERUN = {"started": "2026-11-02T00:00:00Z", "finished": "2026-11-03T00:00:00Z"}
 # A merge group into dev runs Backend CI through the queue entrypoint, whose
 # calling job prefixes every called job's name.
 QUEUE = ".github/workflows/backend-queue-ci.yml"
+MAIN_QUEUE_HEAD = "gh-readonly-queue/main/pr-1-" + "a" * 40
 QUEUE_HEAD = "gh-readonly-queue/dev/pr-1-" + "a" * 40
 QUEUE_JOB = "backend / " + DUMP_JOB
 # A real merge group's run, jobs and plan hand-off artifact (fields read only).
@@ -212,26 +213,37 @@ class EligibleRunTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(fetcher.rejected(run, "owner/repo", **good), reasons)
                 self.assertFalse(fetcher.eligible(run, "owner/repo", **good))
-        # Another workflow's dumps: its own path and job, and dev pushes only.
+        # E2E workflow dumps: its own path and unprefixed shard-3 job, from dev
+        # pushes and fork-free dev merge groups.
         good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
         run = run_row(1, path=E2E)
         self.assertEqual(fetcher.rejected(run, "owner/repo", E2E, **good), [])
+        queue_run = run_row(1, path=E2E, event="merge_group", head_branch=QUEUE_HEAD)
+        self.assertEqual(fetcher.rejected(queue_run, "owner/repo", E2E, **good), [])
+        self.assertTrue(fetcher.eligible(queue_run, "owner/repo", E2E, **good))
         for change, reasons in (
             ({"path": fetcher.WORKFLOW}, ["other workflow"]),
-            ({"event": "pull_request"}, ["not a push"]),
+            ({"event": "pull_request"}, ["not a push or merge group"]),
             ({"head_branch": "main"}, ["not dev"]),
             (
                 {"event": "pull_request", "head_branch": "main", "conclusion": None},
-                ["not a push", "not dev"],
+                ["not a push or merge group", "not dev"],
             ),
-            # E2E trusts no merge group, its own or the backend queue's.
             (
-                {"event": "merge_group", "head_branch": QUEUE_HEAD},
-                ["not a push", "not dev"],
+                {"event": "merge_group", "head_branch": MAIN_QUEUE_HEAD},
+                ["not a dev merge group"],
+            ),
+            (
+                {
+                    "event": "merge_group",
+                    "head_branch": QUEUE_HEAD,
+                    "head_repository": {"full_name": "fork/repo"},
+                },
+                ["fork or other repository"],
             ),
             (
                 {"event": "merge_group", "head_branch": QUEUE_HEAD, "path": QUEUE},
-                ["not a push", "not dev", "other workflow"],
+                ["other workflow"],
             ),
         ):
             run = run_row(1, **{"path": E2E, **change})
@@ -240,6 +252,16 @@ class EligibleRunTest(unittest.TestCase):
                     fetcher.rejected(run, "owner/repo", E2E, **good), reasons
                 )
                 self.assertFalse(fetcher.eligible(run, "owner/repo", E2E, **good))
+        # A backend-prefixed job never vouches for an E2E merge-group dump.
+        prefixed = {
+            "jobs": [job(1, "backend / " + E2E_JOB)],
+            "producer": STANDALONE,
+            "artifact": SAVED,
+        }
+        self.assertEqual(
+            fetcher.rejected(queue_run, "owner/repo", E2E, **prefixed),
+            ["producer job not found"],
+        )
 
     def test_each_refusal_by_the_dump_job_is_a_fixed_token(self):
         unreadable = "producer jobs unreadable"
@@ -314,7 +336,7 @@ class EligibleRunTest(unittest.TestCase):
         # the two cannot drift.
         for workflow, producer, name, accepted in (
             (fetcher.WORKFLOW, BACKEND, DUMP_JOB, 78),
-            (E2E, STANDALONE, E2E_JOB, 12),
+            (E2E, STANDALONE, E2E_JOB, 24),
             (E2E, None, E2E_JOB, 0),
         ):
             variants = {
@@ -366,10 +388,10 @@ class EligibleRunTest(unittest.TestCase):
             # Not a vacuous match: a trusted run of this repository and
             # workflow (the backend's pushes and pull requests on any of the
             # three branches and its dev merge groups through the queue
-            # entrypoint, E2E's dev pushes), any run status or conclusion, any
-            # list with one good dump job (in a merge group only its prefixed
-            # name, elsewhere only the plain one), and only the dump saved
-            # while that job ran.
+            # entrypoint, E2E's dev pushes and dev merge groups), any run
+            # status or conclusion, any list with one good dump job (in a
+            # backend merge group only its prefixed name, elsewhere only the
+            # plain one), and only the dump saved while that job ran.
             self.assertEqual(count, accepted, workflow)
 
 
@@ -597,8 +619,47 @@ class AnotherWorkflowTest(unittest.TestCase):
             fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
         self.assertEqual(calls, [listing])
         self.assertIn(
-            "| 31 | 301 | - | other | - | - | not dev |", caught.exception.summary
+            "| 31 | 301 | - | other | - | - | not dev or dev merge group |",
+            caught.exception.summary,
         )
+
+    def test_e2e_fetches_dump_from_dev_merge_group(self):
+        raw = record(recipe=(E2E_NAME + "-pg160004\n").encode())
+        workflow_run = {
+            "id": 301,
+            "head_branch": QUEUE_HEAD,
+            "repository_id": 7,
+            "head_repository_id": 7,
+        }
+        responses = {
+            f"{API}/artifacts?name={E2E_NAME}&per_page=100": {
+                "artifacts": [
+                    {
+                        **artifact(31, 301, raw, 3, workflow_run=workflow_run),
+                        "name": E2E_NAME,
+                    }
+                ]
+            },
+            f"{API}/runs/301": run_row(
+                301, path=E2E, event="merge_group", head_branch=QUEUE_HEAD
+            ),
+            jobs_at(301): done(301, E2E_JOB),
+            f"{API}/artifacts/31/zip": raw,
+        }
+        self.enterContext(
+            mock.patch.object(
+                fetcher,
+                "api",
+                lambda endpoint: (
+                    responses[endpoint]
+                    if isinstance(responses[endpoint], bytes)
+                    else json.dumps(responses[endpoint]).encode()
+                ),
+            )
+        )
+        recipe, source = fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
+        self.assertEqual(recipe, E2E_NAME + "-pg160004")
+        self.assertIn("run `301`", source)
 
     def test_a_run_of_any_other_workflow_is_not_eligible(self):
         good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
@@ -1777,6 +1838,48 @@ class AncestorTest(unittest.TestCase):
             if path.is_file():
                 with self.subTest(path.name):
                     self.assertNotIn("DJANGO_SETTINGS_MODULE", path.read_text())
+
+    def test_ee_loader_changes_outside_migrate_slice_keep_backend_ancestor(self):
+        ee_loader = (
+            "import os\n\n"
+            'CLOUD_DEPLOYMENTS = frozenset({"us", "eu"})\n'
+            'USAGE_TEMPORAL_MODULES = ("ee.usage",)\n\n'
+            "def has_ee():\n"
+            '    return os.getenv("OSS") != "true"\n\n'
+            "def api_schema_public():\n"
+            "    return not has_ee()\n"
+        )
+        base_files = {
+            "futureagi/tfc/settings/test.py": "from tfc.settings.settings import *\n",
+            "futureagi/tfc/settings/settings.py": (
+                "from tfc.ee_loader import has_ee\n"
+                'INSTALLED_APPS = ["accounts"]\n'
+                'if has_ee(): INSTALLED_APPS.append("ee.usage")\n'
+            ),
+            "futureagi/tfc/ee_loader.py": ee_loader,
+            "futureagi/accounts/migrations/0001_initial.py": "1",
+        }
+        start = self.commit(base_files)
+        # Unrelated helper edit keeps ancestor for backend dump reuse too.
+        self.commit(
+            {
+                "futureagi/tfc/ee_loader.py": ee_loader.replace(
+                    "return not has_ee()", "return False"
+                ),
+                "futureagi/accounts/migrations/0002_a.py": "2",
+            }
+        )
+        found, _why = self.walk(start)
+        self.assertEqual(found, [(start, self.name_at(start))])
+        # Editing has_ee stops the walk fail-closed.
+        self.commit(
+            {
+                "futureagi/tfc/ee_loader.py": ee_loader.replace('"true"', '"1"'),
+            }
+        )
+        found, why = self.walk(start)
+        self.assertEqual(found, [])
+        self.assertIn("ee_loader.py", why)
 
     def test_no_more_keys_than_the_fetch_tries(self):
         start = self.commit({"futureagi/accounts/migrations/0001_initial.py": "1"})

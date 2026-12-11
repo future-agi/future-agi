@@ -15,6 +15,12 @@ from model_hub.utils.async_prompt_runner import run_template_async
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from model_hub.views.prompt_template import replace_ids_with_column_name_async
 from sockets.membership import user_socket_group
+from sockets.no_workspace import (
+    mark_socket,
+    refuse_marked_socket,
+    workspace_organization_id,
+)
+from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.workspace_access import NOT_FOUND, WorkspaceAccessGate
 
@@ -64,6 +70,10 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         self.session_uuid = str(uuid4())
         params = parse_qs(self.scope.get("query_string", b"").decode())
         self.workspace_id = params.get("workspace_id", [None])[0]
+
+        await mark_socket(self.scope, self.user, await self._socket_organization())
+        if await refuse_marked_socket(self):
+            return
 
         # The per-user group lets a logout or password reset close this socket
         # while it is idle.
@@ -147,6 +157,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
     # ------------------------------------------------------------------
     # Access resolution — the single gate.
     # ------------------------------------------------------------------
+
+    async def _socket_organization(self):
+        """The organization this socket acts in: the requested workspace's, as
+        every frame resolves it, else the one its credential selects."""
+        organization_id = await database_sync_to_async(workspace_organization_id)(
+            self.workspace_id
+        )
+        if organization_id is not None:
+            return organization_id
+        return await resolve_socket_organization(self.scope, self.user)
 
     def _access_gate(self):
         return WorkspaceAccessGate(

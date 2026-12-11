@@ -112,7 +112,13 @@ def _headers(token: str) -> dict[str, str]:
 
 def _json(response: requests.Response, *, code: str, message: str) -> object:
     if response.status_code != 200:
-        raise GitHubAppError(code, message, retryable=response.status_code >= 500)
+        rate_limited = (
+            response.status_code in (403, 429)
+            and _rate_limit_reset(response) is not None
+        )
+        raise GitHubAppError(
+            code, message, retryable=rate_limited or response.status_code >= 500
+        )
     try:
         return response.json()
     except ValueError as exc:
@@ -295,6 +301,15 @@ def _storage_workspace(
     if resolved is None:
         raise ValueError("An active workspace is required to connect GitHub.")
     return resolved
+
+
+def github_app_configured() -> bool:
+    """Whether GitHub App OAuth installation settings are configured."""
+    return bool(
+        _setting("GITHUB_APP_SLUG").strip()
+        and _setting("GITHUB_APP_CLIENT_ID").strip()
+        and _setting("GITHUB_APP_CLIENT_SECRET").strip()
+    )
 
 
 def start_github_install(
@@ -668,6 +683,44 @@ def _repositories_key(installation_id: str) -> str:
 
 def forget_repositories(installation_id: str) -> None:
     cache.delete(_repositories_key(installation_id))
+
+
+def installation_has_repository(
+    installation_id: str,
+    *,
+    repository: str = "",
+    repository_id: int | None = None,
+) -> bool:
+    """Whether ``installation_id`` grants access to this repository.
+
+    Reads cached installation repositories first and queries GitHub via
+    ``_installation_repositories`` on cache miss (populating the cache). Fails
+    safely to False on transient GitHub or config errors without caching
+    failures.
+    """
+    if not installation_id:
+        return False
+    target_name = repository.strip().lower()
+    try:
+        target_id = int(repository_id) if repository_id is not None else None
+    except (TypeError, ValueError):
+        target_id = None
+    if target_id is None and not target_name:
+        return False
+    try:
+        repositories = _installation_repositories(installation_id)
+    except GitHubAppError:
+        logger.warning(
+            "github_installation_repository_check_failed",
+            installation_id=installation_id,
+            exc_info=True,
+        )
+        return False
+    return any(
+        (target_id is not None and item.id == target_id)
+        or (target_name and item.full_name.lower() == target_name)
+        for item in repositories
+    )
 
 
 def _installation_suspended(installation_id: str) -> bool:

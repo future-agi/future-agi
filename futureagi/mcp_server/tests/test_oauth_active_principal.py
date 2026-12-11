@@ -606,10 +606,24 @@ async def _register(http, source):
     )
 
 
+# The registration tests connect from this proxy and list it in
+# AUTH_TRUSTED_PROXY_CIDRS, so X-Forwarded-For names each source.
+_PROXY = ("10.0.0.1", 50000)
+
+
+def _proxied_transport(monkeypatch):
+    return httpx.ASGITransport(app=_app(monkeypatch), client=_PROXY)
+
+
 class TestRegistrationLimit:
+    @pytest.fixture(autouse=True)
+    def _listed_proxy(self, settings, monkeypatch):
+        monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
+        settings.AUTH_TRUSTED_PROXY_CIDRS = f"{_PROXY[0]}/32"
+
     async def test_per_source_limit(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 2)
-        transport = httpx.ASGITransport(app=_app(monkeypatch))
+        transport = _proxied_transport(monkeypatch)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as http:
@@ -620,6 +634,20 @@ class TestRegistrationLimit:
 
         assert statuses == [201, 201, 429]
         assert other.status_code == 201
+
+    async def test_forwarded_header_names_no_source_without_a_listed_proxy(
+        self, monkeypatch, settings
+    ):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+        transport = _proxied_transport(monkeypatch)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            first = await _register(http, "203.0.113.7")
+            second = await _register(http, "198.51.100.4")
+
+        assert (first.status_code, second.status_code) == (201, 429)
 
     def test_each_tripped_limit_is_logged(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
@@ -662,7 +690,7 @@ class TestRegistrationLimit:
         assert int(response.headers["retry-after"]) > 0
 
     async def test_registered_client_records_its_source(self, monkeypatch):
-        transport = httpx.ASGITransport(app=_app(monkeypatch))
+        transport = _proxied_transport(monkeypatch)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as http:

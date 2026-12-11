@@ -28,6 +28,12 @@ func New(keyStore *authpkg.KeyStore, enabled bool) *Plugin {
 	}
 }
 
+// Authenticates reports whether this pipeline authenticates against the given
+// store. A scheduled replay must not dispatch into an anonymous pipeline.
+func (p *Plugin) Authenticates(store *authpkg.KeyStore) bool {
+	return p != nil && p.enabled && store != nil && p.keyStore == store
+}
+
 func (p *Plugin) Name() string  { return "auth" }
 func (p *Plugin) Priority() int { return 20 } // After IP ACL (10), before RBAC/budget/guardrails.
 
@@ -53,24 +59,37 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 
-	// Extract Bearer token from Authorization header.
-	// The header is stored in request context metadata by the handler.
-	authHeader := rc.Metadata["authorization"]
-	if authHeader == "" {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"Invalid or missing API key",
-		))
+	// Only an in-process scheduled replay has a bound key. Every update,
+	// revocation and key sync replaces the key object, so the key now stored
+	// under the bound id is compared with the bound one by identity (id,
+	// organization, hash), not by pointer. For a scheduled chat replay the
+	// handler usually reads the key as it is now before the pipeline runs, and
+	// refuses a key that is gone, changed or inactive as not authorized, which
+	// is terminal; this check then sees such a key only if it changed after
+	// that. The exception is a replay that a selected inspection policy
+	// inspects (input or output): the inspection preflight runs this plugin
+	// before the chat handler is reached, so this check is the first to see
+	// the key. A key that is gone or is no longer the bound identity gets a
+	// retryable 503 here: nothing is sent, the next attempt binds anew, and
+	// binding refuses a key that is still gone or changed as not authorized.
+	// An inactive key gets a 401, which is terminal.
+	apiKey := authpkg.ScheduledKey(ctx)
+	if apiKey != nil {
+		cur := p.keyStore.Get(apiKey.ID)
+		if cur == nil || cur.ID != apiKey.ID || cur.KeyHash != apiKey.KeyHash ||
+			cur.Metadata["org_id"] != apiKey.Metadata["org_id"] {
+			return pipeline.ResultError(models.ErrServiceUnavailable("Scheduled key identity could not be confirmed; try again"))
+		}
+		if !cur.IsActive() {
+			return pipeline.ResultError(models.ErrUnauthorized("API key is not active"))
+		}
+		// Identity is proven against the current key, so its current grants
+		// (models, IPs, providers, tools) apply, not the snapshot bound at the
+		// start of the attempt.
+		apiKey = cur
+	} else if rawKey := extractBearerToken(rc.Metadata["authorization"]); rawKey != "" {
+		apiKey = p.keyStore.Authenticate(rawKey)
 	}
-
-	rawKey := extractBearerToken(authHeader)
-	if rawKey == "" {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"Invalid or missing API key",
-		))
-	}
-
-	// Authenticate the key.
-	apiKey := p.keyStore.Authenticate(rawKey)
 	if apiKey == nil {
 		return pipeline.ResultError(models.ErrUnauthorized(
 			"Invalid or missing API key",

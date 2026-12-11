@@ -194,6 +194,28 @@ class TestInitiateInboundCall:
         assert result.provider_data["dispatch_id"] == "dispatch-123"
 
     @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("number", "expected"),
+        [
+            ("+6581234567", "+6581234567"),
+            ("+65 8123 4567", "+6581234567"),
+            ("(212) 555-0123", "+12125550123"),
+        ],
+    )
+    def test_sip_dials_normalized_number(
+        self, livekit_service, mock_lkapi, number, expected
+    ):
+        with patch.object(livekit_service, "_create_api", return_value=mock_lkapi):
+            livekit_service.initiate_inbound_call(
+                InboundCallInput(
+                    call_id="exec-dial", user_phone_number=number, system_prompt="Test."
+                )
+            )
+
+        request = mock_lkapi.sip.create_sip_participant.await_args.args[0]
+        assert request.sip_call_to == expected
+
+    @pytest.mark.unit
     def test_dispatches_agent_with_metadata(self, livekit_service, mock_lkapi):
         with patch.object(livekit_service, "_create_api", return_value=mock_lkapi):
             livekit_service.initiate_inbound_call(

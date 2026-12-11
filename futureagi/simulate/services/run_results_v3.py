@@ -58,6 +58,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_PASSED,
     NATIVE_FAILED,
     NATIVE_PASSED,
+    SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
@@ -79,6 +80,7 @@ from simulate.types import (
     worker_subject_id,
 )
 from simulate.utils.eval_summary import iter_live_eval_outputs
+from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -141,11 +143,14 @@ CALL_ROW_METADATA_KEYS = (
 
 
 def _number(value: Any) -> float | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    if isinstance(value, int | float) and math.isfinite(float(value)):
-        return float(value)
-    return None
+    try:
+        number = float(value)
+    except OverflowError:
+        # An integer no float can hold reads like any other invalid number.
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _csat_score(metrics: Any) -> float | None:
@@ -187,7 +192,9 @@ def _eval_outcome(
     status = str(eval_data.get("status") or "").strip().lower()
     if status in ERRORED_EVAL_STATUSES:
         return "error"
-    if status in {"pending", "skipped"}:
+    if status in SKIPPED_EVAL_STATUSES:
+        return "skipped"
+    if status == "pending":
         return None
     value = eval_data.get("output")
     if config is None:
@@ -204,13 +211,28 @@ def _eval_outcome(
     return judge_stored_eval(eval_data, _scoring_spec(config, specs)).outcome
 
 
+def _call_verdict(
+    eval_data: Any,
+    config: SimulateEvalConfig | None,
+    specs: dict[str, EvalScoringSpec] | None,
+) -> str | None:
+    """An eval's verdict as the call's outcome reads it: an eval whose input was
+    empty never ran, so the call is not scored without it."""
+    if (
+        isinstance(eval_data, dict)
+        and eval_data.get("reason_code") == REASON_INPUT_MISSING
+    ):
+        return "error"
+    return _eval_outcome(eval_data, config, specs)
+
+
 def _required_eval_outcomes(
     call: CallExecution,
     live_eval_configs: dict[str, SimulateEvalConfig],
     specs: dict[str, EvalScoringSpec] | None,
 ) -> set[str | None]:
     return {
-        _eval_outcome(data, config, specs)
+        _call_verdict(data, config, specs)
         for eval_id, data in iter_live_eval_outputs(
             call.eval_outputs, set(live_eval_configs)
         )
@@ -261,6 +283,7 @@ def call_outcome(
     if call.status != CallExecution.CallStatus.COMPLETED:
         return "inconclusive"
 
+    required: set[str | None] = set()
     if judged_by_required_evals(
         [eval_id for eval_id, one in live_eval_configs.items() if is_required(one)]
     ):
@@ -278,7 +301,11 @@ def call_outcome(
         if harness_outcome in HARNESS_INCONCLUSIVE:
             return "inconclusive"
         if harness_outcome in HARNESS_PASSED:
-            return "inconclusive" if "error" in required else "passed"
+            return (
+                "inconclusive"
+                if ("error" in required or "skipped" in required)
+                else "passed"
+            )
     verdicts = [
         verdict
         for eval_id, data in iter_live_eval_outputs(
@@ -286,7 +313,7 @@ def call_outcome(
         )
         # A worker's own check is shown beside the task's verdict, never part of the call's outcome.
         if not (isinstance(data, dict) and is_worker_subject(data.get("subject")))
-        and (verdict := _eval_outcome(data, live_eval_configs.get(str(eval_id)), specs))
+        and (verdict := _call_verdict(data, live_eval_configs.get(str(eval_id)), specs))
         is not None
     ]
     if harness_outcome in HARNESS_FAILED or "failed" in verdicts:
@@ -294,7 +321,7 @@ def call_outcome(
     # Platform evals arrive after the receipt; one that passed scores the call.
     if harness_outcome in HARNESS_NO_SCORE and "passed" not in verdicts:
         return "no_score"
-    if "error" in verdicts:
+    if "error" in verdicts or "skipped" in required:
         return "inconclusive"
     if harness_outcome in HARNESS_INCONCLUSIVE:
         return "inconclusive"

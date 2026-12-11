@@ -13,7 +13,7 @@ from ee.agenthub.deterministic_agent.prompts import (
     VALIDATION_PROMPT,
 )
 from ee.turing.client import TuringClient
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
@@ -194,7 +194,7 @@ class DeterministicAgent:
         self.llm: Optional[LLM] = None
 
         if self.is_turing_model:
-            self.turing_client = TuringClient()
+            self.turing_client = TuringClient(is_judge=True)
         else:
             # Route non-turing requests through the direct litellm wrapper.
             if self.model_config is not None:
@@ -268,6 +268,12 @@ class DeterministicAgent:
                     model=self.routing_model,
                     error=str(e),
                 )
+            if is_blank(result):
+                # A blank reply carries no verdict, as on the litellm path:
+                # only validation retries it, and nothing parses or repairs it.
+                if not retry_empty:
+                    raise EmptyCompletionError()
+                return ""
             logger.debug(
                 "deterministic_agent_stage_response",
                 stage=stage,
@@ -290,10 +296,11 @@ class DeterministicAgent:
                 response_format=response_format,
                 model=model,
             )
-        except EmptyCompletionError:
-            if not retry_empty:
+        except EmptyCompletionError as empty:
+            # Only validation retries an empty reply, and only one from the
+            # selected judge: an empty fallback reply must not rerun it.
+            if not retry_empty or empty.from_fallback:
                 raise
-            # Only validation retries an empty reply with the same judge.
             return ""
         except Exception as e:
             self._raise_user_facing_error(
@@ -939,6 +946,9 @@ Return ONLY the fixed JSON, nothing else.""",
             )
             return parsed_response
 
+        except EmptyCompletionError:
+            # An empty fallback reply in a parse retry is not a parse failure.
+            raise
         except Exception as e:
             # Attempt one JSON-repair pass if parsing fails.
             logger.exception(

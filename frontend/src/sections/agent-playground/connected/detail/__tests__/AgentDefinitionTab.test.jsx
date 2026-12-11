@@ -16,6 +16,7 @@ import {
   CODE_VERSION_DETAIL,
   HOSTED_AGENT_DETAIL,
   HOSTED_VERSION_DETAIL,
+  MULTI_AGENT_STORED_AGENT,
   OBSERVABILITY_REFUSED,
   STORED_AGENT,
 } from "src/api/agents/_fixtures/agentDetail";
@@ -458,6 +459,68 @@ describe("AgentDefinitionTab", () => {
     expect(screen.getByText("+14155550199")).toBeInTheDocument();
     expect(screen.queryByText("uber_voice_agent")).toBeNull();
     expect(screen.queryByText(/may be out of date/i)).toBeNull();
+  });
+
+  it("keeps the one Prompt panel for a reading with one agent", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByTestId("prompt-text")).toHaveTextContent(
+      "You are the Uber phone-booking assistant.",
+    );
+    expect(screen.getByText("Prompt")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-flow")).toBeNull();
+  });
+
+  it("shows a multi-agent reading as an agents graph with details, not joined prompts", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: MULTI_AGENT_STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    const section = await screen.findByTestId("agent-flow");
+    expect(within(section).getByText("Agents · 4")).toBeInTheDocument();
+    expect(within(section).getAllByTestId("agent-flow-node")).toHaveLength(4);
+    expect(screen.queryByTestId("prompt-text")).toBeNull();
+    expect(screen.queryByText("Prompts")).toBeNull();
+    const panel = () => within(screen.getByTestId("agent-flow-details"));
+    expect(
+      panel().getByText("Coordinator · starts the conversation"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(section).getByRole("button", { name: /^Researcher\./ }),
+    );
+    expect(
+      panel().getByText("Find sources for the question."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Tools · 3")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-flow-note")).toBeNull();
+  });
+
+  it("notes hand-offs the reading couldn't find once, not again under Gaps", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...MULTI_AGENT_STORED_AGENT,
+          agent: {
+            ...MULTI_AGENT_STORED_AGENT.agent,
+            gaps: ["flow_not_described"],
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByTestId("agent-flow-note")).toHaveTextContent(
+      "Hand-offs between these agents weren't found in the code.",
+    );
+    expect(screen.queryByText("Gaps")).toBeNull();
+    expect(screen.queryByText("Flow not described")).toBeNull();
   });
 
   it("says a code agent's reading came from the code", async () => {
