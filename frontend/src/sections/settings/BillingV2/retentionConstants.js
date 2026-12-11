@@ -12,6 +12,7 @@ const PENDING_BILLING_V2_PATHS = Object.freeze({
   customBilling: "/usage/custom-billing/",
   planPreview: "/usage/v2/plan/preview/",
   autoReload: "/usage/v2/auto-reload/",
+  spendLimit: "/usage/v2/spend-limit/",
 });
 
 export function getBillingV2Endpoint(key) {

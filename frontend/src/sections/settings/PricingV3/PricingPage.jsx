@@ -12,7 +12,7 @@
 import PageHeader from "src/components/page-header";
 import React, { useState, useCallback, useEffect } from "react";
 import PropTypes from "prop-types";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   usePlansAndAddons,
   PLANS_QUERY_KEY,
@@ -57,6 +57,7 @@ import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
+import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -148,7 +149,14 @@ TierCard.propTypes = {
 
 // ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
 
-const ADDON_ELIGIBLE_PLANS = ["payg", "boost", "scale", "enterprise"];
+const ADDON_ELIGIBLE_PLANS = [
+  "payg",
+  "boost",
+  "scale",
+  "enterprise",
+  "team",
+  "business",
+];
 
 function AddonCard({
   addon,
@@ -650,6 +658,29 @@ export default function PricingPage() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data, isLoading } = usePlansAndAddons();
+
+  const needsSpendLimitFallback = Boolean(
+    addonDialog.open &&
+      addonDialog.action === "add" &&
+      data?.hard_cap_usd == null &&
+      data?.billing_settings?.hard_cap_usd == null,
+  );
+  const { data: spendLimitFallback } = useQuery({
+    queryKey: ["v2-spend-limit-addon-dialog"],
+    queryFn: async () => {
+      const url = getBillingV2Endpoint("spendLimit");
+      if (!url) return null;
+      try {
+        const res = await axios.get(url);
+        return res?.data?.result ?? res?.data ?? null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: needsSpendLimitFallback,
+    retry: false,
+    staleTime: 30_000,
+  });
 
   const closeDialog = () =>
     setAddonDialog({ open: false, plan: null, action: null });
@@ -1188,12 +1219,16 @@ export default function PricingPage() {
               };
               const currentRank = planOrder[currentPlan] || 0;
               const addonRank = planOrder[addon.key] || 0;
+              const isIncluded =
+                Object.hasOwn(planOrder, addon.key) &&
+                Object.hasOwn(planOrder, currentPlan) &&
+                addonRank < currentRank;
               return (
                 <AddonCard
                   key={addon.key}
                   addon={addon}
                   isCurrent={currentPlan === addon.key}
-                  isIncluded={addonRank < currentRank}
+                  isIncluded={isIncluded}
                   isAnnual={isAnnual}
                   currentPlan={currentPlan}
                   pendingCancel={
@@ -1615,42 +1650,67 @@ export default function PricingPage() {
       >
         <DialogContent sx={{ px: 0 }}>
           {addonDialog.action === "add" && (
-            <Box
-              sx={{
-                borderRadius: 1,
-                bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
-                border: (theme) =>
-                  `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
-                p: 1.5,
-                my: 2,
-              }}
-            >
-              {previewState.data ? (
-                <Stack spacing={0.5} data-testid="addon-proration-preview">
-                  <Typography variant="body2" fontWeight={600}>
-                    Estimated charge today:{" "}
-                    {fCurrency(previewState.data.estimated_charge_today_usd)}
-                    {previewState.data.next_renewal_date
-                      ? ` · Renews ${previewState.data.next_renewal_date}`
-                      : ""}
-                  </Typography>
-                  {previewState.data.proration_note && (
-                    <Typography variant="caption" color="text.secondary">
-                      {previewState.data.proration_note}
+            <>
+              <AddonSpendLimitWarning
+                hardCapUsd={
+                  data?.hard_cap_usd ??
+                  data?.billing_settings?.hard_cap_usd ??
+                  spendLimitFallback?.hard_cap_usd
+                }
+                currentFixedFeesUsd={
+                  Number(data?.plan_minimum_usd || 0) +
+                  Number(
+                    data?.addon_fees_usd ??
+                      data?.addon_fee_usd ??
+                      currentAddon?.platform_fee_monthly ??
+                      0,
+                  )
+                }
+                addonMonthlyUsd={Number(dialogAddon?.platform_fee_monthly || 0)}
+                onRaiseLimit={(suggestedLimit) => {
+                  closeDialog();
+                  window.location.assign(
+                    `/dashboard/settings/billing?suggested_hard_cap=${suggestedLimit}`,
+                  );
+                }}
+              />
+              <Box
+                sx={{
+                  borderRadius: 1,
+                  bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
+                  border: (theme) =>
+                    `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
+                  p: 1.5,
+                  my: 2,
+                }}
+              >
+                {previewState.data ? (
+                  <Stack spacing={0.5} data-testid="addon-proration-preview">
+                    <Typography variant="body2" fontWeight={600}>
+                      Estimated charge today:{" "}
+                      {fCurrency(previewState.data.estimated_charge_today_usd)}
+                      {previewState.data.next_renewal_date
+                        ? ` · Renews ${previewState.data.next_renewal_date}`
+                        : ""}
                     </Typography>
-                  )}
-                </Stack>
-              ) : (
-                <Typography
-                  typography="s2_1"
-                  color="text.secondary"
-                  fontWeight="500"
-                >
-                  The prorated charge for this billing period will be shown at
-                  confirmation.
-                </Typography>
-              )}
-            </Box>
+                    {previewState.data.proration_note && (
+                      <Typography variant="caption" color="text.secondary">
+                        {previewState.data.proration_note}
+                      </Typography>
+                    )}
+                  </Stack>
+                ) : (
+                  <Typography
+                    typography="s2_1"
+                    color="text.secondary"
+                    fontWeight="500"
+                  >
+                    The prorated charge for this billing period will be shown at
+                    confirmation.
+                  </Typography>
+                )}
+              </Box>
+            </>
           )}
           {addonDialog.action === "remove" && (
             <Box
