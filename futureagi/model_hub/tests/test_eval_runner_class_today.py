@@ -1,6 +1,7 @@
-"""Pin where the dataset runner gets the evaluator class today."""
+"""Pin where the dataset runner gets the evaluator class in both switch states."""
 
 import pytest
+from django.test import override_settings
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -13,12 +14,16 @@ from model_hub.models.evals_metric import (
     EvalTemplateVersion,
     UserEvalMetric,
 )
+from model_hub.services.eval_template_as_of import TemplateCopyNotSaveable
 from model_hub.views.eval_runner import EvaluationRunner
 
 pytestmark = pytest.mark.django_db
 
 
-def test_today_the_dataset_runner_takes_the_evaluator_class_from_the_default_version():
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_the_dataset_runner_takes_the_evaluator_class_from_the_resolved_version(
+    enabled,
+):
     org = Organization.objects.create(name="Runner class today org")
     user = User.objects.create_user(
         email="runner-class-today@example.invalid",
@@ -63,8 +68,14 @@ def test_today_the_dataset_runner_takes_the_evaluator_class_from_the_default_ver
         data_type="text",
     )
 
-    runner = EvaluationRunner(user_eval_metric_id=metric.id, update_metric_status=False)
-    runner.load_user_eval_metric()
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled):
+        runner = EvaluationRunner(
+            user_eval_metric_id=metric.id, update_metric_status=False
+        )
+        runner.load_user_eval_metric()
 
     assert runner.eval_class is get_eval_class("ContainsValidLink")
     assert runner.eval_class is not get_eval_class("CustomPromptEvaluator")
+    if enabled:
+        with pytest.raises(TemplateCopyNotSaveable):
+            runner.eval_template.save()

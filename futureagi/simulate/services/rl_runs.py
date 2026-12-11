@@ -55,6 +55,18 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 REWARD_DEFINITION = "futureagi.reward.v1"
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
+POLICY_NOT_ROUTED = "policy_not_routed"
+POLICY_NOT_ROUTED_MESSAGE = (
+    "The agent answered without calling the trainer's policy endpoint (0 policy calls "
+    "recorded). Ensure your agent reads OPENAI_BASE_URL (and OPENAI_API_KEY) rather than "
+    "hardcoding a provider URL or client."
+)
+TRAINER_POLICY_UNREACHABLE = "trainer_policy_unreachable"
+TRAINER_POLICY_UNREACHABLE_MESSAGE = (
+    "The agent routed model calls to the trainer's policy endpoint, but every attempted "
+    "request failed before returning a response. Check that your trainer policy endpoint "
+    "is reachable and healthy."
+)
 # A receipt scored under another definition than ours: its verdict is not our reward.
 REWARD_DEFINITION_MISMATCH = "reward_definition_mismatch"
 _POLICY_SECRET_PREFIX = "rl-policy:"
@@ -76,10 +88,15 @@ def _refuse(code: str, message: str, status_code: int = 400) -> HostedHarnessErr
 # --- POST /rl/runs ---------------------------------------------------------------------------
 
 
-def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
-    """The trainer's endpoint as (base URL, key): public HTTPS only. Its shape is the
-    request serializer's; this checks where it points."""
+def _policy(policy: Mapping[str, str]) -> tuple[str, str, str, str | None]:
+    """The trainer's endpoint as (base URL, key, url_mode, model): public HTTPS only. Its
+    shape is the request serializer's; this checks where it points."""
     base_url, api_key = policy["base_url"], policy["api_key"]
+    url_mode = policy.get("url_mode", "header")
+    raw_model = policy.get("model")
+    model = str(raw_model).strip() or None if raw_model is not None else None
+    if url_mode not in ("header", "path"):
+        raise _refuse("policy_invalid", "policy.url_mode must be 'header' or 'path'.")
     try:
         target = urlsplit(base_url)
         scheme, hostname = target.scheme, target.hostname
@@ -88,6 +105,11 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
         scheme, hostname = "", None
     if scheme != "https" or not hostname:
         raise _refuse("policy_invalid", "policy.base_url must be an https:// URL.")
+    if target.username is not None or target.password is not None or target.query:
+        raise _refuse(
+            "policy_invalid",
+            "policy.base_url must not include credentials or query parameters.",
+        )
     from simulate.services.hosted_harness_gateway import _validate_egress_host
 
     try:
@@ -97,10 +119,10 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
     except (HostedHarnessError, ValueError) as exc:
         raise _refuse(
             "policy_endpoint_private",
-            "policy.base_url must be a public host: the sandbox reaches only public"
+            "policy.base_url must be a public host: your environment reaches only public"
             " HTTPS endpoints, never a private network.",
         ) from exc
-    return base_url.rstrip("/"), api_key
+    return base_url.rstrip("/"), api_key, url_mode, model
 
 
 def _require_eligible(environment: HostedHarnessJob) -> None:
@@ -135,9 +157,27 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
     )
 
 
-def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
-    """The latest active lock of the caller's environment named ``env_name``. Path B runs the
-    environment itself, from its source, so its lock needs no sealed release."""
+def _lock_matches_digest(lock: HarnessLockedVersion, release_digest: str) -> bool:
+    env_digest = lock.environment_version.hash
+    suite_digest = lock.suite_version.hash
+    return release_digest in (
+        env_digest,
+        suite_digest,
+        f"{env_digest}:{suite_digest}",
+    )
+
+
+def _authored_lock(
+    request,
+    env_name: str | None,
+    *,
+    lock_id: str | None = None,
+    release_digest: str | None = None,
+    from_headers: bool = True,
+) -> HarnessLockedVersion:
+    """The matching active lock of the caller's environment named ``env_name`` (newest when no
+    pin is sent). Path B runs the environment itself, from its source, so its lock needs no
+    sealed release."""
     not_found = _refuse(
         "environment_not_found",
         f"No locked environment named {env_name!r}.",
@@ -160,14 +200,59 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
             # environment from the catalogue does not give us.
             raise _refuse(
                 "environment_not_runnable",
-                f"{env_name!r} is a ready environment. Training sessions can use it, but runs"
-                " need an environment you locked: start the run on one of your"
-                " organization's locked environments.",
+                f"{env_name!r} is a ready environment. Training sessions and policy_only"
+                " evaluations can use it, but a run or a hosted_agent evaluation plays your"
+                " environment's own agent, so it needs an environment you locked: use one of"
+                " your organization's locked environments.",
                 422,
             )
         raise not_found
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
+    if from_headers:
+        header_lock_id, header_digest = rl_sessions.pin_from_request(request)
+        lock_id = _resolve_pin_value(header_lock_id, lock_id, "lock_id")
+        release_digest = _resolve_pin_value(
+            header_digest, release_digest, "release_digest"
+        )
+    if lock_id is not None:
+        normalized_lock_id = rl_sessions.normalize_lock_id(lock_id)
+        match = next(
+            (lock for lock in named if str(lock.id).lower() == normalized_lock_id),
+            None,
+        )
+        if match is None:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on locked version {lock_id!r}.",
+                409,
+            )
+        if release_digest is not None and not _lock_matches_digest(
+            match, release_digest
+        ):
+            raise _refuse(
+                "lock_mismatch",
+                f"Lock {match.id} is not on release digest {release_digest!r}.",
+                409,
+            )
+        return match
+    if release_digest is not None:
+        matches = [lock for lock in named if _lock_matches_digest(lock, release_digest)]
+        if not matches:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on release digest {release_digest!r}.",
+                409,
+            )
+        if len(matches) > 1:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} has multiple active locks for release digest"
+                f" {release_digest!r}; pass"
+                " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
+                409,
+            )
+        return matches[0]
     return named[0]
 
 
@@ -184,6 +269,19 @@ def _forget_policy_key(organization_id: Any, name: str) -> None:
     HostedHarnessSecret.no_workspace_objects.filter(
         organization_id=organization_id, name=name
     ).delete()
+
+
+def _resolve_pin_value(
+    header_value: str | None, body_value: str | None, field_name: str
+) -> str | None:
+    """Return the single pin value from header or body, or refuse on conflict."""
+    if header_value and body_value and header_value != body_value:
+        raise _refuse(
+            "lock_mismatch",
+            f"Conflicting {field_name} values between header and request body.",
+            409,
+        )
+    return header_value or body_value
 
 
 def start_run(
@@ -203,9 +301,17 @@ def start_run(
 
     rl_sessions.require_admissions_open()
     task_specs, trials = body.get("task_specs"), body["trials"]
-    base_url, api_key = _policy(body["policy"])
+    base_url, api_key, url_mode, model = _policy(body["policy"])
+    raw_lock_id = body.get("lock_id")
+    body_lock_id = rl_sessions.normalize_lock_id(
+        str(raw_lock_id) if raw_lock_id is not None else None
+    )
+    body_digest = (body.get("release_digest") or "").strip() or None
     lock = _authored_lock(
-        request, body.get("env_name") or request.headers.get("X-Deployment")
+        request,
+        body.get("env_name") or request.headers.get("X-Deployment"),
+        lock_id=body_lock_id,
+        release_digest=body_digest,
     )
     roster = locked_version_splits(lock.id).splits
     for task in task_specs or ():
@@ -214,18 +320,53 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    task_count = (
+        len(task_specs)
+        if task_specs
+        else sum(1 for split_name in roster.values() if split_name == TaskSplit.TRAIN)
+    )
+    org_session_cap = int(
+        getattr(
+            settings,
+            "RL_MAX_LIVE_SANDBOXES",
+            rl_sessions.MAX_LIVE_SANDBOXES_PER_ORGANIZATION,
+        )
+    )
+    max_slots = int(getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8))
+    requested_parallelism = body.get("parallelism")
+    episode_count = max(task_count * trials, 1)
+    parallelism = max(
+        1,
+        min(
+            requested_parallelism
+            if requested_parallelism is not None
+            else episode_count,
+            max_slots,
+            org_session_cap,
+            episode_count,
+        ),
+    )
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",
         encrypted_value=api_key,
     )
-    endpoint = {"base_url": base_url, "secret": secret.name}
+    endpoint: dict[str, Any] = {
+        "base_url": base_url,
+        "secret": secret.name,
+    }
+    if url_mode and url_mode != "header":
+        endpoint["url_mode"] = url_mode
+    if model is not None:
+        endpoint["model"] = model
     try:
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=list(task_specs or []),
             split=TaskSplit.TRAIN,
             trials=trials,
+            parallelism=parallelism,
+            max_trials=20,
             idempotency_key=f"rl-run:{idempotency_key or uuid.uuid4()}",
             picks=VersionPicks(
                 environment_version_id=lock.environment_version_id,
@@ -289,24 +430,50 @@ def _locked(run: HostedHarnessJob) -> HarnessLockedVersion:
 
 def run_view(run: HostedHarnessJob) -> dict[str, Any]:
     metadata = run.payload.get("metadata") or {}
+    runtime = run.payload.get("runtime") or {}
     lock = _locked(run)
+    cancel_reason = run.cancel_reason or None
+    if cancel_reason == POLICY_NOT_ROUTED:
+        error: dict[str, str] | None = {
+            "code": POLICY_NOT_ROUTED,
+            "message": POLICY_NOT_ROUTED_MESSAGE,
+        }
+    elif cancel_reason == TRAINER_POLICY_UNREACHABLE:
+        error = {
+            "code": TRAINER_POLICY_UNREACHABLE,
+            "message": TRAINER_POLICY_UNREACHABLE_MESSAGE,
+        }
+    else:
+        error = None
+    policy_meta = metadata["policy_endpoint"]
+    declared_model = (
+        policy_meta.get("model")
+        or ((run.payload.get("agent") or {}).get("config") or {}).get("model")
+        or None
+    )
+    policy_view: dict[str, Any] = {"base_url": policy_meta["base_url"]}
+    if declared_model is not None:
+        policy_view["model"] = declared_model
     return {
         "run_id": str(run.id),
         "env_name": environment_name(lock.environment),
         "split": run.split,
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
+        "parallelism": int(runtime.get("parallelism") or 1),
         "episodes": len(metadata.get("execution_manifest") or []),
-        "policy": {"base_url": metadata["policy_endpoint"]["base_url"]},
+        "policy": policy_view,
         "state": run.state,
+        "cancel_reason": cancel_reason,
+        "error": error,
     }
 
 
 # --- what the sandbox gets -------------------------------------------------------------------
 
 
-def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
-    """A path-B run's (base URL, key) for its sandbox; None for every other run."""
+def policy_launch(job: HostedHarnessJob) -> tuple[str, str, str] | None:
+    """A path-B run's (base URL, key, url_mode) for its sandbox; None for every other run."""
     endpoint = (job.payload.get("metadata") or {}).get("policy_endpoint")
     if not endpoint:
         return None
@@ -319,23 +486,50 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
             "the trainer endpoint's key is no longer stored",
             422,
         )
-    return endpoint["base_url"], secret.get_value()
+    return endpoint["base_url"], secret.get_value(), endpoint.get("url_mode", "header")
+
+
+def policy_model(job: HostedHarnessJob) -> str | None:
+    """The optional policy.model override for a path-B run, or None."""
+    endpoint = (job.payload.get("metadata") or {}).get("policy_endpoint")
+    if not endpoint:
+        return None
+    model = endpoint.get("model")
+    return str(model).strip() or None if model else None
 
 
 def forget_ended_policy_keys() -> int:
-    """Delete the stored trainer keys of path-B runs that have ended, as a terminal run
-    never launches again. Returns how many were deleted."""
+    """Delete the stored trainer keys of path-B runs and test evaluations that have ended, as a
+    terminal run never launches again. Returns how many were deleted."""
+    from simulate.models import RlEvaluation
 
     stored = HostedHarnessSecret.no_workspace_objects.filter(
         name__startswith=_POLICY_SECRET_PREFIX
     )
-    ended = HostedHarnessJob.no_workspace_objects.filter(
-        state__in=TERMINAL_JOB_STATES,
-        payload__metadata__policy_endpoint__secret__in=list(
-            stored.values_list("name", flat=True)
-        ),
-    ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
-    deleted, _ = stored.filter(name__in=list(ended)).delete()
+    stored_names = list(stored.values_list("name", flat=True))
+    if not stored_names:
+        return 0
+    ended_jobs = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state__in=TERMINAL_JOB_STATES,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    ended_evals = list(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(
+                RlEvaluation.State.COMPLETED,
+                RlEvaluation.State.FAILED,
+                RlEvaluation.State.CANCELED,
+            ),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
+    if ended_evals:
+        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
+            policy_secret=""
+        )
     return deleted
 
 
@@ -415,13 +609,17 @@ def _observations(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
+def _episode(
+    run: HostedHarnessJob, execution, *, include_tool_calls: bool = False
+) -> dict[str, Any]:
     task = execution.source_scenario.scenario_key
     receipt = getattr(execution, "receipt", None)
     episode: dict[str, Any] = {
         "episode_id": str(execution.call_execution_id),
         "task_spec": task,
         "trial_index": execution.trial_index,
+        "attempt_number": None,
+        "attempt_id": None,
         "finished": receipt is not None,
         "reward": None,
         "grading": None,
@@ -445,9 +643,26 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
         # The platform lost this attempt and the run will play it again: no result yet.
         episode["finished"] = False
         return episode
+    raw_attempt = body.get("scenario_attempt")
+    attempt_number = (
+        raw_attempt
+        if isinstance(raw_attempt, int)
+        and not isinstance(raw_attempt, bool)
+        and raw_attempt >= 1
+        else None
+    )
+    raw_call_attempt_id = call.get("attempt_id")
+    attempt_id: str | None = (
+        raw_call_attempt_id.strip()
+        if isinstance(raw_call_attempt_id, str) and raw_call_attempt_id.strip()
+        else None
+    )
     policy_calls = call.get("policy_calls")
-    value, code = reward(receipt.status, policy_calls, call.get("reward_definition"))
+    reward_definition = call.get("reward_definition")
+    value, code = reward(receipt.status, policy_calls, reward_definition)
     episode.update(
+        attempt_number=attempt_number,
+        attempt_id=attempt_id,
         reward=value,
         policy_calls=policy_calls,
         grading={
@@ -455,17 +670,19 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": REWARD_DEFINITION,
+            "reward_definition": reward_definition or REWARD_DEFINITION,
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
         },
-        transcript=_transcript(execution.call_execution),
+        transcript=_transcript(
+            execution.call_execution, include_tool_calls=include_tool_calls
+        ),
     )
     return episode
 
 
-def _transcript(call) -> list[dict[str, Any]]:
+def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
     lines = [
@@ -474,37 +691,152 @@ def _transcript(call) -> list[dict[str, Any]]:
     ]
     if lines:
         return lines
+    out: list[dict[str, Any]] = []
+    for row in call.chat_messages.all():
+        saw_tool_calls = False
+        for item in row.content or []:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            if not include_tool_calls and kind in ("tool_calls", "tool_call_result"):
+                continue
+            entry: dict[str, Any] = {
+                "role": item.get("role") or row.role,
+                "content": item.get("content") or "",
+            }
+            if include_tool_calls:
+                if kind:
+                    entry["kind"] = kind
+                if item.get("tool_calls") is not None:
+                    entry["tool_calls"] = item.get("tool_calls")
+                if kind == "tool_calls":
+                    saw_tool_calls = True
+            out.append(entry)
+        if (
+            include_tool_calls
+            and not saw_tool_calls
+            and getattr(row, "tool_calls", None)
+        ):
+            out.append(
+                {
+                    "role": row.role,
+                    "content": "",
+                    "kind": "tool_calls",
+                    "tool_calls": row.tool_calls,
+                }
+            )
+    return out
+
+
+def _episodes_queryset(run: HostedHarnessJob, *, finished: bool | None):
+    from django.db.models import Q
+
+    from simulate.models import HostedHarnessReceipt
+    from simulate.services.hosted_harness import (
+        PLATFORM_FAILURE_DOMAINS,
+        TERMINAL_JOB_STATES,
+    )
+
+    executions = run.scenario_executions.select_related(
+        "source_scenario", "receipt", "call_execution"
+    )
+    if finished is not None:
+        platform_failed_ids = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=run,
+            body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS),
+        ).values("id")
+        if finished is True:
+            if run.state in TERMINAL_JOB_STATES:
+                executions = executions.filter(receipt__isnull=False)
+            else:
+                executions = executions.filter(receipt__isnull=False).exclude(
+                    receipt__id__in=platform_failed_ids
+                )
+        else:
+            if run.state in TERMINAL_JOB_STATES:
+                executions = executions.filter(receipt__isnull=True)
+            else:
+                executions = executions.filter(
+                    Q(receipt__isnull=True) | Q(receipt__id__in=platform_failed_ids)
+                )
+    return executions
+
+
+def _episodes_slice(
+    run: HostedHarnessJob,
+    executions,
+    *,
+    limit: int | None,
+    offset: int,
+    include_tool_calls: bool,
+) -> list[dict[str, Any]]:
+    effective_limit = 100 if limit is None else max(1, limit)
+    effective_offset = max(0, offset)
+    page = executions.prefetch_related(
+        Prefetch(
+            "call_execution__transcripts",
+            queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
+                "call_execution_id", "speaker_role", "content"
+            ),
+        ),
+        Prefetch(
+            "call_execution__chat_messages",
+            queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
+                "call_execution_id", "role", "content", "tool_calls", "created_at"
+            ),
+        ),
+    ).order_by("source_scenario__scenario_key", "trial_index", "id")[
+        effective_offset : effective_offset + effective_limit
+    ]
     return [
-        {"role": item.get("role") or row.role, "content": item.get("content") or ""}
-        for row in call.chat_messages.all()
-        for item in (row.content or [])
-        if isinstance(item, dict)
-        and item.get("kind") not in ("tool_calls", "tool_call_result")
+        _episode(run, execution, include_tool_calls=include_tool_calls)
+        for execution in page
     ]
 
 
-def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
-    executions = (
-        run.scenario_executions.select_related(
-            "source_scenario", "receipt", "call_execution"
-        )
-        .prefetch_related(
-            Prefetch(
-                "call_execution__transcripts",
-                queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
-                    "call_execution_id", "speaker_role", "content"
-                ),
-            ),
-            Prefetch(
-                "call_execution__chat_messages",
-                queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
-                    "call_execution_id", "role", "content", "created_at"
-                ),
-            ),
-        )
-        .order_by("source_scenario__scenario_key", "trial_index")
+def episodes_page(
+    run: HostedHarnessJob,
+    *,
+    finished: bool | None = None,
+    limit: int | None = 100,
+    offset: int = 0,
+    include_tool_calls: bool = False,
+) -> dict[str, Any]:
+    executions = _episodes_queryset(run, finished=finished)
+    total = executions.count()
+    effective_offset = max(0, offset)
+    rows = _episodes_slice(
+        run,
+        executions,
+        limit=limit,
+        offset=effective_offset,
+        include_tool_calls=include_tool_calls,
     )
-    return [_episode(run, execution) for execution in executions]
+    has_more = effective_offset + len(rows) < total
+    return {
+        "episodes": rows,
+        "total": total,
+        "has_more": has_more,
+        "next_offset": effective_offset + len(rows) if has_more else None,
+    }
+
+
+def episodes(
+    run: HostedHarnessJob,
+    *,
+    finished: bool | None = None,
+    limit: int | None = 100,
+    offset: int = 0,
+    include_tool_calls: bool = False,
+) -> list[dict[str, Any]]:
+    executions = _episodes_queryset(run, finished=finished)
+    return _episodes_slice(
+        run,
+        executions,
+        limit=limit,
+        offset=offset,
+        include_tool_calls=include_tool_calls,
+    )
 
 
 # --- the attempts list and stopping runs -----------------------------------------------------
@@ -513,6 +845,144 @@ def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
 def _path_b_runs():
     return HostedHarnessJob.no_workspace_objects.filter(
         split=TaskSplit.TRAIN, payload__metadata__has_key="policy_endpoint"
+    )
+
+
+def runs_of(
+    request, env_name: str | None = None, *, limit: int = 100
+) -> list[dict[str, Any]]:
+    """The caller's path-B runs, newest first; ``env_name`` limits them to one environment."""
+    runs = (
+        rl_sessions.rl_scope(
+            request,
+            _path_b_runs(),
+            "locked_version__environment_id",
+        )
+        .filter(locked_version__isnull=False)
+        .select_related("locked_version__environment")
+        .order_by("-created_at")
+    )
+    if env_name:
+        env_ids = [
+            env.id
+            for env in HostedHarnessJob.no_workspace_objects.filter(
+                id__in=runs.values_list(
+                    "locked_version__environment_id", flat=True
+                ).distinct()
+            ).only("id", "name", "payload")
+            if environment_name(env) == env_name
+        ]
+        if not env_ids:
+            return []
+        runs = runs.filter(locked_version__environment_id__in=env_ids)
+    return [run_view(run) for run in runs[: max(1, limit)]]
+
+
+def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
+    """Request cancellation of a path-B run; idempotent if already cancelling or terminal."""
+    from simulate.services.hosted_harness import (
+        RL_TRAINER_CANCELLED_REASON,
+        request_cancellation,
+    )
+    from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+    if run.cancel_requested_at is None:
+        run = request_cancellation(run, RL_TRAINER_CANCELLED_REASON)
+    if run.state not in TERMINAL_JOB_STATES:
+        try:
+            cancel_hosted_harness_gateway_workflow(str(run.id))
+        except Exception:
+            logger.exception("rl_run_cancel_signal_failed", run_id=str(run.id))
+    return run
+
+
+def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | None:
+    """Cancel a Path B run early when its first finished non-platform-failed episodes record
+    zero policy calls: ``policy_not_routed`` if no calls were attempted, or
+    ``trainer_policy_unreachable`` if calls were attempted or the trainer policy was unreachable."""
+    from django.db.models import Count, Q
+
+    from simulate.models import HostedHarnessReceipt
+    from simulate.services.hosted_harness import (
+        PLATFORM_FAILURE_DOMAINS,
+        RL_POLICY_NOT_ROUTED_REASON,
+        RL_TRAINER_UNREACHABLE_REASON,
+        request_cancellation,
+    )
+    from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+    metadata = (run.payload or {}).get("metadata") or {}
+    if run.split != TaskSplit.TRAIN or "policy_endpoint" not in metadata:
+        return None
+    if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
+        return None
+    platform_failed_ids = HostedHarnessReceipt.no_workspace_objects.filter(
+        job=run,
+        body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS),
+    ).values("id")
+    agent_ran = (
+        Q(body__call__isnull=False)
+        & ~Q(body__call=None)
+        & ~Q(status="errored")
+        & (Q(body__failure__isnull=True) | Q(body__failure=None))
+    )
+    bypass_filter = Q(body__failure__code="policy_bypassed")
+    trainer_unreachable_filter = Q(body__failure__domain__in=("trainer", "policy")) | Q(
+        body__failure__code=RL_TRAINER_UNREACHABLE_REASON
+    )
+    stats = (
+        HostedHarnessReceipt.no_workspace_objects.filter(job=run)
+        .exclude(status="skipped")
+        .exclude(id__in=platform_failed_ids)
+        .aggregate(
+            agent_ran_count=Count("id", filter=agent_ran),
+            routed_count=Count("id", filter=Q(body__call__policy_calls__gt=0)),
+            attempted_count=Count(
+                "id", filter=Q(body__call__policy_attempted_calls__gt=0)
+            ),
+            bypass_count=Count("id", filter=bypass_filter),
+            trainer_unreachable_count=Count("id", filter=trainer_unreachable_filter),
+        )
+    )
+    if (stats["routed_count"] or 0) > 0:
+        return None
+    has_trainer_unreachable = (stats["trainer_unreachable_count"] or 0) > 0
+    has_explicit_bypass = (stats["bypass_count"] or 0) > 0
+    relevant_count = (
+        (stats["agent_ran_count"] or 0)
+        + (stats["trainer_unreachable_count"] or 0)
+        + (stats["bypass_count"] or 0)
+    )
+    if not relevant_count:
+        return None
+    total_episodes = len(metadata.get("execution_manifest") or [])
+    threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
+    if relevant_count < threshold:
+        return None
+    reason = (
+        RL_TRAINER_UNREACHABLE_REASON
+        if (has_trainer_unreachable or (stats["attempted_count"] or 0) > 0)
+        else RL_POLICY_NOT_ROUTED_REASON
+    )
+    cancelled = request_cancellation(run, reason)
+    if cancelled.state not in TERMINAL_JOB_STATES:
+        try:
+            cancel_hosted_harness_gateway_workflow(str(cancelled.id))
+        except Exception:
+            logger.exception(
+                "rl_run_policy_not_routed_cancel_failed", run_id=str(cancelled.id)
+            )
+    return cancelled
+
+
+def _stoppable_runs():
+    """Path B's train runs and the test runs of blind evaluations: both are stopped when the
+    key that started them is revoked or their lock is unlocked."""
+    from django.db.models import Q
+
+    return HostedHarnessJob.no_workspace_objects.filter(
+        Q(split=TaskSplit.TRAIN, payload__metadata__has_key="policy_endpoint")
+        | Q(split=TaskSplit.TEST, payload__metadata__has_key="rl_test_eval")
     )
 
 
@@ -528,7 +998,7 @@ def stop_runs() -> dict[str, int]:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _path_b_runs().exclude(state__in=TERMINAL_JOB_STATES)
+    live = _stoppable_runs().exclude(state__in=TERMINAL_JOB_STATES)
     unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
     unlocked_ids = {run.id for run in unlocked}
     key_ids = {
@@ -665,15 +1135,23 @@ def attempt_rows(
 
 __all__ = [
     "POLICY_NOT_CALLED",
+    "POLICY_NOT_ROUTED",
+    "POLICY_NOT_ROUTED_MESSAGE",
+    "TRAINER_POLICY_UNREACHABLE",
+    "TRAINER_POLICY_UNREACHABLE_MESSAGE",
     "POLICY_SECRET_ALIAS",
     "POLICY_SECRET_PURPOSE",
     "REWARD_DEFINITION",
     "REWARD_DEFINITION_MISMATCH",
+    "cancel_run",
     "episodes",
+    "fail_fast_if_policy_not_routed",
     "forget_ended_policy_keys",
     "policy_launch",
+    "policy_model",
     "reward",
     "run_of",
     "run_view",
+    "runs_of",
     "start_run",
 ]

@@ -132,6 +132,18 @@ class ReapInput:
     # default, so an execution whose history predates it replays with False --
     # exactly the behaviour that history recorded.
     workflow_confirmed_stopped: bool = False
+    # Set by a continuous run's periodic reap, taken between batches: this
+    # execution is the only dispatcher for the task and has no activity in
+    # flight, so the requested threshold applies as with a confirmed stop.
+    # Defaulted, so older histories replay with False, and a worker that does
+    # not know the field yet applies the floor.
+    no_dispatch_in_flight: bool = False
+    # Sent with ``no_dispatch_in_flight``: when this run started (workflow
+    # time, ISO 8601). Only rows last stamped at or after it are this run's
+    # own and get the requested threshold; older rows, which a previous
+    # execution may have left with an activity still queued, keep the floor.
+    # Without it ``no_dispatch_in_flight`` applies the floor to every row.
+    own_claims_since: str | None = None
 
 
 @dataclass

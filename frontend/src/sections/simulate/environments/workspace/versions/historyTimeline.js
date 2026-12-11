@@ -2,7 +2,7 @@ import {
   VERSION_PIECES,
   isDiscarded,
 } from "src/api/simulate-environments/versions";
-import { fDate } from "src/utils/format-time";
+import { fDate, fDateTime } from "src/utils/format-time";
 import { VERSIONS_COPY } from "../workspace.constants";
 
 // The DOM id of a version's row, so a link can scroll to it.
@@ -24,6 +24,11 @@ const badgesOf = (piece, version, latestId) => {
 };
 
 const originLineOf = (version) => {
+  if (version.sourceKind === "bundle") {
+    return version.builtAt
+      ? `Uploaded bundle (built locally at ${fDateTime(version.builtAt)})`
+      : "Uploaded bundle";
+  }
   if (!version.origin) return null;
   const commit =
     version.origin === "push" && version.source?.commit_sha?.slice(0, 7);
@@ -48,13 +53,26 @@ export function timelineEntries(data) {
             : best,
         null,
       );
+    // Validate builds a candidate from the draft: one pending change, shown on the draft's row.
+    const hasDraft = list.some((one) => one.status === "draft");
+    const validating = list.some(
+      (one) =>
+        one.status === "candidate" && one.candidateState === "validating",
+    );
+    const pending = (version) =>
+      version.status === "draft" ||
+      (!hasDraft && version.status === "candidate");
     return list.map((version) => ({
       key: `${piece}:${version.id}`,
       piece,
       version,
-      badges: badgesOf(piece, version, newestActive?.id),
+      badges: [
+        ...badgesOf(piece, version, newestActive?.id),
+        ...(validating && pending(version) ? ["validating"] : []),
+      ],
       // Kept in the list so a row shown while it was a draft can slide shut.
-      hidden: isDiscarded(version),
+      hidden:
+        isDiscarded(version) || (hasDraft && version.status === "candidate"),
       originLine: originLineOf(version),
     }));
   });

@@ -66,16 +66,17 @@ beforeEach(() => {
 const createdBody = () => createHarnessJob.mock.calls[0][0];
 
 describe("PanelHostedPlatform", () => {
-  it("renders five agent-type chips, three coming soon", () => {
+  it("renders six agent-type chips with Browser and Computer use live and two coming soon", () => {
     render(<PanelHostedPlatform />);
     expect(screen.getByText("Voice")).toBeInTheDocument();
     expect(screen.getByText("Chat")).toBeInTheDocument();
+    expect(screen.getByText("Browser")).toBeInTheDocument();
     expect(screen.getByText("Computer use")).toBeInTheDocument();
     expect(screen.getByText("Robotics")).toBeInTheDocument();
-    // 3 coming-soon agent types (Code / Computer use / Robotics) + the 2
-    // coming-soon voice platforms (Bland, ElevenLabs — neither a live hosted
-    // connector yet, so a submit would 400).
-    expect(screen.getAllByLabelText("Coming soon")).toHaveLength(5);
+    // 2 coming-soon agent types (Code / Robotics) + the 2 coming-soon voice
+    // platforms (Bland, ElevenLabs — neither a live hosted connector yet, so a
+    // submit would 400).
+    expect(screen.getAllByLabelText("Coming soon")).toHaveLength(4);
   });
 
   it("keeps Voice selected when a coming-soon type is clicked", () => {

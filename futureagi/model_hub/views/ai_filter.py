@@ -321,13 +321,17 @@ def _fetch_trace_field_values(
     *,
     search_query,
     deadline=None,
+    organization=None,
 ):
     """Return an exact query-scoped value vocabulary from direct-write CH25.
 
     A finite result is usable only when the underlying selector proves the
     entire searched 12-month window complete. A cap, timeout, or replay gap is
     a typed refusal; it is never converted to an empty list that lets the LLM
-    invent a literal value.
+    invent a literal value. Attribute values are read in ``organization``,
+    the request's, so a value holding a URL is served only where the
+    recording verdict of its trace keeps it; a read whose verdict was not
+    reached is refused as incomplete.
     """
     from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
     from tracer.services.clickhouse.filter_value_reads import (
@@ -369,6 +373,7 @@ def _fetch_trace_field_values(
         elif metric_type == "custom_attribute":
             read = AttributeReadSelector(
                 typed_only=True,
+                organization=organization,
                 json_attribute_mode="arrays",
                 wall_timeout_ms=deadline.remaining_ms(SMART_FILTER_VALUE_READ_WALL_MS),
             ).read_values(
@@ -1749,6 +1754,12 @@ class AIFilterView(APIView):
                             workspace=request.workspace,
                             project_ids=project_ids,
                         )
+                        # Attribute values are read in the workspace's
+                        # organization, for their recording verdicts; none
+                        # known reads as unknown, which withholds more.
+                        values_organization = getattr(
+                            request.workspace, "organization", None
+                        )
                     schema_by_identity = {_ai_schema_identity(s): s for s in schema}
                     metric_type_by_id = {
                         identity: {
@@ -1770,6 +1781,7 @@ class AIFilterView(APIView):
                             metric_type_by_id.get(property_id, "system_metric"),
                             search_query=search_query,
                             deadline=grounding_deadline,
+                            organization=values_organization,
                         )
 
                 elif source == "simulation":

@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { PersonCreateValidationSchema } from "../PersonaCreateEdit/common";
 
-// What the create form submits for a single-language text persona, with every
-// field other than name and description left at its default.
+// What the create form submits for a single-language text persona: the
+// required behavioural settings filled in, every other field other than name
+// and description left at its default.
 const basePersona = {
   simulationType: "text",
   multilingual: false,
@@ -14,8 +15,8 @@ const basePersona = {
   ageGroup: [],
   location: ["India"],
   profession: [],
-  personality: [],
-  communicationStyle: [],
+  personality: [{ value: "Friendly and cooperative" }],
+  communicationStyle: ["Direct and concise"],
   accent: [],
   conversationSpeed: [],
   backgroundSound: null,

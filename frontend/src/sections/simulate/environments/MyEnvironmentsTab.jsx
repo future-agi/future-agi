@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import {
@@ -26,6 +27,7 @@ const NO_MATCH_MESSAGE = "No environments match these filters";
 export default function MyEnvironmentsTab({
   onBuild,
   onPickWay,
+  onBrowseCatalogue,
   drawerOpen = false,
 }) {
   const navigate = useNavigate();
@@ -38,8 +40,15 @@ export default function MyEnvironmentsTab({
     setPage(0);
     setFilters(next);
   };
-  const { data, isLoading, isPending, isError, isPlaceholderData } =
-    useMyEnvironments({ page, pageSize, filters });
+  const {
+    data,
+    isLoading,
+    isPending,
+    isError,
+    isPlaceholderData,
+    isFetching,
+    refetch,
+  } = useMyEnvironments({ page, pageSize, filters });
   const filtersKey = JSON.stringify(filters);
   const settledFiltersKey = useRef(filtersKey);
   useEffect(() => {
@@ -112,8 +121,18 @@ export default function MyEnvironmentsTab({
               Couldn&apos;t load your environments.
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-              Something went wrong. Try again.
+              Something went wrong.
             </Typography>
+            <Box sx={{ pt: 1 }}>
+              <LoadingButton
+                variant="outlined"
+                size="small"
+                loading={isFetching}
+                onClick={() => refetch()}
+              >
+                Try again
+              </LoadingButton>
+            </Box>
           </Stack>
         </Box>
       ) : settled && total === 0 && filtering ? (
@@ -122,6 +141,7 @@ export default function MyEnvironmentsTab({
       ) : firstRun ? (
         <InlineBuildCatalog
           onPickWay={(way) => (onPickWay ? onPickWay(way) : onBuild?.())}
+          onBrowseCatalogue={onBrowseCatalogue}
           covered={drawerOpen}
         />
       ) : (
@@ -151,5 +171,6 @@ export default function MyEnvironmentsTab({
 MyEnvironmentsTab.propTypes = {
   onBuild: PropTypes.func,
   onPickWay: PropTypes.func,
+  onBrowseCatalogue: PropTypes.func,
   drawerOpen: PropTypes.bool,
 };

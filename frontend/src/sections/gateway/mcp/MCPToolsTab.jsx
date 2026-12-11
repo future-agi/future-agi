@@ -235,7 +235,7 @@ const MCPToolsTab = ({ mcpTools, isLoading }) => {
             sx={{ py: 3 }}
           >
             {tools.length === 0
-              ? "No MCP tools registered. Connect an MCP server to discover tools."
+              ? "No tools available. Saving a server does not connect it for tool discovery."
               : "No tools match the current filters."}
           </Typography>
         </Section>

@@ -12,6 +12,7 @@ from asgiref.sync import async_to_sync
 from temporalio.client import ScheduleOverlapPolicy
 
 from tfc.temporal.schedules.config import ScheduleConfig
+from tfc.utils.env import env_int
 
 DRAIN_SCHEDULE_ID = "outbox-cdc-drain"
 RECONCILE_SCHEDULE_ID = "outbox-cdc-reconcile"
@@ -27,8 +28,8 @@ def outbox_cdc_schedules() -> list[ScheduleConfig]:
         ScheduleConfig(
             schedule_id=DRAIN_SCHEDULE_ID,
             activity_name="drain_outbox_cdc",
-            # PeerDB parity: fact mirrors synced every 10 s.
-            interval_seconds=10,
+            # PeerDB parity: fact mirrors synced every 10 s (overridable for E2E).
+            interval_seconds=env_int("FI_OUTBOX_CDC_DRAIN_SECONDS", 10, minimum=1),
             queue="tasks_s",
             overlap_policy=ScheduleOverlapPolicy.SKIP,
             description="Mirror captured Postgres changes into ClickHouse landing tables",

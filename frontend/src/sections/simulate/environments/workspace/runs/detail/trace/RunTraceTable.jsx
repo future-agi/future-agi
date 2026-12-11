@@ -38,6 +38,7 @@ import {
   trialCallIds,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
+import { MAX_ASK_CALLS } from "src/api/simulate-environments/runAsks";
 
 import SectionCard from "../../../../components/SectionCard";
 import EmptyState from "../../../../components/EmptyState";
@@ -417,6 +418,8 @@ export default function RunTraceTable({
   runTrials = 1,
   trialsInPlan = false,
   rerunDisabledReason = null,
+  onAskCalls = null,
+  askDisabledReason = null,
   onTickableChange,
   onLoadErrorChange,
 }) {
@@ -583,8 +586,9 @@ export default function RunTraceTable({
     isLoading || error || Object.keys(serverFilters).length
       ? null
       : pageIds.length > 0;
-  // The header reads the run from this table's response on this tab, so a
-  // failed calls request is its failed load too.
+  // Unless a filter narrows its counts, the header reads the run from this
+  // table's response on this tab, so a failed calls request is its failed
+  // load too.
   useEffect(() => {
     onLoadErrorChange?.(error ?? null);
   }, [error, onLoadErrorChange]);
@@ -661,6 +665,61 @@ export default function RunTraceTable({
       keys: uniqueScenarioKeys(calls),
       callIds: trialCallIds(calls),
     };
+  };
+  // The ticked calls' ids, for a question about them. A scenario row is every
+  // trial it ran, as a re-run in this run makes them all again. "All matching"
+  // reads the rows the table never loaded. Past the ask's limit it is held
+  // back: before reading when the ticked rows already pass it (for "all
+  // matching", the scenarios alone do: each ran at least once), after reading
+  // when their trials do.
+  const askLimitText = (calls, what = "") =>
+    `A question reads up to ${MAX_ASK_CALLS} calls; ${calls.toLocaleString()} ${what}are selected.`;
+  const tickedCalls = allMatching
+    ? selection.count
+    : selection.idList.reduce(
+        (sum, id) => sum + (trialIdsByIdRef.current.get(id)?.length || 1),
+        0,
+      );
+  const askLimitReason =
+    tickedCalls > MAX_ASK_CALLS
+      ? askLimitText(tickedCalls, allMatching ? "scenarios " : "")
+      : null;
+  // Which selection a read is for: a read that ends after the selection
+  // changed, or after the table went away, hands nothing over.
+  const selectionKey = `${selection.mode}:${selection.count}:${selection.idList.join(",")}`;
+  const selectionReadRef = useRef(0);
+  useEffect(() => {
+    selectionReadRef.current += 1;
+  }, [selectionKey]);
+  useEffect(
+    () => () => {
+      selectionReadRef.current += 1;
+    },
+    [],
+  );
+  const askCalls = async () => {
+    const read = selectionReadRef.current;
+    const stale = () => read !== selectionReadRef.current;
+    let rows;
+    try {
+      rows = allMatching
+        ? await listMatchingCalls(executionId, serverFilters, selection.idList)
+        : selection.idList.map((id) => ({
+            id,
+            trialIds: trialIdsByIdRef.current.get(id),
+          }));
+    } catch (failure) {
+      // A failed read of an earlier selection says nothing about this one.
+      if (stale()) return;
+      throw failure;
+    }
+    if (stale()) return;
+    const callIds = trialCallIds(rows);
+    if (callIds.length > MAX_ASK_CALLS)
+      throw Object.assign(new Error("over the ask limit"), {
+        askReason: askLimitText(callIds.length),
+      });
+    onAskCalls(callIds);
   };
   const banner = !hasSelection ? null : allMatching ? (
     <>
@@ -1003,6 +1062,9 @@ export default function RunTraceTable({
                   onRerunInRun(callIds, { onSuccess: selection.clear })
               : null
           }
+          onAsk={onAskCalls ? askCalls : null}
+          askDisabledReason={askDisabledReason || askLimitReason}
+          selectionKey={selectionKey}
           onClear={selection.clear}
         />
       )}
@@ -1023,7 +1085,8 @@ export default function RunTraceTable({
             flexWrap="wrap"
             useFlexGap
             justifyContent="space-between"
-            sx={{ columnGap: 2, rowGap: 1.25 }}
+            // The run's tabs above already leave a gap; no top padding on top of it.
+            sx={{ columnGap: 2, rowGap: 1.25, pt: 0 }}
           >
             {title}
             {action}
@@ -1256,6 +1319,9 @@ RunTraceTable.propTypes = {
   // A new simulation opens the run plan, which sets its trials.
   trialsInPlan: PropTypes.bool,
   rerunDisabledReason: PropTypes.string,
+  // Given, ticked calls can be asked about: called with their ids.
+  onAskCalls: PropTypes.func,
+  askDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,
   // Told the calls request's error, or null once it loads or the table unmounts.

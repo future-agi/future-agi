@@ -263,5 +263,9 @@ export function useFetchProviderModels() {
         throw asRequestError(err, "Loading this provider's models");
       }
     },
+    // The dialog shows a failed lookup inline, under Models or the API key;
+    // without this the app-wide MutationCache handler adds a second, generic
+    // toast for the same error.
+    meta: { errorHandled: true },
   });
 }

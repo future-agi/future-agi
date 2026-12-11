@@ -43,29 +43,16 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	rc.Metadata["rbac_team"] = team
 
 	// Check model access permission.
-	if rc.Model != "" {
-		modelPerm := rbacpkg.Permission("models:" + rc.Model)
-		if !p.store.HasPermission(role, modelPerm) {
-			return pipeline.ResultError(models.ErrForbidden(
-				"RBAC: role '" + role + "' does not have access to model '" + rc.Model + "'",
-			))
-		}
-
-		// Also check team-level model restrictions (admins bypass).
-		if team != "" && !p.store.HasPermission(role, "*") && !p.store.TeamModelAllowed(team, rc.Model) {
-			return pipeline.ResultError(models.ErrForbidden(
-				"RBAC: team '" + team + "' does not have access to model '" + rc.Model + "'",
-			))
-		}
+	if err := p.modelRefusal(role, team, rc.Model); err != nil {
+		return pipeline.ResultError(err)
 	}
 
-	// Check provider access permission.
-	if rc.Provider != "" {
-		providerPerm := rbacpkg.Permission("providers:" + rc.Provider)
-		if !p.store.HasPermission(role, providerPerm) {
-			return pipeline.ResultError(models.ErrForbidden(
-				"RBAC: role '" + role + "' does not have access to provider '" + rc.Provider + "'",
-			))
+	// Check provider access permission. A provider resolved for a fallback
+	// model is checked by Engine.Process through AdmitProvider instead, so a
+	// refusal moves the request to a later fallback rather than ending it.
+	if rc.FallbackModel == "" {
+		if err := p.providerRefusal(role, rc.Provider); err != nil {
+			return pipeline.ResultError(err)
 		}
 	}
 
@@ -79,6 +66,59 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// AdmitModel applies the role and team model checks to a model the gateway
+// uses in place of the requested one (pipeline.ModelAdmission).
+func (p *Plugin) AdmitModel(_ context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if !p.enabled || p.store == nil {
+		return nil
+	}
+	team := rc.Metadata["key_team"]
+	role := p.store.ResolveRole(team, rc.Metadata["auth_key_owner"], rc.Metadata["key_role"])
+	return p.modelRefusal(role, team, model)
+}
+
+// AdmitProvider applies the role's provider permission to a provider the
+// gateway moves the request to after this plugin ran (pipeline.ProviderAdmission).
+func (p *Plugin) AdmitProvider(_ context.Context, rc *models.RequestContext, provider string) *models.APIError {
+	if !p.enabled || p.store == nil {
+		return nil
+	}
+	role := p.store.ResolveRole(rc.Metadata["key_team"], rc.Metadata["auth_key_owner"], rc.Metadata["key_role"])
+	return p.providerRefusal(role, provider)
+}
+
+// providerRefusal reports why role may not use provider, or nil if it may.
+func (p *Plugin) providerRefusal(role, provider string) *models.APIError {
+	if provider == "" {
+		return nil
+	}
+	if !p.store.HasPermission(role, rbacpkg.Permission("providers:"+provider)) {
+		return models.ErrForbidden(
+			"RBAC: role '" + role + "' does not have access to provider '" + provider + "'",
+		)
+	}
+	return nil
+}
+
+// modelRefusal reports why role, on team, may not use model, or nil if it may.
+func (p *Plugin) modelRefusal(role, team, model string) *models.APIError {
+	if model == "" {
+		return nil
+	}
+	if !p.store.HasPermission(role, rbacpkg.Permission("models:"+model)) {
+		return models.ErrForbidden(
+			"RBAC: role '" + role + "' does not have access to model '" + model + "'",
+		)
+	}
+	// Also check team-level model restrictions (admins bypass).
+	if team != "" && !p.store.HasPermission(role, "*") && !p.store.TeamModelAllowed(team, model) {
+		return models.ErrForbidden(
+			"RBAC: team '" + team + "' does not have access to model '" + model + "'",
+		)
+	}
+	return nil
 }
 
 // ProcessResponse is a no-op for RBAC.

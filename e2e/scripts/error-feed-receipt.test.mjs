@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { errorFeedLegSpecs, errorFeedSpecWeight, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
+import { errorFeedLegSpecs, errorFeedSpecWeight, errorFeedSpecWeights, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
 import { legManifest, reconcile, wholeManifest } from './error-feed-receipt.mjs';
 
 const manifest = { 'one.spec.ts': ['CASE'] };
@@ -104,6 +104,80 @@ test('the plan is a function of the specs on disk, weighted by their budgets', t
     ['flows/error-feed/a.spec.ts', 'flows/error-feed/b.spec.ts', 'flows/error-feed/c.spec.ts', 'harness/source.spec.ts']]);
   assert.throws(() => errorFeedLegSpecs('6/6', dir), /has no spec files/);
   assert.throws(() => errorFeedLegSpecs('0/2', dir), /E2E_SHARD must be k\/N/);
+});
+
+// The same five specs as above: by budget the long spec fills one leg.
+function weighedSpecs(t, durations) {
+  const dir = mkdtempSync(join(tmpdir(), 'error-feed-weights-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'flows/error-feed'), { recursive: true });
+  mkdirSync(join(dir, 'harness'), { recursive: true });
+  const spec = budget => `import { test } from '../../lib/error-feed-fixtures';\ntest.setTimeout(${budget});`;
+  writeFileSync(join(dir, 'flows/error-feed/long.spec.ts'), spec('1_440_000'));
+  for (const name of ['a', 'b', 'c']) writeFileSync(join(dir, `flows/error-feed/${name}.spec.ts`), spec('400_000'));
+  writeFileSync(join(dir, 'harness/source.spec.ts'), "test.skip(process.env.E2E_STACK !== 'error-feed', 'entitled');");
+  if (durations !== undefined) {
+    writeFileSync(join(dir, '.error-feed-durations.json'),
+      typeof durations === 'string' ? durations : JSON.stringify(durations));
+  }
+  return dir;
+}
+const BY_BUDGET = [['flows/error-feed/long.spec.ts'],
+  ['flows/error-feed/a.spec.ts', 'flows/error-feed/b.spec.ts', 'flows/error-feed/c.spec.ts', 'harness/source.spec.ts']];
+
+test('recorded seconds, not budgets, weigh the legs when the durations file has them', t => {
+  const durations = { 'flows/error-feed/a.spec.ts': 100, 'flows/error-feed/b.spec.ts': 100,
+    'flows/error-feed/c.spec.ts': 100, 'flows/error-feed/long.spec.ts': 10, 'harness/source.spec.ts': 10 };
+  const dir = weighedSpecs(t, durations);
+  assert.deepEqual(errorFeedSpecWeights(listEntitledErrorFeedSpecs(dir), dir), durations);
+  // Longest first to the least loaded leg: a, b, c, then the two 10 s specs.
+  assert.deepEqual([1, 2].map(index => errorFeedLegSpecs(`${index}/2`, dir)), [
+    ['flows/error-feed/a.spec.ts', 'flows/error-feed/c.spec.ts'],
+    ['flows/error-feed/b.spec.ts', 'flows/error-feed/long.spec.ts', 'harness/source.spec.ts']]);
+  assert.throws(() => errorFeedLegSpecs('6/6', dir), /has no spec files/);
+});
+
+test('without a record for any entitled spec, every spec weighs its budget', t => {
+  // No file, an empty one, or one naming only other specs: the budget split, never mixed units.
+  for (const durations of [undefined, {}, { 'flows/error-feed/gone.spec.ts': 500 },
+    { 'flows/error-feed/a.spec.ts': 0 }]) {
+    const dir = weighedSpecs(t, durations);
+    assert.equal(errorFeedSpecWeights(listEntitledErrorFeedSpecs(dir), dir)['flows/error-feed/long.spec.ts'],
+      1_440_000, JSON.stringify(durations));
+    assert.deepEqual([1, 2].map(index => errorFeedLegSpecs(`${index}/2`, dir)), BY_BUDGET,
+      JSON.stringify(durations));
+  }
+  // A durations file that is not an object of spec to seconds fails instead of falling back.
+  const broken = weighedSpecs(t, '[1, 2]');
+  assert.throws(() => errorFeedLegSpecs('1/2', broken), /must be an object/);
+});
+
+test('a spec without recorded seconds counts as the median recorded spec, not its budget', t => {
+  // c and the harness have no record: each weighs the median of 10, 100, 100.
+  const durations = { 'flows/error-feed/a.spec.ts': 100, 'flows/error-feed/b.spec.ts': 100,
+    'flows/error-feed/long.spec.ts': 10 };
+  const dir = weighedSpecs(t, durations);
+  assert.deepEqual(errorFeedSpecWeights(listEntitledErrorFeedSpecs(dir), dir), durations);
+  assert.deepEqual([1, 2].map(index => errorFeedLegSpecs(`${index}/2`, dir)), [
+    ['flows/error-feed/a.spec.ts', 'flows/error-feed/c.spec.ts', 'flows/error-feed/long.spec.ts'],
+    ['flows/error-feed/b.spec.ts', 'harness/source.spec.ts']]);
+});
+
+test('the committed durations name only entitled specs on disk, in whole seconds', () => {
+  const file = new URL('../.error-feed-durations.json', import.meta.url);
+  const durations = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(durations && typeof durations === 'object' && !Array.isArray(durations));
+  const all = listEntitledErrorFeedSpecs();
+  const keys = Object.keys(durations);
+  assert.deepEqual(keys, [...keys].sort(), 'keys are sorted');
+  // A renamed or deleted spec must leave the file with it, so the file cannot go stale silently.
+  for (const key of keys) assert.ok(all.includes(key), `${key} is not an entitled Error Feed spec on disk`);
+  for (const [key, seconds] of Object.entries(durations)) assert.ok(Number.isInteger(seconds) && seconds >= 1, key);
+  // The real legs are weighed by these seconds, not by budgets.
+  const recordedSpecs = all.filter(spec => keys.includes(spec));
+  assert.ok(recordedSpecs.length > 0);
+  assert.deepEqual(errorFeedSpecWeights(all),
+    Object.fromEntries(recordedSpecs.map(spec => [spec, durations[spec]])));
 });
 
 test('a leg checks its own slice, and every leg checks the whole manifest', () => {

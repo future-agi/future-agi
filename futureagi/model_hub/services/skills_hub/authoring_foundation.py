@@ -18,6 +18,7 @@ from model_hub.services.skills_hub.snapshots import version_definition
 from model_hub.services.skills_hub.types import FileInput
 from model_hub.services.skills_hub.v11.principals import require_private_principal
 from model_hub.services.skills_hub.v11.types import SkillPrincipal
+from model_hub.services.skills_hub.v12.compiler import validate_context_purpose
 from model_hub.services.skills_hub.v12.credentials import canonical_digest
 from model_hub.services.skills_hub.v12.types import ResourceKind
 
@@ -132,12 +133,7 @@ def save_owned_draft(
         )
     _validate_payload(files, note)
     if kind == "agent_context":
-        if not isinstance(description, str) or not 1 <= len(description) <= 1024:
-            raise SkillsHubError(
-                "invalid_context_definition",
-                "Use a purpose of 1–1024 characters.",
-                status=400,
-            )
+        validate_context_purpose(description)
     elif description is not None:
         raise SkillsHubError(
             "invalid_context_definition",
@@ -150,7 +146,11 @@ def save_owned_draft(
         )
 
         checkpoint_draft_locked(
-            principal=principal, skill=skill, draft=draft, reason="deletion"
+            principal=principal,
+            skill=skill,
+            draft=draft,
+            reason="deletion",
+            reuse_identical=True,
         )
     if kind == "agent_context":
         draft.context_spec = {**draft.context_spec, "description": description}

@@ -28,11 +28,10 @@ def test_call_lookup_is_bound_to_run_test_tenant_and_workspace():
         Path(__file__).resolve().parents[1] / "views" / "separate_evals.py"
     ).read_text()
     assert 'validated_data.get("run_test_id")' in source
-    assert (
-        'run_test_workspace_filter(\n                                request, "test_execution__run_test"'
-        in source
-    )
-    assert "test_execution__run_test_id=_run_test_id" in source
+    assert "load_playground_call(\n" in source
+    assert "run_test_id=_run_test_id" in source
+    assert 'run_test_workspace_filter(request, "test_execution__run_test")' in source
+    assert "test_execution__run_test_id=run_test_id" in source
     assert "test_execution__run_test__organization=org" in source
     assert "test_execution__run_test__deleted=False" in source
     assert "test_execution__deleted=False" in source

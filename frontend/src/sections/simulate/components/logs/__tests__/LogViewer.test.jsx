@@ -222,15 +222,84 @@ describe("sandboxLogUtils", () => {
 
     const excerpt = errorExcerptOf(log, 1, 1);
     expect(excerpt?.step.id).toBe("run");
-    expect(excerpt?.lines.map((l) => l.id)).toEqual(["run-2", "run-3", "run-4"]);
+    expect(excerpt?.lines.map((l) => l.id)).toEqual([
+      "run-3",
+      "run-4",
+      "run-5",
+    ]);
 
     expect(errorTurnsOf(log)).toEqual({
       1: "preset-line",
       2: "run-3",
     });
 
+    // A multi-line traceback anchors on the last consecutive error line so the
+    // exception line at the bottom stays inside the excerpt.
+    const tracebackLog = {
+      steps: [
+        {
+          id: "run",
+          label: "Run trials",
+          lines: [
+            { id: "tb-0", level: "info", text: "Starting" },
+            { id: "tb-1", level: "error", text: "Traceback (most recent call last):" },
+            { id: "tb-2", level: "error", text: "  File a.py, line 1" },
+            { id: "tb-3", level: "error", text: "  File b.py, line 2" },
+            { id: "tb-4", level: "error", text: "  File c.py, line 3" },
+            { id: "tb-5", level: "error", text: "  File d.py, line 4" },
+            { id: "tb-6", level: "error", text: "KeyError: 'boom'" },
+          ],
+        },
+      ],
+    };
+    const tbExcerpt = errorExcerptOf(tracebackLog, 3, 1);
+    expect(tbExcerpt?.lines.map((l) => l.id)).toEqual([
+      "tb-3",
+      "tb-4",
+      "tb-5",
+      "tb-6",
+    ]);
+
     expect(firstErrorOf({ steps: [] })).toBeNull();
     expect(errorExcerptOf({ steps: [] })).toBeNull();
+  });
+
+  it("shows the final validation exception instead of a database cleanup log", () => {
+    const log = {
+      kind: "build",
+      outcome: "failed",
+      steps: [
+        {
+          id: "postgres",
+          label: "managed-world-db.log",
+          lines: [{ level: "error", text: "database system is shut down" }],
+        },
+        {
+          id: "raw",
+          label: "Raw sandbox log",
+          lines: [
+            {
+              level: "error",
+              text: "RuntimeValidationError: first attempt failed",
+            },
+            { level: "info", text: "runtime repair: attempt completed" },
+            {
+              level: "error",
+              text: "RuntimeValidationError: AttributeError: 'NoneType' object has no attribute 'model'",
+            },
+          ],
+        },
+      ],
+    };
+    const excerpt = errorExcerptOf(log, 0, 0);
+    expect(excerpt.step.id).toBe("raw");
+    expect(excerpt.lines).toHaveLength(1);
+    expect(excerpt.lines[0].text).toContain("NoneType");
+    expect(firstErrorOf(log).step.id).toBe("postgres");
+    expect(errorExcerptOf({ ...log, kind: "trial" }).step.id).toBe("postgres");
+    expect(errorExcerptOf({ ...log, outcome: "completed" }).step.id).toBe(
+      "postgres",
+    );
   });
 
   it("exports plain text via logText and defers blob URL cleanup in triggerTextDownload", () => {
@@ -404,10 +473,18 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
     expect(shouldPollSandboxLog(null, true, "pending")).toBe(5000);
     expect(shouldPollSandboxLog(null, false, "pending")).toBe(false);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, false, "success"),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        false,
+        "success",
+      ),
     ).toBe(5000);
     expect(
-      shouldPollSandboxLog({ live: false, outcome: "running" }, true, "success"),
+      shouldPollSandboxLog(
+        { live: false, outcome: "running" },
+        true,
+        "success",
+      ),
     ).toBe(false);
     expect(
       shouldPollSandboxLog({ live: true, outcome: "passed" }, true, "success"),
@@ -424,19 +501,39 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
 
     // Transient error while live backs off (10s -> 15s) instead of stopping permanently.
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 1),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        1,
+      ),
     ).toBe(10000);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 2),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        2,
+      ),
     ).toBe(15000);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 4),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        4,
+      ),
     ).toBe(15000);
     expect(shouldPollSandboxLog(null, true, "error", 1)).toBe(10000);
     expect(shouldPollSandboxLog(null, true, "error", 2)).toBe(15000);
     expect(shouldPollSandboxLog(null, false, "error", 1)).toBe(false);
     expect(
-      shouldPollSandboxLog({ live: false, outcome: "passed" }, true, "error", 1),
+      shouldPollSandboxLog(
+        { live: false, outcome: "passed" },
+        true,
+        "error",
+        1,
+      ),
     ).toBe(false);
   });
 
@@ -461,8 +558,20 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Run trials",
           status: "done",
           lines: [
-            { id: "l-1", t: 1000, level: "info", source: "system", text: "Line 1" },
-            { id: "l-2", t: 2000, level: "info", source: "system", text: "Line 2" },
+            {
+              id: "l-1",
+              t: 1000,
+              level: "info",
+              source: "system",
+              text: "Line 1",
+            },
+            {
+              id: "l-2",
+              t: 2000,
+              level: "info",
+              source: "system",
+              text: "Line 2",
+            },
           ],
         },
       ],
@@ -478,7 +587,13 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Run trials",
           status: "done",
           lines: [
-            { id: "l-3", t: 3000, level: "info", source: "system", text: "Line 3" },
+            {
+              id: "l-3",
+              t: 3000,
+              level: "info",
+              source: "system",
+              text: "Line 3",
+            },
           ],
         },
         {
@@ -486,7 +601,13 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Clean up",
           status: "done",
           lines: [
-            { id: "l-4", t: 4000, level: "info", source: "system", text: "Line 4" },
+            {
+              id: "l-4",
+              t: 4000,
+              level: "info",
+              source: "system",
+              text: "Line 4",
+            },
           ],
         },
       ],
@@ -553,14 +674,54 @@ describe("LogViewer", () => {
 
   it("renders loading, error, and friendly unavailable states without leaking raw codes", () => {
     const { rerender } = render(<LogViewer log={null} loading />);
-    expect(screen.getByText("Loading sandbox log…")).toBeInTheDocument();
+    expect(screen.getByTestId("log-viewer-loading")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(screen.getByPlaceholderText("Search the log")).toBeDisabled();
 
+    const onRetry = vi.fn();
     rerender(
-      <LogViewer log={null} error={new Error("Internal stack trace")} />,
+      <LogViewer
+        log={null}
+        error={new Error("Internal stack trace")}
+        onRetry={onRetry}
+      />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Could not load sandbox logs. Try again.",
+      "Couldn't load the sandbox logs.",
     );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Internal");
+    const failed = (retrying) => (
+      <LogViewer
+        log={null}
+        error={new Error("Internal stack trace")}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
+    );
+    const tryAgain = () => screen.getByRole("button", { name: "Try again" });
+    // A background poll doesn't spin the button; its own click does, until it ends.
+    rerender(failed(true));
+    expect(tryAgain()).toBeEnabled();
+    fireEvent.click(tryAgain());
+    expect(onRetry).toHaveBeenCalled();
+    expect(tryAgain()).toBeDisabled();
+    rerender(failed(false));
+    expect(tryAgain()).toBeEnabled();
+
+    rerender(
+      <LogViewer
+        log={null}
+        error={{ statusCode: 404 }}
+        emptyText="This run hasn't started a sandbox yet."
+        onRetry={onRetry}
+      />,
+    );
+    expect(
+      screen.getByText("This run hasn't started a sandbox yet."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 
     rerender(<LogViewer log={null} />);
     expect(screen.getByText("No log for this yet.")).toBeInTheDocument();
@@ -646,6 +807,10 @@ describe("LogViewer", () => {
     fireEvent.change(searchInput, { target: { value: "boot e2b" } });
     expect(screen.getByText("$ boot e2b")).toBeInTheDocument();
     expect(screen.queryByText("Run trials")).not.toBeInTheDocument();
+    // The search opens the step once; its own toggle still closes it.
+    const [matched] = screen.getAllByRole("button", { expanded: true });
+    fireEvent.click(matched);
+    expect(matched).toHaveAttribute("aria-expanded", "false");
 
     // Non-matching search displays "No lines match."
     fireEvent.change(searchInput, { target: { value: "does-not-exist" } });
@@ -859,7 +1024,9 @@ describe("LogViewer", () => {
 
   it("shows non-blocking retry status banner when error occurs with stale log data", () => {
     const log = makeSampleLog({ live: true });
-    render(<LogViewer log={log} error={new Error("503 Service Unavailable")} />);
+    render(
+      <LogViewer log={log} error={new Error("503 Service Unavailable")} />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent(
       "Could not refresh — retrying.",
     );
@@ -912,17 +1079,86 @@ describe("LogViewer", () => {
 });
 
 describe("LogExcerpt", () => {
-  it("shows failing step header, error lines, and View full log action", () => {
+  it("collapses real tracebacks behind Show error and exposes View full log", () => {
     const log = makeSampleLog();
     const onViewAll = vi.fn();
     render(<LogExcerpt log={log} onViewAll={onViewAll} />);
 
     const box = screen.getByTestId("log-excerpt");
     expect(within(box).getByText("Failed at Run trials")).toBeInTheDocument();
-    expect(within(box).getByText(/KeyError: 'amount'/)).toBeInTheDocument();
+    expect(within(box).queryByTestId("log-excerpt-detail")).toBeNull();
+    expect(within(box).queryByText(/KeyError: 'amount'/)).toBeNull();
+
+    fireEvent.click(within(box).getByRole("button", { name: "Show error" }));
+    expect(
+      within(box).getByTestId("log-excerpt-detail"),
+    ).toHaveTextContent(/KeyError: 'amount'/);
+    expect(
+      within(box).getByRole("button", { name: "Hide error" }),
+    ).toBeInTheDocument();
 
     fireEvent.click(within(box).getByRole("button", { name: "View full log" }));
     expect(onViewAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders terminal-only ep-failure and failure step logs as a quiet inline row without a box", () => {
+    const onViewAll = vi.fn();
+    const { rerender } = render(
+      <LogExcerpt
+        log={{
+          kind: "engine",
+          steps: [
+            {
+              id: "raw",
+              label: "Raw sandbox log",
+              status: "failed",
+              lines: [
+                {
+                  id: "ep-failure",
+                  level: "error",
+                  text: "the engine hit an error it could not recover from",
+                },
+              ],
+            },
+          ],
+        }}
+        onViewAll={onViewAll}
+      />,
+    );
+    expect(screen.queryByText(/Failed at/)).toBeNull();
+    expect(screen.queryByTestId("log-excerpt-detail")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show error" })).toBeNull();
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "The engine hit an error it could not recover from",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View full log" }));
+    expect(onViewAll).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LogExcerpt
+        log={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                {
+                  id: "failure-1",
+                  level: "error",
+                  text: "sandbox timed out",
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.queryByText("Failed at Failure")).toBeNull();
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "Sandbox timed out",
+    );
   });
 
   it("shows trial error heading for trial logs and honors fallbackHeading", () => {
@@ -939,6 +1175,7 @@ describe("LogExcerpt", () => {
     });
     const { rerender } = render(<LogExcerpt log={trialLog} />);
     expect(screen.getByText("Error in this trial")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show error" }));
     expect(screen.getByText("Tool timeout")).toBeInTheDocument();
 
     rerender(

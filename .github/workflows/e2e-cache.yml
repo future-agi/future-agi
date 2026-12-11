@@ -15,9 +15,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The ghcr package e2e-cache is PUBLIC (merge-queue legs read it anonymously)
-  # and a public package cannot be made private again, so no build input may
-  # hold a secret. This fails before any image is built or pushed.
+  # E2E builds read the ghcr package e2e-cache with their own read-only job
+  # token: same-repository pull requests and merge groups with no fork member.
+  # Fork candidates build without it. No build input may hold a secret. This
+  # fails before any image is built or pushed.
   guard:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -59,16 +60,10 @@ jobs:
               context: fi-collector,
               file: fi-collector/Dockerfile,
             }
-          # :frontend keeps the Dockerfile defaults: release-images.yml and
-          # standalone-ci.yml read it too. The E2E ordinary legs build with the
-          # Insights hub on (docker-bake.hcl), so their bundle layer has its own tag.
+          # :frontend keeps the Dockerfile defaults: release-images.yml,
+          # standalone-ci.yml, and every E2E leg read it (UI feature flags are
+          # injected at container start by frontend/docker-entrypoint.sh).
           - { tag: frontend, context: frontend, file: frontend/Dockerfile }
-          - {
-              tag: frontend-insights-hub,
-              context: frontend,
-              file: frontend/Dockerfile,
-              args: VITE_INSIGHTS_HUB=on,
-            }
           - {
               tag: gateway,
               context: agentcc-gateway,
@@ -117,5 +112,4 @@ jobs:
           cache-from: |
             type=registry,ref=${{ env.CACHE_REPO }}:${{ matrix.tag }}
             ${{ matrix.tag == 'backend-slim' && format('type=registry,ref=ghcr.io/{0}/build-cache:backend-slim-amd64', github.repository) || '' }}
-            ${{ matrix.tag == 'frontend-insights-hub' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
           cache-to: type=registry,ref=${{ env.CACHE_REPO }}:${{ matrix.tag }},mode=max

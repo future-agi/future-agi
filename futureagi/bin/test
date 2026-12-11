@@ -102,6 +102,7 @@ show_help() {
     echo "  -x            Stop on first failure"
     echo "  -v            Verbose output"
     echo "  -k <pattern>  Run tests matching pattern"
+    echo "  -n <N>        Run on N pytest-xdist workers (--dist worksteal unless --dist is given)"
     echo "  --no-services Skip starting services"
     echo ""
     echo "Examples:"
@@ -208,7 +209,31 @@ run_migrations() {
 
 # Run pytest
 run_pytest() {
-    "$PYTHON_BIN" -m pytest --reuse-db --import-mode=importlib "$@"
+    local dist_args=()
+    # PYTEST_ADDOPTS is word-split on purpose: a --dist there must also win.
+    # shellcheck disable=SC2086
+    if wants_worksteal $PYTEST_ADDOPTS "$@"; then
+        dist_args=(--dist worksteal)
+    fi
+    "$PYTHON_BIN" -m pytest --reuse-db --import-mode=importlib "${dist_args[@]}" "$@"
+}
+
+# True for -n N (N != 0) without --dist/-d: worksteal lets idle workers take
+# queued tests from a worker stuck on a long one. Groups need --dist loadgroup.
+wants_worksteal() {
+    local arg prev="" workers=""
+    for arg in "$@"; do
+        case "$prev" in
+            -n | --numprocesses) workers="$arg" ;;
+        esac
+        case "$arg" in
+            --dist | --dist=* | -d) return 1 ;;
+            -n?*) workers="${arg#-n}" ;;
+            --numprocesses=*) workers="${arg#--numprocesses=}" ;;
+        esac
+        prev="$arg"
+    done
+    [ -n "$workers" ] && [ "$workers" != "0" ]
 }
 
 # Get changed test files

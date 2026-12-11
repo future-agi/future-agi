@@ -393,6 +393,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 5s)", "value", v)
 		}
 	}
+	// FI_BATCH_MAX_AGE: a Go duration ("200ms", "5s"), how long an unfilled
+	// batch waits before flushing to ClickHouse. Production default stays 5s.
+	if v := os.Getenv("FI_BATCH_MAX_AGE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.BatchMaxAge = d
+		} else {
+			log.Warn("ignoring invalid FI_BATCH_MAX_AGE (want a duration such as 5s)", "value", v)
+		}
+	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds
 	// every OTLP request, so it is not read: setting it to a gzip-sized value
 	// would otherwise shrink the whole budget.

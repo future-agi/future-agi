@@ -55,6 +55,10 @@ from model_hub.models.experiments import (
     PendingRowTask,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion, RunPrompter
+from model_hub.services.experiment_agent_versions import (
+    AgentVersionUnavailable,
+    resolve_agent_version,
+)
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -961,6 +965,27 @@ class TestExperimentActionWorkspaceIsolation:
         response = auth_client.get(f"/model-hub/experiments/v2/{other_experiment.id}/")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_v2_put_clears_column_only_in_target_workspace(
+        self, auth_client, organization, user, other_workspace
+    ):
+        experiment, _, column, _ = self._create_experiment_in_workspace(
+            organization, user, other_workspace, v2=True
+        )
+        path = f"/model-hub/experiments/v2/{experiment.id}/"
+
+        response = auth_client.put(path, {"column_id": None}, format="json")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        experiment.refresh_from_db()
+        assert experiment.column_id == column.id
+
+        auth_client.set_workspace(other_workspace)
+        response = auth_client.put(path, {"column_id": None}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        experiment.refresh_from_db()
+        assert experiment.column_id is None
 
     @patch("tfc.temporal.experiments.start_experiment_v2_workflow")
     def test_v2_rerun_rejects_other_workspace_experiment(
@@ -2415,6 +2440,7 @@ class TestExperimentOrganizationIsolation:
 class TestExperimentReferencedObjectsOrganizationScope:
     """Eval templates, agent versions and prompt versions picked by id must
     belong to the caller's organization (eval templates may also be built-in).
+    Agent versions must also be live agents of the dataset's active workspace.
     """
 
     @pytest.fixture
@@ -3247,6 +3273,345 @@ class TestExperimentReferencedObjectsOrganizationScope:
         )
         assert eac.graph_version_id == own_graph_version.id
         assert rerun_agent_ids == [str(eac.id)]
+
+    # ---- agent versions: the dataset's workspace ----
+
+    @pytest.fixture
+    def sibling_workspace(self, db, organization, user):
+        return Workspace.objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            created_by=user,
+        )
+
+    @staticmethod
+    def _graph_version(
+        organization,
+        workspace,
+        user,
+        name,
+        version_status=GraphVersionStatus.ACTIVE,
+    ):
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=user,
+            organization=organization,
+            defaults={"is_active": True},
+        )
+        graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name=name,
+            created_by=user,
+        )
+        return GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=1,
+            status=version_status,
+            tags=[],
+        )
+
+    @pytest.fixture
+    def legacy_graph_version(self, organization, user):
+        version = self._graph_version(organization, None, user, "Legacy Agent")
+        # Saving can fill the workspace from the current request context; a
+        # legacy agent has none, so clear it without running save signals.
+        Graph.no_workspace_objects.filter(pk=version.graph_id).update(workspace=None)
+        version.graph.refresh_from_db()
+        assert version.graph.workspace_id is None
+        return version
+
+    @pytest.fixture(params=["sibling-workspace", "deleted-agent", "system-template"])
+    def unusable_graph_version(
+        self, request, db, organization, workspace, user, sibling_workspace
+    ):
+        """An active agent version an experiment on ``dataset`` cannot use."""
+        if request.param == "sibling-workspace":
+            return self._graph_version(
+                organization, sibling_workspace, user, "Sibling Agent"
+            )
+        version = self._graph_version(organization, workspace, user, "Hidden Agent")
+        graphs = Graph.no_workspace_objects.filter(id=version.graph_id)
+        if request.param == "deleted-agent":
+            graphs.update(deleted=True)
+        else:
+            graphs.update(
+                organization=None,
+                workspace=None,
+                created_by=None,
+                is_template=True,
+            )
+        return version
+
+    @staticmethod
+    def _stored_agent_config(experiment, graph_version):
+        edt = ExperimentDatasetTable.objects.create(
+            name="Stored Agent",
+            experiment=experiment,
+        )
+        return ExperimentAgentConfig.objects.create(
+            experiment_dataset=edt,
+            graph_id=graph_version.graph_id,
+            graph_version=graph_version,
+            name="Stored Agent",
+        )
+
+    def test_legacy_graph_resolves_only_in_default_workspace(
+        self, dataset, workspace, sibling_workspace, legacy_graph_version
+    ):
+        version = legacy_graph_version
+        pair = (version.graph_id, version.id)
+        assert resolve_agent_version(dataset.id, *pair, workspace=workspace) == version
+
+        other = Dataset.objects.create(
+            name="Sibling Dataset",
+            organization=dataset.organization,
+            workspace=sibling_workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        with pytest.raises(AgentVersionUnavailable):
+            resolve_agent_version(other.id, *pair, workspace=sibling_workspace)
+
+    @pytest.mark.parametrize("operation", ["create", "update"])
+    def test_v2_default_workspace_accepts_legacy_agent(
+        self,
+        operation,
+        auth_client,
+        snapshot_experiment,
+        eval_template,
+        legacy_graph_version,
+    ):
+        version = legacy_graph_version
+        entry = {"agent_id": str(version.graph_id), "agent_version": str(version.id)}
+        if operation == "create":
+            name = "Legacy agent experiment"
+            response = self._create_v2(
+                auth_client, snapshot_experiment.dataset, name, entry, eval_template
+            )
+        else:
+            name = snapshot_experiment.name
+            response = self._update_v2(auth_client, snapshot_experiment, entry)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        config = ExperimentAgentConfig.objects.get(
+            experiment_dataset__experiment__name=name,
+        )
+        assert config.graph_id == version.graph_id
+        assert config.graph_version_id == version.id
+
+    def test_v2_create_refuses_agent_outside_dataset_workspace(
+        self, auth_client, dataset, eval_template, unusable_graph_version
+    ):
+        version = unusable_graph_version
+        response = self._create_v2(
+            auth_client,
+            dataset,
+            "unusable-agent-experiment",
+            {
+                "agent_id": str(version.graph_id),
+                "agent_version": str(version.id),
+            },
+            eval_template,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert f"Agent version {version.id} not found." in str(response.data)
+        assert version.graph.name not in str(response.data)
+        assert not ExperimentsTable.objects.filter(
+            name="unusable-agent-experiment"
+        ).exists()
+        assert not ExperimentAgentConfig.objects.filter(graph_version=version).exists()
+
+    def test_v2_create_names_drafts_only_in_dataset_workspace(
+        self,
+        auth_client,
+        dataset,
+        organization,
+        workspace,
+        user,
+        eval_template,
+        sibling_workspace,
+    ):
+        own_draft = self._graph_version(
+            organization,
+            workspace,
+            user,
+            "Own Agent",
+            GraphVersionStatus.DRAFT,
+        )
+        sibling_draft = self._graph_version(
+            organization,
+            sibling_workspace,
+            user,
+            "Sibling Agent",
+            GraphVersionStatus.DRAFT,
+        )
+        missing_pair = (uuid.uuid4(), uuid.uuid4())
+
+        response = self._create_v2(
+            auth_client,
+            dataset,
+            "own-draft-experiment",
+            {
+                "agent_id": str(own_draft.graph_id),
+                "agent_version": str(own_draft.id),
+            },
+            eval_template,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Own Agent v1' is in draft state" in str(response.data)
+
+        for graph_id, version_id in [
+            (sibling_draft.graph_id, sibling_draft.id),
+            missing_pair,
+        ]:
+            response = self._create_v2(
+                auth_client,
+                dataset,
+                "unusable-draft-experiment",
+                {"agent_id": str(graph_id), "agent_version": str(version_id)},
+                eval_template,
+            )
+
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert f"Agent version {version_id} not found." in str(response.data)
+            assert "Sibling Agent" not in str(response.data)
+            assert "draft state" not in str(response.data)
+
+        assert not ExperimentsTable.objects.filter(
+            name__in=["own-draft-experiment", "unusable-draft-experiment"]
+        ).exists()
+
+    def test_v2_update_checks_repeated_agent_config_before_writes(
+        self,
+        auth_client,
+        snapshot_experiment,
+        own_graph_version,
+        organization,
+        workspace,
+        user,
+    ):
+        previous = self._graph_version(organization, workspace, user, "Previous Agent")
+        config = self._stored_agent_config(snapshot_experiment, previous)
+        previous.graph.delete()
+        column_id = snapshot_experiment.column_id
+        response = self._send_v2(
+            auth_client.put,
+            f"/model-hub/experiments/v2/{snapshot_experiment.id}/",
+            {
+                "column_id": None,
+                "prompt_config": [
+                    {
+                        "id": str(config.id),
+                        "agent_id": str(version.graph_id),
+                        "agent_version": str(version.id),
+                    }
+                    for version in (own_graph_version, previous)
+                ],
+            },
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert f"Agent version {previous.id} not found." in str(response.data)
+        snapshot_experiment.refresh_from_db()
+        config.refresh_from_db()
+        assert snapshot_experiment.column_id == column_id
+        assert config.graph_id == previous.graph_id
+        assert config.graph_version_id == previous.id
+        assert config.name == config.experiment_dataset.name == "Stored Agent"
+
+    def test_v2_update_moves_agent_only_within_dataset_workspace(
+        self,
+        auth_client,
+        snapshot_experiment,
+        own_graph_version,
+        unusable_graph_version,
+    ):
+        stored = self._stored_agent_config(snapshot_experiment, own_graph_version)
+        own_next = GraphVersion.no_workspace_objects.create(
+            graph=own_graph_version.graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+            tags=[],
+        )
+
+        response = self._update_v2(
+            auth_client,
+            snapshot_experiment,
+            {
+                "id": str(stored.id),
+                "agent_id": str(own_next.graph_id),
+                "agent_version": str(own_next.id),
+            },
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        stored.refresh_from_db()
+        assert stored.graph_version_id == own_next.id
+
+        refused = unusable_graph_version
+        response = self._update_v2(
+            auth_client,
+            snapshot_experiment,
+            {
+                "id": str(stored.id),
+                "agent_id": str(refused.graph_id),
+                "agent_version": str(refused.id),
+            },
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert f"Agent version {refused.id} not found." in str(response.data)
+        assert refused.graph.name not in str(response.data)
+        stored.refresh_from_db()
+        assert stored.graph_id == own_graph_version.graph_id
+        assert stored.graph_version_id == own_next.id
+        assert not ExperimentAgentConfig.objects.filter(graph_version=refused).exists()
+
+    def test_v2_config_update_adds_agent_only_from_dataset_workspace(
+        self,
+        snapshot_experiment,
+        organization,
+        unusable_graph_version,
+    ):
+        from model_hub.views.experiments import _diff_and_update_configs
+
+        refused = unusable_graph_version
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            pytest.raises(AgentVersionUnavailable),
+        ):
+            _diff_and_update_configs(
+                snapshot_experiment,
+                [{"agent_id": refused.graph_id, "agent_version": refused.id}],
+                organization,
+            )
+
+        assert not ExperimentDatasetTable.objects.filter(
+            experiment=snapshot_experiment
+        ).exists()
+        assert not ExperimentAgentConfig.objects.filter(graph_version=refused).exists()
+
+    def test_agent_version_resolves_in_dataset_active_workspace(
+        self, dataset, workspace, sibling_workspace, own_graph_version
+    ):
+        pair = (own_graph_version.graph_id, own_graph_version.id)
+
+        assert resolve_agent_version(dataset.id, *pair) == own_graph_version
+        resolved = resolve_agent_version(dataset.id, *pair, workspace=workspace)
+        assert resolved == own_graph_version
+        with pytest.raises(AgentVersionUnavailable):
+            resolve_agent_version(dataset.id, *pair, workspace=sibling_workspace)
+
+        # A dataset without a workspace uses its organization's default one.
+        Dataset.no_workspace_objects.filter(id=dataset.id).update(workspace=None)
+        assert resolve_agent_version(dataset.id, *pair) == own_graph_version
+        with pytest.raises(AgentVersionUnavailable):
+            resolve_agent_version(dataset.id, *pair, workspace=sibling_workspace)
+
+        Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
+        with pytest.raises(AgentVersionUnavailable):
+            resolve_agent_version(dataset.id, *pair)
 
 
 @pytest.mark.django_db

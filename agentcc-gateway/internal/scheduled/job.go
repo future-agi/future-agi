@@ -3,6 +3,8 @@ package scheduled
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 )
 
 // Job status constants.
@@ -16,9 +18,15 @@ const (
 )
 
 // ScheduledJob represents a completion request scheduled for future execution.
+//
+// Principal owns the job: "org:<id>" for a key with an organization, "key:<id>"
+// for a key without one, or "local" when key and license auth are disabled.
+// Only the owner can read, list or cancel the job. An empty Principal matches
+// no caller. The principal is never serialized.
 type ScheduledJob struct {
 	ID          string            `json:"id"`
 	OrgID       string            `json:"org_id,omitempty"`
+	Principal   string            `json:"-"`
 	Status      string            `json:"status"`
 	ScheduledAt time.Time         `json:"scheduled_at"`
 	CreatedAt   time.Time         `json:"created_at"`
@@ -32,6 +40,11 @@ type ScheduledJob struct {
 	WebhookURL  string            `json:"webhook_url,omitempty"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
 	ExpiresAt   time.Time         `json:"expires_at,omitempty"`
+
+	// Submitter authorizes execution, independently of Principal (result access).
+	Submitter auth.ScheduledIdentity `json:"-"`
+	ClientIP  string                 `json:"-"`
+	Headers   map[string]string      `json:"-"`
 }
 
 // IsTerminal returns true if the job is in a final state.

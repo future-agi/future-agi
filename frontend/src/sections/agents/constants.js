@@ -31,6 +31,25 @@ export const PROVIDER_CHOICES = {
 export const isLiveKitProvider = (provider) =>
   provider === "livekit_bridge" || provider === "livekit";
 
+// The longest prompt a LiveKit or phone agent can be built with; the server
+// refuses a longer one.
+export const AGENT_PROMPT_MAX_CHARS = 65536;
+
+/**
+ * A prompt's length as the server counts it: in characters (code points), so
+ * an emoji counts once, not as the two UTF-16 units of `String.length`.
+ */
+export const promptLength = (prompt) => Array.from(String(prompt ?? "")).length;
+
+/** Why a LiveKit or phone agent's prompt can't be saved, or null when it can. */
+export const connectPromptError = (prompt) => {
+  const text = String(prompt ?? "").trim();
+  if (!text) return "Add the agent's prompt";
+  if (promptLength(text) > AGENT_PROMPT_MAX_CHARS)
+    return `The prompt can be at most ${AGENT_PROMPT_MAX_CHARS.toLocaleString("en-US")} characters`;
+  return null;
+};
+
 /**
  * Providers whose simulations run cases concurrently (bounded by the target's
  * max_concurrency). LiveKit, Vapi and Retell all run over web transports that

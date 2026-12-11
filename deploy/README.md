@@ -166,8 +166,10 @@ or overwrites a row, and only reports a built-in persona that differs from its
 template, is not in the template, or is duplicated. A built-in persona that was
 soft-deleted is added again, and the output names the deleted row. It fails the
 step if any of the 18 could not be added or is still missing afterwards. In
-between, `seed_ready_environments` downloads the ready environments from GitHub
-and registers them; without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
+between, `seed_ready_environments --lock` downloads the ready environments from GitHub,
+registers them, and publishes verified locks using their sealed Train/Test assignments.
+Legacy packages are backfilled deterministically; publication failures remain unlocked
+and are reported. Without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
 install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of
@@ -313,6 +315,9 @@ the [Configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 SECRET_KEY=$(openssl rand -hex 32)
 AGENTCC_INTERNAL_API_KEY=$(openssl rand -hex 32)
 AGENTCC_ADMIN_TOKEN=$(openssl rand -hex 32)
+# Shared by the gateway and the backend: the gateway sends its request logs
+# with it, and the backend records only batches that carry it.
+AGENTCC_WEBHOOK_SECRET=$(openssl rand -hex 32)
 PG_PASSWORD=$(openssl rand -hex 16)
 MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)
 # Fernet key for integration credentials stored in Postgres (optional until
@@ -322,7 +327,12 @@ INTEGRATION_ENCRYPTION_KEY=$(python3 -c "import base64, os; print(base64.urlsafe
 
 For a new installation, paste each into `deploy/.env.production`. For retained
 installations, reuse the original values: a new `INTEGRATION_ENCRYPTION_KEY`
-cannot decrypt credentials stored with the old one. Also supply
+cannot decrypt credentials stored with the old one. A retained file without
+`AGENTCC_WEBHOOK_SECRET` records no gateway request logs: add the line with a
+new value (it is safe to set at any time), then run the production `up -d`
+command again so `backend` and `agentcc-gateway` are recreated with it. Only those
+two containers read `AGENTCC_WEBHOOK_SECRET`. Setup clears ambient secret variables,
+so a value exported in the shell is not used: put it in the env file. Also supply
 `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
 the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
 Setup never generates or rotates catalog passwords; changing an env value does not
@@ -583,6 +593,11 @@ that path, as the Helm chart does.
 
 ## Reverse proxy + TLS
 
+For the API to use forwarded client addresses, set `AUTH_TRUSTED_PROXY_CIDRS`
+when configuring the proxy: list the proxy's address as the API sees it and
+any earlier proxies that append to `X-Forwarded-For`. Without this setting,
+request logs and per-IP limits use the connection address instead.
+
 ### Caddy
 
 ```
@@ -764,7 +779,7 @@ docker volume rm futureagi_property-catalog-sequencer-data
 
 ## Pre-flight checklist
 
-- [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN` are 32+ random bytes
+- [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `AGENTCC_WEBHOOK_SECRET` are 32+ random bytes
 - [ ] `PG_PASSWORD`, `MINIO_ROOT_PASSWORD` set to non-default values; `INTEGRATION_ENCRYPTION_KEY` set before connecting integrations
 - [ ] Both catalog passwords match the provisioned identities; retained credentials were not rotated
 - [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
@@ -773,7 +788,7 @@ docker volume rm futureagi_property-catalog-sequencer-data
 - [ ] `BASE_URL` is the full public HTTPS address of the API; `VITE_HOST_API` matches it or uses `/api` if the proxy routes by path
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
-- [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`
+- [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`; it is on the `executor` network only, and any service your overrides add that calls it lists `networks: [default, executor]`
 - [ ] Postgres, ClickHouse, MinIO data volumes are on persistent storage
 - [ ] Backup crons (Postgres + ClickHouse) scheduled and tested with restore dry-run
 - [ ] Docker daemon and host OS get security patches on a known cadence

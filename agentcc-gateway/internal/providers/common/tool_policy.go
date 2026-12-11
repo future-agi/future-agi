@@ -26,19 +26,19 @@ func PrepareDirectToolPolicy(req *models.ChatCompletionRequest, support ToolPoli
 	for i, tool := range out.Tools {
 		if tool.AllowedCallers != nil {
 			if len(tool.AllowedCallers) != 1 || tool.AllowedCallers[0] != "direct" {
-				return nil, models.ErrBadRequest("unsupported_tool_policy", support.Provider+" cannot enforce allowed_callers")
+				return nil, models.ErrToolRefusal("unsupported_tool_policy", support.Provider+" cannot enforce allowed_callers")
 			}
 			out.Tools[i].AllowedCallers = nil
 		}
 	}
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+		return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	if allowed != nil {
 		out.Tools, err = allowed.Filter(out.Tools)
 		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
 		out.ToolChoice, _ = json.Marshal(allowed.Mode)
 	}
@@ -56,17 +56,17 @@ func PrepareDirectToolPolicy(req *models.ChatCompletionRequest, support ToolPoli
 			case "auto":
 			case "required":
 				if !support.RequiredChoice {
-					return nil, models.ErrBadRequest("unsupported_tool_policy", support.Provider+" cannot enforce required tool_choice")
+					return nil, models.ErrToolRefusal("unsupported_tool_policy", support.Provider+" cannot enforce required tool_choice")
 				}
 			default:
-				return nil, models.ErrBadRequest("invalid_tool_choice", "unsupported tool_choice mode")
+				return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice mode")
 			}
 		} else if !support.NamedChoice {
-			return nil, models.ErrBadRequest("unsupported_tool_policy", support.Provider+" cannot enforce named tool_choice")
+			return nil, models.ErrToolRefusal("unsupported_tool_policy", support.Provider+" cannot enforce named tool_choice")
 		}
 	}
 	if !support.ParallelCalls && req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(out.Tools) > 0 {
-		return nil, models.ErrBadRequest("unsupported_tool_policy", support.Provider+" cannot enforce parallel_tool_calls=false")
+		return nil, models.ErrToolRefusal("unsupported_tool_policy", support.Provider+" cannot enforce parallel_tool_calls=false")
 	}
 	if allowed != nil && support.StructuredAllowedTools {
 		// The adapter can carry the validated subset and mode together on the wire.

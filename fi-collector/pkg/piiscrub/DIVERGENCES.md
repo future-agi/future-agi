@@ -36,10 +36,13 @@ Each listed id allows **one additional phone token**, not an arbitrary different
 
 | Input ids | Reason |
 | --- | --- |
-| `attr-event-choice-01` | The collector treats gen_ai.choice as content. |
-| `attr-media-01`, `value-media-audio-01`, `value-media-image-01`, `value-media-in-json-01`, `value-media-video-01` | Only a complete base64 media URI keeps its payload; trailing text is scanned. |
-| `value-media-octet-01` | The media type must be exactly application/octet-stream. |
 | `attr-messages-input-01`, `value-tool-args-01` | The phone-shaped matcher also masks the nine-digit sample rejected by Python. |
+
+### Python replacements kept as sent in the values and attributes corpus
+
+| Input ids | Reason |
+| --- | --- |
+| `attr-noncontent-01` | The backend scrubs a model name attribute as a whole value. |
 
 ## Other recognition and anonymization details
 
@@ -56,7 +59,7 @@ Each listed id allows **one additional phone token**, not an arbitrary different
 ## Values and collector scope
 
 - JSON containers retain their original bytes when unchanged and no object repeated a key. When rewritten, order, separators, numeric representation and key collision suffixes follow the Python serializer and walk. A refused document (depth or integer digit limit) is masked; syntax errors take the raw-text path. A lone surrogate in a scanned string fails UTF-8 validation and is masked; the golden case pins this outcome rather than relying on decoder substitution.
-- Only a whole base64 media data URI can keep its payload. The header is scanned. Python skips any string starting with the media prefix. Trailing text, nonmatching media types and invalid payloads are scanned in Go.
+- Only a whole base64 media data URI can keep its payload. The header is scanned. Trailing text, nonmatching media types and invalid payloads are scanned; the golden corpus pins the same output from both scrubbers for these cases.
 - Go caps nesting at 200 across native containers and JSON text inside strings, rather than relying on Python’s recursion limit. A native map with more than 4,096 keys is masked as a whole if it must be rebuilt, either to rename one of its keys or to relocate it after an ancestor key was renamed. Where a map is rebuilt, repeated names retain the first position and last value. These bounds may mask values Python can scan.
 - Bytes selected for scanning become a scanned string if valid UTF-8, otherwise the unscannable marker. For content values, native integers use the length and epoch-window guards; floats, booleans and null are not scanned as text. ID values follow the rules below. A per-value failure masks that value instead of retrying the batch; a walk-level failure refuses the request.
 - Span and resource attributes use the content predicate, including adapter prefixes, `span.input`, `span.output` and collector content keys such as `gen_ai.choice`. End-user metadata (`user.metadata` and dotted `user.metadata.*` attributes, case-insensitive) uses the whole content-value rule, including on structural suffixes such as `.name`. Every event attribute value and the span status message are scanned. A flattened metadata name is treated as its original prefix plus a content-scanned suffix, with one addition for email addresses: an address followed by more name segments, as in `user.metadata.<address>.is_primary`, ends at the longest domain prefix that ends in a listed ICANN suffix of the embedded snapshot and is followed by a `.` boundary, so `.is_primary` is kept. If no such prefix exists (an unlisted suffix), the token covers the address up to the first character that cannot appear in a domain label. The top-level keys of the nested `user.metadata` map, and of a JSON object that is the whole `user.metadata` string, follow the same name rule with plain tokens; deeper keys and embedded documents keep the content rule. The same text as a metadata value keeps the whole-candidate rule. Renames reserve existing names and assign collision suffixes in lexical order of the original names, in the nested `user.metadata` map and the flattened attributes alike, so a redacted name holds the same value in both. In a top-level map with more than 4,096 entries, only flattened attributes whose names would change are dropped. The accepted export counts them in `dropped_metadata` (metrics and health), and a sampled receiver warning reports the number, without names or values. Other entries are scrubbed normally. Other top-level attribute names, span and event names, links and scope attributes are not rewritten. These rules apply at ingest, not to previously stored rows or their replay.

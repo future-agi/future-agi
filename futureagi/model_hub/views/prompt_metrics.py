@@ -30,8 +30,113 @@ from model_hub.services.prompt_metrics import (
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.utils.sdk_urls import sdk_url_lines
 
 logger = structlog.get_logger(__name__)
+
+# The empty screen's Python snippet, around its keys block.
+_PYTHON_SETUP = """import os
+import openai
+import opentelemetry
+from fi_instrumentation import register, using_prompt_template
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+# Set up Environment Variables
+os.environ["OPENAI_API_KEY"] = "your-openai-api-key"  # pragma: allowlist secret
+os.environ["FI_API_KEY"] = "your-futureagi-api-key"  # pragma: allowlist secret
+os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"  # pragma: allowlist secret
+"""
+
+_PYTHON_USAGE = """
+my_first_model = "my first model"
+
+# Setup OTel via our register function
+trace_provider = register(
+    project_type=ProjectType.EXPERIMENT,
+    project_name="Project_name",
+    project_version_name="project_version_name",
+)
+OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
+
+# Setup OpenAI
+client = OpenAI()
+
+# Define the prompt template and its variables
+prompt_template = "Please describe the weather forecast for {city} on {date}"
+prompt_template_variables = {"city": "San Francisco", "date":"March 27"}
+
+# Use the context manager to add template information
+with using_prompt_template(
+    template=prompt_template,
+    variables=prompt_template_variables,
+    version="v1.0",
+):
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {
+                "role": "user",
+                "content": prompt_template.format(**prompt_template_variables)
+            },
+        ]
+    )"""
+
+# The empty screen's TypeScript snippet, around its keys block. The URL lines
+# go between them so they are set before register() reads them.
+_TYPESCRIPT_SETUP = """import { context } from "@opentelemetry/api";
+import { register, ProjectType, setPromptTemplate } from "@traceai/fi-core";
+import { OpenAIInstrumentation } from "@traceai/openai";
+import OpenAI from "openai";
+
+// Set up Environment Variables
+process.env.OPENAI_API_KEY = "your-openai-api-key"; // pragma: allowlist secret
+process.env.FI_API_KEY = "your-futureagi-api-key"; // pragma: allowlist secret
+process.env.FI_SECRET_KEY = "your-futureagi-secret-key"; // pragma: allowlist secret
+"""
+
+_TYPESCRIPT_USAGE = """
+// Setup OTel via our register function
+const tracerProvider = register({
+  projectType: ProjectType.EXPERIMENT,
+  projectName: "Project_name",
+  projectVersionName: "project_version_name",
+});
+const instrumentation = new OpenAIInstrumentation();
+instrumentation.setTracerProvider(tracerProvider);
+instrumentation.manuallyInstrument(OpenAI);
+
+// Setup OpenAI
+const client = new OpenAI();
+
+// Define the prompt template and its variables
+const promptTemplate = "Please describe the weather forecast for {city} on {date}";
+const promptTemplateVariables = { city: "San Francisco", date: "March 27" };
+
+// Use OpenTelemetry context to add template information
+const updatedContext = setPromptTemplate(context.active(), {
+  template: promptTemplate,
+  variables: promptTemplateVariables,
+  version: "v1.0",
+});
+
+// Execute the OpenAI call within the context
+const response = await context.with(updatedContext, async () => {
+  return await client.chat.completions.create({
+    model: "gpt-4o-mini",
+    messages: [
+      {
+        role: "user",
+        content: promptTemplate.replace("{city}", promptTemplateVariables.city)
+                              .replace("{date}", promptTemplateVariables.date)
+      },
+    ],
+  });
+});
+
+console.log(response);
+await tracerProvider.shutdown(); // send the trace before the script exits"""
 
 
 class FetchPromptObserveMetricsView(APIView):
@@ -163,79 +268,12 @@ class FetchPromptMetricsNullView(APIView):
     def get(self, request):
         try:
             response = {
-                "python": """import os
-import openai
-import opentelemetry
-from fi_instrumentation import register, using_prompt_template
-from fi_instrumentation.fi_types import ProjectType
-from openai import OpenAI
-from traceai_openai import OpenAIInstrumentor
-
-# Set up Environment Variables
-os.environ["OPENAI_API_KEY"] = "your-openai-api-key"  # pragma: allowlist secret
-os.environ["FI_API_KEY"] = "your-futureagi-api-key"  # pragma: allowlist secret
-os.environ["FI_SECRET_KEY"] = "your-futureagi-secret-key"  # pragma: allowlist secret
-
-my_first_model = "my first model"
-
-# Setup OTel via our register function
-trace_provider = register(
-    project_type=ProjectType.EXPERIMENT,
-    project_name="Project_name",
-    project_version_name="project_version_name",
-)
-OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
-
-# Setup OpenAI
-client = OpenAI()
-
-# Define the prompt template and its variables
-prompt_template = "Please describe the weather forecast for {city} on {date}"
-prompt_template_variables = {"city": "San Francisco", "date":"March 27"}
-
-# Use the context manager to add template information
-with using_prompt_template(
-    template=prompt_template,
-    variables=prompt_template_variables,
-    version="v1.0",
-):
-    response = client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[
-            {
-                "role": "user",
-                "content": prompt_template.format(**prompt_template_variables)
-            },
-        ]
-    )""",
-                "typescript": """import { context } from "@opentelemetry/api";
-import { register, ProjectType, setPromptTemplate } from "@traceai/fi-core";
-import { OpenAIInstrumentation } from "@traceai/fi-openai";
-import OpenAI from "openai";
-
-
-// Use OpenTelemetry context to add template information
-const updatedContext = setPromptTemplate(context.active(), {
-  template: promptTemplate,
-  variables: promptTemplateVariables,
-  version: "v1.0",
-});
-
-// Execute the OpenAI call within the context
-const response = await context.with(updatedContext, async () => {
-  return await client.chat.completions.create({
-    model: "gpt-4o-mini",
-    messages: [
-      {
-        role: "user",
-        content: promptTemplate.replace("{city}", promptTemplateVariables.city)
-                              .replace("{date}", promptTemplateVariables.date)
-      },
-    ],
-  });
-});
-
-console.log(response);""",
+                # Off Future AGI Cloud each keys block also points the SDK at
+                # this install's API and collector.
+                "python": _PYTHON_SETUP + sdk_url_lines("Python") + _PYTHON_USAGE,
+                "typescript": (
+                    _TYPESCRIPT_SETUP + sdk_url_lines("TypeScript") + _TYPESCRIPT_USAGE
+                ),
             }
             return self._gm.success_response(response)
 

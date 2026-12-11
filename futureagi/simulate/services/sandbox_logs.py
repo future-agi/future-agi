@@ -49,6 +49,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.selectors.agent_fix import candidate_display_numbers
 from simulate.services.hosted_harness_diagnostics import (
     load_sandbox_diagnostics,
     redact_log_text,
@@ -2466,6 +2467,172 @@ def _ephemeral_meta(container: Any) -> dict[str, Any]:
     return {}
 
 
+def _strip_reading_sdk_noise(
+    entries: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop internal Claude Agent SDK warning chatter that leaks into raw reading logs."""
+    cleaned: list[dict[str, Any]] = []
+    skip_warning_source = False
+    for entry in entries:
+        msg = str(entry.get("message") or "")
+        stripped = msg.strip()
+        if "CanUseToolShadowedWarning" in msg:
+            skip_warning_source = True
+            continue
+        if skip_warning_source:
+            skip_warning_source = False
+            if stripped.startswith(("warnings.warn(", "warn(")):
+                continue
+        if stripped.startswith("[claude-code:unrecognized_model]"):
+            continue
+        cleaned.append(entry)
+    return cleaned
+
+
+def _display_reading_tool_name(raw_name: str) -> str:
+    name = str(raw_name or "").strip()
+    if name.startswith("loop:"):
+        name = name[len("loop:") :]
+    if ":mcp__" in name:
+        prefix, _, rest = name.partition(":mcp__")
+        rest = rest.rsplit("__", 1)[-1]
+        return f"{prefix}:{rest}"
+    if name.startswith("mcp__"):
+        return name.rsplit("__", 1)[-1]
+    return name
+
+
+def _format_tool_counts(counts: Mapping[str, Any], *, max_items: int = 10) -> str:
+    aggregated: dict[str, int] = {}
+    for raw_name, raw_count in counts.items():
+        if (
+            isinstance(raw_count, bool)
+            or not isinstance(raw_count, int)
+            or raw_count <= 0
+        ):
+            continue
+        label = _display_reading_tool_name(str(raw_name))
+        if label:
+            aggregated[label] = aggregated.get(label, 0) + raw_count
+    if not aggregated:
+        return ""
+    ordered = sorted(aggregated.items(), key=lambda item: (-item[1], item[0]))
+    shown = [f"{name} ×{count}" for name, count in ordered[:max_items]]
+    if len(ordered) > max_items:
+        shown.append(f"+{len(ordered) - max_items} more")
+    return ", ".join(shown)
+
+
+def _reading_diagnostic_entries(
+    reading: Mapping[str, Any],
+    *,
+    ts: str,
+    ts_ms: int | None,
+    abs_dt: datetime | None,
+) -> list[dict[str, Any]]:
+    """Concise, secret-free call budget, token/spend, and tool summaries for reading logs."""
+    from simulate.services.agent_version_steps import reading_call_counts
+
+    counts = reading_call_counts(reading)
+    calls = counts.get("calls")
+    limit = counts.get("limit")
+
+    raw_spend = reading.get("spend")
+    spend: Mapping[str, Any] = raw_spend if isinstance(raw_spend, Mapping) else {}
+    raw_stages = spend.get("stages")
+    stages: list[Any] = raw_stages if isinstance(raw_stages, list) else []
+    turns = 0
+    tokens_in = 0
+    tokens_cached = 0
+    tokens_out = 0
+    tools: dict[str, int] = {}
+    refusals: dict[str, int] = {}
+    for stage in stages:
+        if not isinstance(stage, Mapping):
+            continue
+        for key, target in (
+            ("turns", "turns"),
+            ("tokens_in", "tokens_in"),
+            ("tokens_cached", "tokens_cached"),
+            ("tokens_out", "tokens_out"),
+        ):
+            val = stage.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                if target == "turns":
+                    turns += val
+                elif target == "tokens_in":
+                    tokens_in += val
+                elif target == "tokens_cached":
+                    tokens_cached += val
+                elif target == "tokens_out":
+                    tokens_out += val
+        for src_key, bucket in (("tools", tools), ("refusals", refusals)):
+            raw_map = stage.get(src_key)
+            if isinstance(raw_map, Mapping):
+                for t_name, t_count in raw_map.items():
+                    if (
+                        isinstance(t_count, int)
+                        and not isinstance(t_count, bool)
+                        and t_count > 0
+                    ):
+                        k = str(t_name)
+                        bucket[k] = bucket.get(k, 0) + t_count
+
+    metric_parts: list[str] = []
+    if calls is not None and limit is not None:
+        metric_parts.append(f"Model calls: {calls} / {limit}")
+    elif calls is not None:
+        metric_parts.append(f"Model calls: {calls}")
+    if turns > 0:
+        metric_parts.append(f"{turns} turn{'s' if turns != 1 else ''}")
+    if tokens_in > 0 or tokens_out > 0:
+        metric_parts.append(
+            f"{tokens_in:,} in ({tokens_cached:,} cached) / {tokens_out:,} out tokens"
+        )
+    raw_usd = spend.get("total_usd")
+    if (
+        isinstance(raw_usd, (int, float))
+        and not isinstance(raw_usd, bool)
+        and raw_usd > 0
+    ):
+        metric_parts.append(f"${float(raw_usd):.2f}")
+
+    entries: list[dict[str, Any]] = []
+    if metric_parts:
+        entries.append(
+            _make_entry(
+                entry_id="pf-reading-metrics",
+                message=" · ".join(metric_parts),
+                level="info",
+                source="system",
+                ts=ts,
+                ts_ms=ts_ms,
+                abs_dt=abs_dt,
+            )
+        )
+
+    tools_summary = _format_tool_counts(tools)
+    refusals_summary = _format_tool_counts(refusals)
+    if tools_summary or refusals_summary:
+        parts = []
+        if tools_summary:
+            parts.append(f"Tools: {tools_summary}")
+        if refusals_summary:
+            parts.append(f"Refusals: {refusals_summary}")
+        entries.append(
+            _make_entry(
+                entry_id="pf-reading-tools",
+                message=" · ".join(parts),
+                level="warn" if refusals_summary else "info",
+                source="system",
+                ts=ts,
+                ts_ms=ts_ms,
+                abs_dt=abs_dt,
+            )
+        )
+    return entries
+
+
 def build_scan_sandbox_logs(
     scan: AgentScan,
     *,
@@ -2605,7 +2772,9 @@ def build_scan_sandbox_logs(
                 )
             )
 
-        read_entries = list(entry_steps[0]["entries"]) if entry_steps else []
+        read_entries = (
+            _strip_reading_sdk_noise(entry_steps[0]["entries"]) if entry_steps else []
+        )
         report = scan.report if isinstance(scan.report, Mapping) else {}
         failure = scan.failure if isinstance(scan.failure, Mapping) else {}
         if failure.get("message"):
@@ -2899,6 +3068,8 @@ def build_version_preflight_sandbox_logs(
                     or runtime.source_kind
                     or "source"
                 )
+                subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+                src_desc = f"{src_label} ({subfolder})" if subfolder else src_label
                 ts, ts_ms = _format_ts(started_at, started_at)
                 raw_steps.append(
                     _phase_step(
@@ -2909,7 +3080,7 @@ def build_version_preflight_sandbox_logs(
                         entries=[
                             _make_entry(
                                 entry_id="pf-source",
-                                message=f"Prepared {src_label}",
+                                message=f"Prepared {src_desc}",
                                 level="info",
                                 source="system",
                                 ts=ts,
@@ -2919,8 +3090,14 @@ def build_version_preflight_sandbox_logs(
                         ],
                     )
                 )
-            read_entries = list(entry_steps[0]["entries"]) if entry_steps else []
+            read_entries = (
+                _strip_reading_sdk_noise(entry_steps[0]["entries"])
+                if entry_steps
+                else []
+            )
             if reading:
+                from simulate.services.agent_version_steps import reading_call_counts
+
                 r_status = str(reading.get("status") or "")
                 r_msg = str(reading.get("message") or f"Reading {r_status}".strip())
                 r_level = (
@@ -2929,6 +3106,23 @@ def build_version_preflight_sandbox_logs(
                     else ("warn" if r_status == "superseded" else "info")
                 )
                 ts, ts_ms = _format_ts(finished_at, started_at)
+                read_entries.extend(
+                    _reading_diagnostic_entries(
+                        reading, ts=ts, ts_ms=ts_ms, abs_dt=finished_at
+                    )
+                )
+                code_str = str(reading.get("code") or "")
+                counts = reading_call_counts(reading)
+                if (
+                    code_str == "agent_reading_call_limit"
+                    and "calls" in counts
+                    and "limit" in counts
+                ):
+                    r_detail: str | None = (
+                        f"{code_str} ({counts['calls']}/{counts['limit']} calls)"
+                    )
+                else:
+                    r_detail = code_str or None
                 read_entries.append(
                     _make_entry(
                         entry_id="pf-reading",
@@ -2937,7 +3131,7 @@ def build_version_preflight_sandbox_logs(
                         source="system",
                         ts=ts,
                         ts_ms=ts_ms,
-                        detail=str(reading.get("code") or "") or None,
+                        detail=r_detail,
                         abs_dt=finished_at,
                     )
                 )
@@ -3077,6 +3271,45 @@ def _epoch_attempt_meta(
     return _ephemeral_meta(notes)
 
 
+_EPOCH_ENGINE_NOISE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^\s*record:\s+/"),
+    re.compile(r"^\s*Reported the ending:\s*", re.IGNORECASE),
+    re.compile(r"^\s*spend\s+\$[0-9.]+\s+of\s+\$[0-9.]+", re.IGNORECASE),
+    re.compile(r"^\s*receipts:\s+\d+\s+sealed\b", re.IGNORECASE),
+    re.compile(r"^\s*improve\.mjs\s+exited\b", re.IGNORECASE),
+    re.compile(
+        r"^\s*A platform call failed; trying again on the next turn:",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*The final report did not reach the platform;",
+        re.IGNORECASE,
+    ),
+)
+_EPOCH_SANDBOX_PATH_RE = re.compile(r"/home/svc-control/[^\s\"'<>]+")
+
+
+def _strip_epoch_engine_noise(
+    entries: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop internal Epoch engine/sandbox plumbing lines and scrub container home paths."""
+    cleaned: list[dict[str, Any]] = []
+    for entry in entries:
+        msg = str(entry.get("message") or "")
+        if any(pattern.search(msg) for pattern in _EPOCH_ENGINE_NOISE_PATTERNS):
+            continue
+        if _EPOCH_SANDBOX_PATH_RE.search(msg):
+            entry = {**entry, "message": _EPOCH_SANDBOX_PATH_RE.sub("[sandbox]", msg)}
+        detail = entry.get("detail")
+        if isinstance(detail, str) and _EPOCH_SANDBOX_PATH_RE.search(detail):
+            entry = {
+                **entry,
+                "detail": _EPOCH_SANDBOX_PATH_RE.sub("[sandbox]", detail),
+            }
+        cleaned.append(entry)
+    return cleaned
+
+
 def build_epoch_sandbox_logs(
     fix_run: AgentFixRun,
     *,
@@ -3182,11 +3415,25 @@ def build_epoch_sandbox_logs(
         origin=started_at,
         default_status=default_status,
     )
+    sanitized_entry_steps: list[dict[str, Any]] = []
+    for step in entry_steps:
+        kept = _strip_epoch_engine_noise(step.get("entries") or ())
+        if kept:
+            sanitized_entry_steps.append(
+                {
+                    **step,
+                    "entries": kept,
+                    "start_ms": kept[0].get("ts_ms"),
+                    "duration_ms": _entries_duration_ms(kept),
+                }
+            )
+    entry_steps = sanitized_entry_steps
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(fix_run=fix_run).order_by(
             "attempt"
         )
     )
+    display_numbers = candidate_display_numbers(candidates)
 
     raw_steps: list[dict[str, Any]] = []
     has_structured_epoch_data = bool(
@@ -3318,10 +3565,11 @@ def build_epoch_sandbox_logs(
             else:
                 base_status = "running" if live else "done"
 
+            display_num = display_numbers.get(cand.id, cand.attempt)
             raw_steps.append(
                 _phase_step(
                     step_id=f"try-candidate-{cand.attempt}",
-                    name=f"Try candidate {cand.attempt}",
+                    name=f"Try candidate {display_num}",
                     status=base_status,
                     start_ms=start_ms if cand_start else None,
                     duration_ms=None,
@@ -3400,6 +3648,7 @@ def build_epoch_sandbox_logs(
         AgentFixRun.State.NO_IMPROVEMENT,
         AgentFixRun.State.NOT_REPRODUCED,
         AgentFixRun.State.OUT_OF_BUDGET,
+        AgentFixRun.State.OUT_OF_TIME,
         AgentFixRun.State.TOO_FEW_CASES,
     }
     outcome, status_line = _outcome_and_status_line(

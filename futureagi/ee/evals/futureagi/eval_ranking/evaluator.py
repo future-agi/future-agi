@@ -50,6 +50,7 @@ class RankingEvaluator(LLM):
             self.model_config = requested_config
 
         super().__init__(
+            is_judge=True,
             model_name=self.model_config.model_name,
             provider=self.model_config.provider,
             temperature=self.model_config.temperature,

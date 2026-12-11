@@ -1,9 +1,10 @@
-"""Pin what the evaluation engine builds an evaluator from today."""
+"""Pin what the evaluation engine builds an evaluator from in both switch states."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from django.test import override_settings
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -93,7 +94,7 @@ def templates():
     )
 
 
-def build(template, org, ws, model="gpt-4o-mini"):
+def build(template, org, ws, model=None):
     cls = Mock()
     _, criteria = create_eval_instance(
         cls,
@@ -105,7 +106,7 @@ def build(template, org, ws, model="gpt-4o-mini"):
     return cls.call_args.kwargs, criteria
 
 
-def build_through_run_eval(template, org, ws):
+def build_through_run_eval(template, org, ws, model=None):
     cls = Mock()
     cls.return_value.run.side_effect = _Stop()
     with patch("evaluations.engine.runner.get_eval_class", return_value=cls):
@@ -114,7 +115,7 @@ def build_through_run_eval(template, org, ws):
                 EvalRequest(
                     eval_template=template,
                     inputs={"input": "hello"},
-                    model="gpt-4o-mini",
+                    model=model,
                     organization_id=str(org.id),
                     workspace_id=str(ws.id),
                 )
@@ -122,39 +123,58 @@ def build_through_run_eval(template, org, ws):
     return cls.call_args.kwargs, cls.return_value.run.call_args.kwargs
 
 
-def test_today_create_eval_instance_builds_from_the_row_not_a_differing_default_version(
-    templates,
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_create_eval_instance_builds_from_row_when_off_and_default_version_when_on(
+    templates, enabled
 ):
-    with_kwargs, with_criteria = build(
-        templates.with_version, templates.org, templates.ws
-    )
-    row_kwargs, row_criteria = build(templates.row_only, templates.org, templates.ws)
-    assert with_kwargs["rule_prompt"] == "ROW instructions about {{input}}"
-    assert with_kwargs["model"] == "gpt-4o-mini"
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled):
+        with_kwargs, with_criteria = build(
+            templates.with_version, templates.org, templates.ws
+        )
+        row_kwargs, row_criteria = build(
+            templates.row_only, templates.org, templates.ws
+        )
     assert with_criteria is None
     assert row_criteria is None
-    assert with_kwargs == row_kwargs
+    if enabled:
+        assert with_kwargs["rule_prompt"] == "VERSION instructions about {{input}}"
+        assert with_kwargs["model"] == "gpt-4o"
+        assert with_kwargs != row_kwargs
+    else:
+        assert with_kwargs["rule_prompt"] == "ROW instructions about {{input}}"
+        assert with_kwargs["model"] == "gpt-4o-mini"
+        assert with_kwargs == row_kwargs
 
 
-def test_today_run_eval_builds_from_the_row_not_a_differing_default_version(
-    templates,
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_run_eval_builds_from_row_when_off_and_default_version_when_on(
+    templates, enabled
 ):
-    with_kwargs, with_run_kwargs = build_through_run_eval(
-        templates.with_version, templates.org, templates.ws
-    )
-    row_kwargs, row_run_kwargs = build_through_run_eval(
-        templates.row_only, templates.org, templates.ws
-    )
-    assert with_kwargs["rule_prompt"] == "ROW instructions about {{input}}"
-    assert with_kwargs == row_kwargs
-    assert with_run_kwargs == row_run_kwargs
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled):
+        with_kwargs, with_run_kwargs = build_through_run_eval(
+            templates.with_version, templates.org, templates.ws
+        )
+        row_kwargs, row_run_kwargs = build_through_run_eval(
+            templates.row_only, templates.org, templates.ws
+        )
+    if enabled:
+        assert with_kwargs["rule_prompt"] == "VERSION instructions about {{input}}"
+        assert with_kwargs["model"] == "gpt-4o"
+        assert with_kwargs != row_kwargs
+    else:
+        assert with_kwargs["rule_prompt"] == "ROW instructions about {{input}}"
+        assert with_kwargs["model"] == "gpt-4o-mini"
+        assert with_kwargs == row_kwargs
+        assert with_run_kwargs == row_run_kwargs
 
 
-def test_today_a_bindings_model_is_the_model_built_with(templates):
-    kwargs, _ = build(
-        templates.with_version,
-        templates.org,
-        templates.ws,
-        model="gpt-4.1-mini",
-    )
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_today_a_bindings_model_is_the_model_built_with(templates, enabled):
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled):
+        kwargs, _ = build(
+            templates.with_version,
+            templates.org,
+            templates.ws,
+            model="gpt-4.1-mini",
+        )
     assert kwargs["model"] == "gpt-4.1-mini"

@@ -1,10 +1,12 @@
 // The contract between the Add scenarios drawer and each source's panel. A
 // panel picks its sources, then shows the shared Draft settings step; the
-// drawer owns the hand-off from the outside shortcuts (Observe, Datasets).
+// drawer owns the hand-off from the outside shortcuts (Observe, Datasets,
+// Error Feed issues, and Run results).
 // The create body's own types come from the generated contract.
 
 import type {
   EvidenceDatasetColumnsApiRoles,
+  EvidenceErrorFeedPickApi,
   EvidenceImportCreateApiGoal,
   EvidenceImportCreateApiSourceKind,
   EvidenceImportCreateApiStartingData,
@@ -13,16 +15,22 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 
 export type ImportKind = EvidenceImportCreateApiSourceKind;
-export type ObserveKind = Exclude<ImportKind, "dataset" | "transcript">;
+export type ObserveKind = "session" | "call" | "trace";
 
 // The tiles of the drawer, by id.
-export type SourceId = "observe" | "dataset" | "files";
+export type SourceId =
+  | "observe"
+  | "error-feed"
+  | "failing"
+  | "dataset"
+  | "files";
 
 // The workspace environment, as ScenariosStep holds it.
 export interface SourcePanelEnv {
   id: string;
   name: string;
   testSubject?: { id: string; name: string | null } | null;
+  allowProductionScenarios?: boolean;
 }
 
 // Every source matching an Observe filter, sent as is in place of ids.
@@ -33,6 +41,15 @@ export interface ObservePreselect {
   projectId?: string;
   ids?: string[];
   selection?: ObserveSelection;
+  fromObserve?: boolean;
+}
+
+export interface ErrorFeedPreselect {
+  clusterId?: string;
+}
+
+export interface FailingCasePreselect {
+  runId?: string;
 }
 
 // Rows picked on the Datasets page, or a file the upload panel just made
@@ -46,6 +63,7 @@ export interface DatasetPreselect {
 export interface SourcePanelProps<P = unknown> {
   env: SourcePanelEnv;
   preselected?: P | null;
+  allowProductionScenarios?: boolean;
   // The import is created and drafting started.
   onCreated: (importId: string) => void;
   // Shows another tile's panel in place of this one, still in the drawer.
@@ -70,6 +88,22 @@ export interface ObservePicks {
   simulated?: boolean;
 }
 
+export interface ErrorFeedPicks {
+  count: number;
+  projectId: string;
+  projectName: string;
+  picks: EvidenceErrorFeedPickApi[];
+  issueIds: string[];
+}
+
+export interface FailingCasePicks {
+  count: number;
+  runId: string;
+  runNumber: number;
+  scenarioKeys: string[];
+  scenarioNames: string[];
+}
+
 export interface DatasetPicks {
   count: number;
   datasetId: string;
@@ -91,12 +125,21 @@ export type DraftGoal = EvidenceImportCreateApiGoal;
 export type StartingData = EvidenceImportCreateApiStartingData;
 
 // The hand-off from the outside shortcuts: `?add=` names the tile, and the
-// picks travel in router state, so a reload keeps the tile but not the picks.
+// picks travel in router state or query params.
 export const ADD_PARAM = "add";
-export const HANDOFF_PARAMS = [ADD_PARAM, "kind", "dataset"] as const;
+export const HANDOFF_PARAMS = [
+  ADD_PARAM,
+  "kind",
+  "dataset",
+  "issue",
+  "run",
+] as const;
 
 const ADD_TO_SOURCE: Record<string, SourceId> = {
   production: "observe",
+  observe: "observe",
+  "error-feed": "error-feed",
+  failing: "failing",
   dataset: "dataset",
   upload: "files",
 };
@@ -109,7 +152,12 @@ const OBSERVE_KINDS: ReadonlySet<string> = new Set([
 
 export interface Handoff {
   source: SourceId;
-  preselected: ObservePreselect | DatasetPreselect | null;
+  preselected:
+    | ObservePreselect
+    | ErrorFeedPreselect
+    | FailingCasePreselect
+    | DatasetPreselect
+    | null;
 }
 
 interface RouterState {
@@ -144,6 +192,20 @@ export function readHandoff(
       },
     };
   }
+  if (source === "error-feed") {
+    const clusterId = params.get("issue") || undefined;
+    return {
+      source,
+      preselected: clusterId ? { clusterId } : null,
+    };
+  }
+  if (source === "failing") {
+    const runId = params.get("run") || undefined;
+    return {
+      source,
+      preselected: runId ? { runId } : null,
+    };
+  }
   if (source === "observe") {
     const kindParam = routed.kind ?? params.get("kind") ?? "";
     const kind = OBSERVE_KINDS.has(kindParam)
@@ -158,6 +220,7 @@ export function readHandoff(
         projectId: routed.projectId,
         ids: routed.ids,
         selection: routed.selection,
+        fromObserve: Boolean(routed.ids?.length || routed.selection),
       },
     };
   }

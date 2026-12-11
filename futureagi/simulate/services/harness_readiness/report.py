@@ -111,10 +111,22 @@ def resolve_pairing(
 
     Raises:
         HostedHarnessError: 404 ``versioning_disabled`` when the environment has no
-            versions to pair; 422 ``version_not_pickable`` for a version that is not
+            versions to pair; 404 ``readiness_not_applicable`` for one started from a
+            prebuilt one, whose runs play sealed releases; 422 ``version_not_pickable`` for a version that is not
             one of this environment's.
     """
+    from simulate.services.harness_releases import composition_of
+
     require_versioning()
+    if composition_of(environment) is not None:
+        # Its runs play sealed releases, proved when they were sealed, and are never
+        # assembled from versions: there is no pairing to check.
+        raise HostedHarnessError(
+            "readiness_not_applicable",
+            "This environment runs a ready release, whose scenarios were proved when it"
+            " was sealed.",
+            status_code=404,
+        )
     if (
         environment.environment_version_id is None
         or environment.suite_version_id is None

@@ -1,10 +1,20 @@
 import Section from "src/components/section";
-import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
+import { useQuery } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import {
   Alert,
   Box,
   Button,
+  Chip,
   IconButton,
   LinearProgress,
   Link,
@@ -18,6 +28,7 @@ import {
   Typography,
 } from "@mui/material";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
@@ -26,6 +37,7 @@ import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2"
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
 import {
   VIEWER_CANT_RUN,
@@ -33,7 +45,7 @@ import {
 } from "src/sections/projects/runPermission";
 import { ANSWER_TYPES, readOption } from "../instantEvalPayloads";
 import { answerText, quoted } from "../instantEvalAnswers";
-import { formatWhen, unitMeta } from "../instantEvalUnits";
+import { formatCount, formatWhen, unitMeta } from "../instantEvalUnits";
 import {
   AI_PROVIDERS_SETTINGS_PATH,
   AskBusy,
@@ -41,6 +53,7 @@ import {
   AskNoCredits,
   AskRefused,
   askError,
+  findContinuousTask,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
@@ -91,6 +104,14 @@ const ALERT_ACTIONS_WRAP = {
 const LIVE_STATES = new Set(["running", "preparing", "loading"]);
 // Paused, or pausing while the answers already being read land.
 const PAUSED_STATES = new Set(["paused", "pausing"]);
+// Jev reading the run's rows; "loading" is the page, not the run.
+const ANSWERING_STATES = new Set(["running", "preparing", "pausing"]);
+// A live task that is answering new rows, or about to.
+const LIVE_TASK_STATES = new Set(["running", "pending"]);
+const isLiveTask = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
+// Runs whose finish the hub has said, so a run started here says it once,
+// even when it is already done by the time its page first reads it.
+const finishAnnounced = new Set();
 
 /**
  * A run that finished without one answer: every row it read failed (a
@@ -112,6 +133,36 @@ const cancelWords = (answers) =>
 // answers to the question shown.
 const doneWords = (questions) =>
   questions === 2 ? "done with both questions" : `done with all ${questions}`;
+
+// The toast when a run seen answering finishes: "“Resolved?” · 53 sessions
+// answered", or "3 questions · 53 sessions answered".
+function finishedWords(run, unit) {
+  const meta = unitMeta(unit);
+  const questions = run.questions || [];
+  const subject =
+    questions.length > 1
+      ? `${questions.length} questions`
+      : questions[0]?.question
+        ? quoted(questions[0].question)
+        : null;
+  const answered = `${run.answered.toLocaleString()}${
+    run.answered < run.total ? ` of ${run.total.toLocaleString()}` : ""
+  } ${run.total === 1 ? meta.noun : meta.plural} answered`;
+  return [subject, answered].filter(Boolean).join(" · ");
+}
+
+// "Random 1,000 of 184,000" for a sample, else null: the rows it picked.
+// Until they are picked it is the size asked for, "Picking 1,000 of …".
+function sampleWords(run) {
+  const sample = run.sample;
+  const size = sample?.read ?? sample?.requested ?? run.total;
+  if (!sample?.is_sample || !size) return null;
+  const lead = run.summary?.preparing ? "Picking" : "Random";
+  return `${lead} ${size.toLocaleString()} of ${formatCount(
+    sample.population,
+    sample.population_is_lower_bound,
+  )}`;
+}
 
 function StatusLine({ run, unit, creating }) {
   const meta = unitMeta(unit);
@@ -713,6 +764,7 @@ export default function AskRunView({
   unit,
   scope,
   creating,
+  launched = false,
   onRunAgain,
   rerunning,
   needsEvaluator = false,
@@ -721,6 +773,8 @@ export default function AskRunView({
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
+  const { user } = useSafeAuthContext();
   const meta = unitMeta(unit);
   // What a run reads: a user question reads its users' sessions.
   const rowNoun = unit === "users" ? "sessions" : meta.plural;
@@ -800,16 +854,25 @@ export default function AskRunView({
           run.total === 1 ? meta.noun : meta.plural
         } answered${live || PAUSED_STATES.has(run.status) ? " so far" : ""}.`
       : null;
+  // Inside the hub the answer type is a chip at the start of the meta line.
+  const answerTypeChip =
+    inHub && question
+      ? question.answerType === ANSWER_TYPES.CATEGORY
+        ? `Categories · ${question.labels.length}`
+        : "Yes / No"
+      : null;
   const metaLine = [
-    question &&
+    !inHub &&
+      question &&
       (question.answerType === ANSWER_TYPES.CATEGORY
         ? `${question.labels.length} categories`
         : "Yes / No"),
     sourceViewTitle(unit),
     runScopeWords(scope?.label || summary?.scope?.label, run.window),
-    run.total
-      ? `${run.total.toLocaleString()} ${run.total === 1 ? meta.noun : meta.plural}`
-      : null,
+    (inHub && sampleWords(run)) ||
+      (run.total
+        ? `${run.total.toLocaleString()} ${run.total === 1 ? meta.noun : meta.plural}`
+        : null),
     // A user question counts users; it also read their sessions.
     unit === "users" &&
       summary?.sessions_read != null &&
@@ -1058,6 +1121,68 @@ export default function AskRunView({
     ? null
     : scope?.filters ?? summary?.scope?.filters ?? null;
 
+  // Inside the hub, a live task already answering these questions over this
+  // view shows as a Live dot. Only trace and span runs have live tasks.
+  const configIds = questions.map((item) => item.configId);
+  // Filters read back from the server are already bound to whoever started
+  // the run, so another member reading it sees that person's live task.
+  const liveFiltersBound = scope?.filters == null;
+  const liveLookup =
+    inHub &&
+    (unit === "traces" || unit === "spans") &&
+    Boolean(liveFilters) &&
+    configIds.length > 0 &&
+    configIds.every(Boolean);
+  const liveTask = useQuery({
+    queryKey: [
+      "instant-eval-live-task",
+      projectId,
+      unit,
+      configIds,
+      liveFilters,
+      liveFiltersBound,
+      user?.id ?? null,
+    ],
+    enabled: liveLookup,
+    queryFn: async () =>
+      (await findContinuousTask({
+        projectId,
+        items: questions,
+        scopeFilters: liveFilters,
+        unit,
+        userId: user?.id,
+        bound: liveFiltersBound,
+        accept: isLiveTask,
+      })) ?? null,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const answeredLive = inHub && isLiveTask(liveTask.data);
+
+  // Inside the hub, a run seen answering, or started here, says so once when
+  // it finishes. A run opened already finished, or one that answered
+  // nothing, doesn't.
+  const finishSeen = useRef({ taskId: run.taskId, answering: false });
+  const finishedText = run.status === "done" ? finishedWords(run, unit) : null;
+  const finishedEmpty =
+    run.status === "done" && (answeredNothing(run) || !run.answered);
+  useEffect(() => {
+    if (!inHub) return;
+    if (finishSeen.current.taskId !== run.taskId)
+      finishSeen.current = { taskId: run.taskId, answering: false };
+    const seen = finishSeen.current;
+    if (ANSWERING_STATES.has(run.status)) seen.answering = true;
+    else if (
+      run.status === "done" &&
+      (seen.answering ||
+        (launched && run.taskId && !finishAnnounced.has(run.taskId)))
+    ) {
+      seen.answering = false;
+      if (run.taskId) finishAnnounced.add(run.taskId);
+      if (!finishedEmpty) enqueueSnackbar(finishedText, { variant: "success" });
+    }
+  }, [inHub, launched, run.taskId, run.status, finishedText, finishedEmpty]);
+
   // Charts: the server's counts always; every row as well when there are
   // few enough to draw one square each.
   const onSelect = (selected, label) => {
@@ -1205,6 +1330,8 @@ export default function AskRunView({
                     unit={unit}
                     billed={run.creditsUsed != null}
                     disabled={!canRun}
+                    // The Live dot reads its lookup again once a task is on.
+                    onSaved={liveLookup ? () => liveTask.refetch() : undefined}
                   />
                 )}
               <MoreMenu questions={questions} onCopyLink={copyLink} />
@@ -1220,13 +1347,42 @@ export default function AskRunView({
               {VIEWER_CANT_RUN}
             </Typography>
           )}
-          <Typography
-            variant="body2"
-            color="text.subtitle"
-            sx={{ mt: 0.5, fontVariantNumeric: "tabular-nums" }}
-          >
-            {metaLine.join(" · ")}
-          </Typography>
+          {inHub ? (
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              sx={{ mt: 0.5 }}
+            >
+              {answerTypeChip && (
+                <Chip size="small" variant="outlined" label={answerTypeChip} />
+              )}
+              <Typography
+                variant="body2"
+                color="text.subtitle"
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {metaLine.join(" · ")}
+              </Typography>
+              {answeredLive && (
+                <StatusBadge
+                  variant="dot"
+                  status="live"
+                  title={`A live task answers new matching ${meta.plural}`}
+                />
+              )}
+            </Stack>
+          ) : (
+            <Typography
+              variant="body2"
+              color="text.subtitle"
+              sx={{ mt: 0.5, fontVariantNumeric: "tabular-nums" }}
+            >
+              {metaLine.join(" · ")}
+            </Typography>
+          )}
           {questions.length > 1 && (
             <Box sx={{ mt: 1 }}>
               <CustomTabs
@@ -1616,6 +1772,8 @@ AskRunView.propTypes = {
     filters: PropTypes.array,
   }),
   creating: PropTypes.bool,
+  // Started on this page: the hub says when it finishes, once.
+  launched: PropTypes.bool,
   // Run again; `{confirm: true}` once the person confirmed its credits.
   onRunAgain: PropTypes.func,
   rerunning: PropTypes.bool,

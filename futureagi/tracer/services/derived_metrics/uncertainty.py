@@ -89,6 +89,8 @@ The interval covers sampling error only: evaluator (judge) error is not modelled
 
 from __future__ import annotations
 
+import re
+
 CONFIDENCE_LEVEL = 0.95
 Z_975 = 1.959963984540054
 
@@ -214,12 +216,53 @@ def t_quantile_975_sql(df: str) -> str:
     )
 
 
-def uncertainty_array_sql(ratio_kind: bool, *, rate_eligible: bool = False) -> str:
+# The group columns the stages read, beside the caller's point value and status.
+_GROUP_COLUMNS = (
+    "valid_count",
+    "weighted_n",
+    "weighted_d",
+    "non_binary",
+    "sum_w",
+    "sum_w2",
+    *(f"{prefix}_{name}" for prefix in "bcde" for name in ("yy", "xy", "xx")),
+    "design_low",
+    "design_high",
+    "sampled_stratum_df",
+    "sampled",
+    "census_disqualifiers",
+    "strata",
+    "probability_low",
+    "probability_high",
+    "population_missing",
+    "inconsistent_strata",
+    "singleton_strata",
+    "support_bad",
+    "support_missing_tail",
+)
+
+
+def uncertainty_array_sql(
+    ratio_kind: bool,
+    *,
+    rate_eligible: bool = False,
+    value: str,
+    status: str,
+) -> str:
     """One tuple per group, using lambda bindings rather than expanded SQL aliases.
 
     ClickHouse substitutes SELECT aliases recursively. Reusing intermediate CI
     expressions that way creates an exponential expression tree before execution.
     Lambda arguments are actual bindings: every stage below occurs only once.
+
+    The stages are chained, not nested. Each lambda unpacks the previous stage's
+    tuple and returns the names a later stage reads plus its own bindings. The
+    group columns enter once, in the seed tuple; ``value`` and ``status`` name
+    the caller's point columns there. The new analyzer hashes every expression
+    it resolves, once per enclosing lambda scope, and the hash follows each
+    column into its source: the whole subquery for a captured group column, the
+    whole lambda for one of its arguments. Nested stages that captured group
+    columns cost (expressions x scopes x query size) to plan. A chained stage
+    hashes little more than itself.
     ARRAY JOIN of the one-element result exposes the nine persisted columns.
     """
     stages = [
@@ -284,8 +327,15 @@ def uncertainty_array_sql(ratio_kind: bool, *, rate_eligible: bool = False) -> s
         if(valid_count > 0 AND isFinite(kish), kish, NULL), if(reason = '' AND NOT census, toUInt64(greatest(df, 0)), NULL),
         multiIf(design = 'unweighted', 'iid_units', design = 'closed', 'stratified_wor_fpc', design = 'live', 'poisson', ''),
         if(reason = '', 'ok', 'not_estimable'), reason, if(reason = '', if(wilson, 'wilson', 'wald_t'), ''))"""
-    for bindings in reversed(stages):
-        names = ", ".join(bindings)
-        arguments = ", ".join(f"[{value}]" for value in bindings.values())
-        result = f"arrayMap(({names}) -> {result}, {arguments})[1]"
-    return result.removesuffix("[1]")
+    # Parity harness: attached to TH-14137. A new stage input must join _GROUP_COLUMNS, or planning goes slow (results stay correct).
+    names = ["computed_value", "status", *_GROUP_COLUMNS]
+    chain = f"[tuple({value}, {status}, {', '.join(_GROUP_COLUMNS)})]"
+    for index, bindings in enumerate(stages):
+        # Pass on only what a later stage reads: the legacy planner, which the
+        # production reads keep, pays for every tuple element it carries.
+        later = [sql for stage in stages[index + 1 :] for sql in stage.values()]
+        used = " ".join([*later, result])
+        kept = [name for name in names if re.search(rf"\b{name}\b", used)]
+        chain = f"arrayMap(({', '.join(names)}) -> tuple({', '.join([*kept, *bindings.values()])}), {chain})"
+        names = [*kept, *bindings]
+    return f"arrayMap(({', '.join(names)}) -> {result}, {chain})"

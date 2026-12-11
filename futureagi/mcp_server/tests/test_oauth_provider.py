@@ -25,6 +25,7 @@ import time
 
 import pytest
 from django.core.cache import cache
+from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 
 from mcp_server.oauth_provider import (
@@ -66,11 +67,17 @@ def provider():
 
 
 @pytest.fixture
-def client():
+def client_info():
     return OAuthClientInformationFull(
         client_id=CLIENT_ID,
         redirect_uris=["https://app.example.com/callback"],
     )
+
+
+@pytest.fixture
+async def client(provider, client_info):
+    await provider.register_client(client_info)
+    return client_info
 
 
 @pytest.fixture
@@ -136,15 +143,17 @@ class TestProviderInit:
 
 
 class TestClientRegistration:
-    async def test_register_then_get_round_trip(self, provider, client):
-        await provider.register_client(client)
+    async def test_register_then_get_round_trip(self, provider, client_info):
+        await provider.register_client(client_info)
         loaded = await provider.get_client(CLIENT_ID)
 
         assert loaded is not None
         assert loaded.client_id == CLIENT_ID
 
-    async def test_register_persists_under_the_client_prefix(self, provider, client):
-        await provider.register_client(client)
+    async def test_register_persists_under_the_client_prefix(
+        self, provider, client_info
+    ):
+        await provider.register_client(client_info)
         assert cache.get(f"{CLIENT_PREFIX}{CLIENT_ID}") is not None
 
     async def test_get_unknown_client_returns_none(self, provider):
@@ -281,6 +290,17 @@ class TestLoadRefreshToken:
 
 
 class TestExchangeRefreshToken:
+    async def test_rotation_does_not_restore_an_expired_client(self, provider, client):
+        rt = _refresh()
+        _store_refresh(rt)
+        cache.delete(f"{CLIENT_PREFIX}{CLIENT_ID}")
+
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, rt, ["read"])
+
+        assert refused.value.error == "invalid_grant"
+        assert await provider.get_client(CLIENT_ID) is None
+
     async def test_old_refresh_token_is_rotated_out(self, provider, client):
         rt = _refresh()
         _store_refresh(rt)

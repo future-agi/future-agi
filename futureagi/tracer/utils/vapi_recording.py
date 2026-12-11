@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import uuid
+from contextlib import nullcontext
 from datetime import datetime
 from datetime import timezone as dt_timezone
 from typing import Any, Iterable, Optional
@@ -236,17 +237,21 @@ class VapiRecordingService:
         api_key: str,
         *,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        client: httpx.AsyncClient | None = None,
     ) -> bytes:
-        """Download a Vapi artifact via the authenticated endpoint."""
+        """Download a Vapi artifact, using the caller's client when supplied."""
         cls._require_download_args(call_id, artifact_type, api_key)
         url = cls.build_artifact_url(call_id, artifact_type)
         headers = {"Authorization": f"Bearer {api_key}"}
 
-        async with httpx.AsyncClient(
-            follow_redirects=True, timeout=timeout_seconds
-        ) as client:
+        session = (
+            nullcontext(client)
+            if client is not None
+            else httpx.AsyncClient(follow_redirects=True, timeout=timeout_seconds)
+        )
+        async with session as http_client:
             try:
-                async with client.stream("GET", url, headers=headers) as response:
+                async with http_client.stream("GET", url, headers=headers) as response:
                     cls._raise_for_artifact_response(response, call_id, artifact_type)
                     return await cls._read_artifact_stream_async(response)
             except httpx.HTTPError as exc:

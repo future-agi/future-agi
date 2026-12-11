@@ -10,8 +10,11 @@ runs:
       with:
         version: "0.13.9"
         enable-cache: ${{ inputs.uv-cache }}
+        prune-cache: ${{ inputs.include-torch == 'true' }}
+        cache-suffix: ${{ inputs.include-torch == 'true' && 'full-v2' || 'no-torch-v2' }}
         cache-dependency-glob: futureagi/uv.lock
-    - uses: ./.github/actions/backend-test-packages
+    - if: inputs.install-apt == 'true'
+      uses: ./.github/actions/backend-test-packages
       with:
         cache-key-prefix: ${{ inputs.apt-cache-prefix }}
     - shell: bash
@@ -19,18 +22,36 @@ runs:
       env:
         PROFILE: ${{ inputs.profile }}
         UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
-        UV_PYTHON: '3.12.3'
+        UV_PYTHON: "3.12.3"
+        SERVICES: ${{ inputs.services }}
+        INCLUDE_TORCH: ${{ inputs.include-torch }}
       run: bash "$GITHUB_ACTION_PATH/setup.sh"
     - uses: ./.github/actions/backend-test-packages/lock-wheels
+      with:
+        # setup.sh skipped hdbscan: the plan job built its wheel once.
+        built: "true"
 inputs:
   profile:
     description: Baseline (copy/eager, serial health), overlap, or tuned (hardlink/lazy, overlapped health).
-    default: baseline
+    default: tuned
   uv-cache:
     # Off-pool merge-queue shards pass "false": no uv cache restore or save.
     description: Whether setup-uv restores and saves its cache ("true" or "false").
     default: "true"
+  services:
+    # The plan job's own migrate needs no object store: it skips test-minio.
+    description: Compose services to pull and start, space-separated; empty starts them all.
+    default: ""
   apt-cache-prefix:
     # Off-pool merge-queue shards pass "mq-bs-", a key no other run asks for.
     description: Prefix for the apt package cache key; empty keeps the shared key.
     default: ""
+  install-apt:
+    # Metrics shards and fresh-migrate jobs need neither ffmpeg, xmlsec1, nor pgbouncer.
+    description: Whether to install apt test packages ("true" or "false").
+    default: "true"
+  include-torch:
+    # Only the agentic_eval shard suite imports torch; every other job skips the
+    # ~2.6 GiB Torch/CUDA stack and preserves the unpruned no-torch uv wheel cache.
+    description: Whether to install Torch/CUDA wheels from core-backend[ml] ("true" or "false").
+    default: "false"

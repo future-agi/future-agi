@@ -28,6 +28,7 @@ vi.mock("src/utils/axios", () => ({
       changeVersion: (id: string) =>
         `/simulate/agent-definitions/${id}/versions/change/`,
       edit: (id: string) => `/simulate/agent-definitions/${id}/edit/`,
+      versions: (id: string) => `/simulate/agent-definitions/${id}/versions/`,
       deleteOne: (id: string) => `/simulate/agent-definitions/${id}/delete/`,
     },
     project: {
@@ -74,8 +75,8 @@ const renderTab = (agentId: string) => {
             element={<div data-testid="connected-list" />}
           />
           <Route
-            path="/dashboard/agents/connected/:agentId/values"
-            element={<div data-testid="values-tab" />}
+            path="/dashboard/agents/connected/:agentId/definition"
+            element={<div data-testid="definition-tab" />}
           />
           <Route
             path="/dashboard/agents/connected/:agentId/versions"
@@ -100,8 +101,14 @@ const serveAgent = (
     current_page: 1,
     results: [],
   },
+  versionsList: Record<string, unknown>[] = [],
 ) => {
   (axios.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+    if (url.endsWith("/versions/")) {
+      return Promise.resolve({
+        data: { count: versionsList.length, next: null, results: versionsList },
+      });
+    }
     if (url.includes("/versions/")) {
       return Promise.resolve({ data: versionDetail ?? {} });
     }
@@ -232,12 +239,14 @@ describe("AgentConnectionsTab", () => {
     expect(screen.getByTestId("connections-move-button")).toBeEnabled();
   });
 
-  it("renders GitHub code agent with repo, commit, Values link, no Move…, and named delete blockers", async () => {
+  it("renders GitHub code agent with repo, separate branch, commit, Definition Environment values link, Project row, no Move…, and named delete blockers", async () => {
     serveAgent(
       {
         ...CODE_AGENT_DETAIL,
         environment_count: 2,
         tested_by_environment: true,
+        source_check_interval_seconds: 300,
+        source_checked_at: null,
       },
       CODE_VERSION_DETAIL,
       AGENT_ENVIRONMENTS,
@@ -247,21 +256,30 @@ describe("AgentConnectionsTab", () => {
 
     const reach = await screen.findByTestId("connections-reach-row");
     expect(reach).toHaveTextContent("Hosted sandbox");
-    expect(await screen.findByTestId("connections-repo-row")).toHaveTextContent(
-      "github.com/acme/uber-voice-agent · main",
+    const repoRow = await screen.findByTestId("connections-repo-row");
+    expect(repoRow).toHaveTextContent("github.com/acme/uber-voice-agent");
+    expect(repoRow).not.toHaveTextContent("main");
+    expect(screen.getByTestId("connections-branch-row")).toHaveTextContent(
+      "main",
     );
     expect(screen.getByTestId("connections-commit-row")).toHaveTextContent(
       CODE_VERSION_DETAIL.source.commit_sha,
     );
-    expect(
-      screen.getByTestId("connections-values-link-row"),
-    ).toBeInTheDocument();
+    const lastCheckedRow = screen.getByTestId("connections-last-checked-row");
+    expect(lastCheckedRow).toHaveTextContent(/Synced /);
+    expect(lastCheckedRow).not.toHaveTextContent("Not synced yet");
+
+    const valuesRow = screen.getByTestId("connections-values-link-row");
+    expect(valuesRow).toHaveTextContent(
+      "Stored encrypted by name under Environment values on the Definition tab — never shown in full.",
+    );
     expect(screen.queryByTestId("connections-move-row")).toBeNull();
 
-    // Unlinked tracing project (F1)
-    expect(screen.getByTestId("connections-tracing-row")).toHaveTextContent(
-      "Not linked",
-    );
+    // Unlinked tracing project (F1) with non-duplicate Project row label
+    const tracingRow = screen.getByTestId("connections-tracing-row");
+    expect(tracingRow).toHaveTextContent("Project");
+    expect(tracingRow).not.toHaveTextContent("Tracing project");
+    expect(tracingRow).toHaveTextContent("Not linked");
     expect(screen.getByTestId("connections-tracing-link")).toBeInTheDocument();
 
     // Named delete blockers (E7, AC 16)
@@ -274,6 +292,50 @@ describe("AgentConnectionsTab", () => {
       within(links).getByRole("link", { name: "ride-voice-agent" }),
     ).toHaveAttribute("href", "/dashboard/simulate/environments/e5391b8a");
     expect(screen.getByTestId("connections-delete-button")).toBeDisabled();
+
+    fireEvent.click(
+      within(valuesRow).getByRole("button", { name: "Manage values" }),
+    );
+    expect(await screen.findByTestId("definition-tab")).toBeInTheDocument();
+  });
+
+  it("shows Reading v1… and repo details from the reading version before an active version exists", async () => {
+    serveAgent(
+      {
+        ...CODE_AGENT_DETAIL,
+        active_version: null,
+        source_check_interval_seconds: 300,
+        source_checked_at: null,
+      },
+      null,
+      undefined,
+      [
+        {
+          ...CODE_VERSION_DETAIL,
+          is_active: false,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+      ],
+    );
+
+    renderTab(CODE_AGENT_DETAIL.id);
+
+    expect(
+      await screen.findByTestId("connections-current-version"),
+    ).toHaveTextContent("Reading v1…");
+    expect(screen.getByTestId("connections-repo-row")).toHaveTextContent(
+      "github.com/acme/uber-voice-agent",
+    );
+    expect(screen.getByTestId("connections-branch-row")).toHaveTextContent(
+      "main",
+    );
+    expect(screen.getByTestId("connections-commit-row")).toHaveTextContent(
+      CODE_VERSION_DETAIL.source.commit_sha,
+    );
+    expect(
+      screen.getByTestId("connections-last-checked-row"),
+    ).toHaveTextContent("Not synced yet");
   });
 
   it("renders Code upload agent with Upload new version action and no Sync or Move…", async () => {

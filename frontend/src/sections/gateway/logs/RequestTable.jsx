@@ -30,6 +30,7 @@ import {
   UNPRICED_TOOLTIP,
 } from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import {
   BUILTIN_COLUMNS,
   CUSTOM_COLUMN_TEXT_WIDTH,
@@ -116,10 +117,11 @@ function renderBuiltinCell(colKey, log, ctx) {
         </TableCell>
       );
     case "provider":
+      // Named as on the provider pages; filters and sorting keep the raw ID.
       return (
         <TableCell>
           <Typography variant="body2" noWrap>
-            {log.provider || "-"}
+            {log.provider ? providerDisplayName({ name: log.provider }) : "-"}
           </Typography>
         </TableCell>
       );
