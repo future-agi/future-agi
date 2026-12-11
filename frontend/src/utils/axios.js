@@ -747,6 +747,8 @@ export const endpoints = {
       budgetDetail: (id) =>
         apiPath("/usage/v2/budgets/{budget_id}/", { budget_id: id }),
       upgradeToPayg: apiPath("/usage/v2/upgrade-to-payg/"),
+      planPreview: apiPath("/usage/v2/plan/preview/"),
+      autoReload: apiPath("/usage/v2/auto-reload/"),
       downgradeToFree: apiPath("/usage/v2/downgrade-to-free/"),
       addAddon: apiPath("/usage/v2/add-addon/"),
       removeAddon: apiPath("/usage/v2/remove-addon/"),

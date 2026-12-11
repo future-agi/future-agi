@@ -210,3 +210,82 @@ export function getFeatureGroups(formatCompact) {
 
 // Keys to skip when building the dialog feature list
 export const SKIP_FEATURE_PREFIXES = ["free", "retention", "api", "ingestion"];
+
+// Canonical in-app rate card rows (Pricing V2, OME-1838)
+export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
+  Object.freeze({
+    key: "sandboxes_deployments",
+    surface: "Sandboxes & Deployments (CPU / RAM)",
+    rate: "$0.048/vCPU-hr + $0.015/GiB-hr",
+    allowance: "10 vCPU-hr + 20 GiB-hr / mo free",
+    rule: "Active per-second compute only · paused, hibernated & approval-wait = $0",
+  }),
+  Object.freeze({
+    key: "ai_gateway_direct",
+    surface: "AI Gateway (Direct Model Usage)",
+    rate: "0.0% markup (1.0×)",
+    allowance: "$0 / req unlogged proxy",
+    rule: "Provider list price on BYOK & Managed AI Gateway calls · outside monthly minimum",
+  }),
+  Object.freeze({
+    key: "rl_environments",
+    surface: "RL Environments (1.2× model usage)",
+    rate: "1.2× model usage + active compute",
+    allowance: "Active sandbox compute rates",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + 1.2× managed RL environment model usage ($0 model fee on BYOK) + Evals",
+  }),
+  Object.freeze({
+    key: "voice_simulation",
+    surface: "Voice Simulation",
+    rate: "$0.25/min Dev & Team · $0.20/min Business",
+    allowance: "Billed per second (10s min)",
+    rule: "All AI tokens included · real-call scoring $0.02/min",
+  }),
+  Object.freeze({
+    key: "evals",
+    surface: "Hosted Evals (Checks & Judges)",
+    rate: "$0.50 / 1K code checks · $1.00 / 1K judge runs",
+    allowance: "Local OSS SDK evals $0",
+    rule: "Judge runs drop to $0.75 / 1K above 1M/mo · deterministic code checks counted per run",
+  }),
+]);
+
+// Canonical deployment production tier limits aligned 1:1 with EE PRODUCTION_TIER_LIMITS (OME-1607)
+export const DEPLOYMENT_TIER_LIMITS = Object.freeze({
+  developer: Object.freeze({
+    tier: "developer",
+    label: "Developer",
+    maxConcurrentRuns: 20,
+    maxRunDurationHours: 1,
+    minReplicas: 0,
+    maxReplicas: 2,
+    haMultiAz: false,
+  }),
+  team: Object.freeze({
+    tier: "team",
+    label: "Team",
+    maxConcurrentRuns: 100,
+    maxRunDurationHours: 8,
+    minReplicas: 0,
+    maxReplicas: 10,
+    haMultiAz: false,
+  }),
+  business: Object.freeze({
+    tier: "business",
+    label: "Business",
+    maxConcurrentRuns: 1000,
+    maxRunDurationHours: 24,
+    minReplicas: 1,
+    maxReplicas: 50,
+    haMultiAz: true,
+  }),
+  enterprise: Object.freeze({
+    tier: "enterprise",
+    label: "Enterprise",
+    maxConcurrentRuns: 10000,
+    maxRunDurationHours: "unlimited",
+    minReplicas: 2,
+    maxReplicas: "unlimited",
+    haMultiAz: true,
+  }),
+});

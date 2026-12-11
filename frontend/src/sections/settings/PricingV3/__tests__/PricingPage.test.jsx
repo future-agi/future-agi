@@ -314,4 +314,95 @@ describe("PricingPage", () => {
     expect(screen.getByText("Your pricing tiers")).toBeInTheDocument();
     expect(screen.queryByText("Choose your tier")).not.toBeInTheDocument();
   });
+
+  it("renders RL Environments (1.2x model usage) line in rate card and All usage rates drawer", async () => {
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const rateTable = await screen.findByTestId("platform-rate-card-table");
+    expect(rateTable).toHaveTextContent("RL Environments (1.2× model usage)");
+    expect(rateTable).toHaveTextContent("1.2× model usage + active compute");
+    expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
+    expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Close usage rates")).toBeInTheDocument();
+    });
+  });
+
+  it("discloses exact prorated amount charged today and next renewal date before confirming upgrade (OME-1622)", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "developer",
+              target_plan: "team",
+              target_plan_display_name: "Team",
+              billing_interval: "monthly",
+              direction: "upgrade",
+              estimated_charge_today_usd: 19.65,
+              recurring_usd: 29.0,
+              prorated: true,
+              days_remaining: 21,
+              days_in_month: 31,
+              service_period_start: "2026-12-11",
+              service_period_end: "2026-12-31",
+              next_renewal_date: "2027-01-01",
+              proration_note:
+                "Estimated prorated charge today: $19.65 for 21 of 31 days remaining this month; $29.00/mo recurs on the 1st.",
+            },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.test/s" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const previewBox = await screen.findByTestId("upgrade-proration-preview");
+    expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
+      plan: "payg",
+      billing_interval: "monthly",
+    });
+    expect(previewBox).toHaveTextContent("$19.65");
+    expect(previewBox).toHaveTextContent("2027-01-01");
+    expect(previewBox).toHaveTextContent("$29.00/mo");
+    expect(mockPost).not.toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {});
+  });
+
+  it("matches canonical EE deployment tier limits for Team and Business (OME-1607)", async () => {
+    const { DEPLOYMENT_TIER_LIMITS } = await import("../constants");
+    expect(DEPLOYMENT_TIER_LIMITS.team).toMatchObject({
+      maxConcurrentRuns: 100,
+      maxRunDurationHours: 8,
+      minReplicas: 0,
+      maxReplicas: 10,
+      haMultiAz: false,
+    });
+    expect(DEPLOYMENT_TIER_LIMITS.business).toMatchObject({
+      maxConcurrentRuns: 1000,
+      maxRunDurationHours: 24,
+      minReplicas: 1,
+      maxReplicas: 50,
+      haMultiAz: true,
+    });
+  });
 });

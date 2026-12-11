@@ -26,6 +26,8 @@ import {
   Button,
   Chip,
   Divider,
+  Drawer,
+  IconButton,
   Switch,
   FormControlLabel,
   Skeleton,
@@ -58,6 +60,7 @@ import {
   FEATURE_LABELS,
   ADDON_ICONS,
   ADDON_DESCRIPTIONS,
+  PLATFORM_RATE_CARD_ROWS,
   getFeatureGroups,
   SKIP_FEATURE_PREFIXES,
 } from "./constants";
@@ -553,7 +556,46 @@ export default function PricingPage() {
     plan: null,
     action: null,
   });
+  const [upgradeDialog, setUpgradeDialog] = useState({
+    open: false,
+    plan: null,
+  });
+  const [ratesDrawerOpen, setRatesDrawerOpen] = useState(false);
+  const [previewState, setPreviewState] = useState({
+    loading: false,
+    data: null,
+    error: null,
+  });
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+
+  const fetchPlanPreview = useCallback(
+    async (targetPlan, interval) => {
+      const previewEndpoint =
+        endpoints?.settings?.v2?.planPreview || "/usage/v2/plan/preview/";
+      setPreviewState({ loading: true, data: null, error: null });
+      try {
+        const res = await axios.post(previewEndpoint, {
+          plan: targetPlan,
+          billing_interval: interval,
+        });
+        setPreviewState({
+          loading: false,
+          data: res?.data?.result ?? null,
+          error: null,
+        });
+      } catch (err) {
+        setPreviewState({
+          loading: false,
+          data: null,
+          error:
+            err?.response?.data?.result ||
+            err?.message ||
+            "Could not calculate proration preview.",
+        });
+      }
+    },
+    [],
+  );
   const queryClient = useQueryClient();
 
   // Handle Stripe Checkout redirect (upgrade=success&session_id=...)
@@ -665,11 +707,21 @@ export default function PricingPage() {
   });
 
   const handleUpgrade = (plan) => {
-    if (plan === "payg") {
-      upgradeMutation.mutate();
-    } else if (plan === "free") {
+    if (plan === "free") {
       setDowngradeOpen(true);
+      return;
     }
+    setUpgradeDialog({ open: true, plan });
+    fetchPlanPreview(plan, isAnnual ? "annual" : "monthly");
+  };
+
+  const closeUpgradeDialog = () => {
+    setUpgradeDialog({ open: false, plan: null });
+    setPreviewState({ loading: false, data: null, error: null });
+  };
+
+  const handleUpgradeConfirm = () => {
+    upgradeMutation.mutate();
   };
 
   const handleDowngradeConfirm = () => {
@@ -681,9 +733,13 @@ export default function PricingPage() {
     setDowngradeOpen(false);
   };
 
-  const handleAddAddon = useCallback((plan) => {
-    setAddonDialog({ open: true, plan, action: "add" });
-  }, []);
+  const handleAddAddon = useCallback(
+    (plan) => {
+      setAddonDialog({ open: true, plan, action: "add" });
+      fetchPlanPreview(plan, isAnnual ? "annual" : "monthly");
+    },
+    [fetchPlanPreview, isAnnual],
+  );
 
   const handleRemoveAddon = useCallback((plan) => {
     setAddonDialog({ open: true, plan, action: "remove" });
@@ -1109,13 +1165,65 @@ export default function PricingPage() {
 
           {/* Usage-based pricing */}
           <Divider sx={{ my: 3 }} />
-          <Typography variant="subtitle1" fontWeight={600} mb={1}>
-            Usage-based pricing
-          </Typography>
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            justifyContent="space-between"
+            alignItems={{ xs: "flex-start", sm: "center" }}
+            spacing={1}
+            mb={1}
+          >
+            <Typography variant="subtitle1" fontWeight={600}>
+              Usage-based pricing
+            </Typography>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => setRatesDrawerOpen(true)}
+            >
+              All usage rates
+            </Button>
+          </Stack>
           <Typography variant="body2" color="text.secondary" mb={2}>
-            All plans include free usage allowances. You only pay for what
-            exceeds the free tier.
+            All plans include free usage allowances. Direct AI Gateway model
+            calls pass through at 0.0% markup; RL Environments bill active
+            sandbox compute plus 1.2× model usage.
           </Typography>
+
+          <TableContainer
+            component={Paper}
+            variant="outlined"
+            sx={{
+              borderRadius: 2,
+              mb: 3,
+              "& td, & th": { borderBottomStyle: "solid" },
+            }}
+            data-testid="platform-rate-card-table"
+          >
+            <Table size="small">
+              <TableHead>
+                <TableRow sx={{ "& th": { py: 1.5 } }}>
+                  <TableCell sx={{ fontWeight: 600 }}>Surface</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>Rate</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>Included &amp; Rules</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {PLATFORM_RATE_CARD_ROWS.map((row) => (
+                  <TableRow key={row.key}>
+                    <TableCell sx={{ fontWeight: 600 }}>{row.surface}</TableCell>
+                    <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
+                      {row.rate}
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" color="text.secondary">
+                        {row.allowance} · {row.rule}
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
 
           {data?.pricing && (
             <TableContainer
@@ -1229,6 +1337,162 @@ export default function PricingPage() {
         </>
       )}
 
+      {/* Upgrade confirmation dialog with exact proration preview (OME-1622) */}
+      <CustomDialog
+        open={upgradeDialog.open}
+        onClose={closeUpgradeDialog}
+        title={`Upgrade to ${
+          previewState.data?.target_plan_display_name ||
+          (upgradeDialog.plan === "payg" ? "Team" : upgradeDialog.plan || "Paid")
+        }`}
+        actionButton="Confirm upgrade"
+        color="primary"
+        onClickAction={handleUpgradeConfirm}
+        loading={upgradeMutation.isPending}
+        preTitleIcon="solar:arrow-up-linear"
+      >
+        <DialogContent sx={{ px: 0 }}>
+          {previewState.loading ? (
+            <Stack spacing={1.5} py={1}>
+              <Skeleton variant="rounded" height={48} />
+              <Skeleton variant="rounded" height={32} />
+            </Stack>
+          ) : previewState.data ? (
+            <Stack spacing={1.5} py={1} data-testid="upgrade-proration-preview">
+              <Box
+                sx={{
+                  borderRadius: 1,
+                  bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
+                  border: (theme) =>
+                    `1px solid ${alpha(theme.palette.info.main, 0.16)}`,
+                  p: 1.5,
+                }}
+              >
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="baseline"
+                >
+                  <Typography variant="body2" color="text.secondary">
+                    Charged today{previewState.data.prorated ? " (prorated)" : ""}
+                  </Typography>
+                  <Typography
+                    variant="h6"
+                    fontWeight={600}
+                    sx={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {fCurrency(previewState.data.estimated_charge_today_usd)}
+                  </Typography>
+                </Stack>
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="baseline"
+                  mt={0.5}
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    Next renewal
+                    {previewState.data.next_renewal_date
+                      ? ` (${previewState.data.next_renewal_date})`
+                      : ""}
+                  </Typography>
+                  <Typography
+                    variant="caption"
+                    fontWeight={600}
+                    sx={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {fCurrency(previewState.data.recurring_usd)}
+                    {previewState.data.billing_interval === "annual"
+                      ? "/yr"
+                      : "/mo"}
+                  </Typography>
+                </Stack>
+                {previewState.data.proration_note && (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    display="block"
+                    mt={1}
+                  >
+                    {previewState.data.proration_note}
+                  </Typography>
+                )}
+              </Box>
+              {previewState.data.service_period_start &&
+                previewState.data.service_period_end && (
+                  <Typography variant="caption" color="text.secondary">
+                    Current billing period:{" "}
+                    {previewState.data.service_period_start} to{" "}
+                    {previewState.data.service_period_end}
+                  </Typography>
+                )}
+            </Stack>
+          ) : (
+            <Alert severity="info" sx={{ my: 1 }}>
+              {previewState.error ||
+                "Confirming will open secure Stripe Checkout to finalize your upgrade."}
+            </Alert>
+          )}
+        </DialogContent>
+      </CustomDialog>
+
+      {/* All usage rates drawer (OME-1838) */}
+      <Drawer
+        anchor="right"
+        open={ratesDrawerOpen}
+        onClose={() => setRatesDrawerOpen(false)}
+        PaperProps={{ sx: { width: { xs: "100%", sm: 560 }, p: 3 } }}
+      >
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="center"
+          mb={2}
+        >
+          <Box>
+            <Typography variant="h6" fontWeight={600}>
+              All usage rates
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              1 credit = $1 USD · AI Gateway direct calls are 0.0% markup · RL
+              Environments bill 1.2× model usage + active sandbox compute.
+            </Typography>
+          </Box>
+          <IconButton
+            aria-label="Close usage rates"
+            onClick={() => setRatesDrawerOpen(false)}
+          >
+            <Iconify icon="solar:close-linear" width={20} />
+          </IconButton>
+        </Stack>
+        <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2 }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ fontWeight: 600 }}>Surface</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>Rate</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>Details</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {PLATFORM_RATE_CARD_ROWS.map((row) => (
+                <TableRow key={row.key}>
+                  <TableCell sx={{ fontWeight: 600 }}>{row.surface}</TableCell>
+                  <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
+                    {row.rate}
+                  </TableCell>
+                  <TableCell>
+                    <Typography variant="caption" color="text.secondary">
+                      {row.allowance} · {row.rule}
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Drawer>
+
       {/* Add / Remove add-on confirmation dialog */}
       <CustomDialog
         open={addonDialog.open}
@@ -1257,21 +1521,39 @@ export default function PricingPage() {
           {addonDialog.action === "add" && (
             <Box
               sx={{
-                borderRadius: "4px",
+                borderRadius: 1,
                 bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
                 border: (theme) =>
                   `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
-                p: 1,
+                p: 1.5,
                 my: 2,
               }}
             >
-              <Typography
-                typography="s2_1"
-                color="text.secondary"
-                fontWeight={"500"}
-              >
-                The balance amount will be adjusted in your next billing cycle
-              </Typography>
+              {previewState.data ? (
+                <Stack spacing={0.5} data-testid="addon-proration-preview">
+                  <Typography variant="body2" fontWeight={600}>
+                    Estimated charge today:{" "}
+                    {fCurrency(previewState.data.estimated_charge_today_usd)}
+                    {previewState.data.next_renewal_date
+                      ? ` · Renews ${previewState.data.next_renewal_date}`
+                      : ""}
+                  </Typography>
+                  {previewState.data.proration_note && (
+                    <Typography variant="caption" color="text.secondary">
+                      {previewState.data.proration_note}
+                    </Typography>
+                  )}
+                </Stack>
+              ) : (
+                <Typography
+                  typography="s2_1"
+                  color="text.secondary"
+                  fontWeight="500"
+                >
+                  The prorated charge for this billing period will be shown at
+                  confirmation.
+                </Typography>
+              )}
             </Box>
           )}
           {addonDialog.action === "remove" && (
