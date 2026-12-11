@@ -258,9 +258,18 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 deleted=False,
             ).first()
             if existing:
+                name = data["provider_name"]
+                # Provider names are unique within the organization. The update
+                # hint is only for a credential this request reads; one in
+                # another workspace is reported as a name already in use.
+                if self.get_queryset().filter(pk=existing.pk).exists():
+                    return self._gm.bad_request(
+                        f"Provider '{name}' already has a credential. "
+                        "Use PATCH to update or rotate."
+                    )
                 return self._gm.bad_request(
-                    f"Provider '{data['provider_name']}' already has a credential. "
-                    f"Use PATCH to update or rotate."
+                    f"The provider name '{name}' is already in use in this "
+                    "organization."
                 )
             try:
                 ensure_provider_base_url_allowed(data.get("base_url", ""))

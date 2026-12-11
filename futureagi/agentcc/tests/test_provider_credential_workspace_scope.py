@@ -435,3 +435,45 @@ class TestWritesOutsideTheWorkspace:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert _credential_state(row) == before
         push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCreateWithANameInUse:
+    @pytest.mark.parametrize(
+        "label,offers_update",
+        [("cred-a", True), ("cred-org", True), ("cred-b", False)],
+    )
+    def test_the_update_hint_is_only_for_a_credential_the_request_reads(
+        self,
+        organization,
+        two_workspaces,
+        member_of_a,
+        credentials,
+        label,
+        offers_update,
+    ):
+        workspace_a, _ = two_workspaces
+        row, _ = credentials[label]
+        rows_before = AgentccProviderCredential.no_workspace_objects.count()
+
+        with patch(_PUSH) as push:
+            response = _call(
+                "post",
+                "create",
+                CREDENTIALS,
+                member_of_a,
+                organization=organization,
+                workspace=workspace_a,
+                data={
+                    "provider_name": row.provider_name,
+                    "credentials": {"api_key": "sk-cred-scope-new"},
+                },
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        text = _dumped(response)
+        assert ("Use PATCH" in text) is offers_update
+        assert ("already in use in this organization" in text) is not offers_update
+        assert AgentccProviderCredential.no_workspace_objects.count() == rows_before
+        push.assert_not_called()
