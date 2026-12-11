@@ -6,14 +6,41 @@ import json
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
+from tracer.utils.project_tags import tag_validation_error
+from tracer.utils.skill_attributes import LANGFUSE_SKILLS, NATIVE_AVAILABILITY
+
 MAX_METADATA_BYTES = 65536
+
+
+def _metadata_status(metadata: dict) -> str:
+    try:
+        encoded = json.dumps(metadata, allow_nan=False, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > MAX_METADATA_BYTES:
+            return "too_large"
+    except (TypeError, ValueError, RecursionError):
+        return "invalid"
+    return "retained"
+
+
+def _valid_availability(value) -> bool:
+    # Validate decoded keys and leaves, but retain the original representation.
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            pass  # A plain string must itself be storable.
+        except (ValueError, RecursionError):
+            return False
+    return tag_validation_error(value) is None
 
 
 def normalize_langfuse_skills(attributes: dict) -> dict:
     """Call before the Langfuse adapter strips its source namespace.
 
-    Retain external identities and availability as external metadata. No Hub ID is
-    inferred from a name, and no skill.load span or receipt is synthesized here.
+    Retain external identities and availability as external metadata, including
+    Langfuse's native ``langfuse.observation.skills_available`` value as sent. No
+    Hub ID is inferred from a name, and no skill.load span or receipt is
+    synthesized here.
     """
     kept = {}
     for key, value in attributes.items():
@@ -47,18 +74,23 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
                 "loaded_skills",
             }:
                 kept[name] = value
-    try:
-        encoded = json.dumps(kept, allow_nan=False, ensure_ascii=False)
-    except (TypeError, ValueError, RecursionError, UnicodeError):
-        return {"fi.external.langfuse.skills_status": "invalid"}
-    if len(encoded.encode("utf-8")) > MAX_METADATA_BYTES:
-        return {"fi.external.langfuse.skills_status": "too_large"}
-    if not kept:
+    if not kept and NATIVE_AVAILABILITY not in attributes:
         return {}
-    return {
-        "fi.external.langfuse.skills": kept,
-        "fi.external.langfuse.skills_status": "retained",
-    }
+    status = _metadata_status(kept)
+    if status != "retained":
+        return {"fi.external.langfuse.skills_status": status}
+    if NATIVE_AVAILABILITY in attributes:
+        native = attributes[NATIVE_AVAILABILITY]
+        kept[NATIVE_AVAILABILITY] = native
+        status = _metadata_status(kept)
+        if status == "retained" and not _valid_availability(native):
+            status = "invalid"
+        if status != "retained":
+            del kept[NATIVE_AVAILABILITY]
+    result: dict = {"fi.external.langfuse.skills_status": status}
+    if kept:
+        result[LANGFUSE_SKILLS] = kept
+    return result
 
 
 def hub_runtime_metadata(

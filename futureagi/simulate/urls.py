@@ -44,7 +44,9 @@ from simulate.views.rl_front_door import (
     DeleteSessionView,
     DeleteView,
     EpisodeRelayView,
+    HealthView,
     ListEnvironmentsView,
+    NumTasksView,
     PingView,
     ReadyRlAccessView,
     RlAccessView,
@@ -56,7 +58,10 @@ from simulate.views.rl_front_door import (
     SessionsView,
     SessionView,
     SplitsView,
+    TaskRangeView,
     TasksView,
+    TaskView,
+    ToolsView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -402,6 +407,7 @@ urlpatterns = [
         HostedHarnessIngressProxyView.as_view(),
         name="hosted-harness-ingress-proxy-path",
     ),
+    re_path(_RL + r"health/?$", HealthView.as_view(), name="rl-health"),
     re_path(
         _RL + r"list_environments/?$",
         ListEnvironmentsView.as_view(),
@@ -459,9 +465,15 @@ urlpatterns = [
     re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
     re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
     re_path(
-        _RL
-        + _RL_ENV
-        + r"(?P<route>tools|task_tools|prompt|call|checkpoint|trajectory)/?$",
+        _RL + _RL_ENV + r"num_tasks/?$", NumTasksView.as_view(), name="rl-num-tasks"
+    ),
+    re_path(_RL + _RL_ENV + r"task/?$", TaskView.as_view(), name="rl-task"),
+    re_path(
+        _RL + _RL_ENV + r"task_range/?$", TaskRangeView.as_view(), name="rl-task-range"
+    ),
+    re_path(_RL + _RL_ENV + r"tools/?$", ToolsView.as_view(), name="rl-tools"),
+    re_path(
+        _RL + _RL_ENV + r"(?P<route>task_tools|prompt|call|checkpoint|trajectory)/?$",
         EpisodeRelayView.as_view(),
         name="rl-episode",
     ),
@@ -792,7 +804,7 @@ urlpatterns = [
         name="run-test-execute",
     ),
     path(
-        "run-tests/get-id-by-name/<str:run_test_name>/",
+        "run-tests/get-id-by-name/<path:run_test_name>/",
         RunTestNameView.as_view(),
         name="run-test-get-id-by-name",
     ),

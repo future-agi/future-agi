@@ -158,6 +158,9 @@ async function main() {
     await waitForVisibleText(page, "Edit MCP Server", { exact: true });
     await waitForVisibleValue(page, evidence.server_id);
     await setInputByLabel(page, "URL", evidence.updated_server_url);
+    // A saved token is kept only while the URL stays the same, so a new URL
+    // needs the token entered again.
+    await setInputByLabel(page, "Bearer Token", evidence.fake_token);
     await setInputByLabel(page, "Tools Cache TTL", evidence.edit_cache_ttl);
 
     const [editServerResponse] = await waitForResponsesDuring(

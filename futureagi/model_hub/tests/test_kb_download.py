@@ -178,6 +178,33 @@ def test_viewer_has_existing_read_permission(download_case):
     response.close()
 
 
+@pytest.mark.parametrize("change", ["removed-org", "removed-workspace"])
+def test_open_download_stops_once_the_membership_ends(download_case, settings, change):
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    c = download_case
+    c.stored.stream.return_value = iter([b"one", b"two", b"three"])
+    response = download_knowledge_base_file(c.request, c.kb.id, c.file.id)
+    body = iter(response.streaming_content)
+    assert next(body) == b"one"
+    member = c.org_member if change == "removed-org" else c.ws_member
+    member.is_active = False
+    member.save()
+    assert list(body) == []
+    response.close()
+    c.stored.close.assert_called_once()
+    c.stored.release_conn.assert_called_once()
+
+
+def test_open_download_continues_while_the_membership_holds(download_case, settings):
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    c = download_case
+    c.stored.stream.return_value = iter([b"one", b"two", b"three"])
+    response = download_knowledge_base_file(c.request, c.kb.id, c.file.id)
+    assert b"".join(response.streaming_content) == b"onetwothree"
+    response.close()
+    c.stored.close.assert_called_once()
+
+
 @pytest.mark.parametrize("legacy_default", [False, True])
 def test_environment_snapshot_captures_authorized_completed_text(
     download_case, legacy_default
@@ -289,6 +316,21 @@ def test_asgi_response_sends_first_chunk_before_reading_whole_object(download_ca
     assert b"".join(bodies) == b"".join(chunks)
     c.stored.close.assert_called_once()
     c.stored.release_conn.assert_called_once()
+
+
+def test_asgi_download_sends_nothing_once_the_membership_ends(download_case, settings):
+    from accounts.tests._asgi_stream import asgi_bodies
+
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    c = download_case
+    c.stored.stream.return_value = iter([b"one", b"two", b"three"])
+    response = download_knowledge_base_file(c.request, c.kb.id, c.file.id)
+
+    def remove_member():
+        c.org_member.is_active = False
+        c.org_member.save()
+
+    assert asgi_bodies(response, remove_member) == [b"one"]
 
 
 def test_asgi_disconnect_during_read_closes_storage_after_the_read(download_case):

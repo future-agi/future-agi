@@ -733,7 +733,8 @@ class TestWorkspaceCreateAPI:
 
         assert response.status_code == status.HTTP_201_CREATED
         result = response.json()["result"]
-        assert result["added_users"] == [invitee.email]
+        # Listed as matched: in lower case.
+        assert result["added_users"] == [invitee.email.lower()]
         assert WorkspaceMembership.no_workspace_objects.filter(
             workspace_id=result["workspace"]["id"],
             user=invitee,

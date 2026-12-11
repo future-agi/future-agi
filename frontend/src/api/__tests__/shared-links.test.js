@@ -157,6 +157,23 @@ describe("useSharedIssueTrace", () => {
     expect(result.current.data).toEqual({ trace: { id: "trace-1" } });
   });
 
+  it("passes cluster_id when provided", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: { status: true, result: { trace: { id: "trace-1" } } },
+    });
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () => useSharedIssueTrace("tok", "trace-1", { clusterId: "E-2" }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/tracer/shared/tok/traces/trace-1/",
+      { params: { cluster_id: "E-2" } },
+    );
+  });
+
   it("stays idle until a trace is picked", () => {
     const { Wrapper } = makeWrapper();
     renderHook(() => useSharedIssueTrace("tok", null), { wrapper: Wrapper });

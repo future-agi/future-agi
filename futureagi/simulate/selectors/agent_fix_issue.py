@@ -45,9 +45,10 @@ from simulate.selectors.agent_epoch_constraints import (
 from simulate.selectors.agent_fix import (
     agent_blocker,
     environment_state_blocker,
-    fix_lineage,
+    fix_lineages,
     fix_winner,
     fresh_draft_pieces,
+    is_continuable,
     is_retryable,
     launch_surfaces,
     limited_validation,
@@ -502,7 +503,7 @@ def jobs_of_epochs(
 ) -> dict[UUID, AgentFixIssueJob]:
     """The job each epoch came from: the job that launched it, or the job of the epoch
     it retries."""
-    roots = {run.id: fix_lineage(run)[-1] for run in fix_runs}
+    roots = {run_id: lineage[-1] for run_id, lineage in fix_lineages(fix_runs).items()}
     if not roots:
         return {}
     jobs = {
@@ -588,6 +589,7 @@ def _epoch_view(epoch: AgentFixRun) -> dict[str, Any]:
         else epoch.step or None,
         "failure_code": (epoch.failure or {}).get("code"),
         "retryable": is_retryable(epoch),
+        "continuable": is_continuable(epoch),
         "limited_validation": limited_validation(epoch),
         "pull_request_url": (winner.pull_request_url or None) if winner else None,
     }
