@@ -1,5 +1,6 @@
 """Verify dataset row validation at the authenticated MCP protocol boundary."""
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -57,11 +58,48 @@ def test_stdio_row_append_succeeds_when_usage_insert_fails(
         )
 
     assert response.status_code == 200, response.content
+    expected_receipt = "Successfully added 1 row(s)"
     assert response.data["result"]["is_error"] is False
+    assert response.data["result"]["data"] == expected_receipt
+    assert json.loads(response.data["result"]["content"]) == expected_receipt
     assert Row.objects.filter(dataset_id=dataset_id).count() == 1
     assert Cell.objects.get(dataset_id=dataset_id).value == "first"
     session = MCPSession.objects.get(pk=response.data["session_id"])
     assert (session.tool_call_count, session.error_count) == (1, 0)
+    audit.assert_called_once()
+
+
+def test_stdio_row_append_preserves_validation_error_when_usage_insert_fails(
+    auth_client, user, workspace
+):
+    dataset_id = _dataset_id(user, workspace)
+    valid = {"cells": [{"column_name": "trace_id", "value": "first"}]}
+    invalid = {"cells": [{"column_name": "missing", "value": "lost"}]}
+    with (
+        patch(
+            "model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request",
+            None,
+        ),
+        patch(
+            "mcp_server.views.transport.record_usage",
+            side_effect=[DatabaseError("audit unavailable"), None],
+        ) as audit,
+    ):
+        response = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {
+                "tool_name": "add_dataset_rows",
+                "params": {"dataset_id": dataset_id, "rows": [valid, invalid]},
+            },
+            format="json",
+        )
+
+    assert response.status_code == 400, response.content
+    assert response.data["status"] is False
+    assert "unknown or non-writable columns: missing" in response.data["message"]
+    assert Row.objects.filter(dataset_id=dataset_id).count() == 0
+    session = MCPSession.objects.get(user=user, workspace=workspace)
+    assert (session.tool_call_count, session.error_count) == (1, 1)
     audit.assert_called_once()
 
 

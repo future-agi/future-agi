@@ -1,5 +1,6 @@
 """Which workspace an API key's MCP request acts in when a workspace header is sent."""
 
+from datetime import timedelta
 from uuid import uuid4
 
 import httpx
@@ -10,7 +11,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from accounts.models.organization import Organization
-from accounts.models.user import OrgApiKey
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, join, make_key, make_organization
@@ -116,6 +118,12 @@ def test_unbound_key_acts_in_the_workspace_named_by_the_header():
     assert context.workspace.id == other.id
 
 
+def _backdate_workspace(workspace, reference):
+    Workspace.no_workspace_objects.filter(pk=workspace.pk).update(
+        created_at=reference.created_at - timedelta(days=1)
+    )
+
+
 def test_unbound_key_without_a_header_acts_in_the_default_workspace():
     _, _, key, default, _ = _tenant(bound=False)
 
@@ -123,6 +131,77 @@ def test_unbound_key_without_a_header_acts_in_the_default_workspace():
 
     assert context is not None
     assert context.workspace.id == default.id
+
+
+def test_headerless_admin_key_uses_active_non_default_workspace_when_no_default():
+    _, _, key, default, other = _tenant(bound=False)
+    Workspace.no_workspace_objects.filter(pk=default.pk).update(is_active=False)
+
+    context = _authenticate(key, None)
+
+    assert context is not None
+    assert context.workspace.id == other.id
+
+    Workspace.no_workspace_objects.filter(pk=other.pk).update(is_active=False)
+    with pytest.raises(mcp_app.WorkspaceDenied):
+        _authenticate(key, None)
+
+
+def test_headerless_member_key_keeps_working_after_promotion_to_admin():
+    organization, member, key, other = _member_tenant(grant_default=False)
+    default = Workspace.no_workspace_objects.get(
+        organization=organization, is_default=True
+    )
+    Workspace.no_workspace_objects.filter(pk=default.pk).update(is_active=False)
+    _grant(member, other)
+
+    before = _authenticate(key, None)
+    assert before is not None
+    assert before.user.id == member.id
+    assert before.workspace.id == other.id
+
+    OrganizationMembership.no_workspace_objects.filter(
+        user=member, organization=organization
+    ).update(role=Level.LEVEL_TO_ORG_STRING[Level.ADMIN], level=Level.ADMIN)
+    User.objects.filter(pk=member.pk).update(
+        organization_role=Level.LEVEL_TO_ORG_STRING[Level.ADMIN]
+    )
+
+    after = _authenticate(key, None)
+    assert after is not None
+    assert after.user.id == member.id
+    assert after.workspace.id == other.id
+
+
+async def test_headerless_member_key_prefers_accessible_default_over_older_grant(
+    monkeypatch,
+):
+    organization, member, key, other = await sync_to_async(_member_tenant)(
+        grant_default=True
+    )
+    await sync_to_async(_grant)(member, other)
+    default = await sync_to_async(Workspace.no_workspace_objects.get)(
+        organization=organization, is_default=True
+    )
+    await sync_to_async(_backdate_workspace)(other, default)
+    monkeypatch.setattr(mcp_app, "_streamable_app", None)
+    monkeypatch.setattr(mcp_app, "_session_manager", None)
+    mcp_app.get_mcp_streamable_app()
+    async with (
+        mcp_app._session_manager.run(),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=mcp_app.mcp_streamable_with_auth),
+            headers={"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key},
+        ) as http,
+        streamable_http_client("http://localhost/mcp", http_client=http) as streams,
+        ClientSession(streams[0], streams[1]) as client,
+    ):
+        await client.initialize()
+        result = await client.call_tool("whoami", {})
+
+    assert not result.isError, result
+    assert result.structuredContent["id"] == str(member.id)
+    assert result.structuredContent["default_workspace_id"] == str(default.id)
 
 
 async def test_headerless_member_key_calls_tool_in_its_workspace(monkeypatch):
@@ -219,6 +298,24 @@ def test_unbound_member_key_accepts_workspace_grant_without_org_link(with_header
     assert context is not None
     assert context.user.id == member.id
     assert context.workspace.id == other.id
+
+
+@pytest.mark.parametrize("with_header", [True, False], ids=["header", "headerless"])
+def test_unbound_member_key_denies_local_grant_linked_to_foreign_org_membership(
+    with_header,
+):
+    _, member, key, other = _member_tenant(grant_default=False)
+    foreign_org = make_organization()
+    foreign_membership = join(member, foreign_org, level=Level.MEMBER)
+    create_workspace_membership(
+        workspace=other,
+        user=member,
+        role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        organization_membership=foreign_membership,
+    )
+
+    with pytest.raises(mcp_app.WorkspaceDenied):
+        _authenticate(key, str(other.id) if with_header else None)
 
 
 def test_unbound_key_refuses_another_organization_its_user_also_belongs_to():

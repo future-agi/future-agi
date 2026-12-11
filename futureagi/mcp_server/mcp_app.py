@@ -201,8 +201,6 @@ def _authenticate_and_set_context(
             memberships__is_active=True,
             memberships__deleted=False,
         )
-    elif not target_id:
-        workspaces = workspaces.filter(is_default=True)
 
     if target_id:
         try:
@@ -211,7 +209,7 @@ def _authenticate_and_set_context(
             workspace = None
     else:
         # Prefer the default when it is accessible; otherwise use the
-        # member's first active workspace, without creating a membership.
+        # first accessible active workspace, without creating a membership.
         workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
     if workspace is None:
         logger.warning("mcp_auth_workspace_denied", org=str(organization))
