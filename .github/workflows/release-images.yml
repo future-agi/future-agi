@@ -255,6 +255,7 @@ jobs:
       REQUESTED_VERSION: ${{ inputs.version }}
       REQUESTED_COMPONENTS: ${{ inputs.components }}
       REQUESTED_BOOTSTRAP: ${{ inputs.bootstrap }}
+      REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # The guard again: a review can wait for days, and a newer release or
