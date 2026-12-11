@@ -58,6 +58,83 @@ def _attributes(span):
     return dict(call.args for call in span.set_attribute.call_args_list)
 
 
+def test_library_preflight_export_omits_search_query(settings):
+    from django.test import Client
+    from opentelemetry.instrumentation.django import DjangoInstrumentor
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    from opentelemetry.trace import SpanKind
+
+    from tfc.settings.settings import MIDDLEWARE
+    from tfc.telemetry.naming import django_request_hook, django_response_hook
+
+    settings.MIDDLEWARE = list(MIDDLEWARE)
+    settings.CORS_ALLOW_ALL_ORIGINS = True
+    settings.SECURE_SSL_REDIRECT = False
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    instrumentor = DjangoInstrumentor()
+    assert not instrumentor.is_instrumented_by_opentelemetry
+    instrumentor.instrument(
+        tracer_provider=provider,
+        request_hook=django_request_hook,
+        response_hook=django_response_hook,
+    )
+    try:
+        path = "/model-hub/skills/"
+        marker = "synthetic-preflight-marker"
+        origin = "https://client.example.test"
+        response = Client().options(
+            f"{path}?content_search={marker}",
+            HTTP_ORIGIN=origin,
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
+        )
+        assert response.status_code == 200
+        assert response["Access-Control-Allow-Origin"] in (origin, "*")
+        assert (
+            "X-Request-ID" not in response
+        )  # CORS returned before context enrichment.
+        (span,) = [
+            s for s in exporter.get_finished_spans() if s.kind == SpanKind.SERVER
+        ]
+        for attribute in ("http.target", "http.url", "url.full"):
+            assert span.attributes[attribute] == path
+        assert span.attributes["url.query"] == "[REDACTED]"
+        assert marker not in span.to_json()
+    finally:
+        instrumentor.uninstrument()
+        provider.shutdown()
+
+
+@pytest.mark.parametrize("status", [200, 400])
+# Any parameter name: a misspelled one is refused with a 400, but its value is
+# still the phrase the caller typed.
+@pytest.mark.parametrize("name", ["content_search", "contentsearch", "Content_Search"])
+def test_file_search_never_records_query_or_response(
+    settings, monkeypatch, status, name
+):
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "synthetic-file-search-marker"
+    request = RequestFactory().get("/model-hub/skills/", {name: marker})
+    response = JsonResponse({"snippet": marker}, status=status)
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+
+    assert OTelContextMiddleware(lambda req: response)(request) is response
+    attributes = _attributes(span)
+    assert attributes["http.status_code"] == status
+    assert attributes["url.query"] == "[REDACTED]"
+    assert "http.query_params" not in attributes
+    assert "http.response.body" not in attributes
+    assert marker not in str(span.set_attribute.call_args_list)
+
+
 @pytest.mark.parametrize("path", EXCLUDED_PATHS)
 @pytest.mark.parametrize(
     "capture_all,capture_errors", [(False, True), (True, False), (True, True)]
@@ -246,6 +323,63 @@ def test_env_values_in_a_request_body_are_not_captured(settings, path, body):
     attributes = _attributes(span)
     assert "http.request.body" in attributes
     assert "postgres://u:p@h/db" not in str(attributes)
+
+
+def _tool_call(params):
+    """A JSON MCP tool call to ``list_skills``, as the stdio proxy posts it."""
+    request = RequestFactory().post(
+        "/mcp/internal/tool-call/",
+        data=json.dumps({"tool_name": "list_skills", "params": params}),
+        content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    return request
+
+
+def test_a_tool_call_search_phrase_is_not_in_the_request_body(settings):
+    """The body is still captured, with the phrase masked by its key name."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    marker = "synthetic-tool-search-marker"
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(
+        span, _tool_call({"content_search": marker, "page_size": 5})
+    )
+    attributes = _attributes(span)
+    assert json.loads(attributes["http.request.body"]) == {
+        "tool_name": "list_skills",
+        "params": {"content_search": "[REDACTED]", "page_size": 5},
+    }
+    assert marker not in str(attributes)
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@pytest.mark.parametrize("capture_request", [True, False])
+@pytest.mark.parametrize("private", [True, False])
+def test_a_tool_call_search_response_is_not_recorded(
+    settings, monkeypatch, status, capture_request, private
+):
+    """The excerpts of a call that searched file text are private. The view may
+    consume the body first (as the API framework does), so the check cannot read
+    it at response time; a call with no phrase, as a control, is still recorded."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = capture_request
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "synthetic-tool-excerpt-marker"
+    request = _tool_call({"content_search": marker} if private else {"tag": "x"})
+    response = JsonResponse({"result": {"excerpt": marker}}, status=status)
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+
+    def consume_body(req):
+        req.read()
+        return response
+
+    assert OTelContextMiddleware(consume_body)(request) is response
+    attributes = _attributes(span)
+    assert attributes["http.status_code"] == status
+    assert ("http.response.body" in attributes) is not private
+    assert (marker in str(span.set_attribute.call_args_list)) is not private
 
 
 @pytest.mark.parametrize(

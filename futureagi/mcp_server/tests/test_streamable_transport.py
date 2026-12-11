@@ -634,6 +634,26 @@ async def test_streamable_http_keeps_env_values_out_of_usage_records(
     assert database_url not in connected.content[0].text
 
 
+async def test_streamable_http_keeps_a_search_phrase_out_of_usage_records(
+    protocol_client, user
+):
+    phrase = "synthetic-protocol-search-phrase"
+    async with protocol_client() as client:
+        await client.call_tool(
+            "list_skills", {"content_search": phrase, "page_size": 5}
+        )
+
+    records = await sync_to_async(
+        lambda: list(MCPUsageRecord.objects.filter(session__user=user))
+    )()
+    (record,) = [row for row in records if row.tool_name == "list_skills"]
+    assert record.request_params == {
+        "content_search": "[Filtered]",
+        "page_size": 5,
+    }
+    assert phrase not in record.error_message
+
+
 async def test_streamable_http_hands_the_api_key_to_the_executor(
     protocol_client, user, workspace
 ):

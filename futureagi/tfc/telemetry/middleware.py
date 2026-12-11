@@ -46,6 +46,12 @@ logger = structlog.get_logger(__name__)
 # Defaults
 DEFAULT_MAX_BODY_SIZE = 8192
 DEFAULT_MAX_ITEMS = 50
+# Parameter names whose value is a private search phrase, matched as a substring
+# of a lower-cased key. Masked in captured bodies here and kept out of MCP usage
+# records (mcp_server.usage_helpers).
+PRIVATE_SEARCH_PARAMS: tuple[str, ...] = ("content_search",)
+# The one route an MCP tool call posts to, with its tool arguments under "params".
+MCP_TOOL_CALL_PATH = "/mcp/internal/tool-call"
 # Paths whose bodies are never recorded. A "*" stands for one path segment,
 # such as an id.
 SENSITIVE_BODY_PATH_PREFIXES = (
@@ -171,6 +177,46 @@ def recorded_path(request: HttpRequest) -> str:
     return request.path
 
 
+def is_skill_library_path(path: str) -> bool:
+    return path.rstrip("/") == "/model-hub/skills"
+
+
+def is_skill_library_query(request: HttpRequest) -> bool:
+    """A query on the skills collection, whatever its parameter names: any of
+    them may carry a private file-search phrase, so none is recorded."""
+    return is_skill_library_path(request.path_info) and bool(
+        request.META.get("QUERY_STRING")
+    )
+
+
+def _is_private_search_key(key: object) -> bool:
+    return any(name in str(key).lower() for name in PRIVATE_SEARCH_PARAMS)
+
+
+def is_private_tool_search(request: HttpRequest) -> bool:
+    """Whether this is an MCP tool call carrying a private search phrase.
+
+    The phrase sits in the body, not the query, so its answer is private too.
+    The result is kept on the request: the view may consume the body stream
+    before the response is captured, and an unreadable body counts as private.
+    """
+    if request.path_info.rstrip("/") != MCP_TOOL_CALL_PATH:
+        return False
+    cached: bool | None = getattr(request, "_otel_private_tool_search", None)
+    if cached is not None:
+        return cached
+    try:
+        body = json.loads(request.body)
+        params = body.get("params") if isinstance(body, dict) else None
+        private = isinstance(params, dict) and any(
+            _is_private_search_key(key) for key in params
+        )
+    except Exception:  # noqa: BLE001 - an unreadable body counts as private
+        private = True
+    request._otel_private_tool_search = private  # type: ignore[attr-defined]
+    return private
+
+
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
     """Safely serialize value to JSON string, truncating if needed."""
     try:
@@ -223,6 +269,7 @@ def _mask_sensitive(data: dict, depth: int = 0) -> dict:
         "apikey",
         "authorization",
         "_values",
+        *PRIVATE_SEARCH_PARAMS,
     }
     masked = {}
 
@@ -355,8 +402,17 @@ class OTelContextMiddleware:
             url: str = redact_token_path(request.build_absolute_uri(path))
             span.set_attribute("http.url", url)
 
-            # Query parameters (masked)
-            if request.GET:
+            # A file-search phrase and the excerpts it finds are private text.
+            # Also overwrite URL attributes populated by HTTP instrumentation.
+            file_search = is_skill_library_query(request)
+            # An MCP tool call's phrase is in its body: decide now, while the body
+            # can still be read, so the response check below does not depend on it.
+            is_private_tool_search(request)
+            if file_search:
+                span.set_attribute("http.target", request.path)
+                span.set_attribute("url.full", url)
+                span.set_attribute("url.query", "[REDACTED]")
+            elif request.GET:
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute("http.query_params", _safe_json(params))
 
@@ -369,6 +425,7 @@ class OTelContextMiddleware:
             # under a script prefix is matched too.
             if (
                 self.capture_request_body
+                and not file_search
                 and not is_sensitive_body_path(request.path_info, request.method)
                 and request.body
             ):
@@ -434,9 +491,14 @@ class OTelContextMiddleware:
             # Matched on the route-relative path, as for the request body.
             is_error = response.status_code >= 400
             should_capture = (
-                self.capture_response_body
-                or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path_info, request.method)
+                (
+                    self.capture_response_body
+                    or (is_error and self.capture_response_on_error)
+                )
+                and not is_sensitive_body_path(request.path_info, request.method)
+                and not is_skill_library_query(request)
+                and not is_private_tool_search(request)
+            )
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)
