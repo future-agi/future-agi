@@ -17,6 +17,7 @@ import {
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
 import {
+  MAX_DEPTH,
   nestedUrl,
   ONE_TIME_PARAM_PREFIXES,
   ONE_TIME_SECRET_PARAMS,
@@ -140,8 +141,8 @@ const PARAM_NAME_CHARACTER = [
 // or # (so "my_onboarding_token" does not count).
 const ONE_TIME_PARAM_VALUE = paramValues([
   ...[...ONE_TIME_SECRET_PARAMS].map(literalText),
-  ...ONE_TIME_PARAM_PREFIXES.map((prefix) =>
-    `${literalText(prefix)}(?:${PARAM_NAME_CHARACTER})*`,
+  ...ONE_TIME_PARAM_PREFIXES.map(
+    (prefix) => `${literalText(prefix)}(?:${PARAM_NAME_CHARACTER})*`,
   ),
 ]);
 const ONE_TIME_PARAM_PLACEHOLDER = `$1${ONE_TIME_CODE_PLACEHOLDER}`;
@@ -170,67 +171,160 @@ const pageEntriesOf = (href) => {
   }
 };
 
-// `text` with the values of the params of `entries` replaced.
-const maskPageParams = (text, entries) =>
-  entries.reduce(
-    (current, entry) =>
-      current.replace(PAGE_PARAM_VALUES.get(entry), ONE_TIME_PARAM_PLACEHOLDER),
-    text,
-  );
+// A parameter's value as URLSearchParams reads it.
+const formValue = (raw) => new URLSearchParams(`v=${raw}`).get("v");
 
-// A parameter's value as written in a URL. When it holds a URL (read as
-// URLSearchParams and nestedUrl in analytics-url.js read it, so up to two
-// decodes), that URL's page params are masked by its own path. The value
-// keeps its encoding: only the masked values change.
-const maskNestedValue = (raw) => {
-  const nested = nestedUrl(new URLSearchParams(`v=${raw}`).get("v"));
-  return nested ? maskPageParams(raw, pageEntriesOf(nested.url)) : raw;
+// The value of a hex digit, from its character code; -1 for another one.
+const hexDigit = (code) => {
+  if (code >= 48 && code <= 57) return code - 48;
+  const lower = code | 32;
+  return lower >= 97 && lower <= 102 ? lower - 87 : -1;
 };
 
-// A query or fragment's "a=1&b=2", each value through maskNestedValue.
-const maskNestedParams = (params) =>
-  params
-    .split("&")
-    .map((pair) => {
-      const valueAt = pair.indexOf("=") + 1;
-      if (!valueAt) return pair;
-      return pair.slice(0, valueAt) + maskNestedValue(pair.slice(valueAt));
-    })
-    .join("&");
+// A view is a text read from the original text: `at[i]` is where its
+// character i starts in the original, and `at[text.length]` where it ends,
+// so a part of the view can be replaced in the original. A view whose `at`
+// is null is the original text itself.
+const positionIn = (view, index) => (view.at ? view.at[index] : index);
 
-// `text` from index `start` on through maskNestedParams.
-const maskNestedParamsFrom = (text, start) =>
-  text.slice(0, start) + maskNestedParams(text.slice(start));
+const viewPart = (view, start, end) => ({
+  text: view.text.slice(start, end),
+  at: view.at
+    ? view.at.slice(start, end + 1)
+    : Array.from({ length: end - start + 1 }, (_, index) => start + index),
+});
 
-// URLs in the query and fragment values of `text` (one URL), as above. A
-// fragment with its own query ("#tab?returnTo=...") has that query read.
-const maskNestedUrls = (text) => {
+// `view` with each %XX of an ASCII character decoded once, as URLSearchParams
+// decodes a value. Other characters stay as they are, which keeps every
+// separator where it was.
+const decodeOnce = (view) => {
+  const { text } = view;
+  const characters = [];
+  const at = [];
+  let index = 0;
+  while (index < text.length) {
+    at.push(positionIn(view, index));
+    const escape = text.charCodeAt(index) === 37;
+    const high = escape ? hexDigit(text.charCodeAt(index + 1)) : -1;
+    const ascii = high >= 0 && high < 8;
+    const low = ascii ? hexDigit(text.charCodeAt(index + 2)) : -1;
+    if (low >= 0) {
+      characters.push(String.fromCharCode(high * 16 + low));
+      index += 3;
+    } else {
+      characters.push(text[index]);
+      index += 1;
+    }
+  }
+  at.push(positionIn(view, text.length));
+  return { text: characters.join(""), at };
+};
+
+// Calls visit(valueStart, valueEnd) for each value of the query and the
+// fragment of `text` (one URL), split on & and = as URLSearchParams splits
+// them.
+const forEachValue = (text, visit) => {
   const hashAt = text.indexOf("#");
-  const address = hashAt < 0 ? text : text.slice(0, hashAt);
-  const queryAt = address.indexOf("?");
-  const query =
-    queryAt < 0 ? address : maskNestedParamsFrom(address, queryAt + 1);
-  if (hashAt < 0) return query;
-  const fragment = text.slice(hashAt + 1);
-  const fragmentQueryAt = fragment.indexOf("?");
-  const fragmentStart =
-    fragmentQueryAt >= 0 && !/[=&]/.test(fragment.slice(0, fragmentQueryAt))
-      ? fragmentQueryAt + 1
-      : 0;
-  return `${query}#${maskNestedParamsFrom(fragment, fragmentStart)}`;
+  const addressEnd = hashAt < 0 ? text.length : hashAt;
+  const queryAt = text.indexOf("?");
+  const parts = [];
+  if (queryAt >= 0 && queryAt < addressEnd) {
+    parts.push([queryAt + 1, addressEnd]);
+  }
+  if (hashAt >= 0) parts.push([hashAt + 1, text.length]);
+  parts.forEach(([start, end]) => {
+    const pairs = text.slice(start, end).split("&");
+    let pairStart = start;
+    pairs.forEach((pair) => {
+      const equals = pair.indexOf("=");
+      if (equals >= 0) visit(pairStart + equals + 1, pairStart + pair.length);
+      pairStart += pair.length + 1;
+    });
+  });
 };
+
+// Adds to `masks`, as [start, end) ranges of `original`, the values to mask
+// in `view`, a URL found `depth` levels down in `original` (0 is `original`
+// itself): the values of its page's own params (PAGE_PARAMS), found in the
+// part of `original` it was read from. In each value that holds a URL (read
+// as nestedUrl in analytics-url.js reads it, so after up to two decodes),
+// that URL's are found the same way, down to MAX_DEPTH levels; a URL value
+// found deeper is masked whole, as analytics-url.js removes it.
+const collectMasks = (original, view, depth, masks) => {
+  const start = positionIn(view, 0);
+  const part = original.slice(start, positionIn(view, view.text.length));
+  pageEntriesOf(view.text).forEach((entry) => {
+    for (const match of part.matchAll(PAGE_PARAM_VALUES.get(entry))) {
+      const valueStart = start + match.index + match[1].length;
+      masks.push([valueStart, start + match.index + match[0].length]);
+    }
+  });
+  forEachValue(view.text, (valueStart, valueEnd) => {
+    const value = view.text.slice(valueStart, valueEnd);
+    const nested = nestedUrl(formValue(value));
+    if (!nested) return;
+    if (depth >= MAX_DEPTH) {
+      masks.push([positionIn(view, valueStart), positionIn(view, valueEnd)]);
+      return;
+    }
+    let inner = decodeOnce(viewPart(view, valueStart, valueEnd));
+    if (nested.encodedAgain) inner = decodeOnce(inner);
+    collectMasks(original, inner, depth + 1, masks);
+  });
+};
+
+// `text` with each range of `masks` replaced. Ranges that overlap (a value
+// masked for its own page and again inside a URL found in it) are joined.
+const applyMasks = (text, masks) => {
+  const parts = [];
+  let from = 0;
+  masks.sort((first, second) => first[0] - second[0]);
+  masks.forEach(([start, end]) => {
+    if (start < from) {
+      from = Math.max(from, end);
+      return;
+    }
+    parts.push(text.slice(from, start), ONE_TIME_CODE_PLACEHOLDER);
+    from = end;
+  });
+  parts.push(text.slice(from));
+  return parts.join("");
+};
+
+// One URL with the values of its page's own params masked, and those of the
+// URLs its values hold (collectMasks). Only the masked values change; the
+// rest keeps its encoding.
+const maskUrl = (url) => {
+  if (!url.includes("?") && !url.includes("#")) return url;
+  const masks = [];
+  collectMasks(url, { text: url, at: null }, 0, masks);
+  return applyMasks(url, masks);
+};
+
+// A URL inside a longer text: an element's href value in the autocapture
+// element chain (href="..." or attr__href="..."), or a path or an address
+// with a scheme at the start of the text or after whitespace, a quote, =, a
+// bracket, a comma or a semicolon, up to the next whitespace, quote,
+// backslash or angle bracket. One pass over the text finds them all.
+const URL_IN_TEXT =
+  /(href=")([^"\\]*)|(^|[\s"'`=(<>[,;])((?:\/|[a-z][a-z0-9+.-]*:\/\/)[^\s"'`\\<>]*)/gi;
 
 // Some parameters hold a one-time value only on the page that receives them
 // (every entry of PAGE_PARAMS in analytics-url.js), e.g. request_id, code and
 // state on the MCP authorization routes, also under a path prefix; code,
 // state, c and token on the sign-in callbacks; code and state on the GitHub
-// install return. In a text that is one URL of such a page their values are
-// replaced, and so are those of such a page's URL held in one of its query or
-// fragment values (a sign-in returnTo); the same names on any other page are
-// sent as they are.
+// install return. In a URL of such a page their values are replaced, and so
+// are those of such a page's URL held in one of its query or fragment values
+// (a sign-in returnTo, at any depth up to MAX_DEPTH). A text is read as one
+// URL when it is one as a whole (a page or referrer URL property), and
+// otherwise each URL inside it is (an href in the element chain, a link in
+// an element's text); the same names on any other page are sent as they are.
 const redactPageParams = (text) => {
-  if (!WHOLE_URL.test(text)) return text;
-  return maskPageParams(maskNestedUrls(text), pageEntriesOf(text));
+  if (!text.includes("?") && !text.includes("#")) return text;
+  if (WHOLE_URL.test(text)) return maskUrl(text);
+  return text.replace(URL_IN_TEXT, (_match, key, href, before, url) =>
+    key === undefined ? before + maskUrl(url) : key + maskUrl(href),
+  );
 };
 
 // Stands in for a value that contains itself, which no event sent as JSON has.

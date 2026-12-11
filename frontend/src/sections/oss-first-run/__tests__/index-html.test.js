@@ -69,9 +69,9 @@ const inlineArray = (name) => {
 };
 
 // Pages of each PAGE_PARAMS entry: every MCP route, the workspace page, path
-// prefixes, capitals and trailing slashes.
+// prefixes, capitals, trailing slashes, encoded slashes and double slashes.
 const PAGE_PATHS = {
-  "support-sign-in": ["/sos", "/sos/", "/SOS"],
+  "support-sign-in": ["/sos", "/sos/", "/SOS", "/sos//", "/%73os"],
   "mcp-authorization": [
     "/api/mcp/oauth/approve-info/",
     "/mcp/authorize",
@@ -81,22 +81,37 @@ const PAGE_PATHS = {
     "/mcp/oauth/consent/",
     "/backend/v1/mcp/oauth/token/",
     "/MCP/OAuth/Token",
+    "/mcp%2Fauthorize",
+    "/mcp//oauth//token/",
   ],
   "sso-callback": [
     "/backend/saml2_auth/complete/",
     "/saml2_auth/github/callback/",
     "/saml2_auth",
+    "/SAML2_AUTH/complete/",
+    "/%53AML2_auth/complete/",
+    "/backend/saml2_auth%2Fcomplete/",
+    "/backend//saml2_auth//complete/",
   ],
   "connector-callback": [
     "/falcon-ai/mcp-connectors/c-1/oauth/callback/",
     "/mcp-connectors/oauth/callback",
     "/integrations/slack/callback",
+    "/Falcon-AI/MCP-Connectors/c-1/OAuth/Callback",
+    "/Integrations/Slack/Callback/",
+    "/integrations%2Fslack%2Fcallback",
+    "/mcp-connectors%2Fc-1%2Foauth%2Fcallback",
+    "/falcon-ai//mcp-connectors//c-1//oauth//callback//",
   ],
   "github-install-return": [
     "/dashboard/settings/workspace/ws-1/integrations",
     "/dashboard/settings/workspace/ws-1/integrations/",
     "/dashboard/settings/integrations",
     "/dashboard/settings/integrations/",
+    "/Dashboard/Settings/Integrations",
+    "/dashboard/settings/WORKSPACE/ws-1/Integrations/",
+    "/dashboard%2Fsettings%2Fintegrations",
+    "/dashboard//settings//workspace//ws-1//integrations",
   ],
 };
 
@@ -123,7 +138,18 @@ const NEAR_MISS_PATHS = [
   "/dashboard/settings/integrations/conn-1",
   "/dashboard/settings/workspace/integrations",
   "/dashboard/settings/workspace/ws-1/integrations/conn-1",
+  // Encoded twice, or a slash encoded inside the workspace id: both copies
+  // decode a path once and split it on its slashes.
+  "/mcp%252Fauthorize",
+  "/saml2_auth%252Fcomplete",
+  "/integrations%252Fslack%252Fcallback",
+  "/dashboard/settings/workspace/ws%2F1/integrations",
 ];
+
+// The path index.html's check reads a page's pattern against (`restriction`):
+// the address's path, percent-decoded once, with repeated slashes as one.
+const indexHtmlPath = (pathname) =>
+  decodeURIComponent(pathname).replace(/\/{2,}/g, "/");
 const consent = "/mcp/authorize?request_id=example";
 const loginReturningTo = (path) =>
   `/auth/jwt/login?${new URLSearchParams({ returnTo: path })}`;
@@ -617,11 +643,18 @@ describe("index.html one-time sign-in names", () => {
     expect(byId(inlineArray("pageParams"))).toEqual(byId(PAGE_PARAMS));
   });
 
-  it("matches the same pages with each path pattern as analytics-url.js", () => {
-    const patterns = Object.fromEntries(
+  // Each copy reads the path of the address: analytics-url.js as the URL
+  // parser gives it, index.html as indexHtmlPath reads it.
+  const pathnameOf = (path) => new URL(path, origin).pathname;
+  const idsOf = (path) =>
+    pageParamEntries(pathnameOf(path)).map(({ id }) => id);
+  const pagePatterns = () =>
+    Object.fromEntries(
       inlineArray("pageParams").map(({ id, path }) => [id, path]),
     );
-    const idsOf = (path) => pageParamEntries(path).map(({ id }) => id);
+
+  it("matches the same pages with each path pattern as analytics-url.js", () => {
+    const patterns = pagePatterns();
     const samples = [...Object.values(PAGE_PATHS).flat(), ...NEAR_MISS_PATHS];
 
     expect(Object.keys(PAGE_PATHS).sort()).toEqual(
@@ -635,12 +668,27 @@ describe("index.html one-time sign-in names", () => {
     }
     for (const { id } of PAGE_PARAMS) {
       for (const path of samples) {
-        expect([id, path, patterns[id].test(path)]).toEqual([
+        const indexPath = indexHtmlPath(pathnameOf(path));
+        expect([id, path, patterns[id].test(indexPath)]).toEqual([
           id,
           path,
           idsOf(path).includes(id),
         ]);
       }
+    }
+  });
+
+  it("reads a path that repeats the connector segment many times", () => {
+    const pattern = pagePatterns()["connector-callback"];
+    const repeated = "/mcp-connectors".repeat(20000);
+    for (const [path, matches] of [
+      [`${repeated}/oauth/callback`, true],
+      [`${repeated}/oauth/x`, false],
+      [`${repeated}/`, false],
+    ]) {
+      expect(pattern.test(path)).toBe(matches);
+      expect(idsOf(path)).toEqual(matches ? ["connector-callback"] : []);
+      expect(addressAllowed(`${origin}${path}?state=a`)).toBe(!matches);
     }
   });
 

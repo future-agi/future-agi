@@ -27,7 +27,7 @@
           { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh"] },
           { id: "mcp-authorization", path: /\/mcp\/(?:authorize|oauth\/(?:authorize|approve-info|approve|consent|token))\/?$/i, params: ["request_id", "code", "state"] },
           { id: "sso-callback", path: /\/saml2_auth(?:\/|$)/i, params: ["code", "state", "c", "token"] },
-          { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|\/mcp-connectors\/(?:.*\/)?oauth\/callback\/?$/i, params: ["code", "state", "c"] },
+          { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|(?:^|(?!.)[\s\S])(?=.*\/mcp-connectors\/).*\/oauth\/callback\/?$/i, params: ["code", "state", "c"] },
           { id: "github-install-return", path: /\/settings\/(?:workspace\/[^/]+\/)?integrations\/?$/i, params: ["code", "state"] }
         ];
         var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|sos(?:\/|$))/i;

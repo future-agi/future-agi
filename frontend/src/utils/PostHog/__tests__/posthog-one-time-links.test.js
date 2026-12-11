@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { cwd } from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  analyticsUrl,
+  MAX_DEPTH,
   ONE_TIME_PARAM_PREFIXES,
   ONE_TIME_PARAMS,
   ONE_TIME_SECRET_PARAMS,
@@ -572,6 +574,139 @@ describe("PostHog page URLs that hold another page's URL", () => {
     `${APP}/dashboard/develop?note=${encodeURIComponent("request_id=req-1&state=open")}`,
   ])("sends the ordinary return address %s unchanged", async (url) => {
     expect(await sendUrl(url)).toEqual({ $current_url: url, $referrer: url });
+  });
+
+  it("masks request_id in a return address held by another return address", async () => {
+    const inner = `/auth/jwt/login?returnTo=${encoded("/mcp/authorize?request_id=x")}`;
+    const url = `${APP}/auth/jwt/login?returnTo=${encoded(inner)}`;
+    expect(url.endsWith("%252Fauthorize%253Frequest_id%253Dx")).toBe(true);
+    const expected = `${url.slice(0, -1)}[one-time-code]`;
+
+    expect(await sendUrl(url)).toEqual({
+      $current_url: expected,
+      $referrer: expected,
+    });
+  });
+
+  // `levels` sign-in pages, each returning to the next, then `last`.
+  const returnChain = (levels, last) => {
+    let url = last;
+    for (let level = 0; level < levels; level += 1) {
+      url = `/auth/jwt/login?returnTo=${encoded(url)}`;
+    }
+    return `${APP}${url}`;
+  };
+  const encodedTimes = (text, times) =>
+    times ? encodedTimes(encoded(text), times - 1) : text;
+  const consentPage = `/mcp/authorize?request_id=${CODE}`;
+
+  it("masks the values of a page MAX_DEPTH return addresses down", async () => {
+    const url = returnChain(MAX_DEPTH, consentPage);
+    const expected = url.replace(CODE, "[one-time-code]");
+
+    expect(await sendUrl(url)).toEqual({
+      $current_url: expected,
+      $referrer: expected,
+    });
+    // The address Mixpanel reports keeps that page too.
+    expect(analyticsUrl(url)).toContain("authorize");
+  });
+
+  it("masks a return address deeper than MAX_DEPTH whole, as Mixpanel drops it", async () => {
+    const url = returnChain(MAX_DEPTH + 1, consentPage);
+    // The innermost return address, as the page MAX_DEPTH levels down holds it.
+    const deepest = encodedTimes(consentPage, MAX_DEPTH + 1);
+    const tail = `returnTo${encodedTimes("=", MAX_DEPTH)}${deepest}`;
+    expect(url.endsWith(tail)).toBe(true);
+    const expected = `${url.slice(0, -deepest.length)}[one-time-code]`;
+
+    expect(await sendUrl(url)).toEqual({
+      $current_url: expected,
+      $referrer: expected,
+    });
+    expect(analyticsUrl(url)).not.toContain("authorize");
+  });
+});
+
+describe("PostHog URLs inside element text and the element chain", () => {
+  // The login page adds its own query to its sign-up links
+  // (jwt-login-view.jsx), so a click on one records this link.
+  const consentReturn = encodeURIComponent(`/mcp/authorize?request_id=${CODE}`);
+  const signUp = `/auth/jwt/register?returnTo=${consentReturn}`;
+  const signUpClick = (link) => ({
+    event: "$autocapture",
+    properties: {
+      $event_type: "click",
+      $el_text: "Sign up",
+      $elements: [
+        {
+          tag_name: "a",
+          $el_text: "Sign up",
+          attr__href: link,
+          nth_child: 2,
+          nth_of_type: 1,
+        },
+      ],
+      $elements_chain:
+        `a.MuiLink-root:attr__href="${link}"href="${link}"nth-child="2"` +
+        'nth-of-type="1"text="Sign up";div.MuiStack-root:nth-child="1"' +
+        'nth-of-type="1"',
+    },
+  });
+
+  it("masks request_id in the sign-up link a click on the login page records", async () => {
+    const send = await beforeSend();
+
+    const sent = send(signUpClick(signUp));
+
+    expect(sent).toEqual(
+      signUpClick(signUp.replace(CODE, "[one-time-code]")),
+    );
+    expect(JSON.stringify(sent)).not.toContain(CODE);
+  });
+
+  it.each([
+    "/dashboard/develop?state=open&code=python",
+    "/auth/jwt/register?returnTo=%2Fdashboard%2Fdevelop%3Fstate%3Dopen",
+  ])("sends the ordinary link %s in the element chain unchanged", async (link) => {
+    const send = await beforeSend();
+    const click = signUpClick(link);
+
+    expect(send(click)).toEqual(click);
+  });
+
+  it("masks the values of a page's link inside element text", async () => {
+    const send = await beforeSend();
+    const shown = (code) =>
+      `Approve at ${APP}/mcp/authorize?request_id=${code}&client_id=c-1 ` +
+      `or open /mcp/oauth/consent/?state=${code} here`;
+
+    expect(send(dialogClick(shown(CODE)))).toEqual(
+      dialogClick(shown("[one-time-code]")),
+    );
+  });
+
+  it("reads long text with thousands of links once", async () => {
+    const send = await beforeSend();
+    const chain = Array.from(
+      { length: 3000 },
+      (_, index) => `a:attr__href="${signUp}"nth-child="${index}"`,
+    ).join(";");
+    const links = "= /a?b ".repeat(20000);
+    const hrefs = 'href="?'.repeat(20000);
+    const words = `=${"a".repeat(100000)}?`;
+
+    const sent = send({
+      event: "$autocapture",
+      properties: { $elements_chain: chain, links, hrefs, words },
+    });
+
+    expect(sent.properties).toEqual({
+      $elements_chain: chain.replaceAll(CODE, "[one-time-code]"),
+      links,
+      hrefs,
+      words,
+    });
   });
 });
 

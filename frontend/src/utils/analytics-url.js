@@ -195,7 +195,8 @@ export const pageViewPath = (pathname = "") => {
 
 // How many levels of URLs inside parameter values (e.g. returnTo=...) and
 // hash routes are cleaned. A URL value found deeper than this is removed.
-const MAX_DEPTH = 4;
+// PostHog events mask such a value whole (PostHog/posthog.js).
+export const MAX_DEPTH = 4;
 
 // A parameter value can itself be a URL or path, e.g. returnTo=/auth/....
 const looksLikeUrl = (value) =>
