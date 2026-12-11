@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { recordRequests, seedProject } from './hub-seed';
 
@@ -11,23 +11,29 @@ import { recordRequests, seedProject } from './hub-seed';
 // (as INSIGHTSHUB-E2E-001 reads the Reports tab): this flow proves the Topics routes,
 // tab row and gate, not the topic list, which Vitest covers. The flag-off fallbacks
 // (Topics links landing on Reports) are covered by Vitest only.
+// The flow signs in through the sign-in page as a customer without the licence and reaches each page
+// from the sidebar, a project card and the tab row. No click on this stack writes ?lens= or opens a
+// topic page (only Topics pages inside the Insights gate do), so those links are covered by Vitest only.
 
 // frontend/src/routes/paths.js insightsHub; sections/insights-hub/HubFrame.jsx.
 const HUB = '/dashboard/insights';
 const TAB_ROW = 'Insights tabs';
-// FixedTab names a denied tab "<label>, Enterprise feature".
-const TOPICS_TAB = 'Topics, Enterprise feature';
 // PickProject.jsx, and the Insights upgrade page on a stack with no licence
 // (oss-upgrade-gate/constants.js, as INSIGHTSHUB-E2E-001 reads it).
 const PICK_TITLE = 'Pick a project';
 const INSIGHTS_TITLE = 'Upgrade to use Insights';
 // Topics reads Insights reports (sections/insights-hub/topics/topicsApi.js).
 const INSIGHTS_API = '/tracer/insights/';
-// A topic page's fix plan (topics/topic/CloseLoop.jsx) reads the eval task list
-// and the Instant eval estimate; its Fix plan button is in the topic header.
-const EVAL_TASK_API = '/tracer/eval-task/';
-const INSTANT_EVAL_API = '/tracer/instant-eval/';
-const FIX_PLAN = 'Fix plan';
+// layouts/dashboard/config-navigation.jsx: the sidebar's hub item ("Insights", path insightsHub.root),
+// named by its title, with the Enterprise mark after it. Locator as hub.spec.ts openHubFromNav.
+const NAV_ITEM = /^Insights/;
+// insights-hub/PickProject.jsx ProjectCards: <ul aria-label="Projects">; each card is a link named by
+// aria-label={project.name}.
+const PROJECTS = 'Projects';
+// HubFrame.jsx TAB_META: Ask needs Instant eval; FixedTab names a denied tab "<label>, Enterprise feature".
+const ASK_TAB = 'Ask, Enterprise feature';
+// oss-upgrade-gate/constants.js: the Instant eval upgrade page, as INSIGHTSHUB-E2E-001 reads it.
+const INSTANT_EVAL_TITLE = 'Upgrade to use Instant eval';
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 
@@ -43,103 +49,78 @@ test('INSIGHTSHUB-E2E-003: the hub shows a Topics tab first, behind the Insights
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-003', area: 'insights-hub',
-    userGoal: 'With Topics turned on, open the hub\'s Topics pick page, a project\'s Topics tab and a project link that names no tab, and see Topics first in the tab row, behind the same Insights gate as Reports',
-    steps: ['create an Observe project through the API', 'open the hub\'s Topics pick page',
-      'open the project\'s Topics tab by URL', 'open the project\'s hub link with no tab'],
+    userGoal: 'With Topics turned on, open Insights from the sidebar to the Topics pick page, open a project\'s Topics tab from its card, and come back to that project from the sidebar after leaving it on Ask, seeing Topics first in the tab row, behind the same Insights gate as Reports',
+    steps: ['create an Observe project through the API', 'sign in through the sign-in page',
+      'open Insights from the sidebar', 'open the project from its card on the pick page',
+      'switch to the Ask tab in the tab row', 'open Insights from the sidebar again'],
     backendChecks: ['the project row exists in PG tracer_project under the actor org'],
     browserChecks: [
-      'the Topics pick page stays on /dashboard/insights/topics with the "pick a project" page and the tab row Topics, Ask, Reports',
-      'the project\'s Topics tab stays on its URL, keeping the query string, with the Insights upgrade page and the tab row Topics, Ask, Reports',
-      'the project\'s hub link with no tab opens its Topics tab',
+      'the sidebar\'s Insights links to /dashboard/insights and, with no project remembered, opens /dashboard/insights/topics with the "pick a project" page and the tab row Topics, Ask, Reports',
+      'the project\'s card opens /dashboard/insights/:id/topics with the Insights upgrade page and the tab row Topics, Ask, Reports',
+      'the tab row\'s Ask opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
+      'the sidebar\'s Insights, with the project remembered, reopens it on its Topics tab, not on the Ask tab it was left on',
       'the browser never requests an Insights endpoint, since the gate denies Insights',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(240_000); // Three UI_READY browser stages share 180 s; API/PG and headroom 60 s.
+  // Sign-in 2 × UI_READY 120 s (signInThroughPage's goto, then its own 60 s waitForURL); four
+  // UI_READY click stages 240 s (sidebar to the pick page, card to Topics, Ask tab, sidebar back to
+  // Topics); API seed, PG read and headroom 60 s.
+  test.setTimeout(420_000);
   page.setDefaultTimeout(UI_READY);
   const insightsRequests = recordRequests(page, INSIGHTS_API);
 
-  const project = await test.step('seed: an Observe project in the actor org',
-    async () => (await seedProject(actor, probe, testInfo, 'topics')).id);
+  const project = await test.step('seed: an Observe project in the actor org', () =>
+    seedProject(actor, probe, testInfo, 'topics'));
+  await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
+    projectId: project.id, projectName: project.name, organizationId: actor.organizationId,
+    actorEmail: actor.email }) });
 
-  await test.step('UI: the Topics pick page asks for a project, Topics first', async () => {
-    await page.goto(`${HUB}/topics`, { waitUntil: 'domcontentloaded' });
-    await ui(page).toHaveURL(new RegExp(`${HUB}/topics$`));
+  await test.step('UI: sign in through the sign-in page', async () => {
+    await signInThroughPage(page, actor);
+    // Where sign-in lands (config-global.js PATH_AFTER_LOGIN, under /dashboard/), sidebar and all.
+    await ui(page).toHaveURL(/\/dashboard\//);
+  }, { timeout: 2 * UI_READY });
+
+  // Scoped to the nav landmarks, so a link in page content that starts with "Insights" cannot match.
+  const navItem = page.getByRole('navigation').getByRole('link', { name: NAV_ITEM });
+
+  await test.step('UI: the sidebar\'s Insights opens the Topics pick page, Topics first', async () => {
+    await ui(navItem).toHaveAttribute('href', HUB);
+    await navItem.click();
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
+    // The URL is the claim here: a new browser context remembers no project (hubContext.js), and
+    // with Topics on the landing opens the Topics pick page, not the Reports one
+    // (InsightsHubLanding.jsx).
+    await ui(page).toHaveURL(new RegExp(`${HUB}/topics$`));
     await expectTabs(page, ['Topics', 'Ask', 'Reports']);
   });
 
-  await test.step('UI: a project\'s Topics tab opens behind the Insights gate', async () => {
-    await page.goto(`${HUB}/${project}/topics?lens=short`, { waitUntil: 'domcontentloaded' });
+  await test.step('UI: the project\'s card opens its Topics tab behind the Insights gate', async () => {
+    await page.getByRole('list', { name: PROJECTS, exact: true })
+      .getByRole('link', { name: project.name, exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${project.id}/topics$`));
     await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`${HUB}/${project}/topics\\?lens=short$`));
     await expectTabs(page, ['Topics', 'Ask', 'Reports']);
     await testInfo.attach('topics-tab', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: a project link with no tab opens Topics', async () => {
-    await page.goto(`${HUB}/${project}`, { waitUntil: 'domcontentloaded' });
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${project}/topics$`));
-    await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
-  });
-
-  await test.step('browser check: nothing read Insights reports', async () => {
-    expect(insightsRequests).toEqual([]);
-  });
-});
-
-// The topic page, its hand-offs (Check every session, New report) and its fix plan
-// need an Insights licence, so on this stack the flow covers the route, gate and tab
-// row of a topic page link; Vitest covers the page, both hand-offs and the fix plan.
-// The fix plan's flag (topicsCloseLoop) is off in the E2E build, and the gate holds
-// the page back anyway: the flow checks that nothing of it shows or reads.
-test('INSIGHTSHUB-E2E-004: a topic page link opens under the Topics tab, behind the Insights gate', {
-  tag: ['@flow'],
-  annotation: flowAnnotation({
-    id: 'INSIGHTSHUB-E2E-004', area: 'insights-hub',
-    userGoal: 'Follow a link to one topic of a project (a shared topic page) and land on it under the hub\'s Topics tab, behind the Insights gate, then go back to that lens\'s topics through the Topics tab',
-    steps: ['create an Observe project through the API', 'open a topic page of the project by URL',
-      'click the Topics tab'],
-    backendChecks: ['the project row exists in PG tracer_project under the actor org'],
-    browserChecks: [
-      'the topic page stays on its URL, keeping the query string, with the Insights upgrade page and the tab row Topics, Ask, Reports',
-      'the topic page shows no Fix plan button, since the fix plan flag is off and the gate denies Insights',
-      'the Topics tab goes back to the project\'s topics on the same lens',
-      'the browser never requests an Insights endpoint, since the gate denies Insights',
-      'the browser never reads the eval task list or an Instant eval estimate for a fix plan, since the gate denies Insights',
-    ],
-  }),
-}, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(180_000); // Two UI_READY browser stages share 120 s; API/PG and headroom 60 s.
-  page.setDefaultTimeout(UI_READY);
-  const insightsRequests = recordRequests(page, INSIGHTS_API);
-  const evalTaskRequests = recordRequests(page, EVAL_TASK_API);
-  const instantEvalRequests = recordRequests(page, INSTANT_EVAL_API);
-
-  const project = await test.step('seed: an Observe project in the actor org',
-    async () => (await seedProject(actor, probe, testInfo, 'topic')).id);
-
-  await test.step('UI: a topic page opens under the Topics tab, behind the gate', async () => {
-    await page.goto(`${HUB}/${project}/topics/short/t1?example=u1`, { waitUntil: 'domcontentloaded' });
-    await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`${HUB}/${project}/topics/short/t1\\?example=u1$`));
-    await expectTabs(page, ['Topics', 'Ask', 'Reports']);
-    await expect(page.getByRole('button', { name: FIX_PLAN, exact: true })).toHaveCount(0);
-  });
-
-  await test.step('UI: the Topics tab goes back to the topics of that lens', async () => {
+  await test.step('UI: the tab row\'s Ask opens Ask behind the Instant eval gate', async () => {
     await page.getByRole('navigation', { name: TAB_ROW })
-      .getByRole('button', { name: TOPICS_TAB, exact: true }).click();
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${project}/topics\\?lens=short$`));
+      .getByRole('button', { name: ASK_TAB, exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${project.id}/ask$`));
+    await ui(page.getByRole('heading', { name: INSTANT_EVAL_TITLE, exact: true })).toBeVisible();
+  });
+
+  await test.step('UI: the sidebar\'s Insights reopens the project on Topics', async () => {
+    // InsightsHubLanding.jsx opens the remembered project with no tab, the only in-app link that
+    // names none, and InsightsHubPage.jsx sends it on to the default tab, Topics.
+    await navItem.click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${project.id}/topics$`));
     await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
   });
 
   await test.step('browser check: nothing read Insights reports', async () => {
     expect(insightsRequests).toEqual([]);
-  });
-
-  await test.step('browser check: no fix plan read eval tasks or an estimate', async () => {
-    expect(evalTaskRequests).toEqual([]);
-    expect(instantEvalRequests).toEqual([]);
   });
 });
