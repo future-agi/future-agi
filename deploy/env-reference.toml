@@ -2170,6 +2170,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Host names the API answers to, comma-separated. Standalone adds `127.0.0.1,localhost` to a list without `*`, because the container's own health checks call the API on loopback. Distributed adds nothing: include `backend,localhost,127.0.0.1` yourself, since the workers call the API as `backend` (live updates, harness callbacks) and `./bin/install` checks it on `localhost`. Helm: `config.allowedHosts`, to which the chart adds localhost, its service names, the API host and the pod's own IP (`$(POD_IP)`, the Host of load balancer health checks that probe pods directly); empty (the default) means the API host once the API has a public URL, else `*`."
 
     [[part.section.row]]
+    keys = ["RL_API_HOSTS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Dedicated host names for the RL API, comma-separated bare hostnames (e.g. `rl.example.com`; wildcards, leading dots, and ports are rejected at startup). Requests on these hosts route only to the root RL endpoints (`/health`, `/list_environments`, `/create_session`, etc.), with the rest of the platform returning 404. Generated `base_url` values take their scheme from `BASE_URL` and preserve any non-default port from the incoming `Host` header (so behind a reverse proxy on standard ports the URL has no port, while local stacks preserve `:8000`). Non-empty entries are appended to `ALLOWED_HOSTS` (when not `*`) and `CSRF_TRUSTED_ORIGINS`. Helm: `config.extraEnv`. Empty (the default) keeps all RL endpoints under `/simulate/api/rl/v1/` only."
+
+    [[part.section.row]]
     keys = ["CORS_ALLOWED_ORIGINS"]
     default = "empty: any origin"
     setups = ["S", "D", "H"]
