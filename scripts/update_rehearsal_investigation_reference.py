@@ -10,6 +10,18 @@ are left alone. Because it also adds issues and memberships to registered Error
 Feed tables, the shipping driver completes it before those tables are seeded and
 measured, whenever the investigation tables are in the selected scope.
 
+The measured pending plan (corpus 'target_pending_plan', the target loader's
+plan against the source's applied set, which also selects the registry) picks
+one of two paths. With 0118 pending, the backfill fixture below runs with all
+of its source checks and the target check. A source that already ran 0117/0118
+has no backfill to rehearse; when another pending migration selects these
+tables (0152 adds finding columns), the plain path seeds the same job, attempt,
+report and finding chain without issues or memberships. Its checks read the
+source's own models and physical columns at runtime: every payload column must
+exist there, every other source column must be nullable, have a default or be
+filled on insert, and replays compare the payload columns. On that path 0118 writes nothing on the
+target, so the target check reads nothing.
+
 Per 100k-job block, every job has one completed attempt, one current Omega
 report (which the job's current_report points at) and one finding. Issues ("QI"
 clusters) hold 100 jobs each; their counters and first/last seen times follow
@@ -68,10 +80,16 @@ INVESTIGATION_REFERENCE_MODELS = {
     ('tracer', 'TraceInvestigationJob'): 'tracer_trace_investigation_job',
     ('tracer', 'TraceInvestigationReport'): 'tracer_trace_investigation_report',
 }
-# Registered Error Feed tables this fixture also writes. Registry order measures
-# them before the investigation tables, and each seed-time measurement must equal
-# the pre-backup one, so the driver completes this family before seeding them.
+# Registered Error Feed tables the backfill path also writes. Registry order
+# measures them before the investigation tables, and each seed-time measurement
+# must equal the pre-backup one, so the driver completes this family before
+# seeding them. The plain path writes neither table.
 INVESTIGATION_REFERENCE_SHARED_TABLES = ('tracer_error_cluster_traces', 'tracer_trace_error_group')
+# 0118 in the measured target plan selects the backfill path; any other plan
+# that selects these tables seeds the plain path.
+BACKFILL_MIGRATION = {'app_label': 'tracer', 'name': '0118_backfill_feed_issue_statuses'}
+BACKFILL_PATH = 'backfill'
+PLAIN_PATH = 'plain'
 CHUNK_JOBS = 2500
 # Jobs whose payloads one read-only call re-derives and checks (four chunks).
 VERIFY_JOBS = 10000
@@ -572,6 +590,176 @@ cohorts=dict(memberships=members.count(),filled_memberships=filled.count(),
 print(json.dumps(dict(cohorts=cohorts)))
 """
 
+# Plain path: a source that already ran 0118. The same chain, identities and
+# chunks as the backfill fixture, without issue or membership rows. The
+# source's own models and physical columns define the shape, so a newer source
+# may carry more columns than the payload; those keep their source defaults.
+PLAIN_TABLES = {
+    'Job': 'tracer_trace_investigation_job',
+    'Attempt': 'tracer_trace_investigation_attempt',
+    'Report': 'tracer_trace_investigation_report',
+    'Finding': 'tracer_trace_investigation_finding',
+}
+PLAIN = '\nPLAIN_TABLES = ' + repr(PLAIN_TABLES) + '\n' + """
+def plain_models():
+    # Insertion order follows the foreign keys.
+    return (('Job',Job),('Attempt',Attempt),('Report',Report),('Finding',Finding))
+def plain_payloads(context,start,stop):
+    # Findings stay unclustered: this path writes no issue or membership.
+    rows=payloads(context,start,stop)
+    return dict(Job=rows['Job'],Attempt=rows['Attempt'],Report=rows['Report'],
+        Finding=[dict(row,cluster_id=None) for row in rows['Finding']])
+def plain_columns(model,rows,name):
+    # Each payload column is a source column, and each source column the
+    # payload leaves out is nullable, has a default or is filled by Django on
+    # insert (auto_now, auto_now_add, generated), so the insert supplies it.
+    fields={f.attname:f for f in model._meta.concrete_fields}
+    for row in rows:
+        assert set(row)<=set(fields), (
+            'investigation_reference: payload column not in source '+name)
+        for key in sorted(set(fields)-set(row)):
+            field=fields[key]
+            default=getattr(field,'db_default',models.NOT_PROVIDED)
+            filled=any(getattr(field,flag,False) for flag in ('auto_now','auto_now_add','generated'))
+            assert field.null or field.has_default() or default is not models.NOT_PROVIDED or filled, (
+                'investigation_reference: source column without default '+name+'.'+key)
+    return fields
+def plain_matching(model,rows):
+    # Every payload column, read back through the source's own model. Source
+    # columns the payload leaves out hold their defaults and are not compared.
+    if not rows: return
+    fields=list(rows[0])
+    assert all(set(row)==set(fields) for row in rows), (
+        'investigation_reference: payload inventory drift '+model.__name__)
+    assert set(fields)<={f.attname for f in model._meta.concrete_fields}, (
+        'investigation_reference: payload column not in source '+model.__name__)
+    expected={row['id']:tuple(row[key] for key in fields) for row in rows}
+    position=fields.index('id')
+    actual={row[position]:row for row in model.all_objects.filter(
+        pk__in=list(expected)).values_list(*fields)}
+    assert actual==expected, 'investigation_reference: incompatible existing '+model.__name__
+"""
+
+PLAIN_SCHEMA_CHECK = """
+# Fail closed before any write, on the source's own models.
+assert connection.vendor=='postgresql', 'investigation_reference: PostgreSQL required'
+for name,model in plain_models():
+    assert model._meta.managed and model._meta.db_table==PLAIN_TABLES[name], (
+        'investigation_reference: table/managed drift')
+    assert model._meta.pk.name=='id' and model._meta.pk.get_internal_type()=='UUIDField', (
+        'investigation_reference: UUID pk required')
+    for field,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),
+            ('created_at','DateTimeField'),('updated_at','DateTimeField')]:
+        assert model._meta.get_field(field).get_internal_type()==kind, (
+            'investigation_reference: history field drift')
+# The chain the chunks write, including the job's current report link.
+for model,name,target in [(Finding,'report',Report),(Report,'job',Job),
+        (Report,'attempt',Attempt),(Attempt,'job',Job),(Job,'current_report',Report),
+        (Job,'project',Project),(Report,'project',Project)]:
+    field=model._meta.get_field(name)
+    assert (field.many_to_one or field.one_to_one) and field.remote_field.model==target, (
+        'investigation_reference: relation drift '+name)
+for model,name,choices in [(Job,'state',{'completed'}),(Job,'workload_type',{'trace'}),
+        (Attempt,'status',{'completed'}),(Report,'source',{'omega','legacy_scan'}),
+        (Report,'workload_type',{'trace'}),(Report,'grouping_status',{'completed'})]:
+    values={value for value,label in model._meta.get_field(name).flatchoices}
+    assert choices<=values, 'investigation_reference: choice drift '+name
+"""
+
+PLAIN_PREPARE_BODY = """
+user=User.objects.get(email=a['email'],organization_id=a['organization_id'],is_active=True)
+workspace=Workspace.all_objects.get(id=a['workspace_id'],organization_id=a['organization_id'],
+    deleted=False,is_active=True)
+assert workspace.created_by_id==user.id, 'investigation_reference: source account/workspace mismatch'
+context=dict(user_id=str(user.id),project_id=str(identity('project',0)),
+    historical_at=(workspace.created_at-timedelta(days=7)).isoformat())
+# Before any write: every cohort's payload fits the source. Its columns exist
+# on the model and the table, NULL only where both allow it, strings fit.
+with connection.cursor() as cursor:
+    nullable={model:{c.name:c.null_ok for c in connection.introspection.get_table_description(
+        cursor,model._meta.db_table)} for name,model in plain_models()}
+for name,model in plain_models():
+    assert {f.column for f in model._meta.concrete_fields}<=set(nullable[model]), (
+        'investigation_reference: missing physical column '+name)
+for start in (0,69000,70000,95000):
+    sample=plain_payloads(context,start,start+GROUP_SIZE)
+    for name,model in plain_models():
+        fields=plain_columns(model,sample[name],name)
+        for row in sample[name]:
+            for key,value in row.items():
+                field=fields[key]
+                if value is None:
+                    assert field.null and nullable[model][field.column], (
+                        'investigation_reference: non-null source column '+name+'.'+key)
+                elif isinstance(value,str) and field.max_length is not None:
+                    assert len(value)<=field.max_length, (
+                        'investigation_reference: source length '+name+'.'+key)
+row=project_payload(context)
+plain_columns(Project,[row],'Project')
+with transaction.atomic():
+    existing=Project.all_objects.filter(pk=row['id']).count()
+    if not existing:
+        Project.all_objects.bulk_create([Project(**row)],batch_size=100)
+        Project.all_objects.filter(pk=row['id']).update(created_at=row['created_at'],
+            updated_at=row['updated_at'])
+    check_context(context)
+print(json.dumps(dict(context=context)))
+"""
+
+PLAIN_CHUNK_BODY = """
+context=a['context']
+start,stop,scale=a['start'],a['stop'],a['scale']
+assert type(scale) is int and scale>0 and 0<=start<stop<=100000*scale, (
+    'investigation_reference: invalid slice')
+assert start%2500==0 and stop==start+2500, 'investigation_reference: unbounded/misaligned slice'
+check_context(context)
+when=datetime.fromisoformat(context['historical_at'])
+rows=plain_payloads(context,start,stop)
+with transaction.atomic():
+    counts=[model.all_objects.filter(pk__in=[row['id'] for row in rows[name]]).count()
+        for name,model in plain_models()]
+    fresh=all(count==0 for count in counts)
+    assert fresh or counts==[len(rows[name]) for name,model in plain_models()], (
+        'investigation_reference: partial atomic chunk')
+    if fresh:
+        for name,model in plain_models():
+            # Jobs precede their reports, so current_report starts NULL and is
+            # set below once the reports exist.
+            model.all_objects.bulk_create([model(**(dict(row,current_report_id=None)
+                if name=='Job' else row)) for row in rows[name]],batch_size=500)
+            # auto_now(_add) applies during bulk_create; restore fixture history.
+            model.all_objects.filter(pk__in=[row['id'] for row in rows[name]]).update(
+                created_at=when,updated_at=when)
+        Job.all_objects.bulk_update([Job(id=row['id'],current_report_id=row['current_report_id'])
+            for row in rows['Job']],['current_report_id'],batch_size=500)
+# Replays compare every payload column, current_report_id included.
+for name,model in plain_models():
+    plain_matching(model,rows[name])
+print(json.dumps(dict(skipped=not fresh)))
+"""
+
+PLAIN_VERIFY_SLICE_BODY = """
+context=a['context']
+check_context(context)
+# Re-read every payload column, 2,500 jobs at a time.
+for start in verify_slice(a['start'],a['stop']):
+    rows=plain_payloads(context,start,start+2500)
+    for name,model in plain_models():
+        plain_matching(model,rows[name])
+print(json.dumps(dict(verified=a['stop']-a['start'])))
+"""
+
+# Physical and fixture counts of the three registered tables, one UUID-range
+# bucket per call, as for the backfill path; issue and membership tables unread.
+PLAIN_COUNTS_BODY = """
+check_context(a['context'])
+scoped=subsets()
+tables=((Finding,'findings'),(Job,'jobs'),(Report,'reports'))
+counts={model._meta.db_table:bucket(model.all_objects).count() for model,key in tables}
+seeded={model._meta.db_table:bucket(scoped[key]).count() for model,key in tables}
+print(json.dumps(dict(counts=counts,seeded_counts=seeded)))
+"""
+
 PREPARE = COMMON + SCHEMA_CHECK + PREPARE_BODY
 CHUNK = COMMON + CHUNK_BODY
 VERIFY_SLICE = COMMON + BUCKET + VERIFY_SLICE_BODY
@@ -579,6 +767,10 @@ BASELINE_PROGRAM = SOURCE_BUCKET + 'print(json.dumps(dict(counts=counts,seeded_c
 COHORTS_PROGRAM = SOURCE_BUCKET + COHORTS_BODY
 TARGET_SLICE = TARGET_COMMON + TARGET_SLICE_BODY
 TARGET_COHORTS = TARGET_COMMON + TARGET_COHORTS_BODY
+PLAIN_PREPARE = COMMON + PLAIN + PLAIN_SCHEMA_CHECK + PLAIN_PREPARE_BODY
+PLAIN_CHUNK = COMMON + PLAIN + PLAIN_CHUNK_BODY
+PLAIN_VERIFY_SLICE = COMMON + PLAIN + BUCKET + PLAIN_VERIFY_SLICE_BODY
+PLAIN_COUNTS_PROGRAM = COMMON + PLAIN + BUCKET + PLAIN_COUNTS_BODY
 
 
 def _requirement(producer):
@@ -586,6 +778,20 @@ def _requirement(producer):
         if not ok:
             raise producer.ManualRelease('high_volume_reference_unavailable')
     return require
+
+
+def investigation_reference_path(driver, require):
+    """This rehearsal's fixture path, from its measured pending plan.
+
+    corpus['target_pending_plan'] is the target loader's ordered plan against
+    the source's applied set. It is recorded before any seed and is the plan
+    that selects the reference registry. A missing or malformed plan refuses.
+    """
+    corpus = getattr(driver, 'corpus', None)
+    plan = corpus.get('target_pending_plan') if isinstance(corpus, dict) else None
+    require(type(plan) is list and all(
+        type(row) is dict and set(row) == {'app_label', 'name'} for row in plan))
+    return BACKFILL_PATH if BACKFILL_MIGRATION in plan else PLAIN_PATH
 
 
 def _timed(driver, seconds, program, arguments):
@@ -649,6 +855,10 @@ def verify_investigation_backfill(driver, *, prefix, producer):
         # Nothing to check only when the family was never in scope.
         require(not selected)
         return
+    if state.get('path') == PLAIN_PATH:
+        # 0118 was not pending, so it wrote nothing on the target to read.
+        require(investigation_reference_path(driver, require) == PLAIN_PATH)
+        return
     rows = state['arguments']['rows']
     require(type(rows) is int and 100000 <= rows <= 100000000)
     scale = (rows + 99999) // 100000
@@ -687,10 +897,14 @@ def seed_investigation_reference_family(driver, rows, *, prefix, producer):
     require(all(isinstance(value, str) and bool(value) for value in arguments.values()))
     # No bearer token/password/API key leaves the witness corpus.
     arguments['rows'] = rows
+    if investigation_reference_path(driver, require) == PLAIN_PATH:
+        _seed_plain_family(driver, arguments, scale, prefix=prefix, require=require)
+        return
     complete = getattr(driver, '_investigation_reference', None)
     state = complete or getattr(driver, '_investigation_reference_pending', None)
     if state is not None:
-        require(state['arguments'] == arguments)
+        require(state['arguments'] == arguments
+            and state.get('path', BACKFILL_PATH) == BACKFILL_PATH)
     else:
         prepared = driver.app_python(prefix + PREPARE, arguments)
         require(isinstance(prepared, dict) and isinstance(prepared.get('context'), dict))
@@ -700,7 +914,7 @@ def seed_investigation_reference_family(driver, rows, *, prefix, producer):
         before, seeded = initial['counts'], initial['seeded_counts']
         for table, expected in plan['counts'].items():
             require(seeded[table] <= expected and before[table] >= seeded[table])
-        state = dict(arguments=arguments, context=prepared['context'],
+        state = dict(arguments=arguments, context=prepared['context'], path=BACKFILL_PATH,
             baseline={table: before[table] - seeded[table] for table in plan['counts']})
         driver._investigation_reference_pending = state
     if complete is None:
@@ -721,4 +935,63 @@ def seed_investigation_reference_family(driver, rows, *, prefix, producer):
             requested_rows=rows, scale=scale, chunks=len(chunk_seconds), chunk_seconds=chunk_seconds,
             verify_calls=len(verify_seconds), verify_seconds=verify_seconds, counts=dict(counts), cohorts=dict(cohorts)))
     driver._investigation_reference = dict(state, counts=dict(counts), cohorts=dict(cohorts))
+    del driver._investigation_reference_pending
+
+
+def _seed_plain_family(driver, arguments, scale, *, prefix, require):
+    """Seed the registered tables on a source that already ran 0118.
+
+    The backfill fixture's job, attempt, report and finding chain at the same
+    counts, without issues or memberships, checked against the source's own
+    models. Resume, replay and bounded verification work as on that path.
+    """
+    counts_plan = investigation_reference_plan(scale)['counts']
+    groups = dict(counts=counts_plan, seeded_counts=counts_plan)
+    complete = getattr(driver, '_investigation_reference', None)
+    state = complete or getattr(driver, '_investigation_reference_pending', None)
+    if state is not None:
+        require(state['arguments'] == arguments and state.get('path') == PLAIN_PATH)
+    else:
+        prepared = driver.app_python(prefix + PLAIN_PREPARE, arguments)
+        require(isinstance(prepared, dict) and isinstance(prepared.get('context'), dict))
+        initial = _bucket_totals(driver, [], prefix + PLAIN_COUNTS_PROGRAM,
+            dict(arguments, context=prepared['context'], scale=scale), groups, require)
+        before, seeded = initial['counts'], initial['seeded_counts']
+        for table, expected in counts_plan.items():
+            require(seeded[table] <= expected and before[table] >= seeded[table])
+        state = dict(arguments=arguments, context=prepared['context'], path=PLAIN_PATH,
+            baseline={table: before[table] - seeded[table] for table in counts_plan})
+        driver._investigation_reference_pending = state
+    check = dict(arguments, context=state['context'], scale=scale)
+    chunk_seconds, verify_seconds = [], []
+    if complete is None:
+        for start in range(0, counts_plan['tracer_trace_investigation_job'], CHUNK_JOBS):
+            result = _timed(driver, chunk_seconds, prefix + PLAIN_CHUNK,
+                dict(check, start=start, stop=start + CHUNK_JOBS))
+            require(isinstance(result, dict) and type(result.get('skipped')) is bool)
+    # Every later table callback repeats the same full bounded verification.
+    for start in range(0, 100000 * scale, VERIFY_JOBS):
+        result = _timed(driver, verify_seconds, prefix + PLAIN_VERIFY_SLICE,
+            dict(check, start=start, stop=start + VERIFY_JOBS))
+        require(isinstance(result, dict) and set(result) == {'verified'}
+            and type(result['verified']) is int and result['verified'] == VERIFY_JOBS)
+    totals = _bucket_totals(driver, verify_seconds, prefix + PLAIN_COUNTS_PROGRAM, check,
+        groups, require)
+    counts = totals['counts']
+    require(totals['seeded_counts'] == counts_plan)
+    # As on the backfill path, physical totals only need to include the
+    # baseline plus the whole fixture; each table is measured independently.
+    for table, added in counts_plan.items():
+        require(counts[table] >= arguments['rows']
+            and counts[table] >= state['baseline'][table] + added)
+    if complete is not None:
+        return
+    if getattr(driver, 'corpus', None) is not None:
+        driver.corpus.setdefault('reference_seed_operations', []).append(dict(
+            table='tracer_trace_investigation_family',
+            operation='investigation_reference_plain_fixture', version=1,
+            requested_rows=arguments['rows'], scale=scale, chunks=len(chunk_seconds),
+            chunk_seconds=chunk_seconds, verify_calls=len(verify_seconds),
+            verify_seconds=verify_seconds, counts=dict(counts)))
+    driver._investigation_reference = dict(state, counts=dict(counts))
     del driver._investigation_reference_pending

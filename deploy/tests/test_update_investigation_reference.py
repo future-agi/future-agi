@@ -34,6 +34,13 @@ CONTEXT = dict(user_id=str(uuid.UUID(int=3)), project_id=str(uuid.UUID(int=4)),
 PROGRAMS = (s.DJANGO_PREFIX+m.PREPARE, s.DJANGO_PREFIX+m.BASELINE_PROGRAM, s.DJANGO_PREFIX+m.CHUNK,
     s.DJANGO_PREFIX+m.VERIFY_SLICE, s.DJANGO_PREFIX+m.COHORTS_PROGRAM)
 TARGET_PROGRAMS = (s.DJANGO_PREFIX+m.TARGET_SLICE, s.DJANGO_PREFIX+m.TARGET_COHORTS)
+PLAIN_PROGRAMS = (s.DJANGO_PREFIX+m.PLAIN_PREPARE, s.DJANGO_PREFIX+m.PLAIN_COUNTS_PROGRAM,
+    s.DJANGO_PREFIX+m.PLAIN_CHUNK, s.DJANGO_PREFIX+m.PLAIN_VERIFY_SLICE)
+# Measured pending plans. A pre-0117 source applies 0117 and 0118; a source that
+# already ran them updates to a target that adds 0152 to the finding table.
+BACKFILL_PLAN = [dict(app_label='tracer', name='0117_feed_escalation_policy'),
+    dict(app_label='tracer', name='0118_backfill_feed_issue_statuses')]
+PLAIN_PLAN = [dict(app_label='tracer', name='0152_traceinvestigationfinding_omega_rca')]
 # One full bounded source verification at scale one: payload slices, then buckets.
 VERIFY_CALLS = 100000 // m.VERIFY_JOBS + 1
 KINDS = ('Group', 'Job', 'Attempt', 'Report', 'Finding', 'Member')
@@ -51,14 +58,15 @@ OMEGA_REQUIRED = ('job_id', 'attempt_id', 'idempotency_key', 'result_digest', 'c
     'trace_id', 'observed_span_count', 'future_arrivals_known')
 
 
-def driver_for(fake=None, cls=s.ShippingRehearsal):
+def driver_for(fake=None, cls=s.ShippingRehearsal, plan=BACKFILL_PLAN):
     driver = object.__new__(cls)
     driver.witnesses = SimpleNamespace(namespaces={'source':dict(namespace=ARGS['namespace'],
         account={'email':ARGS['email'], 'password':'DO-NOT-FORWARD'}, headers={
             'X-Organization-Id':ARGS['organization_id'], 'X-Workspace-Id':ARGS['workspace_id'],
             'Authorization':'Bearer SECRET', 'X-Api-Key':'SECRET'})})
     driver.app_python = fake if fake is not None else FakeApp()
-    driver.corpus = {}
+    # The driver records the measured plan before any reference seed.
+    driver.corpus = dict(target_pending_plan=copy.deepcopy(plan))
     return driver
 
 
@@ -123,6 +131,38 @@ class FakeApp:
         raise AssertionError('unexpected source operation')
 
 
+class PlainApp(FakeApp):
+    """The same committed-boundary model, for a source that already ran 0118."""
+    def __call__(self, program, args):
+        if program == PROGRAMS[0]:
+            # The backfill source check on this source's issue model.
+            raise AssertionError('investigation_reference: field inventory drift Group')
+        assert program in PLAIN_PROGRAMS, 'unexpected source operation'
+        self.calls.append((program, copy.deepcopy(args)))
+        if program == PLAIN_PROGRAMS[0]:
+            return dict(context=copy.deepcopy(CONTEXT))
+        assert args['scale'] == self.scale and args['context'] == CONTEXT
+        written = self.committed == set(range(0, 100000*self.scale, m.CHUNK_JOBS))
+        if program == PLAIN_PROGRAMS[1]:
+            assert not written or self.verified == set(range(0, 100000*self.scale, m.VERIFY_JOBS)), \
+                'counts before payload slices'
+            return self.bucket_counts(args)
+        if program == PLAIN_PROGRAMS[2]:
+            assert args['stop'] == args['start']+m.CHUNK_JOBS
+            if args['start'] == self.fail_at:
+                self.fail_at = None
+                raise RuntimeError('synthetic chunk failure')
+            skipped = args['start'] in self.committed
+            if skipped: self.skipped.append(args['start'])
+            self.committed.add(args['start'])
+            return {'skipped':skipped}
+        assert args['stop'] == args['start']+m.VERIFY_JOBS and args['start'] % m.VERIFY_JOBS == 0
+        assert written, 'premature verify'
+        if args['start'] == 0: self.verified = set()
+        self.verified.add(args['start'])
+        return {'verified':m.VERIFY_JOBS}
+
+
 def payload_env(**arguments):
     env = {'a':dict(copy.deepcopy(ARGS), **arguments)}
     exec(m.ROWS, env)
@@ -139,8 +179,11 @@ def execute(env, source):
     return json.loads(output.getvalue()) if output.getvalue() else None
 
 
-def orm_env():
-    """Executes the actual COMMON functions and CHUNK body against PK-indexed doubles."""
+def orm_env(extra=None):
+    """Executes the actual COMMON and plain-path functions and chunk bodies against PK-indexed doubles.
+
+    extra names source-only columns per model double, as a newer source has.
+    """
     from deploy.tests.test_update_trace_reference import Query as TraceQuery
 
     class Query(TraceQuery):
@@ -163,7 +206,8 @@ def orm_env():
             @property
             def pk(self): return self.id
         Model.__name__ = name
-        Model._meta = SimpleNamespace(concrete_fields=[SimpleNamespace(attname=key) for key in row])
+        columns = list(row) + list((extra or {}).get(name, ()))
+        Model._meta = SimpleNamespace(concrete_fields=[SimpleNamespace(attname=key) for key in columns])
         Model.all_objects = Query(Model)
         return Model
     for name in KINDS:
@@ -179,7 +223,7 @@ def orm_env():
         except BaseException:
             for name, records in zip(names, before): env[name].records = records
             raise
-    functions = ast.Module(body=[node for node in ast.parse(m.COMMON).body
+    functions = ast.Module(body=[node for node in ast.parse(m.COMMON + m.PLAIN).body
         if isinstance(node, ast.FunctionDef)], type_ignores=[])
     exec(compile(functions, '<fixed-common-functions>', 'exec'), env)
     env.update(json=json, transaction=SimpleNamespace(atomic=atomic))
@@ -270,7 +314,8 @@ class InvestigationReferenceTests(unittest.TestCase):
             'TraceInvestigationReport', 'TraceInvestigationFinding', 'TraceErrorGroup', 'ErrorClusterTraces',
             'Project')} | {('accounts', 'User'), ('accounts', 'Workspace')}
         programs = {m.PREPARE: expected, m.CHUNK: expected, m.BASELINE_PROGRAM: expected,
-            m.VERIFY_SLICE: expected, m.COHORTS_PROGRAM: expected,
+            m.VERIFY_SLICE: expected, m.COHORTS_PROGRAM: expected, m.PLAIN_PREPARE: expected,
+            m.PLAIN_CHUNK: expected, m.PLAIN_VERIFY_SLICE: expected, m.PLAIN_COUNTS_PROGRAM: expected,
             # Target reads follow 0118's own relation path from the membership model.
             m.TARGET_SLICE: {('tracer', 'ErrorClusterTraces')}, m.TARGET_COHORTS: {('tracer', 'ErrorClusterTraces')}}
         for program, models in programs.items():
@@ -286,7 +331,8 @@ class InvestigationReferenceTests(unittest.TestCase):
             for text in ('ANALYZE', 'pg_stat', 'TRIGGER', 'session_replication_role', 'INSERT', 'UPDATE '):
                 self.assertNotIn(text, program)
         mutations = {'create', 'bulk_create', 'bulk_update', 'update', 'delete', 'save', 'get_or_create', 'update_or_create'}
-        for program in (m.BASELINE_PROGRAM, m.VERIFY_SLICE, m.COHORTS_PROGRAM, m.TARGET_SLICE, m.TARGET_COHORTS):
+        for program in (m.BASELINE_PROGRAM, m.VERIFY_SLICE, m.COHORTS_PROGRAM, m.TARGET_SLICE, m.TARGET_COHORTS,
+                m.PLAIN_VERIFY_SLICE, m.PLAIN_COUNTS_PROGRAM):
             verify_calls = {node.func.attr for node in ast.walk(ast.parse(program))
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
             self.assertFalse(verify_calls & mutations)
@@ -1013,6 +1059,237 @@ class InvestigationReferenceTests(unittest.TestCase):
         with mock.patch.object(q, 'verify_investigation_backfill', side_effect=lambda d, **kw: order.append((d, kw))):
             self.assertIsNone(driver.assert_large_volume_migrations())
         self.assertEqual(order, ['reference', (driver, dict(prefix=s.DJANGO_PREFIX, producer=p))])
+
+
+def added_fields(model_name):
+    """Field names 0117_feed_escalation_policy adds to one model."""
+    raw = (ROOT/'futureagi/tracer/migrations/0117_feed_escalation_policy.py').read_text()
+    return {ast.literal_eval(keyword.value) for node in ast.walk(ast.parse(raw)) if isinstance(node, ast.Call)
+        and getattr(node.func, 'attr', None) == 'AddField'
+        and any(k.arg == 'model_name' and ast.literal_eval(k.value) == model_name for k in node.keywords)
+        for keyword in node.keywords if keyword.arg == 'name'}
+
+
+def run_with_model_doubles(program, args, group_fields):
+    """Run one fixed source program on the host, with Django replaced by doubles.
+
+    Each model double reports its reviewed table and a non-UUID primary key, so
+    a program stops at the first schema assertion the doubles do not satisfy.
+    Only the issue model carries fields.
+    """
+    assert program.startswith(s.DJANGO_PREFIX)
+    tables = dict(TraceInvestigationJob='tracer_trace_investigation_job',
+        TraceInvestigationAttempt='tracer_trace_investigation_attempt',
+        TraceInvestigationReport='tracer_trace_investigation_report',
+        TraceInvestigationFinding='tracer_trace_investigation_finding',
+        TraceErrorGroup='tracer_trace_error_group', ErrorClusterTraces='tracer_error_cluster_traces',
+        Project='tracer_project', User='accounts_user', Workspace='accounts_workspace')
+
+    def model(app_label, name):
+        fields = group_fields if name == 'TraceErrorGroup' else ()
+        return SimpleNamespace(__name__=name, _meta=SimpleNamespace(managed=True, db_table=tables[name],
+            concrete_fields=[SimpleNamespace(name=field) for field in fields],
+            pk=SimpleNamespace(name='id', get_internal_type=lambda: 'CharField')))
+    db = SimpleNamespace(connection=SimpleNamespace(vendor='postgresql'), transaction=mock.Mock(),
+        models=mock.Mock())
+    lookups = SimpleNamespace(Q=mock.Mock(), F=mock.Mock(), Exists=mock.Mock(), OuterRef=mock.Mock())
+    with mock.patch.dict('sys.modules', {'django.apps':SimpleNamespace(apps=SimpleNamespace(get_model=model)),
+            'django.db':db, 'django.db.models':lookups}):
+        exec(program[len(s.DJANGO_PREFIX):], {'a':copy.deepcopy(args), 'json':json})
+    raise AssertionError('source program completed against model doubles')
+
+
+class InvestigationReferencePathTests(unittest.TestCase):
+    """The measured pending plan picks the backfill fixture or the plain seed."""
+
+    def test_source_that_ran_0118_takes_the_plain_path_without_the_reviewed_inventory(self):
+        # 0152 declares the finding table, so it alone selects that registered table.
+        migration = ROOT/'futureagi/tracer/migrations/0152_traceinvestigationfinding_omega_rca.py'
+        self.assertIn('postgres:tracer_trace_investigation_finding', migration.read_text())
+        scope = [dict(PLAIN_PLAN[0], tables=[dict(engine='postgres',
+            table='public.tracer_trace_investigation_finding')])]
+        selected = list(p.select_reference_registry(p.load_high_volume_registry(), scope, plan=PLAIN_PLAN))
+        self.assertEqual([row['table'] for row in selected], ['tracer_trace_investigation_finding'])
+        fake = PlainApp()
+        driver = driver_for(fake, cls=q.QualificationRehearsal, plan=PLAIN_PLAN)
+        driver.reference_registry = copy.deepcopy(selected)
+
+        def measure(entry):
+            self.assertEqual(len(fake.committed), 40)
+            self.assertFalse(hasattr(driver, '_investigation_reference_pending'))
+            return dict(engine='postgres', table='public.'+entry['table'], rows=222222, bytes=7654321)
+        p.seed_reference_tables(selected, driver.seed_reference_table, measure)
+        self.assertEqual(Counter(program for program, args in fake.calls), Counter({PLAIN_PROGRAMS[0]:1,
+            PLAIN_PROGRAMS[1]:2, PLAIN_PROGRAMS[2]:40, PLAIN_PROGRAMS[3]:VERIFY_CALLS-1}))
+        self.assertEqual(fake.calls[0][1], ARGS)
+        state = driver._investigation_reference
+        self.assertEqual((state['path'], state['baseline']), ('plain', fake.baseline))
+        self.assertEqual(state['counts'], {table: fake.baseline[table]+count
+            for table, count in SCALE_ONE_COUNTS.items()})
+        operation, = driver.corpus['reference_seed_operations']
+        self.assertEqual((operation['operation'], operation['chunks'], operation['verify_calls']),
+            ('investigation_reference_plain_fixture', 40, VERIFY_CALLS))
+        for secret in ('Authorization', 'SECRET', 'password', 'DO-NOT-FORWARD'):
+            self.assertNotIn(secret, json.dumps([args for program, args in fake.calls]))
+        # None of the plain programs carries the reviewed pre-0118 inventories
+        # or the membership checks, or iterates the six backfill models.
+        for program in PLAIN_PROGRAMS:
+            for text in ('SOURCE_FIELDS', 'SOURCE_CONSTRAINTS', 'field inventory drift',
+                    'TARGET_ONLY_MEMBER_COLUMNS', 'membership uniqueness drift', 'in models_in_order()'):
+                self.assertNotIn(text, program)
+        # 0118 does not run on this target, so the target check reads nothing.
+        calls = len(fake.calls)
+        m.verify_investigation_backfill(driver, prefix=s.DJANGO_PREFIX, producer=p)
+        self.assertEqual(len(fake.calls), calls)
+        # A plain seed never stands in for a plan that applies 0118.
+        driver.corpus['target_pending_plan'] = copy.deepcopy(BACKFILL_PLAN)
+        for step in (lambda: m.verify_investigation_backfill(driver, prefix=s.DJANGO_PREFIX, producer=p),
+                lambda: driver.seed_investigation_reference_family(100000)):
+            with self.assertRaisesRegex(p.ManualRelease, 'high_volume_reference_unavailable'):
+                step()
+        self.assertEqual(len(fake.calls), calls)
+
+    def test_plain_path_resumes_and_repeats_only_the_bounded_verification(self):
+        fake = PlainApp()
+        fake.fail_at = 7500
+        driver = driver_for(fake, plan=PLAIN_PLAN)
+        with self.assertRaises(RuntimeError): driver.seed_investigation_reference_family(100000)
+        self.assertEqual(driver._investigation_reference_pending['path'], 'plain')
+        self.assertNotIn('reference_seed_operations', driver.corpus)
+        driver.seed_investigation_reference_family(100000)
+        self.assertEqual((fake.skipped, len(fake.committed)), ([0, 2500, 5000], 40))
+        calls = len(fake.calls)
+        driver.seed_investigation_reference_family(100000)
+        self.assertEqual([program for program, args in fake.calls[calls:]],
+            [PLAIN_PROGRAMS[3]]*(VERIFY_CALLS-1) + [PLAIN_PROGRAMS[1]])
+        self.assertEqual(len(driver.corpus['reference_seed_operations']), 1)
+        # Seeded counts must equal the plan, and changed arguments refuse.
+        bad = PlainApp()
+        bad.bucket_counts = lambda args: dict(FakeApp.bucket_counts(bad, args), seeded_counts=dict(
+            FakeApp.bucket_counts(bad, args)['seeded_counts'], tracer_trace_investigation_finding=0))
+        with self.assertRaises(p.ManualRelease):
+            driver_for(bad, plan=PLAIN_PLAN).seed_investigation_reference_family(100000)
+        with self.assertRaises(p.ManualRelease):
+            driver.seed_investigation_reference_family(200000)
+
+    def test_actual_plain_chunk_and_verify_accept_newer_source_columns(self):
+        # A source that also ran 0152 has three more finding columns.
+        env, context = orm_env(extra=dict(Finding=('severity', 'title', 'rca')))
+        env['a'].update(context=context, scale=1)
+        for start in range(0, m.VERIFY_JOBS, m.CHUNK_JOBS):
+            env['a'].update(start=start, stop=start+m.CHUNK_JOBS)
+            self.assertEqual(execute(env, m.PLAIN_CHUNK_BODY), {'skipped':False})
+        self.assertEqual({name: len(env[name].records) for name in KINDS},
+            dict(Group=0, Job=10000, Attempt=10000, Report=10100, Finding=10100, Member=0))
+        self.assertTrue(all(row['cluster_id'] is None for row in env['Finding'].records.values()))
+        for job in env['Job'].records.values():
+            report = env['Report'].records[job['current_report_id']]
+            self.assertEqual((report['job_id'], report['is_current']), (job['id'], True))
+        original = {name: copy.deepcopy(env[name].records) for name in KINDS}
+        self.assertEqual(execute(env, m.PLAIN_CHUNK_BODY), {'skipped':True})
+        self.assertEqual(original, {name: env[name].records for name in KINDS})
+        exec(m.BUCKET, env)
+        env['a'].update(start=0, stop=m.VERIFY_JOBS)
+        self.assertEqual(execute(env, m.PLAIN_VERIFY_SLICE_BODY), {'verified':m.VERIFY_JOBS})
+        # The backfill comparison reads every model column, so it refuses here.
+        with self.assertRaisesRegex(AssertionError, 'payload inventory drift Finding'):
+            env['matching'](env['Finding'], env['payloads'](context, 0, m.CHUNK_JOBS)['Finding'])
+        # A changed relation still fails the plain comparison.
+        env['Finding'].records[next(iter(env['Finding'].records))]['report_id'] = None
+        with self.assertRaisesRegex(AssertionError, 'incompatible existing Finding'):
+            execute(env, m.PLAIN_VERIFY_SLICE_BODY)
+
+    def test_plain_source_shape_comes_from_the_source_model(self):
+        env, context = orm_env()
+        env['models'] = SimpleNamespace(NOT_PROVIDED=object())
+        rows = env['plain_payloads'](context, 0, m.GROUP_SIZE)['Finding']
+
+        def field(attname, null=True, default=False, db_default=env['models'].NOT_PROVIDED):
+            return SimpleNamespace(attname=attname, null=null, has_default=lambda: default, db_default=db_default)
+
+        def model(*fields):
+            return SimpleNamespace(_meta=SimpleNamespace(concrete_fields=list(fields)))
+        payload = [field(key, null=False) for key in rows[0]]
+        # Nullable, defaulted or insert-filled source-only columns are left to the source.
+        touched = SimpleNamespace(**vars(field('touched_at', null=False)), auto_now=True)
+        newer = model(*payload, field('severity'), field('rca'), field('rank', null=False, default=True),
+            field('state', null=False, db_default='open'), touched)
+        self.assertEqual(set(env['plain_columns'](newer, rows, 'Finding')),
+            set(rows[0]) | {'severity', 'rca', 'rank', 'state', 'touched_at'})
+        # A required source column the payload cannot fill refuses.
+        with self.assertRaisesRegex(AssertionError, 'source column without default Finding.required'):
+            env['plain_columns'](model(*payload, field('required', null=False)), rows, 'Finding')
+        # So does a payload column the source does not have.
+        with self.assertRaisesRegex(AssertionError, 'payload column not in source Finding'):
+            env['plain_columns'](model(*[f for f in payload if f.attname != 'cluster_id']), rows, 'Finding')
+        # Both checks, and the project's, run before the first write.
+        first_write = m.PLAIN_PREPARE.index('transaction.atomic()')
+        for text in ('fields=plain_columns(model,sample[name],name)', "plain_columns(Project,[row],'Project')",
+                'missing physical column', 'non-null source column', 'relation drift', 'UUID pk required'):
+            self.assertLess(m.PLAIN_PREPARE.index(text), first_write)
+
+    def test_pending_0118_keeps_the_backfill_fixture_and_every_source_check(self):
+        # 0118 decides, wherever it sits among the other pending migrations.
+        for plan in (BACKFILL_PLAN, BACKFILL_PLAN + PLAIN_PLAN):
+            fake = FakeApp()
+            driver = driver_for(fake, cls=q.QualificationRehearsal, plan=plan)
+            driver.reference_registry = copy.deepcopy(list(ENTRIES))
+            driver.seed_investigation_reference_family(100000)
+            self.assertEqual(Counter(program for program, args in fake.calls), Counter({PROGRAMS[0]:1,
+                PROGRAMS[1]:1, PROGRAMS[2]:40, PROGRAMS[3]:VERIFY_CALLS-1, PROGRAMS[4]:1}))
+            self.assertEqual(driver._investigation_reference['path'], 'backfill')
+            calls = len(fake.calls)
+            m.verify_investigation_backfill(driver, prefix=s.DJANGO_PREFIX, producer=p)
+            self.assertEqual([program for program, args in fake.calls[calls:]],
+                [TARGET_PROGRAMS[0]]*(VERIFY_CALLS-1) + [TARGET_PROGRAMS[1]])
+            # A backfill seed never continues as a plain one.
+            driver.corpus['target_pending_plan'] = copy.deepcopy(PLAIN_PLAN)
+            with self.assertRaisesRegex(p.ManualRelease, 'high_volume_reference_unavailable'):
+                driver.seed_investigation_reference_family(100000)
+        # The selected source check keeps the reviewed inventories of all six
+        # models, membership uniqueness and the target-only column refusal,
+        # each before the first write.
+        self.assertIn("('Group',Group)", PROGRAMS[0])
+        self.assertIn("('Member',Member)", PROGRAMS[0])
+        for text in ("==set(SOURCE_FIELDS[name].split()), 'investigation_reference: field inventory drift '+name",
+                "'investigation_reference: membership uniqueness drift'",
+                "name!='Member' or not columns&set(TARGET_ONLY_MEMBER_COLUMNS)"):
+            self.assertLess(PROGRAMS[0].index(text), PROGRAMS[0].index('transaction.atomic()'))
+        # Without a well-formed measured plan, no source operation runs.
+        for corpus in ({}, dict(target_pending_plan=None), dict(target_pending_plan=[list(BACKFILL_PLAN[1].values())]),
+                dict(target_pending_plan=[dict(BACKFILL_PLAN[1], tables=[])])):
+            driver = driver_for(mock.Mock())
+            driver.corpus = corpus
+            with self.subTest(corpus=corpus), self.assertRaisesRegex(p.ManualRelease,
+                    'high_volume_reference_unavailable'):
+                driver.seed_investigation_reference_family(100000)
+            driver.app_python.assert_not_called()
+
+    def test_backfill_source_check_still_refuses_an_issue_model_with_0117_fields(self):
+        added = added_fields('traceerrorgroup')
+        self.assertEqual(added, {'status_origin', 'status_changed_at', 'status_changed_by', 'status_revision',
+            'escalation_state', 'escalation_next_evaluation_at'})
+        self.assertFalse(added & set(m.SOURCE_FIELDS['Group'].split()))
+        reviewed = m.SOURCE_FIELDS['Group'].split()
+
+        def run(plan, group_fields):
+            executed = []
+
+            def app(program, args):
+                executed.append(program)
+                return run_with_model_doubles(program, args, group_fields)
+            with self.assertRaises(AssertionError) as caught:
+                driver_for(app, plan=plan).seed_investigation_reference_family(100000)
+            return executed, str(caught.exception)
+        # With 0118 pending, the issue model's six 0117 fields fail the inventory.
+        self.assertEqual(run(BACKFILL_PLAN, reviewed + sorted(added)),
+            ([PROGRAMS[0]], 'investigation_reference: field inventory drift Group'))
+        # The reviewed fields pass it and stop at the next check instead.
+        self.assertEqual(run(BACKFILL_PLAN, reviewed), ([PROGRAMS[0]], 'investigation_reference: UUID pk required'))
+        # With 0118 applied, the same model never meets the reviewed inventory.
+        executed, message = run(PLAIN_PLAN, reviewed + sorted(added))
+        self.assertEqual(executed, [PLAIN_PROGRAMS[0]])
+        self.assertEqual(message, 'investigation_reference: UUID pk required')
 
 
 if __name__ == '__main__':
