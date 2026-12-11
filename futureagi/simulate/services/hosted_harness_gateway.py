@@ -46,6 +46,7 @@ from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
 )
+from simulate.constants.remote_browser import remote_browser_egress_domains
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -54,11 +55,12 @@ from simulate.models import (
     HostedHarnessConversationMessage,
     HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessScenario,
     HostedHarnessSecret,
     TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
-from simulate.services import harness_capacity
+from simulate.services import harness_capacity, url_gym
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
     approved_design_ignored,
@@ -337,8 +339,38 @@ _SEED_DIFFERS = frozenset(
 _PROVIDER_PROFILE_PATH = "/work/provider-import-profile.json"
 _PROVIDER_POLL_TIMEOUT_SECONDS = 15
 _DIAGNOSTICS_POLL_INTERVAL_SECONDS = 15
+_SIM_DIAGNOSTICS_POLL_INTERVAL_SECONDS = 300
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
+
+
+def is_fast_simulation_poll_job(job: HostedHarnessJob | None) -> bool:
+    """Whether a job is a preallocated simulation-only run eligible for the fast poll path.
+
+    Requires ``simulation_only`` and a non-empty ``execution_manifest``, and excludes
+    authoring-freeze modes (``provided_bundle``, ``scenario_extend``): ALK skips
+    authoring and ``provision``/``begin`` control calls only under those conditions.
+    """
+    if job is None:
+        return False
+    metadata = (job.payload or {}).get("metadata") or {}
+    return bool(
+        metadata.get("simulation_only")
+        and metadata.get("execution_manifest")
+        and not metadata.get("provided_bundle")
+        and not metadata.get("scenario_extend")
+    )
+
+
+def _sim_diagnostics_poll_interval_seconds() -> int:
+    return int(
+        getattr(
+            settings,
+            "HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS",
+            _SIM_DIAGNOSTICS_POLL_INTERVAL_SECONDS,
+        )
+    )
+
 
 _ENDED_JOB_STATES = frozenset(
     {
@@ -559,8 +591,11 @@ def _ask_harness_to_build(
     caller's locks."""
     from simulate.services.hosted_harness_conversation import send_to_harness
 
-    content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
-    if focus := (job.payload.get("metadata") or {}).get("test_focus"):
+    content = (
+        url_gym.build_website_authoring_message(job)
+        or f"Build the test environment for this agent, with {job.scenario_count} scenarios."
+    )
+    if focus := ((job.payload or {}).get("metadata") or {}).get("test_focus"):
         content += f"\nRequested testing focus:\n{focus}"
     send_to_harness(
         job,
@@ -2182,15 +2217,24 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
-# A read that raises when unset (``os.environ["X"]``): always strictly required.
-_HARD_API_KEY_READS = _hard_env_reads(_API_KEY)
+# A read that raises when unset (``os.environ["X"]``), or a nullable read with no default
+# passed straight to a key argument (``api_key=os.getenv("X")``): always strictly required.
+_HARD_API_KEY_READS = (
+    *_hard_env_reads(_API_KEY),
+    re.compile(
+        r"""[(,]\s*(?:api_key|api_secret|secret|token)\s*=\s*(?:os\.)?"""
+        r"""(?:environ\.get|getenv)\s*\(\s*["']"""
+        + _API_KEY
+        + r"""["']\s*\)(?=\s*[,)])"""
+    ),
+)
 # A JS/TS ``process.env`` read is nullable (returns ``undefined`` when unset). It is
 # required when alone or for a dedicated service, while multiple model-provider keys
 # read only this way form an OR choice in preflight.
 _NULLABLE_API_KEY_READS = _nullable_js_env_reads(_API_KEY)
 _API_KEY_READS = (*_HARD_API_KEY_READS, *_NULLABLE_API_KEY_READS)
-# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
-# is listed as optional: asked for, never required.
+# Any other nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so
+# its key is listed as optional: asked for, never required.
 _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
@@ -2543,7 +2587,7 @@ def acquire_source_archive(
     is read from its archive; any other is cloned once and stored for it. With
     ``require_stored`` a clone that could not be stored is refused, to be retried."""
     kind = source["kind"]
-    if kind in {"remote", "provider"}:
+    if kind in {"remote", "provider", "website"}:
         return _empty_source_archive(), ""
     if kind in {"archive", "bundle"}:
         return (
@@ -2666,6 +2710,11 @@ class HostedSourceAcquirer:
         )
 
 
+_ALLOWED_VAULT_SECRET_PURPOSES = frozenset(
+    {"target_provider", "browser_provider", "target_site_login"}
+)
+
+
 def _check_secret_reference(alias: str, reference: Mapping[str, Any]) -> None:
     if reference["manager"] != "platform-vault":
         raise HostedHarnessError(
@@ -2673,10 +2722,10 @@ def _check_secret_reference(alias: str, reference: Mapping[str, Any]) -> None:
             f"unsupported secret manager for {alias}",
             status_code=422,
         )
-    if reference["purpose"] != "target_provider":
+    if reference["purpose"] not in _ALLOWED_VAULT_SECRET_PURPOSES:
         raise HostedHarnessError(
             "secret_purpose_invalid",
-            f"secret {alias} is not a target_provider secret",
+            f"secret {alias} has unsupported vault purpose {reference['purpose']!r}",
             status_code=422,
         )
 
@@ -2746,7 +2795,12 @@ def mount_credential_files(sandbox, secret_values: dict[str, str]) -> list[str]:
 
 
 class PlatformSecretResolver:
-    def resolve(self, job: HostedHarnessJob) -> dict[str, str]:
+    def resolve(
+        self,
+        job: HostedHarnessJob,
+        *,
+        agent_version_id: Any = None,
+    ) -> dict[str, str]:
         from simulate.services.harness_agent_versions import (
             environment_credential_values,
             pinned_credential_values,
@@ -2756,7 +2810,9 @@ class PlatformSecretResolver:
         # A job pinned to an agent version with its own credential set reads it; a
         # legacy or unpinned one reads the stored secrets its refs name.
         # Locals holding values are named for the error tracker's scrubber.
-        pinned_secrets = pinned_credential_values(job)
+        pinned_secrets = pinned_credential_values(
+            job, agent_version_id=agent_version_id
+        )
         secret_refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
         environment_secrets = None
         if pinned_secrets is None and any(
@@ -2764,7 +2820,10 @@ class PlatformSecretResolver:
         ):
             # Names-only refs no pin answers (an unpinned run, or versioning off):
             # the environment's default version holds their values.
-            environment_secrets = environment_credential_values(job) or {}
+            environment_secrets = (
+                environment_credential_values(job, agent_version_id=agent_version_id)
+                or {}
+            )
         resolved_secrets: dict[str, str] = {}
         for alias, reference in secret_refs.items():
             if pinned_secrets is not None:
@@ -2849,6 +2908,135 @@ def attach_platform_simulator_secret_refs(
             "manager": "platform-config",
             "key": alias,
             "purpose": "simulator_provider",
+        }
+    agent["secret_refs"] = refs
+    dispatched["agent"] = agent
+    return dispatched
+
+
+def _effective_metadata(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return surface-merged metadata without mutating ``payload``."""
+    if (
+        isinstance(payload.get("surface_overrides"), Mapping)
+        and payload["surface_overrides"]
+    ):
+        from simulate.services.browser_surface import effective_surface_metadata
+
+        return effective_surface_metadata(payload)
+    metadata = payload.get("metadata")
+    return metadata if isinstance(metadata, Mapping) else {}
+
+
+def resolve_platform_browser_provider_secrets(
+    payload: Mapping[str, Any],
+) -> dict[str, str]:
+    """Resolve Future AGI-managed cloud browser provider credentials from process config.
+
+    Returns ``{}`` for non-remote jobs or when the job already supplies a user
+    ``browser_provider`` secret ref for ``remote_browser["credential_alias"]``.
+    Fails loud when a remote browser job has neither a user-supplied nor a
+    platform-configured provider credential.
+    """
+    metadata = _effective_metadata(payload)
+    remote_browser = metadata.get("remote_browser")
+    if remote_browser is None:
+        return {}
+    if not isinstance(remote_browser, Mapping):
+        raise HostedHarnessError(
+            "browser_provider_config_invalid",
+            "metadata.remote_browser must be an object",
+            status_code=422,
+        )
+    provider = str(remote_browser.get("provider") or "").strip().lower()
+    alias = str(remote_browser.get("credential_alias") or "").strip()
+    custom_endpoint = remote_browser.get("endpoint")
+    has_custom_endpoint = isinstance(custom_endpoint, str) and bool(
+        custom_endpoint.strip()
+    )
+    if not provider:
+        raise HostedHarnessError(
+            "browser_provider_credentials_unavailable",
+            "metadata.remote_browser requires provider",
+            status_code=422,
+        )
+    if provider == "remote_cdp" and not alias:
+        return {}
+    if not alias:
+        raise HostedHarnessError(
+            "browser_provider_credentials_unavailable",
+            "metadata.remote_browser requires provider and credential_alias",
+            status_code=422,
+        )
+    secret_refs = (payload.get("agent") or {}).get("secret_refs") or {}
+    if isinstance(secret_refs, Mapping) and alias in secret_refs:
+        existing_ref = secret_refs[alias]
+        if (
+            isinstance(existing_ref, Mapping)
+            and existing_ref.get("purpose") == "browser_provider"
+        ):
+            return {}
+        raise HostedHarnessError(
+            "browser_provider_credential_invalid",
+            f"secret {alias} must have purpose 'browser_provider'",
+            status_code=422,
+        )
+    # P0-1: NEVER send Future AGI-managed provider API keys to a customer-specified endpoint.
+    if has_custom_endpoint and provider != "remote_cdp":
+        raise HostedHarnessError(
+            "browser_provider_endpoint_requires_customer_credential",
+            (
+                "A custom remote_browser.endpoint cannot use Future AGI-managed "
+                "credentials; supply your own browser_provider secret ref."
+            ),
+            status_code=422,
+        )
+    configured = getattr(settings, "ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV", {}) or {}
+    env_name = configured.get(provider)
+    secret_value = str(os.getenv(str(env_name), "") or "") if env_name else ""
+    if not secret_value:
+        raise HostedHarnessError(
+            "browser_provider_credentials_unavailable",
+            (
+                "no browser_provider credential supplied or configured for provider "
+                f"{provider!r}"
+            ),
+            status_code=503 if env_name else 422,
+        )
+    return {alias: secret_value}
+
+
+def attach_platform_browser_provider_secret_refs(
+    payload: dict[str, Any],
+    browser_provider_secrets: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Add value-free, internal browser_provider refs only to the ephemeral job document.
+
+    When ``browser_provider_secrets`` is omitted, resolves platform-configured credentials
+    from ``settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV`` for ``metadata.remote_browser``
+    unless the job already supplies a ``browser_provider`` secret ref for
+    ``credential_alias``. Fails loud when neither user nor platform supplies the credential.
+    """
+    resolved = (
+        resolve_platform_browser_provider_secrets(payload)
+        if browser_provider_secrets is None
+        else browser_provider_secrets
+    )
+    if not resolved:
+        return dict(payload)
+    dispatched = dict(payload)
+    agent = dict(dispatched.get("agent") or {})
+    refs = dict(agent.get("secret_refs") or {})
+    for alias in resolved:
+        existing = refs.get(alias)
+        if (
+            isinstance(existing, Mapping)
+            and existing.get("purpose") == "browser_provider"
+        ):
+            continue
+        refs[alias] = {
+            "manager": "platform-config",
+            "key": alias,
+            "purpose": "browser_provider",
         }
     agent["secret_refs"] = refs
     dispatched["agent"] = agent
@@ -3262,14 +3450,52 @@ def _with_simulation_mark(
     return document
 
 
+def _remote_browser_provider_hosts(
+    metadata: Mapping[str, Any] | None,
+) -> frozenset[str]:
+    """Return normalized cloud browser provider API/WSS hostnames for sandbox egress."""
+    if not isinstance(metadata, Mapping) or not metadata.get("remote_browser"):
+        return frozenset()
+    return frozenset(_normalize_egress_domains(remote_browser_egress_domains(metadata)))
+
+
+def _agent_egress_domains(
+    allowed_domains: Iterable[str],
+    provider_hosts: Iterable[str],
+) -> set[str]:
+    """Return agent-visible egress hosts with cloud browser provider hosts excluded (K3)."""
+    excluded = _normalize_egress_domains(provider_hosts)
+    if not excluded:
+        return set(allowed_domains)
+    agent_domains: set[str] = set()
+    for domain in allowed_domains:
+        if domain in excluded:
+            continue
+        if domain.startswith("*.") and len(domain) > 2:
+            suffix = f".{domain[2:]}"
+            if any(host.endswith(suffix) for host in excluded):
+                continue
+        agent_domains.add(domain)
+    return agent_domains
+
+
 def _with_egress_allowed_hosts(
     payload: Mapping[str, Any], allowed_domains: Iterable[str]
 ) -> dict[str, Any]:
     """A copy of the document naming the hosts the sandbox allows, so the harness points the agent at a proxy that
-    refuses and logs every other host."""
+    refuses and logs every other host.
+
+    Cloud browser provider API/WSS hosts are never exposed in the agent proxy's allowlist (K3).
+    """
     document = dict(payload)
     metadata = dict(document.get("metadata") or {})
-    metadata["egress_allowed_hosts"] = sorted(allowed_domains)
+    provider_hosts = _remote_browser_provider_hosts(metadata)
+    agent_domains = (
+        _agent_egress_domains(allowed_domains, provider_hosts)
+        if provider_hosts
+        else allowed_domains
+    )
+    metadata["egress_allowed_hosts"] = sorted(agent_domains)
     document["metadata"] = metadata
     return document
 
@@ -3953,6 +4179,10 @@ def _resolved_egress_domains(
     # The browser's sites (always resolved via browser_sites_at_pin), so a page on one of them
     # loads through the sandbox's own list too.
     values.extend(browser_sites)
+    # Cloud browser provider API and WSS hosts must be in the sandbox's egress so the
+    # harness process can open and drive remote browser sessions. They are excluded when
+    # populating the agent proxy's egress_allowed_hosts (K3).
+    values.extend(_remote_browser_provider_hosts(_effective_metadata(payload)))
     if callback_host:
         values.append(callback_host)
     return _normalize_egress_domains(values)
@@ -3971,7 +4201,11 @@ _CODE_SOURCE_KINDS = frozenset({"archive", "github"})
 
 
 def _authoring_egress_domains(
-    simulator_env: Mapping[str, str], connector: str, *, provider_profile: bool
+    simulator_env: Mapping[str, str],
+    connector: str,
+    *,
+    provider_profile: bool,
+    job: Any = None,
 ) -> list[str]:
     """What authoring reaches: the source host, AgentCC and package indexes.
 
@@ -4008,6 +4242,8 @@ def _authoring_egress_domains(
         }.get(connector)
         if provider_domain and provider_domain not in allowed_domains:
             allowed_domains.insert(0, provider_domain)
+    if job is not None and url_gym.is_website_job(job):
+        return url_gym.authoring_egress_domains(job, gateway_host=gateway_host)
     return allowed_domains
 
 
@@ -4433,7 +4669,11 @@ class HostedHarnessGateway:
         """
 
         _mark_stage(job, "acquiring_source")
-        source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
+        source_archive, commit_sha = (
+            (_empty_source_archive(), "")
+            if url_gym.is_website_job(job)
+            else HostedSourceAcquirer().acquire(job)
+        )
         payload = dict(job.payload)
         source = dict(payload["source"])
         if source["kind"] == "github":
@@ -4463,7 +4703,10 @@ class HostedHarnessGateway:
         simulator_env = _platform_simulator_material()
 
         allowed_domains = _authoring_egress_domains(
-            simulator_env, connector, provider_profile=bool(authoring_target_secrets)
+            simulator_env,
+            connector,
+            provider_profile=bool(authoring_target_secrets),
+            job=job,
         )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
@@ -4742,7 +4985,11 @@ class HostedHarnessGateway:
             if certify_wait is not None:
                 raise certify_wait
         _mark_stage(job, "acquiring_source")
-        source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
+        source_archive, commit_sha = (
+            (_empty_source_archive(), "")
+            if url_gym.is_website_job(job)
+            else HostedSourceAcquirer().acquire(job)
+        )
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (
             (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
@@ -4867,6 +5114,11 @@ class HostedHarnessGateway:
         policy = policy_launch(job)
         if policy is not None:
             secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
+        # Cloud browser provider key (Future AGI-managed account): rides secrets.json with
+        # purpose=browser_provider so only the harness process can read it.
+        browser_provider_secrets = resolve_platform_browser_provider_secrets(payload)
+        if browser_provider_secrets:
+            secrets_map = {**secrets_map, **browser_provider_secrets}
         # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
         # before any sandbox exists: no launch reads a connector from key names.
         connector_error = _explicit_connector_refusal(payload, secrets_map)
@@ -4949,9 +5201,13 @@ class HostedHarnessGateway:
                 [
                     *allowed_domains,
                     *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False
+                        simulator_env, "", provider_profile=False, job=job
                     ),
                 ]
+            )
+        if release is None and url_gym.is_website_job(job):
+            allowed_domains = _normalize_egress_domains(
+                [*allowed_domains, *url_gym.authoring_egress(job)]
             )
         if benchmark_job is not None:
             allowed_domains = _normalize_egress_domains(
@@ -5078,66 +5334,75 @@ class HostedHarnessGateway:
         secrets_map = {**secrets_map, **dict(export_plan.secrets)}
         if export_plan.egress_domains is not None:
             allowed_domains = set(export_plan.egress_domains)
-        dispatch_payload = scope_dispatch_to_rerun(
-            prepare_dispatch_payload(
-                payload, secrets_map, simulator_secrets=simulator_env, job=job
-            )
+        prepared_dispatch = prepare_dispatch_payload(
+            payload,
+            secrets_map,
+            simulator_secrets=simulator_env,
+            browser_provider_secrets=browser_provider_secrets,
+            job=job,
         )
-        if export_plan.secrets:
-            dispatch_payload = attach_observability_export_secret_refs(
-                dispatch_payload, [alias for alias, _value in export_plan.secrets]
-            )
-        dispatch_payload = _with_used_scenario_keys(
-            _with_simulation_mark(dispatch_payload, simulation_mark), job
-        )
-        if policy is not None:
-            dispatch_payload = _with_policy_endpoint(
-                dispatch_payload, policy[0], policy[2], model=policy_model(job)
-            )
-        registered_snapshot_digest = (
-            capacity.snapshot_digest or self.client.runtime_digest
-        )
-        if release is not None and (
-            release.runtime["image_name"],
-            release.runtime["image_digest"],
-        ) != (selected_snapshot, registered_snapshot_digest):
-            raise HostedHarnessError(
-                "run_manifest_runtime_changed",
-                "the sandbox runtime changed since this run was submitted; submit it again",
-                status_code=409,
-            )
-        if self.client.name != "daytona" and (
-            (
-                capacity.snapshot_name
-                and capacity.snapshot_name != self.client.runtime_name
-            )
-            or (
-                capacity.snapshot_digest
-                and capacity.snapshot_digest != self.client.runtime_digest
-            )
-        ):
-            raise HostedHarnessError(
-                "sandbox_capacity_unavailable",
-                "configured resource profile does not match the selected sandbox runtime",
-                status_code=503,
-            )
         try:
-            capability = register_attempt(
-                job.id,
-                endpoint_base_url=endpoint_base_url,
-                snapshot_name=selected_snapshot,
-                snapshot_digest=registered_snapshot_digest,
-                resume_launched=True,
+            dispatch_payload = scope_dispatch_to_rerun(prepared_dispatch)
+            if export_plan.secrets:
+                dispatch_payload = attach_observability_export_secret_refs(
+                    dispatch_payload, [alias for alias, _value in export_plan.secrets]
+                )
+            dispatch_payload = _with_used_scenario_keys(
+                _with_simulation_mark(dispatch_payload, simulation_mark), job
             )
-        except NothingToLaunch as settled:
-            # Every call this retry was for delivered its result after cleanup, or an
-            # earlier launch of this step already settled the job or started its guest:
-            # nothing is launched, and the workflow polls the attempt handed back. A
-            # stopped job with no attempt has none to hand back: the launch fails
-            # (non-retryable) and the workflow's recovery finishes the stop.
-            if settled.attempt is None:
-                raise
-            return settled.attempt
+            if policy is not None:
+                dispatch_payload = _with_policy_endpoint(
+                    dispatch_payload, policy[0], policy[2], model=policy_model(job)
+                )
+            registered_snapshot_digest = (
+                capacity.snapshot_digest or self.client.runtime_digest
+            )
+            if release is not None and (
+                release.runtime["image_name"],
+                release.runtime["image_digest"],
+            ) != (selected_snapshot, registered_snapshot_digest):
+                raise HostedHarnessError(
+                    "run_manifest_runtime_changed",
+                    "the sandbox runtime changed since this run was submitted; submit it again",
+                    status_code=409,
+                )
+            if self.client.name != "daytona" and (
+                (
+                    capacity.snapshot_name
+                    and capacity.snapshot_name != self.client.runtime_name
+                )
+                or (
+                    capacity.snapshot_digest
+                    and capacity.snapshot_digest != self.client.runtime_digest
+                )
+            ):
+                raise HostedHarnessError(
+                    "sandbox_capacity_unavailable",
+                    "configured resource profile does not match the selected sandbox runtime",
+                    status_code=503,
+                )
+            try:
+                capability = register_attempt(
+                    job.id,
+                    endpoint_base_url=endpoint_base_url,
+                    snapshot_name=selected_snapshot,
+                    snapshot_digest=registered_snapshot_digest,
+                    resume_launched=True,
+                )
+            except NothingToLaunch as settled:
+                # Every call this retry was for delivered its result after cleanup, or an
+                # earlier launch of this step already settled the job or started its guest:
+                # nothing is launched, and the workflow polls the attempt handed back. A
+                # stopped job with no attempt has none to hand back: the launch fails
+                # (non-retryable) and the workflow's recovery finishes the stop.
+                if settled.attempt is None:
+                    raise
+                if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
+                    _release_remote_browser_semaphore_best_effort(settled.attempt.job)
+                return settled.attempt
+        except BaseException:
+            _release_remote_browser_semaphore_best_effort(job)
+            raise
         attempt = capability.attempt
         # The document was built before registration, which may have dropped calls whose
         # results landed after cleanup: the guest is sent only what is left.
@@ -5202,8 +5467,12 @@ class HostedHarnessGateway:
                 )
             if not unrestricted:
                 agent_allowed_domains = allowed_domains - simulator_only_hosts
+                provider_hosts = _remote_browser_provider_hosts(
+                    dispatch_payload.get("metadata")
+                ) | url_gym.authoring_egress(job)
                 dispatch_payload = _with_egress_allowed_hosts(
-                    dispatch_payload, agent_allowed_domains
+                    dispatch_payload,
+                    _agent_egress_domains(agent_allowed_domains, provider_hosts),
                 )
             launch_spec = SandboxLaunchSpec(
                 cpu_units=capacity.cpu_units,
@@ -5580,7 +5849,21 @@ class HostedHarnessGateway:
                 steps = [SandboxCommandStep(benchmark_job.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
-                steps = [SandboxCommandStep(release.bundle_command)]
+                # Composing a code agent passes ALK_PROCESS_ISOLATION=required via step env
+                # WITHOUT setting harness=True or granting ambient capabilities.
+                compose_code_agent = isinstance(
+                    (payload.get("metadata") or {}).get(CODE_AGENT), dict
+                )
+                steps = [
+                    SandboxCommandStep(
+                        release.bundle_command,
+                        env=(
+                            (("ALK_PROCESS_ISOLATION", "required"),)
+                            if compose_code_agent
+                            else ()
+                        ),
+                    )
+                ]
             elif provided_bundle:
                 # An uploaded bundle is certified as given; nothing is authored here.
                 steps = list(bundle_steps)
@@ -5805,6 +6088,8 @@ class HostedHarnessGateway:
                     retry_pending=retry_pending,
                     details={"provider": self.client.name, "sandbox_created": False},
                 )
+                if job.state in _ENDED_JOB_STATES or retry_pending:
+                    _release_remote_browser_semaphore_best_effort(job)
             else:
                 job = self._delete_and_record(attempt, retry_pending=retry_pending)
             forget_attempt_redaction_values(attempt.id)
@@ -5890,6 +6175,7 @@ class HostedHarnessGateway:
             verified_absent=True,
             details={"provider": self.client.name, "sandbox_created": False},
         )
+        _release_remote_browser_semaphore_best_effort(attempt.job)
         return attempt
 
     def _start_chat_in_sandbox(
@@ -6305,6 +6591,10 @@ class HostedHarnessGateway:
 
     def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> None:
         """Keep a chat sandbox for the idle window after the user's latest message."""
+        if not getattr(self.client, "supports_lease_renewal", True):
+            # The sandbox keeps its creation lifetime, so the lease must not
+            # claim more; a later turn moves to a new sandbox on purpose.
+            return
         ttl_seconds = _chat_idle_seconds()
         try:
             self.client.renew_ttl(
@@ -6367,7 +6657,11 @@ class HostedHarnessGateway:
             )
             job = copy.copy(job)
             job.payload = payload
-        source_archive, _commit_sha = HostedSourceAcquirer().acquire(job)
+        source_archive, _commit_sha = (
+            (_empty_source_archive(), "")
+            if url_gym.is_website_job(job)
+            else HostedSourceAcquirer().acquire(job)
+        )
         simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
         browser_sites = browser_sites_at_pin(job.payload)
@@ -6386,9 +6680,13 @@ class HostedHarnessGateway:
                 [
                     *allowed_domains,
                     *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False
+                        simulator_env, "", provider_profile=False, job=job
                     ),
                 ]
+            )
+        elif url_gym.is_website_job(job):
+            allowed_domains = _normalize_egress_domains(
+                [*allowed_domains, *url_gym.authoring_egress(job)]
             )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
@@ -6436,13 +6734,16 @@ class HostedHarnessGateway:
                 return None
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
+            provider_hosts = _remote_browser_provider_hosts(
+                _effective_metadata(job.payload)
+            ) | url_gym.authoring_egress(job)
             shared = _with_used_scenario_keys(
                 _with_browser_allowed_sites(
                     _with_egress_allowed_hosts(
                         _with_simulation_mark(
                             guest_job_document(job.payload), simulation_mark
                         ),
-                        allowed_domains,
+                        _agent_egress_domains(allowed_domains, provider_hosts),
                     ),
                     browser_sites,
                 ),
@@ -6555,13 +6856,26 @@ class HostedHarnessGateway:
         command: Any | None = None,
         final: bool = False,
     ) -> SandboxDiagnostics | None:
-        if (
-            not final
-            and attempt.diagnostics_captured_at
-            and (timezone.now() - attempt.diagnostics_captured_at).total_seconds()
-            < _DIAGNOSTICS_POLL_INTERVAL_SECONDS
-        ):
-            return None
+        simulation_only = is_fast_simulation_poll_job(getattr(attempt, "job", None))
+        if not final:
+            if simulation_only:
+                sim_interval = _sim_diagnostics_poll_interval_seconds()
+                if sim_interval <= 0:
+                    return None
+                reference = attempt.diagnostics_captured_at or getattr(
+                    attempt, "created_at", None
+                )
+                if (
+                    reference is None
+                    or (timezone.now() - reference).total_seconds() < sim_interval
+                ):
+                    return None
+            elif (
+                attempt.diagnostics_captured_at
+                and (timezone.now() - attempt.diagnostics_captured_at).total_seconds()
+                < _DIAGNOSTICS_POLL_INTERVAL_SECONDS
+            ):
+                return None
         secret_values = cached_attempt_redaction_values(attempt.id)
         if secret_values is None:
             try:
@@ -6573,10 +6887,22 @@ class HostedHarnessGateway:
                 if policy is not None:
                     target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
                 simulator_secrets = resolve_platform_simulator_secrets()
+                browser_provider_secrets = {
+                    provider: value
+                    for provider, env_name in (
+                        getattr(settings, "ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV", {})
+                        or {}
+                    ).items()
+                    if (value := str(os.getenv(str(env_name), "") or ""))
+                }
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
                     redaction_values(
-                        {**target_secrets, **simulator_secrets},
+                        {
+                            **target_secrets,
+                            **simulator_secrets,
+                            **browser_provider_secrets,
+                        },
                         extra=_ingest_key_values(attempt.job.organization_id),
                     ),
                 )
@@ -6597,6 +6923,7 @@ class HostedHarnessGateway:
                 command=command,
                 final=final,
                 secret_values=secret_values,
+                include_authored_files=not simulation_only,
             )
         finally:
             if final:
@@ -6619,7 +6946,8 @@ class HostedHarnessGateway:
             command_id,
             request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
         )
-        self._sync_offline_control(attempt, sandbox)
+        if not is_fast_simulation_poll_job(getattr(attempt, "job", None)):
+            self._sync_offline_control(attempt, sandbox)
         # Probe the primary command before best-effort progress enrichment. If the provider
         # toolbox is unavailable, fail this poll promptly instead of multiplying the outage by
         # every optional artifact read below. Reconciliation applies a short grace period and
@@ -6906,21 +7234,94 @@ class HostedHarnessGateway:
         return locked
 
     @staticmethod
+    def _read_progress_json(sandbox, path: str):
+        try:
+            body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+            if len(body) > 8 * 1024 * 1024:
+                return None
+            return json.loads(body.decode("utf-8"))
+        except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
+            return None
+
+    @staticmethod
+    def _sync_bundle_certify_fill(
+        job: HostedHarnessJob,
+        attempt: HostedHarnessAttempt,
+        sandbox,
+        *,
+        bundle: Any,
+    ) -> None:
+        """Fill the shared bundle cache once validation lands, or renew the single-flight claim."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        if not bundle_cache.wants_fill(job, attempt.attempt_number):
+            return
+        if (
+            isinstance(bundle, dict)
+            and HostedHarnessGateway._read_progress_json(
+                sandbox, "/work/runtime-validation.json"
+            )
+            is not None
+        ):
+            bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
+            job.refresh_from_db(fields=["payload"])
+        else:
+            bundle_cache.renew_certify_claim(job)
+
+    @staticmethod
+    def _sync_simulation_only_progress(
+        job: HostedHarnessJob, attempt: HostedHarnessAttempt, sandbox
+    ) -> None:
+        """Minimal poll sync for simulation-only runs with zero authoring file reads.
+
+        Updates live sandbox runtime in Postgres without provider RPCs (full spend and
+        usage ledgers are still read unconditionally before sandbox deletion). Only while
+        a cache-miss leader still owes a bundle fill (``wants_fill``) does it index the
+        assembled suite once and run the shared bundle certify fill/claim renewal path.
+        """
+        from simulate.services.harness_usage import record_sandbox_runtime
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        record_sandbox_runtime(attempt)
+        if not bundle_cache.wants_fill(job, attempt.attempt_number):
+            return
+
+        # Certifying prunes /work/authoring/scenarios.json in place; index the
+        # assembled suite once while this miss is certifying.
+        if not HostedHarnessScenario.no_workspace_objects.filter(job=job).exists():
+            scenarios = HostedHarnessGateway._read_progress_json(
+                sandbox, bundle_cache.SUITE_INDEX_PATH
+            )
+            if isinstance(scenarios, list) and scenarios:
+                from simulate.services.harness_scenarios import index_scenarios
+
+                try:
+                    index_scenarios(job, scenarios, prune=False)
+                except Exception:  # noqa: BLE001 - indexing must never stop a run
+                    logger.exception(
+                        "could not index authored scenarios job=%s", job.id
+                    )
+
+        bundle = HostedHarnessGateway._read_progress_json(
+            sandbox, "/work/bundle/manifest.json"
+        )
+        HostedHarnessGateway._sync_bundle_certify_fill(
+            job, attempt, sandbox, bundle=bundle
+        )
+
+    @staticmethod
     def _sync_authoring_progress(attempt: HostedHarnessAttempt, sandbox) -> None:
         """Expose safe in-sandbox authoring outputs while the unified command is running."""
         job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
         if reviewed_builds.sourced(job):
             # Snapshot-backed builds publish the suite only after the complete bundle is verified.
             return
+        if is_fast_simulation_poll_job(job):
+            HostedHarnessGateway._sync_simulation_only_progress(job, attempt, sandbox)
+            return
 
         def _json(path: str):
-            try:
-                body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
-                if len(body) > 8 * 1024 * 1024:
-                    return None
-                return json.loads(body.decode("utf-8"))
-            except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
-                return None
+            return HostedHarnessGateway._read_progress_json(sandbox, path)
 
         try:
             event_lines = (
@@ -6963,6 +7364,9 @@ class HostedHarnessGateway:
                     continue
                 return {
                     "understand": "understanding_agent",
+                    "capturing_site": "capturing_site",
+                    "classifying_site": "classifying_site",
+                    "compiling_replay": "compiling_replay",
                     "environment": "generating_environment",
                     "scenarios": "generating_scenarios",
                 }.get(str((item.get("payload") or {}).get("stage") or ""), "")
@@ -7011,6 +7415,7 @@ class HostedHarnessGateway:
         cua_certification = _json(
             "/work/authoring/generic-harness/cua-certification.json"
         )
+        url_gym_provenance = url_gym.sync_provenance_from_sandbox(job, _json)
         procedural_coverage = _json(
             "/work/authoring/generic-harness/procedural-coverage.json"
         )
@@ -7032,15 +7437,9 @@ class HostedHarnessGateway:
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
-        if bundle_cache.wants_fill(job, attempt.attempt_number):
-            if (
-                isinstance(bundle, dict)
-                and _json("/work/runtime-validation.json") is not None
-            ):
-                bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
-                job.refresh_from_db(fields=["payload"])
-            else:
-                bundle_cache.renew_certify_claim(job)
+        HostedHarnessGateway._sync_bundle_certify_fill(
+            job, attempt, sandbox, bundle=bundle
+        )
         authoring_complete = (
             isinstance(bundle, dict)
             and isinstance(scenarios, list)
@@ -7154,6 +7553,7 @@ class HostedHarnessGateway:
             tool_certification=tool_certification,
             cua_certification=cua_certification,
             procedural_coverage=procedural_coverage,
+            url_gym_provenance=url_gym_provenance,
         )
         activities = _activity_events()
         if activities:
@@ -7185,6 +7585,9 @@ class HostedHarnessGateway:
             "admitted",
             "acquiring_source",
             "understanding_agent",
+            "capturing_site",
+            "classifying_site",
+            "compiling_replay",
             "generating_environment",
             "generating_scenarios",
         }:
@@ -7500,6 +7903,8 @@ class HostedHarnessGateway:
         from simulate.services.harness_versioning import assembly as bundle_cache
 
         job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+        if job.state in _ENDED_JOB_STATES:
+            _release_remote_browser_semaphore_best_effort(job)
         bundle_cache.release_certify_claim_best_effort(job)
         if not hang_up_failed:
             confirm_cancel(job)
@@ -7952,6 +8357,7 @@ class HostedHarnessGateway:
             # result in when it registered: there is nothing left to inspect or record.
             # A guest ending that landed since puts the attempt back to finalizing, and
             # that is reconciled below as before.
+            _release_remote_browser_semaphore_best_effort(job)
             return job
         # An attempt that completed without a sandbox settled its job the same way.
         if not attempt.provider_ref and (
@@ -7966,6 +8372,7 @@ class HostedHarnessGateway:
                 and job.state == HostedHarnessJob.State.RETRY_WAIT
             )
         ):
+            _release_remote_browser_semaphore_best_effort(job)
             return job
 
         from simulate.services.harness_releases import (
@@ -8009,13 +8416,16 @@ class HostedHarnessGateway:
                 and self._should_retry(attempt, "infrastructure")
             )
             forget_attempt_redaction_values(attempt.id)
-            return record_cleanup(
+            settled = record_cleanup(
                 attempt.id,
                 provider_ref=str(attempt.provider_ref),
                 verified_absent=True,
                 retry_pending=retry_pending,
                 details={"provider": self.client.name, "already_absent": True},
             )
+            if settled.state in _ENDED_JOB_STATES or retry_pending:
+                _release_remote_browser_semaphore_best_effort(settled)
+            return settled
         except SandboxProviderError as exc:
             # A seeded build's wait still ends at its own limit, whatever the
             # grace below.
@@ -8879,6 +9289,8 @@ class HostedHarnessGateway:
                 "deleted_at": timezone.now().isoformat(),
             },
         )
+        if getattr(job, "state", None) in _ENDED_JOB_STATES or retry_pending:
+            _release_remote_browser_semaphore_best_effort(job)
         if (
             attempt.state != HostedHarnessAttempt.State.SUPERSEDED
             and attempt.attempt_number >= job.current_attempt_number
@@ -9496,11 +9908,30 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
+def _release_remote_browser_semaphore_best_effort(job: Any) -> None:
+    """Idempotently release any remote-browser semaphore lease for a settled job."""
+    if job is None:
+        return
+    try:
+        from simulate.services.remote_browser_ops import (
+            release_remote_browser_semaphore_for_job,
+        )
+
+        release_remote_browser_semaphore_for_job(job)
+    except Exception:  # noqa: BLE001 - best-effort; never block terminal persistence
+        logger.warning(
+            "remote_browser_semaphore_release_failed job=%s",
+            getattr(job, "id", ""),
+            exc_info=True,
+        )
+
+
 def prepare_dispatch_payload(
     payload: dict[str, Any],
     secrets_map: dict[str, str],
     *,
     simulator_secrets: dict[str, str] | None = None,
+    browser_provider_secrets: Mapping[str, str] | None = None,
     job: Any = None,
 ) -> dict[str, Any]:
     """Add non-secret connector configuration derived from run-scoped secrets.
@@ -9515,6 +9946,10 @@ def prepare_dispatch_payload(
     dispatched = _with_browser_allowed_sites(
         guest_job_document(payload),
         browser_sites_at_pin(payload),
+    )
+    dispatched = attach_platform_browser_provider_secret_refs(
+        dispatched,
+        browser_provider_secrets=browser_provider_secrets,
     )
     agent = dict(dispatched.get("agent") or {})
     # The secret values remain exclusively in the one-shot secrets file, but ALK's
@@ -9535,6 +9970,7 @@ def prepare_dispatch_payload(
             *(str(name).upper() for name in secrets_map),
         }
     )
+    metadata.update(url_gym.dispatch_metadata(job if job is not None else payload))
     dispatched["metadata"] = metadata
     config = dict(agent.get("config") or {})
     connector = str(agent.get("connector") or "").lower()
@@ -9567,6 +10003,15 @@ def prepare_dispatch_payload(
             metadata = dict(dispatched.get("metadata") or {})
             metadata["available_evals"] = offered
             dispatched["metadata"] = metadata
+    if isinstance((dispatched.get("metadata") or {}).get("remote_browser"), Mapping):
+        from simulate.services.remote_browser_ops import (
+            acquire_remote_browser_semaphore_for_job,
+            check_live_web_run_budget_for_dispatch,
+        )
+
+        check_live_web_run_budget_for_dispatch(dispatched, job=job)
+        if job is not None:
+            acquire_remote_browser_semaphore_for_job(dispatched, job=job)
     return dispatched
 
 
@@ -9921,6 +10366,7 @@ def authoring_stage_outputs(
     tool_certification: Any = None,
     cua_certification: Mapping[str, Any] | None = None,
     procedural_coverage: Mapping[str, Any] | None = None,
+    url_gym_provenance: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build the complete, secret-safe snapshots shown by the hosted-run UI."""
     outputs: list[dict[str, Any]] = []
@@ -10168,6 +10614,8 @@ def authoring_stage_outputs(
                 "data": _secret_safe(dict(procedural_coverage)),
             }
         )
+    if block := url_gym.build_stage_output_block(url_gym_provenance):
+        outputs.append(block)
     return outputs
 
 
@@ -10206,9 +10654,11 @@ def _seeded_stores(build_output: Any) -> list[dict[str, Any]]:
 
 
 def authoring_stage_outputs_from_archive(
-    body: bytes, *, scenario_limit: int | None = None
+    body: bytes, *, scenario_limit: int | None = None, job: Any = None
 ) -> list[dict[str, Any]]:
     """Read only the bounded JSON snapshots from a sealed authoring archive."""
+    from simulate.constants.url_gym import URL_GYM_PROVENANCE_FILENAME
+
     documents: dict[str, Any] = {}
     scenario_documents: list[dict[str, Any]] = []
     wanted = {
@@ -10226,6 +10676,7 @@ def authoring_stage_outputs_from_archive(
         "tool-certification.json",
         "cua-certification.json",
         "procedural-coverage.json",
+        URL_GYM_PROVENANCE_FILENAME,
         "build.json",
     }
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
@@ -10242,6 +10693,7 @@ def authoring_stage_outputs_from_archive(
                 "tool-certification.json": {("generic-harness", name), (name,)},
                 "cua-certification.json": {("generic-harness", name), (name,)},
                 "procedural-coverage.json": {("generic-harness", name), (name,)},
+                URL_GYM_PROVENANCE_FILENAME: {("generic-harness", name), (name,)},
                 "build.json": {("artifacts", name), (name,)},
             }
             if (
@@ -10291,6 +10743,9 @@ def authoring_stage_outputs_from_archive(
         build_output=documents.get("build.json"),
         cua_certification=documents.get("cua-certification.json"),
         procedural_coverage=documents.get("procedural-coverage.json"),
+        url_gym_provenance=url_gym.build_stage_output_from_archive(
+            job, documents.get(URL_GYM_PROVENANCE_FILENAME)
+        ),
     )
 
 
@@ -11119,7 +11574,9 @@ def store_authoring_archive(
         content_type="application/gzip",
     )
     stage_outputs = (
-        authoring_stage_outputs_from_archive(body, scenario_limit=job.scenario_count)
+        authoring_stage_outputs_from_archive(
+            body, scenario_limit=job.scenario_count, job=job
+        )
         if advance_lifecycle
         else None
     )

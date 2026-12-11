@@ -521,6 +521,13 @@ def create_selected_harness_run(
             "environment authoring must complete before simulations can run",
             status_code=409,
         )
+    if environment.run_test is not None and environment.run_test.deleted:
+        # Its results are hidden with it, so a new Run would never be readable.
+        raise HostedHarnessError(
+            "environment_not_ready",
+            "the environment's run test was deleted",
+            status_code=409,
+        )
     metadata = dict((environment.payload or {}).get("metadata") or {})
     # A composition's snapshot is its immutable releases rather than an authoring archive.
     snapshot = metadata.get("authoring_object_key") or metadata.get(
@@ -5741,6 +5748,15 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     from simulate.services.harness_versioning.validation import on_terminal
 
     on_terminal(job)
+    if job.split == "train" and ((job.payload or {}).get("metadata") or {}).get(
+        "policy_endpoint"
+    ):
+        from simulate.services.rl_evaluations import start_hosted_auto_evaluation
+
+        try:
+            start_hosted_auto_evaluation(job)
+        except Exception:
+            logger.exception("rl_hosted_auto_eval_start_failed", job_id=str(job.id))
     if not job.test_execution_id:
         return
     failure = job.failure or {}

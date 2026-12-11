@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 
@@ -125,9 +126,11 @@ const countMessages = (turns) =>
  * `preComposer` is kept for parity with the designer (an intake questionnaire
  * or a selection-context chip pins there).
  *
- * `frozen` locks the composer until the environment is Live: it blocks input
- * the same way `running` does, but stays blocked until the env finishes
- * building rather than until the last message returns.
+ * `frozen` holds submission until the environment is Live or approved: editors
+ * can still type a draft, and pressing Enter or clicking Send explains why in a
+ * snackbar without submitting. `unavailable` is for chats that will never
+ * reconnect (for example, a run with no saved workspace) and keeps the composer
+ * disabled.
  *
  * `canAttach` adds a paperclip: picked files show as chips above the input
  * and go with the message as `onSend(text, files)`. `attachHold` shows the
@@ -152,6 +155,9 @@ export default function BuilderConsole({
   emptyMessage,
   frozen = false,
   frozenReason,
+  unavailable = false,
+  initialDraft = "",
+  onDraftChange,
   answerWithOptions = false,
   canAttach = false,
   attachHold,
@@ -161,7 +167,11 @@ export default function BuilderConsole({
   scrollRef,
   active = true,
 }) {
-  const [state, dispatch] = useReducer(composerReducer, INITIAL);
+  const [state, dispatch] = useReducer(
+    composerReducer,
+    initialDraft,
+    (draftValue) => ({ ...INITIAL, draft: draftValue || "" }),
+  );
   const { canEdit } = useSimulationAccess();
   const { draft, scaffolds, files } = state;
   const fileRef = useRef(null);
@@ -322,9 +332,13 @@ export default function BuilderConsole({
     lastScrollRef.current = { top: scrollTop, height: scrollHeight };
   };
 
-  // Frozen === the env is not Live yet, so the builder can't accept edits. It
-  // blocks the composer exactly like `running`, but persists across turns.
-  const locked = frozen || !canEdit;
+  // Frozen === the env is building or awaiting approval, so the builder can't
+  // accept edits yet. Editors can still type a draft; pressing Enter or Send
+  // shows a snackbar explaining why instead of submitting. Permanently
+  // unavailable chats (`unavailable`) stay disabled so users aren't invited to
+  // type into a chat that never comes back.
+  const locked = frozen || unavailable || !canEdit;
+  const inputDisabled = running || !canEdit || unavailable || answerWithOptions;
   // An open question that takes only its options holds the composer too, saying so.
   const blocked = running || locked || answerWithOptions;
   const reason = !canEdit
@@ -332,6 +346,8 @@ export default function BuilderConsole({
     : frozenReason || CONSOLE_COPY.frozen;
 
   const hasContent = draft.trim() || scaffolds.length > 0 || files.length > 0;
+  const sendEnabled = Boolean(hasContent) && !inputDisabled;
+  const sendActive = sendEnabled && !frozen;
 
   // "Busy" drives the working indicator: the brief send round-trip (running) OR a
   // turn still in flight (canStop = a queued/responding message waiting on the
@@ -350,8 +366,13 @@ export default function BuilderConsole({
     const combined = [scaffoldText, text]
       .filter(Boolean)
       .join(scaffoldText && text ? ". " : "");
-    if ((!combined && !files.length) || blocked) return;
+    if ((!combined && !files.length) || inputDisabled) return;
+    if (frozen) {
+      enqueueSnackbar(reason, { variant: "info" });
+      return;
+    }
     dispatch({ type: "clear" });
+    onDraftChange?.("");
     if (canChooseFilePurpose && files.length)
       onSend?.(combined, files, state.policyFiles);
     else onSend?.(combined, files);
@@ -698,8 +719,11 @@ export default function BuilderConsole({
                   : CONSOLE_COPY.placeholder
             }
             value={draft}
-            disabled={blocked}
-            onChange={(e) => dispatch({ type: "draft", value: e.target.value })}
+            disabled={inputDisabled}
+            onChange={(e) => {
+              dispatch({ type: "draft", value: e.target.value });
+              onDraftChange?.(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -798,19 +822,22 @@ export default function BuilderConsole({
               <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.chat}>
                 <IconButton
                   aria-label="Send"
-                  disabled={!hasContent || blocked}
+                  disabled={!sendEnabled}
                   onClick={send}
                   size="small"
                   sx={{
-                    bgcolor:
-                      hasContent && !blocked ? "primary.main" : undefined,
-                    color:
-                      hasContent && !blocked
-                        ? "primary.contrastText"
+                    bgcolor: sendActive ? "primary.main" : undefined,
+                    color: sendActive
+                      ? "primary.contrastText"
+                      : sendEnabled
+                        ? "text.secondary"
                         : undefined,
                     "&:hover": {
-                      bgcolor:
-                        hasContent && !blocked ? "primary.dark" : undefined,
+                      bgcolor: sendActive
+                        ? "primary.dark"
+                        : sendEnabled
+                          ? "action.hover"
+                          : undefined,
                     },
                     "&.Mui-disabled": {
                       bgcolor: "action.selected",
@@ -842,6 +869,10 @@ BuilderConsole.propTypes = {
   preComposer: PropTypes.node,
   frozen: PropTypes.bool,
   frozenReason: PropTypes.string,
+  // Permanently unavailable chat (e.g. run without a saved workspace); keeps composer disabled.
+  unavailable: PropTypes.bool,
+  initialDraft: PropTypes.string,
+  onDraftChange: PropTypes.func,
   // The open question takes only one of its options; free text is held.
   answerWithOptions: PropTypes.bool,
   // Shows the paperclip; `onSend` then gets `(text, files)`.

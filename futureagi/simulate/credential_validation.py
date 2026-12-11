@@ -1,6 +1,6 @@
 """Credential names and values shared by transport and stored-file decoding."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 RUNNER_RESERVED_ENVIRONMENT = {
     "DOCKER_HOST",
@@ -10,10 +10,77 @@ RUNNER_RESERVED_ENVIRONMENT = {
     "HARNESS_PLATFORM_API_KEY",
     "HARNESS_PLATFORM_SECRET_KEY",
     "HARNESS_PLATFORM_URL",
+    "HARNESS_WEBHOOK_HOST",
+    "HARNESS_WEBHOOK_PORT",
     "HOME",
     "PATH",
     "PYTHONPATH",
 }
+
+PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
+MAX_AGENT_ENV_NAMES = 200
+MAX_ENV_CHOICES = 8
+MAX_CHOICE_NAMES = 20
+
+
+def is_reserved_environment_name(name: object) -> bool:
+    """Whether ``name`` is owned by the runner/platform and must never be asked from users."""
+    if not isinstance(name, str) or not name:
+        return False
+    return name in RUNNER_RESERVED_ENVIRONMENT or name.startswith(
+        PLATFORM_MANAGED_ENVIRONMENT_PREFIXES
+    )
+
+
+def filter_user_environment_names(names: Iterable[object]) -> list[str]:
+    """Keep only non-empty string env names that are not runner-reserved or platform-managed."""
+    return [
+        name
+        for name in names
+        if isinstance(name, str) and name and not is_reserved_environment_name(name)
+    ]
+
+
+def user_agent_env_names(
+    env_names: Iterable[object], required_env_names: Iterable[object]
+) -> tuple[list[str], list[str]]:
+    required = list(dict.fromkeys(filter_user_environment_names(required_env_names)))[
+        :MAX_AGENT_ENV_NAMES
+    ]
+    merged = list(
+        dict.fromkeys([*required, *filter_user_environment_names(env_names)])
+    )[:MAX_AGENT_ENV_NAMES]
+    return merged, required
+
+
+def user_env_choices(
+    choices: Iterable[object], required: Iterable[object] = ()
+) -> list[list[str]]:
+    taken = set(filter_user_environment_names(required))
+    kept: list[list[str]] = []
+    for choice in choices or ():
+        if isinstance(choice, str | bytes) or not isinstance(choice, Iterable):
+            continue
+        names = sorted(set(filter_user_environment_names(choice)) - taken)
+        if len(names) < 2 or len(names) > MAX_CHOICE_NAMES or names in kept:
+            continue
+        kept.append(names)
+        if len(kept) == MAX_ENV_CHOICES:
+            break
+    return kept
+
+
+def usable_env_choices(choices: Iterable[Iterable[str]]) -> list[list[str]]:
+    return user_env_choices(
+        [
+            [name for name in choice if not check_credential_values({name: ""})]
+            for choice in choices
+        ]
+    )
+
+
+def choice_label(names: Iterable[str]) -> str:
+    return " or ".join(names)
 
 
 def check_variable_values(values: Mapping[str, object]) -> list[str]:
@@ -46,11 +113,15 @@ def check_variable_values(values: Mapping[str, object]) -> list[str]:
 def check_credential_values(values: Mapping[str, object]) -> list[str]:
     """Credential input problems by name, without exposing any values."""
     problems = check_variable_values(values)
-    reserved = sorted(name for name in values if str(name).startswith("SIMULATOR_"))
+    reserved = sorted(
+        name
+        for name in values
+        if str(name).startswith(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)
+    )
     if reserved:
         problems.append(
-            "SIMULATOR_ names are reserved for platform-managed credentials: "
-            f"{', '.join(reserved)}"
+            f"{' and '.join(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)} names are reserved"
+            f" for platform-managed credentials: {', '.join(reserved)}"
         )
     not_text = sorted(
         name for name, value in values.items() if not isinstance(value, str)

@@ -208,6 +208,29 @@ function withTypedColumns(tables = [], columns) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+function surfaceSummaryBase(actionCount, noun, worldSurface) {
+  const track = worldSurface?.url_gym?.track;
+  if (track) {
+    const host = worldSurface.url_gym.target_host || "the captured site";
+    if (track === "replay") {
+      return `${plural(actionCount, noun)} replay a sealed offline capture of ${host}.`;
+    }
+    if (track === "hybrid") {
+      return `${plural(actionCount, noun)} replay a sealed offline capture of ${host} with live write handlers.`;
+    }
+    if (track === "clone") {
+      return `${plural(actionCount, noun)} run against a full-stack clone of ${host}.`;
+    }
+  }
+  if (
+    worldSurface?.live_sites === true ||
+    Boolean(worldSurface?.remote_browser)
+  ) {
+    return `${plural(actionCount, noun)} run against live websites (eval-only).`;
+  }
+  return `${plural(actionCount, noun)} run against simulated sites.`;
+}
+
 export const WORLD_STRIP_COPY = {
   summary: (
     agent,
@@ -223,7 +246,11 @@ export const WORLD_STRIP_COPY = {
           ? "desktop"
           : "browser";
       const actionCount = surfaceCount || total;
-      const base = `${plural(actionCount, `${surfaceWord} action`)} run against simulated sites.`;
+      const base = surfaceSummaryBase(
+        actionCount,
+        `${surfaceWord} action`,
+        worldSurface,
+      );
       if (answered > 0) {
         return `${base} The world answers ${plural(answered, "additional tool")}.`;
       }
@@ -231,7 +258,7 @@ export const WORLD_STRIP_COPY = {
     }
     const effectiveTotal = Math.max(0, total - surfaceCount);
     if (effectiveTotal === 0) {
-      return `${plural(surfaceCount, "surface action")} run against simulated sites.`;
+      return surfaceSummaryBase(surfaceCount, "surface action", worldSurface);
     }
     if (answered === effectiveTotal)
       return `${who} calls ${plural(effectiveTotal, "tool")}; the world answers every one.`;

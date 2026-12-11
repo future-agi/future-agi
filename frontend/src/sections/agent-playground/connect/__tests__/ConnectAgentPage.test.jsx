@@ -48,6 +48,8 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ data: null, isLoading: false, isError: false }),
   useConnectAgent: () => ({ mutate: vi.fn(), isPending: false }),
+  useStopReplacedScan: () => vi.fn(),
+  useStopScan: () => vi.fn(),
 }));
 
 const mockCopy = vi.hoisted(() => vi.fn());
@@ -145,7 +147,7 @@ describe("ConnectAgentPage", () => {
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 3" }),
+      screen.getByRole("tab", { name: "Other ways 4" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
@@ -597,6 +599,47 @@ describe("ConnectAgentPage", () => {
       ).toHaveLength(1),
     );
     expect(mockStartScan).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Upload a ZIP")).toBeNull();
+  });
+
+  it("titles the drawer Upload a ZIP when a ZIP is dropped on the page", async () => {
+    sessionStorage.clear();
+    mockUpload.mockResolvedValue({ source_id: "src-zip", file_count: 3 });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-zip" }),
+    );
+    const { container } = renderPage();
+
+    fireEvent.change(
+      container.querySelector('input[type="file"][accept*=".zip"]'),
+      {
+        target: {
+          files: [
+            new File(["PK"], "support-desk.zip", { type: "application/zip" }),
+          ],
+        },
+      },
+    );
+
+    expect(await screen.findByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
+    expect(screen.getByText(/^ZIP · 3 files · /)).toBeInTheDocument();
+  });
+
+  it("titles the drawer Upload a ZIP for a restored ZIP draft that has no kind", async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({
+        stage: "pick",
+        folder: { name: "data-analyst-agent.zip", sourceId: "src-zip" },
+        scanId: "scan-zip",
+      }),
+    );
+    renderPage("/dashboard/agents/connect?source=upload");
+
+    expect(await screen.findByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
   });
 
   it("connects Vapi and Retell AI as hosted platforms, nothing coming soon", () => {
@@ -768,6 +811,21 @@ describe("ConnectAgentPage", () => {
         kind: "github",
         repository: "acme/support-agent",
         ref: "trunk",
+        visibility: "private",
+        installation_id: "4242",
+        repository_id: 7,
+      },
+      expect.any(Object),
+    );
+
+    // Branch selector is directly visible side-by-side without clicking Change.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Branch" }));
+    fireEvent.click(screen.getByRole("option", { name: "feature" }));
+    expect(mockStartScan).toHaveBeenLastCalledWith(
+      {
+        kind: "github",
+        repository: "acme/support-agent",
+        ref: "feature",
         visibility: "private",
         installation_id: "4242",
         repository_id: 7,
