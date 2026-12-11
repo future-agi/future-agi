@@ -1,6 +1,7 @@
-from django.urls import include, path, re_path
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from simulate.rl_root_urls import build_rl_urlpatterns
 from simulate.views.agent_fix import (
     AgentFixEngineViewSet,
     AgentFixModelView,
@@ -38,31 +39,8 @@ from simulate.views.prompt_simulation import (
     PromptSimulationScenariosView,
 )
 from simulate.views.rl_front_door import (
-    CheckKeyView,
-    CreateSessionView,
-    CreateView,
-    DeleteSessionView,
-    DeleteView,
-    EpisodeRelayView,
-    HealthView,
-    ListEnvironmentsView,
-    NumTasksView,
-    PingView,
     ReadyRlAccessView,
     RlAccessView,
-    RlEvaluationsView,
-    RlEvaluationView,
-    RunCancelView,
-    RunEpisodesView,
-    RunsView,
-    SessionsView,
-    SessionView,
-    SplitsView,
-    TaskRangeView,
-    TasksView,
-    TaskView,
-    ToolsView,
-    TrainingRunFinishView,
 )
 from simulate.views.rl_ui import (
     RlUiAttemptDetailView,
@@ -242,7 +220,6 @@ app_name = "simulate"
 # The Open Reward Standard routes. A stock client calls environment routes bare or under the
 # environment's name, with or without a trailing slash.
 _RL = r"^api/rl/v1/"
-_RL_ENV = r"(?:(?P<env_name>[^/]+)/)?"
 
 # Set up router for API endpoints
 router = DefaultRouter()
@@ -423,43 +400,7 @@ urlpatterns = [
         HostedHarnessIngressProxyView.as_view(),
         name="hosted-harness-ingress-proxy-path",
     ),
-    re_path(_RL + r"health/?$", HealthView.as_view(), name="rl-health"),
-    re_path(
-        _RL + r"list_environments/?$",
-        ListEnvironmentsView.as_view(),
-        name="rl-list-environments",
-    ),
-    re_path(
-        _RL + r"create_session/?$",
-        CreateSessionView.as_view(),
-        name="rl-create-session",
-    ),
-    re_path(_RL + r"ping/?$", PingView.as_view(), name="rl-ping"),
-    re_path(_RL + r"check_key/?$", CheckKeyView.as_view(), name="rl-check-key"),
-    re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
-    re_path(
-        _RL + r"evaluations/?$", RlEvaluationsView.as_view(), name="rl-evaluations"
-    ),
-    re_path(
-        _RL + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
-        RlEvaluationView.as_view(),
-        name="rl-evaluation",
-    ),
-    re_path(
-        _RL + r"training_runs/finish/?$",
-        TrainingRunFinishView.as_view(),
-        name="rl-training-run-finish",
-    ),
-    re_path(
-        _RL + r"runs/(?P<run_id>[^/]+)/cancel/?$",
-        RunCancelView.as_view(),
-        name="rl-run-cancel",
-    ),
-    re_path(
-        _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
-        RunEpisodesView.as_view(),
-        name="rl-run-episodes",
-    ),
+    *build_rl_urlpatterns(_RL),
     path(
         "api/rl-access/<uuid:environment_id>/",
         RlAccessView.as_view(),
@@ -589,34 +530,6 @@ urlpatterns = [
         "api/rl-ui/ready/<uuid:suite_release_id>/runs/<str:run_ref>/logs/",
         RlUiRunLogsView.as_view(),
         name="rl-ui-ready-run-logs",
-    ),
-    re_path(_RL + r"sessions/?$", SessionsView.as_view(), name="rl-sessions"),
-    re_path(
-        _RL + r"sessions/(?P<session_id>[^/]+)/?$",
-        SessionView.as_view(),
-        name="rl-session",
-    ),
-    re_path(_RL + r"create/?$", CreateView.as_view(), name="rl-create"),
-    re_path(_RL + r"delete/?$", DeleteView.as_view(), name="rl-delete"),
-    re_path(
-        _RL + r"delete_session/?$",
-        DeleteSessionView.as_view(),
-        name="rl-delete-session",
-    ),
-    re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
-    re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
-    re_path(
-        _RL + _RL_ENV + r"num_tasks/?$", NumTasksView.as_view(), name="rl-num-tasks"
-    ),
-    re_path(_RL + _RL_ENV + r"task/?$", TaskView.as_view(), name="rl-task"),
-    re_path(
-        _RL + _RL_ENV + r"task_range/?$", TaskRangeView.as_view(), name="rl-task-range"
-    ),
-    re_path(_RL + _RL_ENV + r"tools/?$", ToolsView.as_view(), name="rl-tools"),
-    re_path(
-        _RL + _RL_ENV + r"(?P<route>task_tools|prompt|call|checkpoint|trajectory)/?$",
-        EpisodeRelayView.as_view(),
-        name="rl-episode",
     ),
     path(
         "api/harness/github/webhook/",
