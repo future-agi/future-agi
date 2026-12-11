@@ -1337,7 +1337,9 @@ function EvalCreateForm() {
                         .map((tag) => (
                           <Chip
                             key={tag}
-                            icon={<Iconify icon="mdi:tag-outline" width={14} />}
+                            icon={
+                              <Iconify icon="solar:tag-linear" width={14} />
+                            }
                             label={tag}
                             size="small"
                             color="primary"

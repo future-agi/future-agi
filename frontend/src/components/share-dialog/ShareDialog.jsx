@@ -371,7 +371,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                   variant="text"
                   onClick={handleRetry}
                   disabled={link.retryBusy || loading}
-                  sx={{ textTransform: "none", fontSize: 12, flexShrink: 0 }}
+                  sx={{ flexShrink: 0 }}
                 >
                   {notice.action}
                 </Button>
