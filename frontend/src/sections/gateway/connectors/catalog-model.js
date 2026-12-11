@@ -472,18 +472,36 @@ export function deriveMethodReadiness({
     (GATEWAY_BLOCKS.has(currentLive?.state) ||
       GATEWAY_BLOCKS.has(server?.start?.reason) ||
       (current && GATEWAY_BLOCKS.has(account?.start?.reason)));
+  const serverUnreachable =
+    server?.reachable === false ||
+    server?.healthy === false ||
+    ["unhealthy", "unreachable", "error", "failed"].includes(server?.health) ||
+    ["unhealthy", "unreachable", "error", "failed"].includes(server?.status) ||
+    live?.state === "unavailable" ||
+    live?.state === "error";
+  const appliedProof =
+    applied?.state === "applied" &&
+    currentProof(applied, bound, [...ASSET_SCOPE, "setupRevision"], now);
+  const serverDiscovered =
+    !serverUnreachable &&
+    (live?.state === "ready" ||
+      server?.healthy === true ||
+      server?.health === "healthy" ||
+      server?.status === "healthy" ||
+      server?.discovered === true ||
+      (Number.isFinite(server?.tool_count) && server.tool_count > 0) ||
+      (Array.isArray(server?.tools) && server.tools.length > 0));
   const confirmed =
     readinessReleased &&
     eligible &&
     !keyUnconfirmed &&
     !gatewayBlock &&
+    !serverUnreachable &&
     (oauth
       ? stored &&
         (!personal || account.connected === true) &&
         currentLive?.state === "ready"
-      : server?.connected === true &&
-        applied?.state === "applied" &&
-        currentProof(applied, bound, [...ASSET_SCOPE, "setupRevision"], now));
+      : server?.connected === true && (appliedProof || serverDiscovered));
   const startTarget =
     eligible &&
     oauth &&
@@ -498,7 +516,8 @@ export function deriveMethodReadiness({
   else if (confirmed) status = APP_STATUS.CONNECTED;
   else if (switchState === "off" || server?.enabled === false)
     status = APP_STATUS.OFF;
-  else if (keyUnconfirmed) status = READINESS_STATUS.UNCONFIRMED;
+  else if (keyUnconfirmed || (savedSetup && !oauth && serverUnreachable))
+    status = READINESS_STATUS.UNCONFIRMED;
   else if (!oauth) {
     status = !savedSetup
       ? APP_STATUS.AVAILABLE

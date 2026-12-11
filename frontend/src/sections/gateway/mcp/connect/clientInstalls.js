@@ -4,7 +4,7 @@ import { mcpEndpoint, SLUG_PATTERN } from "../virtual/virtualServers";
 // key value: clients resolve the environment placeholder on the user's device.
 // Public format references are links, not a claim of installed-client proof.
 const json = (value) => JSON.stringify(value, null, 2);
-export function clientInstalls(baseUrl, slug) {
+export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
   const base = new URL(baseUrl);
   if (
     !["https:", "http:"].includes(base.protocol) ||
@@ -22,14 +22,21 @@ export function clientInstalls(baseUrl, slug) {
   const headers = { Authorization: "Bearer ${env:FUTUREAGI_KEY}" };
   const cursor = { url: endpoint, headers };
   const vscode = { type: "http", url: endpoint, headers };
+  const oauthDisabledNote =
+    "Client OAuth is disabled on this gateway. Ask an administrator to enable MCP client OAuth (mcp.client_oauth_enabled) on the gateway, or use a scoped API key with Claude Code, Cursor, VS Code, Codex, or Omega CLI.";
+  const oauthAvailable = clientOAuth !== false;
   return [
     {
       id: "claude",
       name: "Claude web and Desktop",
       endpoint,
       format: "url",
-      snippet: endpoint,
-      note: "Add a custom connector in Settings > Connectors. Remote connectors use OAuth sign-in, not a pasted gateway key. Requires accepted client sign-in and a publicly reachable gateway.",
+      requiresClientOAuth: true,
+      oauthUnavailable: !oauthAvailable,
+      snippet: oauthAvailable ? endpoint : "",
+      note: oauthAvailable
+        ? "Add a custom connector in Settings > Connectors. Remote connectors use OAuth sign-in, not a pasted gateway key. Requires accepted client sign-in and a publicly reachable gateway."
+        : oauthDisabledNote,
       docs: "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp",
     },
     {
@@ -75,8 +82,12 @@ export function clientInstalls(baseUrl, slug) {
       name: "ChatGPT",
       endpoint,
       format: "url",
-      snippet: endpoint,
-      note: "Create a custom app in developer mode using this URL. Requires client OAuth sign-in and the appropriate ChatGPT plan; do not put a gateway key in the URL.",
+      requiresClientOAuth: true,
+      oauthUnavailable: !oauthAvailable,
+      snippet: oauthAvailable ? endpoint : "",
+      note: oauthAvailable
+        ? "Create a custom app in developer mode using this URL. Requires client OAuth sign-in and the appropriate ChatGPT plan; do not put a gateway key in the URL."
+        : oauthDisabledNote,
       docs: "https://platform.openai.com/docs/guides/developer-mode",
     },
     {
