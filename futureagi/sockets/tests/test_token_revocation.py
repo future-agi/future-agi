@@ -933,6 +933,76 @@ def test_prompt_stream_runs_survive_an_outage_close_but_not_a_retired_token(caus
         consumer.close.assert_awaited_once_with(code=TOKEN_CLOSE_CODE)
 
 
+@pytest.mark.parametrize("check", ["unavailable", "refused"])
+def test_simulation_socket_stops_forwarding_only_once_a_notice_closes_it(
+    settings, check
+):
+    """A notice's forced SAML check that cannot complete leaves the socket
+    open and pending, so its simulation updates keep their subscription; a
+    refused credential closes the socket and stops them."""
+
+    from accounts.saml_credential import SamlCredentialInvalid
+
+    settings.SAML_SOCKET_UNAVAILABLE_CLOSE_SECONDS = 60
+    consumer = SimulationUpdateConsumer()
+    consumer.scope = {
+        "type": "websocket",
+        "user": types.SimpleNamespace(id=uuid4()),
+        "auth_scope": types.SimpleNamespace(org_id=uuid4()),
+        "auth_token_id": str(uuid4()),
+    }
+    consumer.organization_id = str(uuid4())
+    consumer.accept = AsyncMock()
+    consumer.close = AsyncMock()
+    forced = (
+        OUTAGE if check == "unavailable" else SamlCredentialInvalid("idp_unavailable")
+    )
+
+    async def run():
+        # Admitted at connect, with a running subscription.
+        assert await consumer._guard.ensure_live(inbound=True)
+        task = asyncio.create_task(asyncio.sleep(3600))
+        consumer._subscriber_task = task
+        try:
+            # The notice names another organization, so only the sign-in is
+            # rechecked.
+            await consumer.membership_changed({"organization_id": str(uuid4())})
+            for _ in range(3):
+                await asyncio.sleep(0)
+            guard = consumer._guard
+            return {
+                "forwarding": not task.done() and consumer._subscriber_task is task,
+                "pending": guard.pending,
+                "revoked": guard.revoked,
+                "closed": guard.closed,
+            }
+        finally:
+            # Cancels the window check the pending socket scheduled.
+            consumer._guard.stop()
+            task.cancel()
+
+    with patch.object(
+        SamlSocketGuard,
+        "_validate",
+        new_callable=AsyncMock,
+        side_effect=[None, forced],
+    ):
+        state = asyncio.run(run())
+
+    if check == "unavailable":
+        assert state == {
+            "forwarding": True,
+            "pending": True,
+            "revoked": False,
+            "closed": False,
+        }
+        consumer.close.assert_not_awaited()
+    else:
+        assert state["revoked"]
+        assert not state["forwarding"]
+        consumer.close.assert_awaited_once_with(code=SAML_CLOSE_CODE)
+
+
 def test_socket_closed_for_membership_is_not_closed_again():
     consumer = token_consumer(_membership=types.SimpleNamespace(closed=True))
     guard = SamlSocketGuard(consumer)
