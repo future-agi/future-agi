@@ -106,7 +106,7 @@ class OrganizationRetentionPolicy(BaseModel):
     gateway_log_storage_mode = models.CharField(
         max_length=24,
         choices=GatewayLogStorageModeChoices.choices,
-        default=GatewayLogStorageModeChoices.OFF,
+        default=GatewayLogStorageModeChoices.RAW_050,
         help_text="Gateway log payload persistence mode (only applies to gateway_logs).",
     )
     pending_days = models.PositiveIntegerField(

@@ -472,7 +472,7 @@ def get_org_retention_summary(
     gw_mode = (
         gw_policy.gateway_log_storage_mode
         if gw_policy is not None
-        else GatewayLogStorageModeChoices.OFF
+        else GatewayLogStorageModeChoices.RAW_050
     )
     gw_rate = (
         Decimal("0.00")
@@ -711,7 +711,7 @@ def preview_retention_change(
     current_gw_mode = (
         gw_policy.gateway_log_storage_mode
         if gw_policy is not None
-        else GatewayLogStorageModeChoices.OFF
+        else GatewayLogStorageModeChoices.RAW_050
     )
     effective_gw_mode = (
         proposed_gw_mode if proposed_gw_mode is not None else current_gw_mode
@@ -933,7 +933,7 @@ def apply_retention_change(
                             dt == RetentionDataTypeChoices.GATEWAY_LOGS
                             and proposed_gw_mode is not None
                         )
-                        else GatewayLogStorageModeChoices.OFF
+                        else GatewayLogStorageModeChoices.RAW_050
                     ),
                     pending_days=target_days if is_shortening else None,
                     pending_effective_at=grace_at if is_shortening else None,

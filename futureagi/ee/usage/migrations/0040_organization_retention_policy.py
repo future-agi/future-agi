@@ -61,7 +61,7 @@ class Migration(migrations.Migration):
                             ("raw_050", "Raw gateway logs ($0.50/GB)"),
                             ("observe_100", "Full Observe traces ($1.00/GB)"),
                         ],
-                        default="off",
+                        default="raw_050",
                         help_text="Gateway log payload persistence mode (only applies to gateway_logs).",
                         max_length=24,
                     ),
