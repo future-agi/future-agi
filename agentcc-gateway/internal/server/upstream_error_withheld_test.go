@@ -946,8 +946,8 @@ func assertProviderMessage(t *testing.T, message, upstreamText, registered strin
 // a 401 before it opens, with a body that can quote a registered value or the
 // org provider key the request carries. The Anthropic provider reports that
 // as an error built from the 401 alone, and opens no stream; the caller gets
-// it as a 502 coded with the upstream's status, with the gateway's message
-// for that status and none of the body, whatever the body quotes.
+// the upstream's status, coded with it, with the gateway's message for that
+// status and none of the body, whatever the body quotes.
 func TestMessagesStreamOpenErrorWithCredentialIsWithheld(t *testing.T) {
 	models.AddConfigSecrets(withheldFixtureValue)
 	const status = http.StatusUnauthorized
@@ -960,7 +960,7 @@ func TestMessagesStreamOpenErrorWithCredentialIsWithheld(t *testing.T) {
 			resp, body := postStream(t, gateway, nativeRoute, map[string]string{"Authorization": "Bearer " + tc.caller})
 
 			assertNoneWithheld(t, logged(withheldLogMessage))
-			assertAnthropicRejection(t, resp.StatusCode, body, http.StatusBadGateway, status)
+			assertAnthropicRejection(t, resp.StatusCode, body, status, status)
 		})
 	}
 }
@@ -996,8 +996,8 @@ func TestAnthropicErrorBodyWithResolvedOrgKeyIsWithheld(t *testing.T) {
 // A native GenAI stream for a Gemini model that the upstream refuses with a
 // 401 before it opens. The Gemini provider reports that as the Anthropic
 // provider does, and the caller is answered alike, in Google's error format:
-// a 502 INTERNAL, with the gateway's message for the upstream's status and
-// none of the body, whatever the body quotes.
+// the upstream's status as UNAUTHENTICATED, with the gateway's message for
+// that status and none of the body, whatever the body quotes.
 func TestGenAIStreamOpenErrorWithCredentialIsWithheld(t *testing.T) {
 	models.AddConfigSecrets(withheldFixtureValue)
 	const status = http.StatusUnauthorized
@@ -1010,7 +1010,7 @@ func TestGenAIStreamOpenErrorWithCredentialIsWithheld(t *testing.T) {
 			resp, body := postStream(t, gateway, genaiNativeRoute, map[string]string{"Authorization": "Bearer " + tc.caller})
 
 			assertNoneWithheld(t, logged(withheldLogMessage))
-			assertGenAIRejection(t, resp.StatusCode, body, http.StatusBadGateway, status)
+			assertGenAIRejection(t, resp.StatusCode, body, status, status)
 		})
 	}
 }
