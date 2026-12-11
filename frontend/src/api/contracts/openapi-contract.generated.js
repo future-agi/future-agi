@@ -36177,6 +36177,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/skills/{skill_id}/versions/{number}/labels/": {
+      put: {
+        operationId: "model-hub_skills_versions_labels_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SkillsHubSetVersionLabelsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsVersionLabelSetResultResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/skills/{skill_id}/versions/{number}/restore/": {
       post: {
         operationId: "model-hub_skills_versions_restore_create",
@@ -116692,6 +116738,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubSetVersionLabelsRequest: {
+      required: ["labels", "expected_release_revision"],
+      type: "object",
+      properties: {
+        labels: {
+          description: "The complete list of labels this version should have.",
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[a-z0-9][a-z0-9-]{0,39}$",
+            minLength: 1,
+          },
+          maxItems: 20,
+        },
+        expected_release_revision: {
+          title: "Expected release revision",
+          type: "integer",
+          minimum: 0,
+        },
+        expected_digest: {
+          title: "Expected digest",
+          type: "string",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          minLength: 1,
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+      },
+    },
     SkillsHubTagsRequest: {
       required: ["tags"],
       type: "object",
@@ -118118,6 +118197,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/SkillsContextVersionInspection",
+        },
+      },
+    },
+    SkillsVersionLabelSetResultResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsHubVersionLabelSetResult",
         },
       },
     },
@@ -164920,6 +165012,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Release revision",
           type: "integer",
         },
+        protected_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         retry_at: {
           title: "Retry at",
           type: "string",
@@ -171722,6 +171821,95 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    SkillsHubVersionLabelSetResult: {
+      required: [
+        "version",
+        "labels",
+        "added",
+        "moved",
+        "removed",
+        "unchanged",
+        "release_revision",
+        "changed",
+      ],
+      type: "object",
+      properties: {
+        version: {
+          required: ["id", "number", "digest"],
+          type: "object",
+          properties: {
+            id: {
+              title: "Id",
+              type: "string",
+              format: "uuid",
+            },
+            number: {
+              title: "Number",
+              type: "integer",
+            },
+            digest: {
+              title: "Digest",
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        added: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        moved: {
+          type: "array",
+          items: {
+            required: ["label", "from_version"],
+            type: "object",
+            properties: {
+              label: {
+                title: "Label",
+                type: "string",
+                minLength: 1,
+              },
+              from_version: {
+                title: "From version",
+                type: "integer",
+              },
+            },
+          },
+        },
+        removed: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        unchanged: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        release_revision: {
+          title: "Release revision",
+          type: "integer",
+        },
+        changed: {
+          title: "Changed",
+          type: "boolean",
         },
       },
     },

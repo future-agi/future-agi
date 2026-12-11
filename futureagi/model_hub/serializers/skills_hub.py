@@ -166,6 +166,18 @@ class SetLabelRequest(RemoveLabelRequest, ReleaseRequest):
     require_note_without_evidence = s.BooleanField(default=False, required=False)
 
 
+class SetVersionLabelsRequest(HubSerializer):
+    labels = s.ListField(
+        child=s.RegexField(limits.LABEL_RE),
+        max_length=limits.MAX_LABELS,
+        allow_empty=True,
+        help_text="The complete list of labels this version should have.",
+    )
+    expected_release_revision = s.IntegerField(min_value=0)
+    expected_digest = s.RegexField(r"^sha256:[0-9a-f]{64}$", required=False)
+    note = s.CharField(max_length=500, allow_blank=True, default="")
+
+
 class PageQuery(HubSerializer):
     page = s.IntegerField(min_value=1, default=1)
     page_size = s.IntegerField(
@@ -534,6 +546,34 @@ class LabelOut(LabelSummary):
 
     def get_can_remove(self, obj) -> bool:
         return self.get_can_move(obj)
+
+
+class LabelSetVersion(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    id = s.UUIDField()
+    number = s.IntegerField()
+    digest = s.CharField()
+
+
+class LabelMove(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    label = s.CharField()  # type: ignore[assignment]
+    from_version = s.IntegerField()
+
+
+class VersionLabelSetResult(HubSerializer):
+    version = LabelSetVersion()
+    labels = s.ListField(child=s.CharField())
+    added = s.ListField(child=s.CharField())
+    moved = LabelMove(many=True)
+    removed = s.ListField(child=s.CharField())
+    unchanged = s.ListField(child=s.CharField())
+    release_revision = s.IntegerField()
+    changed = s.BooleanField()
 
 
 class VersionSummary(HubSerializer):
@@ -1145,6 +1185,7 @@ class ConflictDetail(HubSerializer):
     revision = s.IntegerField(required=False)
     updated_at = s.DateTimeField(required=False, allow_null=True)
     release_revision = s.IntegerField(required=False)
+    protected_labels = s.ListField(child=s.CharField(), required=False)
     retry_at = s.DateTimeField(required=False, allow_null=True)
     reason = s.CharField(required=False)
     # Push-by-name head compare-and-swap: stale_base on publish (including its

@@ -33,7 +33,12 @@ SKILL_READS = {
     "get_skill_usage",
     "get_latest_skill_load",
 }
-SKILL_WRITES = {"publish_skill", "set_skill_label", "update_skill_tags"}
+SKILL_WRITES = {
+    "publish_skill",
+    "set_skill_label",
+    "replace_skill_version_labels",
+    "update_skill_tags",
+}
 SKILLS = SKILL_READS | SKILL_WRITES
 
 
@@ -45,11 +50,11 @@ def required_tool(registry: GeneratedToolRegistry, name: str) -> GeneratedTool:
 
 def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
-    # dev's 136 generated tools, the 13 Skills tools, and the agent,
+    # dev's 136 generated tools, the 14 Skills tools, and the agent,
     # environment, design review, run, RL and epoch tools.
-    assert registry.count() == 249
+    assert registry.count() == 250
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
-    assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
+    assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 4
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
     for name in SKILLS:
         tool = required_tool(registry, name)
@@ -282,8 +287,8 @@ def test_skills_openapi_has_all_routes_and_errors():
         assert {"get", "post", "put", "patch", "delete"}.intersection(
             legacy_paths[path]
         ) == allowed, path
-    assert len(legacy_paths) == 50
-    assert len(paths) == 152
+    assert len(legacy_paths) == 51
+    assert len(paths) == 153
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -295,7 +300,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     assert sum(map(len, authoring_operations.values())) == 39
     assert sum(map(len, workflow_operations.values())) == 24
     assert sum(map(len, native_operations.values())) == 19
-    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 62
+    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 63
     assert (
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )
@@ -528,6 +533,106 @@ def test_set_history_label_through_executor(user, organization, workspace):
         )
     assert error.value.status_code == 409
     assert skill.labels.get(name="history").version_id == versions[1].pk
+
+
+@pytest.mark.django_db
+def test_replace_skill_version_labels_through_executor(user, organization, workspace):
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    tool = required_tool(registry, "replace_skill_version_labels")
+    assert tool.group == "skills"
+    assert tool.request["method"] == "PUT"
+    assert tool.annotations["idempotentHint"] and not tool.annotations["readOnlyHint"]
+    assert set(tool.input_schema["required"]) == {
+        "skill_id",
+        "number",
+        "labels",
+        "expected_release_revision",
+    }
+    assert {"expected_digest", "note"} <= set(tool.input_schema["properties"])
+    versions: list[HubSkillVersion] = []
+    for body, labels in (
+        ("Read the request.", ["staging", "production"]),
+        ("Read the updated instructions.", ["canary"]),
+    ):
+        versions.append(
+            publish_by_name(
+                organization=organization,
+                workspace=workspace,
+                actor=Actor(user=user, api_key=None),
+                files=[
+                    {
+                        "path": "SKILL.md",
+                        "content": (
+                            "---\nname: replace-labels-skill\n"
+                            "description: Use when a workspace needs reusable instructions for reviewing a request.\n"
+                            f"---\n\n{body}\n"
+                        ),
+                    }
+                ],
+                note="",
+                labels=labels,
+                tags=[],
+                acknowledge_warnings=True,
+                # Only the new identity's protected production label needs one.
+                **({"expected_release_revision": 0} if not versions else {}),
+            ).version
+        )
+    skill = versions[0].skill
+    skill.refresh_from_db()
+    revision = skill.release_revision
+    arguments = {"skill_id": str(skill.pk), "number": 2}
+    replaced = executor.execute_sync(
+        tool,
+        {
+            **arguments,
+            "labels": ["staging", "qa"],
+            "expected_release_revision": revision,
+        },
+        context,
+    )
+    assert replaced["version"]["id"] == str(versions[1].pk)
+    assert replaced["labels"] == ["qa", "staging"]
+    assert replaced["added"] == ["qa"]
+    assert replaced["moved"] == [{"label": "staging", "from_version": 1}]
+    assert replaced["removed"] == ["canary"]
+    assert replaced["changed"] is True
+    assert replaced["release_revision"] == revision + 3
+    assert {row.name: row.version.number for row in skill.labels.all()} == {
+        "production": 1,
+        "qa": 2,
+        "staging": 2,
+    }
+    # The same call with the old revision is stale: a structured conflict.
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            tool,
+            {**arguments, "labels": [], "expected_release_revision": revision},
+            context,
+        )
+    assert error.value.status_code == 409
+    assert error.value.data["code"] == "release_conflict"
+    assert error.value.data["detail"] == {"release_revision": revision + 3}
+    # Protected labels are refused outright, and nothing changes.
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            tool,
+            {
+                **arguments,
+                "labels": ["production"],
+                "expected_release_revision": revision + 3,
+            },
+            context,
+        )
+    assert error.value.status_code == 403
+    assert error.value.data["code"] == "protected_labels_not_settable"
+    assert error.value.data["detail"]["protected_labels"] == ["production"]
+    skill.refresh_from_db()
+    assert skill.release_revision == revision + 3
+    assert skill.labels.get(name="production").version_id == versions[0].pk
 
 
 @pytest.mark.django_db

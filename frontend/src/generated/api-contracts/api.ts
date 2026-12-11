@@ -1754,6 +1754,7 @@ import type {
   SkillsHubRemoveLabelRequestApi,
   SkillsHubRestoreRequestApi,
   SkillsHubSetLabelRequestApi,
+  SkillsHubSetVersionLabelsRequestApi,
   SkillsHubTagsRequestApi,
   SkillsHubV11ApplyAssistRequestApi,
   SkillsHubV11AssistInputApi,
@@ -1834,6 +1835,7 @@ import type {
   SkillsUsageResponseApi,
   SkillsVersionDetailResponseApi,
   SkillsVersionInspectionResponseApi,
+  SkillsVersionLabelSetResultResponseApi,
   SkillsVersionPageResponseApi,
   SlackChannelsResponseApi,
   SlackInstallApi,
@@ -75495,6 +75497,114 @@ export const modelHubSkillsVersionsFilesList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse200 = {
+  data: SkillsVersionLabelSetResultResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponseSuccess =
+  modelHubSkillsVersionsLabelsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsVersionsLabelsUpdateResponseError = (
+  | modelHubSkillsVersionsLabelsUpdateResponse400
+  | modelHubSkillsVersionsLabelsUpdateResponse401
+  | modelHubSkillsVersionsLabelsUpdateResponse403
+  | modelHubSkillsVersionsLabelsUpdateResponse404
+  | modelHubSkillsVersionsLabelsUpdateResponse409
+  | modelHubSkillsVersionsLabelsUpdateResponse410
+  | modelHubSkillsVersionsLabelsUpdateResponse413
+  | modelHubSkillsVersionsLabelsUpdateResponse422
+  | modelHubSkillsVersionsLabelsUpdateResponse428
+  | modelHubSkillsVersionsLabelsUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsVersionsLabelsUpdateResponse =
+  | modelHubSkillsVersionsLabelsUpdateResponseSuccess
+  | modelHubSkillsVersionsLabelsUpdateResponseError;
+
+export const getModelHubSkillsVersionsLabelsUpdateUrl = (
+  skillId: string,
+  number: string,
+) => {
+  return `/model-hub/skills/${skillId}/versions/${number}/labels/`;
+};
+
+/**
+ * Make the labels on one version exactly the supplied list, atomically.
+ */
+export const modelHubSkillsVersionsLabelsUpdate = async (
+  skillId: string,
+  number: string,
+  skillsHubSetVersionLabelsRequestApi: SkillsHubSetVersionLabelsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsVersionsLabelsUpdateResponse> => {
+  return apiMutator<modelHubSkillsVersionsLabelsUpdateResponse>(
+    getModelHubSkillsVersionsLabelsUpdateUrl(skillId, number),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsHubSetVersionLabelsRequestApi),
     },
   );
 };

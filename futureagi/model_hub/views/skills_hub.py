@@ -625,6 +625,19 @@ class SkillLabelsView(SkillsView):
         return self.output(request, s.LabelOut, rows, many=True)
 
 
+class SkillVersionLabelsView(SkillsView):
+    @contract(s.VersionLabelSetResult, body=s.SetVersionLabelsRequest)
+    def put(self, request, skill_id, number):
+        """Make the labels on one version exactly the supplied list, atomically."""
+        result = labels.replace_version_labels(
+            skill=self.skill(request, skill_id),
+            actor=self.actor(request),
+            version_number=number,
+            **request.validated_data,
+        )
+        return self.output(request, s.VersionLabelSetResult, result)
+
+
 class SkillLabelView(SkillsView):
     @contract(s.LabelOut, body=s.SetLabelRequest)
     def put(self, request, skill_id, label):

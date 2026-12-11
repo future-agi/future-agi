@@ -309,6 +309,137 @@ def test_push_idempotency_and_api_key_attribution(
         assert key.hub_skill_versions.get().pk == uuid.UUID(first["version"]["id"])
 
 
+def test_replace_version_labels_route_shape_history_and_actor(
+    client, credentials, hub_skill, publish_skill, make_skill_files
+):
+    publish_skill(hub_skill, labels=["staging"])
+    publish_skill(
+        hub_skill, files=make_skill_files(body="Next procedure"), labels=["canary"]
+    )
+    hub_skill.refresh_from_db()
+    revision = hub_skill.release_revision
+    version = hub_skill.versions.get(number=2)
+    path = BASE + str(hub_skill.pk) + "/"
+    body = result(
+        client.put(
+            path + "versions/2/labels/",
+            {
+                "labels": ["staging", "qa"],
+                "expected_release_revision": revision,
+                "expected_digest": version.digest,
+                "note": "Tidy up",
+            },
+            format="json",
+        )
+    )
+    assert body == {
+        "version": {
+            "id": str(version.pk),
+            "number": 2,
+            "digest": version.digest,
+        },
+        "labels": ["qa", "staging"],
+        "added": ["qa"],
+        "moved": [{"label": "staging", "from_version": 1}],
+        "removed": ["canary"],
+        "unchanged": [],
+        "release_revision": revision + 3,
+        "changed": True,
+    }
+    listed = result(client.get(path + "labels/"))
+    assert {row["name"]: row["version"] for row in listed} == {"qa": 2, "staging": 2}
+    key = credentials[1]
+    for label, from_version, to_version in (("staging", 1, 2), ("canary", 2, None)):
+        latest = result(client.get(path + "labels/history/", {"label": label}))[
+            "results"
+        ][0]
+        assert (latest["from_version"], latest["to_version"]) == (
+            from_version,
+            to_version,
+        )
+        assert latest["note"] == "Tidy up"
+        assert latest["actor"]["kind"] == ("api_key" if key else "user")
+        assert latest["actor"]["id"] == str(key.pk if key else hub_skill.created_by_id)
+    # The same list again is a no-op: nothing is written and the revision holds.
+    again = result(
+        client.put(
+            path + "versions/2/labels/",
+            {"labels": ["staging", "qa"], "expected_release_revision": revision + 3},
+            format="json",
+        )
+    )
+    assert again["changed"] is False and again["unchanged"] == ["qa", "staging"]
+    assert again["release_revision"] == revision + 3
+
+
+def test_replace_version_labels_refusals_write_nothing(
+    client, hub_skill, publish_skill, make_skill_files
+):
+    publish_skill(hub_skill, labels=["production"])
+    publish_skill(
+        hub_skill, files=make_skill_files(body="Next procedure"), labels=["canary"]
+    )
+    hub_skill.protected_label_names = ["production"]
+    hub_skill.save(update_fields=["protected_label_names"])
+    hub_skill.refresh_from_db()
+    revision = hub_skill.release_revision
+    valid = {"expected_release_revision": revision}
+
+    def put(payload, number=2):
+        return client.put(
+            BASE + str(hub_skill.pk) + f"/versions/{number}/labels/",
+            payload,
+            format="json",
+        )
+
+    refused = put({**valid, "labels": ["production"]})
+    assert refused.status_code == 403
+    assert refused.data["code"] == "protected_labels_not_settable"
+    assert refused.data["detail"] == {
+        "protected_labels": ["production"],
+        "release_revision": revision,
+    }
+    stale = put({"labels": ["qa"], "expected_release_revision": revision + 1})
+    assert stale.status_code == 409 and stale.data["code"] == "release_conflict"
+    assert stale.data["detail"] == {"release_revision": revision}
+    digest = put({**valid, "labels": ["qa"], "expected_digest": "sha256:" + "0" * 64})
+    assert digest.status_code == 409 and digest.data["code"] == "candidate_changed"
+    missing_version = put({**valid, "labels": ["qa"]}, number=9)
+    assert missing_version.status_code == 404
+    assert missing_version.data["code"] == "version_not_found"
+    # A missing revision is a validation error over HTTP; 428 is the service's.
+    too_many = [f"label-{index:02}" for index in range(21)]
+    for payload, status, code in (
+        ({"labels": ["qa"]}, 400, "invalid_selector"),
+        ({"labels": ["qa"], "expected_release_revision": -1}, 400, "invalid_selector"),
+        ({**valid, "labels": ["qa"], "extra": 1}, 400, "invalid_selector"),
+        (valid, 400, "invalid_label"),
+        ({**valid, "labels": "qa"}, 400, "invalid_label"),
+        ({**valid, "labels": ["latest"]}, 400, "invalid_label"),
+        ({**valid, "labels": ["Bad"]}, 400, "invalid_label"),
+        ({**valid, "labels": ["qa", "qa"]}, 400, "invalid_label"),
+        ({**valid, "labels": too_many}, 400, "invalid_label"),
+        ({**valid, "labels": ["qa"], "note": "n" * 501}, 413, "payload_too_large"),
+    ):
+        response = put(payload)
+        assert response.status_code == status, (payload, response.data)
+        assert response.data["code"] == code, (payload, response.data)
+    pointers = {
+        row.name: row.version.number
+        for row in hub_skill.labels.select_related("version")
+    }
+    assert pointers == {"production": 1, "canary": 2}
+    assert hub_skill.label_events.count() == 2
+    hub_skill.refresh_from_db()
+    assert hub_skill.release_revision == revision
+    # An agent context is not a leaf skill, so its id is unknown to this route.
+    HubSkill.no_workspace_objects.filter(pk=hub_skill.pk).update(
+        kind=HubSkill.Kind.AGENT_CONTEXT
+    )
+    hidden = put({**valid, "labels": ["qa"]})
+    assert hidden.status_code == 404 and hidden.data["code"] == "skill_not_found"
+
+
 def test_push_without_tags_keeps_existing_tags(client, make_skill_files):
     files = make_skill_files()
     first = result(
@@ -986,6 +1117,7 @@ SCOPED = [
     ("post", "versions/1/restore/", {}),
     ("get", "compare/", {"from": 1, "to": 1}),
     ("get", "labels/", {}),
+    ("put", "versions/1/labels/", {"labels": [], "expected_release_revision": 0}),
     ("put", "labels/production/", {"version": 1}),
     ("delete", "labels/production/", {}),
     ("get", "labels/history/", {}),
@@ -1103,6 +1235,7 @@ ALL_VIEWS = [
     (views.SkillRestoreView, "post"),
     (views.SkillCompareView, "get"),
     (views.SkillLabelsView, "get"),
+    (views.SkillVersionLabelsView, "put"),
     (views.SkillLabelView, "put"),
     (views.SkillLabelView, "delete"),
     (views.SkillLabelHistoryView, "get"),

@@ -16091,6 +16091,7 @@ export interface SkillsHubConflictDetailApi {
   revision?: number;
   updated_at?: string | null;
   release_revision?: number;
+  protected_labels?: string[];
   retry_at?: string | null;
   /** @minLength 1 */
   reason?: string;
@@ -24070,6 +24071,52 @@ export interface SkillsHubFileChunkApi {
 export interface SkillsFileChunkResponseApi {
   status: boolean;
   result: SkillsHubFileChunkApi;
+}
+
+export interface SkillsHubSetVersionLabelsRequestApi {
+  /**
+   * The complete list of labels this version should have.
+   * @maxItems 20
+   */
+  labels: string[];
+  /** @minimum 0 */
+  expected_release_revision: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  expected_digest?: string;
+  /** @maxLength 500 */
+  note?: string;
+}
+
+export type SkillsHubVersionLabelSetResultApiVersion = {
+  id: string;
+  number: number;
+  /** @minLength 1 */
+  digest: string;
+};
+
+export type SkillsHubVersionLabelSetResultApiMovedItem = {
+  /** @minLength 1 */
+  label: string;
+  from_version: number;
+};
+
+export interface SkillsHubVersionLabelSetResultApi {
+  version: SkillsHubVersionLabelSetResultApiVersion;
+  labels: string[];
+  added: string[];
+  moved: SkillsHubVersionLabelSetResultApiMovedItem[];
+  removed: string[];
+  unchanged: string[];
+  release_revision: number;
+  changed: boolean;
+}
+
+export interface SkillsVersionLabelSetResultResponseApi {
+  status: boolean;
+  result: SkillsHubVersionLabelSetResultApi;
 }
 
 export interface SkillsHubRestoreRequestApi {

@@ -52,6 +52,11 @@ urlpatterns = [
         name="skills-restore",
     ),
     path(
+        "<uuid:skill_id>/versions/<int:number>/labels/",
+        views.SkillVersionLabelsView.as_view(),
+        name="skills-version-labels",
+    ),
+    path(
         "<uuid:skill_id>/compare/",
         views.SkillCompareView.as_view(),
         name="skills-compare",
