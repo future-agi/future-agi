@@ -95,6 +95,16 @@ _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 # fec0::/10 is IPv6 site-local (deprecated by RFC 3879, still routed inside some
 # networks). Not covered by ipaddress.is_private/is_reserved either.
 _IPV6_SITE_LOCAL_NETWORK = ipaddress.ip_network("fec0::/10")
+# IPv6 special ranges kept non-public across Python versions (RFC 9637
+# 3fff::/20 is absent from Python 3.11's ipaddress tables).
+_IPV6_SPECIAL_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "fe00::/9",
+        "2001:db8::/32",
+        "3fff::/20",
+    )
+)
 # Metadata endpoints by name, for callers that refuse them before any lookup.
 METADATA_HOSTNAMES = frozenset(
     {
@@ -194,6 +204,7 @@ def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPCl
         or ip.is_reserved
         or ip in _CGNAT_NETWORK
         or ip in _IPV6_SITE_LOCAL_NETWORK
+        or any(ip in net for net in _IPV6_SPECIAL_PRIVATE_NETWORKS)
     ):
         return IPClass.PRIVATE
     return IPClass.PUBLIC
