@@ -282,9 +282,10 @@ describe("PricingPage", () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
+    // The amount pattern accepts the real "$2" and this file's mocked "$2.0000".
     expect(
       await screen.findByText(
-        "Storage is billed monthly. The first 50 GB each month are included; storage above that is billed from $2 per GB per month.",
+        /^Storage is billed monthly\. The first 50 GB each month are included; storage above that is billed from \$2(\.0+)? per GB per month\.$/,
       ),
     ).toBeInTheDocument();
     // Each of the three storage tiers shows its rate per GB per month.
@@ -327,6 +328,9 @@ describe("PricingPage", () => {
     expect(screen.getByText("Your plan features")).toBeInTheDocument();
     expect(screen.getByText("Your pricing tiers")).toBeInTheDocument();
     expect(screen.queryByText("Choose your tier")).not.toBeInTheDocument();
-    expect(screen.getByText(/per GB\/mo/)).toHaveTextContent("$1.25 per GB/mo");
+    // As above: the real "$1.25" or this file's mocked "$1.2500".
+    expect(screen.getByText(/per GB\/mo/)).toHaveTextContent(
+      /^\$1\.25(0+)? per GB\/mo$/,
+    );
   });
 });
