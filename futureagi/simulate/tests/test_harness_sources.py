@@ -914,6 +914,53 @@ def test_second_import_before_save_generates_into_the_draft_bundle_and_saves(
     }
 
 
+def test_evaluator_only_import_is_stored_without_generating_scenarios(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-evaluator-only")
+    http, prepared, accept_args = _prepare_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+    # "Make approved source facts visible to the tested agent" turned off.
+    accept_args["review"]["reference_reviews"][0]["audience"]["tested_agent"] = False
+
+    accepted = harness_sources.accept_source_import(http, environment, **accept_args)
+
+    # Stored as before: the draft pins the snapshot with its evaluator-only facts.
+    assert accepted["draft"]["revision"] == 1
+    run = SimpleNamespace(
+        environment_id=environment.id,
+        organization_id=environment.organization_id,
+        workspace_id=workspace.id,
+        environment_version=drafts.fresh_draft(environment, "environment"),
+    )
+    resolved = harness_sources.resolve_evaluator_sources(run)
+    assert resolved["snapshot_digest"] == accepted["snapshot_digest"]
+    assert b"reference 1" in harness_sources._canonical(resolved)
+    review = reviews.get_review(http, prepared["import_ref"])
+    assert review["state"] == "accepted"
+    assert review["preview"]["sources"][0]["visibility"] == "evaluator_only"
+    assert review["scenario_generation"] is None
+    # Accepting it again queues nothing either.
+    again = harness_sources.accept_source_import(http, environment, **accept_args)
+    assert again["draft"] == accepted["draft"]
+    # No generation was queued, so none runs on facts the agent cannot see.
+    assert not reviews.HarnessSourceScenarioGeneration.objects.filter(
+        review__owner=environment
+    ).exists()
+    with pytest.raises(HostedHarnessError) as skipped:
+        harness_source_generation.state_for_request(http, prepared["import_ref"])
+    assert skipped.value.code == "source_generation_not_found"
+    assert "visible to the tested agent" in skipped.value.message
+
+    # An import the tested agent sees still queues its generation.
+    visible = _import_reference(
+        storage, source_processor, environment, user, workspace, "faq.txt"
+    )
+    assert visible.state == "queued"
+
+
 def _edit_scenarios(environment, user, processor):
     """A Scenarios-tab edit: never resealed, so no bundle carries the edited suite."""
     first, *rest = versions.suite_documents(drafts.edit_sides(environment)["suite"])
