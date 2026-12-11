@@ -9094,6 +9094,13 @@ class TestEvaluationTemplateAPIView(APIView):
                     f"Unsupported template_type: {template_type}"
                 )
 
+            # This route names no call. A call_context sent in the mapping, the
+            # config or the logged top-level mapping reaches the judge or the
+            # usage log through run_eval_func, so each is served with no URL.
+            mappings = without_call_context_urls(mappings)
+            config = without_call_context_urls(config)
+            config["config"] = without_call_context_urls(config.get("config"))
+
             if eval_template is None:
                 template_config = dict(config.get("config", {}) or {})
                 template_config.setdefault("eval_type_id", eval_id)

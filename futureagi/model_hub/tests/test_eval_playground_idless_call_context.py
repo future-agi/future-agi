@@ -11,6 +11,11 @@ A call context sent in the mapping or the config names no call either. On
 all three routes, and in a composite child's link config, it reaches the
 judge and the usage log the same way, checked on the keyword arguments the
 judge is run with.
+
+The eval template test route never names a call. A call context sent in its
+mapping reaches the judge and the usage log the same way. One sent in its
+config, or in the top-level mapping it does not run with, is not among the
+judge's keyword arguments, so it is checked in the usage log.
 """
 
 import json
@@ -37,6 +42,8 @@ pytestmark = pytest.mark.django_db
 COMPOSITE_ROUTES = ("saved", "adhoc")
 # Where a call context is sent below the top level of a run.
 MAPPED_PLACES = ("mapping", "config")
+# The template test route also logs a top-level mapping it does not run with.
+TEMPLATE_TEST_PLACES = (*MAPPED_PLACES, "top-level-mapping")
 # No required keys, so the inputs reach the judge as sent.
 JUDGED_CONFIG = {"output": "Pass/Fail", "eval_type_id": "CustomPromptEvaluator"}
 # No id, a null id and a blank id each name no call.
@@ -591,3 +598,76 @@ def test_a_composite_run_hands_the_judge_no_mapped_call_context_with_a_url_key(
 
     assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
     _composite_mapping_kept_with_no_url(composite_run, route)
+
+
+# --- The eval template test route, run up to the judge -----------------------
+
+
+@pytest.fixture
+def template_test_run(auth_client):
+    """Post an eval template test run with ``body`` as its mapping and config;
+    the route never names a call."""
+
+    def post(body):
+        response = auth_client.post(
+            "/model-hub/test-evaluation/",
+            {
+                "name": "idless-context-template-test",
+                "template_type": "Llm",
+                "output_type": "Pass/Fail",
+                "criteria": "Grade the call",
+                "model": "gpt-4o-mini",
+                **body,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        return response
+
+    return post
+
+
+def _template_test_sent_in(place, context):
+    """A template test run's mapping and config, with ``context`` as the call
+    context sent in ``place``: the mapping it runs with (inside its config),
+    its config with that mapping empty, or its top-level mapping."""
+    return {
+        "mapping": {"config": {"mapping": {"call_context": context}}},
+        "config": {"config": {"mapping": {}, "call_context": context}},
+        "top-level-mapping": {"mapping": {"call_context": context}, "config": {}},
+    }[place]
+
+
+def _template_test_context(place, run_kwargs, logged):
+    """The call context sent in ``place`` as handed on: to the judge from the
+    mapping the route runs with, otherwise as written to the usage log."""
+    if place == "mapping":
+        return run_kwargs["call_context"]
+    key = "config" if place == "config" else "mapping"
+    return json.loads(logged)[key]["call_context"]
+
+
+@pytest.mark.parametrize("place", TEMPLATE_TEST_PLACES)
+def test_a_template_test_run_hands_on_a_mapped_call_context_with_no_url(
+    judge, template_test_run, call_execution, place
+):
+    template_test_run(
+        _template_test_sent_in(place, _id_less_context(call_execution, {}))
+    )
+
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    context = _template_test_context(place, run_kwargs, judge.logged[0])
+    _assert_recording_fields_hold_no_recording(context)
+    _assert_fields_without_a_url_are_kept(context)
+
+
+@pytest.mark.parametrize("place", TEMPLATE_TEST_PLACES)
+def test_a_template_test_run_hands_on_no_mapped_call_context_with_a_url_key(
+    judge, template_test_run, call_execution, place
+):
+    context = _url_key_context(call_execution, "top-level-key")
+
+    template_test_run(_template_test_sent_in(place, context))
+
+    assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
+    assert "call_context" not in judge.logged[0]
