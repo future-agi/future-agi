@@ -44,7 +44,7 @@ describe("usePromptStreamUrl", () => {
     expect(streamUrl()).toBe("wss://api.example.test/ws/prompt-stream/");
   });
 
-  it("is empty without a signed-in user, so callers fall back to polling", () => {
+  it("is empty without a signed-in user", () => {
     mocks.auth = { user: null };
 
     expect(streamUrl()).toBe("");

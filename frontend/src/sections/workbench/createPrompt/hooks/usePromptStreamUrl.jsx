@@ -5,8 +5,8 @@ import { SS_KEY_WORKSPACE_ID } from "src/utils/sessionKeys";
 
 /**
  * The URL carries no credential: runPromptOverSocket sends the access token in
- * the subprotocol offer. An empty string (no signed-in user) makes callers fall
- * back to HTTP polling.
+ * the subprotocol offer. Without a signed-in user the URL is an empty string;
+ * WorkbenchProvider's runPromptTemplate then falls back to HTTP polling.
  *
  * @returns {string} - Full WebSocket URL
  */
