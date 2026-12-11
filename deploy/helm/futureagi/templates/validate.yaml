@@ -322,7 +322,7 @@ address. */ -}}
 {{- if hasKey ($v.fiCollector.extraEnv | default dict) "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" -}}
 {{- $errors = append $errors "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render the seen store's Redis password as a plain value: put it in a Secret and set fiCollector.trajectory.seenRedis.existingSecret and passwordKey" -}}
 {{- end -}}
-{{- if regexMatch "^([A-Za-z][A-Za-z0-9+.-]*://)?[^/?#]*@" (dig "seenRedis" "address" "" $traj | toString | trim) -}}
+{{- if regexMatch "^([A-Za-z][A-Za-z0-9+.-]*:)?(//)?[^/?#]*@" (dig "seenRedis" "address" "" $traj | toString | trim) -}}
 {{- $errors = append $errors "fiCollector.trajectory.seenRedis.address carries a user or password (an @ before the host), which would render as a plain value: keep only the host, port and database there and put the password in the Secret named by fiCollector.trajectory.seenRedis.existingSecret" -}}
 {{- end -}}
 {{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}

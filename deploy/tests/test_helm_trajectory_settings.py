@@ -328,7 +328,8 @@ class ChartRendersTheStoreDormant(unittest.TestCase):
 
     def test_seen_redis_password_is_refused_as_a_plain_value(self):
         # Only seenRedis.existingSecret may carry the password: extraEnv and
-        # user info in the address are refused, with or without a scheme.
+        # user info in the address are refused, with a scheme, without one
+        # and scheme-relative.
         for args, message in (
             (
                 (
@@ -348,6 +349,13 @@ class ChartRendersTheStoreDormant(unittest.TestCase):
                 (
                     "--set-string",
                     "fiCollector.trajectory.seenRedis.address=user@r:6379",
+                ),
+                "fiCollector.trajectory.seenRedis.address carries a user or password",
+            ),
+            (
+                (
+                    "--set-string",
+                    "fiCollector.trajectory.seenRedis.address=//u:x@r:6379",
                 ),
                 "fiCollector.trajectory.seenRedis.address carries a user or password",
             ),
