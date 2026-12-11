@@ -61,6 +61,8 @@ type Fact = { project: Project; person?: Person; session: string; sessionId: str
   attributes: OtlpAttributes; seeded: SeededTrace; rootName: string };
 type Case = { name: string; leaf: Leaf; codes: string[] };
 const ordered = <T>(rows: T[]) => [...rows].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x)
+  ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
 const canonicalLeaf = (column: string, type: string, op: string, value: unknown, custom = false,
   valueTypes?: string[]): Leaf => ({ column_id: column,
   property_id: custom ? `custom_attribute:${column}` : `system_attribute:users:${column === 'user_id' ? 'user' : column}`,
@@ -111,6 +113,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
   const catalogRequests: { path: string; status: number; query: Wire; scope: unknown; body: unknown }[] = [];
   const catalogErrors: string[] = [], catalogPending: Promise<void>[] = [];
   const capabilityFailures: { name: string; error: string }[] = [];
+  const chains: { label: string; pages: number; degraded: number; heads?: number }[] = [];
   const minted: { owner: ScopeActor; id: string; enabled: boolean }[] = [];
   const requestContext = await request.newContext();
   let context: BrowserContext | undefined;
@@ -154,8 +157,12 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     let cursor: string | undefined;
     for (let n = 0; n < 16; n++) {
       const r = await read<UserPage>(actor, USERS, { ...body, ...(cursor ? { cursor } : {}) }, method);
+      // A page its wall stopped is published degraded with exact rows and a signed checkpoint
+      // (users_matching_walk, UsersListManager._read_cursor_page); the grid continues from
+      // next_cursor (loadExactListPage). Follow it, never re-read: the chain must end complete (below).
+      const resumable = r.result.query_status === 'degraded' && r.result.has_more === true && !!r.result.next_cursor;
       expect([r.result.query_complete, r.result.query_status, r.result.query_exact, r.result.ordering_exact])
-        .toEqual([true, 'complete', true, true]);
+        .toEqual(resumable ? [false, 'degraded', true, true] : [true, 'complete', true, true]);
       pages.push(r);
       if (!r.result.has_more) { expect(r.result.next_cursor).toBeNull(); break; }
       expect(r.result.next_cursor).toBeTruthy();
@@ -559,6 +566,8 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     if (runs('api')) await test.step('check 3: finite exact Users filter and pagination matrix', async () => {
       const matrix = cases.map(c => () => gate(`API ${c.name}`, async () => {
         const result = await userPages(scopes.member, userBody(p1, [c.leaf]));
+        chains.push({ label: `API ${c.name}`, pages: result.pages.length,
+          degraded: result.pages.filter(p => p.result.query_status === 'degraded').length });
         expect(userIds(result.rows), c.name).toEqual(expectedIds(byCodes(c.codes)));
       }));
       const tail = async () => {
@@ -921,20 +930,54 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
           return latest ? (JSON.parse(String(latest.query.filters)) as Leaf[])
             .find(leaf => leaf.column_id === field)?.filter_config : undefined;
         }, { timeout: UI_READY }).toEqual(config);
-        const last = captured.at(-1)!; expect(last.status).toBe(200);
-        const leaf = (JSON.parse(String(last.query.filters)) as Leaf[]).find(l => l.column_id === field)!;
+        // UsersGrid -> loadExactListPage continues a wall-stopped page (has_more, fewer rows than
+        // page_size) with cursor = its next_cursor and shows the union of the hops
+        // (listCursorPagination.js:401-402, :532-539, :668-672, :1031-1056). `captured` is in
+        // body-completion order, so hops link by cursor only, from the final query's
+        // cursor-less first page. The test never re-reads, refreshes or presses "Continue search":
+        // a chain the grid pauses never ends, and that poll timeout is fatal.
+        const sameConfig = (x: (typeof captured)[number]) => canonical((JSON.parse(String(x.query.filters)) as Leaf[])
+          .find(l => l.column_id === field)?.filter_config) === canonical(config);
+        const chain = () => {
+          const heads = captured.filter(x => !x.query.cursor && sameConfig(x));
+          const links = heads.slice(-1);
+          for (let hop: (typeof captured)[number] | undefined = links[0]; hop?.body?.result?.has_more === true;) {
+            const prev: (typeof captured)[number] = hop;
+            hop = captured.find(x => !links.includes(x) && x.query.cursor === prev.body.result.next_cursor);
+            if (hop) links.push(hop);
+          }
+          return { heads: heads.length, links };
+        };
+        await expect.poll(() => { const { links } = chain();
+          return links.length > 0 && links.at(-1)!.body?.result?.has_more !== true; }, { timeout: UI_READY }).toBe(true);
+        const { heads, links } = chain(), first = links[0], last = links.at(-1)!;
+        chains.push({ label: `UI ${c.name}`, heads, pages: links.length,
+          degraded: links.filter(x => x.body?.result?.query_status === 'degraded').length });
+        const leaf = (JSON.parse(String(first.query.filters)) as Leaf[]).find(l => l.column_id === field)!;
         expect(leaf.property_id).toBe(c.leaf.property_id); expect(leaf.filter_config).toEqual(config);
-        expect(last.query.project_id ?? '').toBe(project?.id ?? '');
+        expect(first.query.project_id ?? '').toBe(project?.id ?? '');
         const expected = expectedIds(expectedPeople);
         expect(expected.length).toBeLessThanOrEqual(25);
-        expect(Number(last.query.page_size)).toBe(25);
-        // This finite fixture fits one UI page. An incomplete empty chunk is
-        // not zero matches, even if a separately replayed API query is green.
-        expect(last.body.result).toMatchObject({ query_complete: true, query_status: 'complete',
-          query_exact: true, ordering_exact: true, has_more: false, next_cursor: null });
-        expect(userIds(last.body.result.table), `UI captured ${c.name}`).toEqual(expected);
-        const { cursor, ...freshQuery } = last.query;
-        expect(userIds((await userPages(uiActor, freshQuery)).rows)).toEqual(expected);
+        // This finite fixture fits one UI page. Every hop must be exact; only the terminal hop may
+        // claim completeness, and an incomplete chunk is never zero matches.
+        for (const x of links) {
+          expect(x.status).toBe(200);
+          expect(Number(x.query.page_size)).toBe(25);
+          expect([x.body.result.query_complete, x.body.result.query_status, x.body.result.query_exact, x.body.result.ordering_exact])
+            .toEqual(x === last ? [true, 'complete', true, true] : [false, 'degraded', true, true]);
+        }
+        expect(last.body.result).toMatchObject({ has_more: false, next_cursor: null });
+        // The grid shows the union of the hops; the oracle is compared with that union.
+        const rows = links.flatMap(x => x.body.result.table);
+        expect(new Set(rows.map(r => `${r.project_id}:${r.end_user_id}`)).size).toBe(rows.length);
+        expect(userIds(rows), `UI captured ${c.name}`).toEqual(expected);
+        // A continuation names its page by cursor only, as the grid's does, so the replay
+        // drops the first page's index along with any cursor.
+        const { cursor, current_page_index, ...freshQuery } = first.query;
+        const replay = await userPages(uiActor, freshQuery);
+        chains.push({ label: `UI replay ${c.name}`, pages: replay.pages.length,
+          degraded: replay.pages.filter(p => p.result.query_status === 'degraded').length });
+        expect(userIds(replay.rows)).toEqual(expected);
         await expect.poll(visibleUserIds, { timeout: UI_READY }).toEqual(expected);
       } finally { page.off('response', listener); await Promise.all(pending); await attach(`ui-${c.name}`, { captured, errors }); }
     };
@@ -1150,7 +1193,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       const disabled = await scopes.send(k.owner, 'POST', DISABLE, { key_id: k.id });
       expect(disabled.status).toBe(200); k.enabled = false;
     }
-    await attach('obs007-receipts', { prefix, receipts, capabilityFailures, keys: minted.map(k => ({ id: k.id, enabled: k.enabled })),
+    await attach('obs007-receipts', { prefix, receipts, capabilityFailures, chains, keys: minted.map(k => ({ id: k.id, enabled: k.enabled })),
       limitations: [...scopes.limitations, 'Explicit scope only; stale workspace/sidebar cache is not qualified',
         'End-user CRUD, historical corrections, population graphs, export and positive ERROR status remain separate release gates',
         'Literal OTLP null unavailable; missing keys cover null predicates; no serving, model or paid executions'] });

@@ -265,7 +265,13 @@ export default function ChatCallDrawer({
     callDetail?.durationS != null
       ? callDetail.durationS * 1000
       : task.durationMs;
-  const turnCount = stats.turnCount ?? task.turns;
+  const rawTurnCount = stats.turnCount ?? task.turns;
+  const turnCount =
+    rawTurnCount > 0
+      ? rawTurnCount
+      : rawTurnCount === 0 && turns.length > 0
+        ? turns.length
+        : null;
   const tokens = callDetail?.tokens ?? task.tokens;
   const talkRatio =
     stats.aiPct != null && stats.userPct != null
@@ -284,7 +290,10 @@ export default function ChatCallDrawer({
   const cuaActionCount = visualEvidence?.step_count ?? cuaSteps.length;
   const cuaGuards = visualEvidence?.cua_guards || {};
   const cuaBlockedAttempts = Math.max(
-    (cuaGuards.cdp_blocked_count || 0) + (cuaGuards.egress_blocked_count || 0),
+    (cuaGuards.cdp_blocked_count || 0) +
+      (cuaGuards.egress_blocked_count || 0) +
+      (cuaGuards.write_blocked_count || 0) +
+      (cuaGuards.ssrf_blocked_count || 0),
     Array.isArray(cuaGuards.blocked_actions)
       ? cuaGuards.blocked_actions.length
       : 0,

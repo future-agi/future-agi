@@ -1,12 +1,12 @@
 import PropTypes from "prop-types";
-import ActorField from "./ActorField";
 import { ACTORS_COPY } from "./actors.constants";
 import { ACTOR_FORM_SHAPE, OPTIONS_SHAPE } from "./actors.shapes";
 import { fallbackActs, fallbackKey, parsedArguments } from "./actorUtils";
+import { FieldToken, Problems, Sentence, Step, Words } from "./ActorSentence";
 
 const F = ACTORS_COPY.worldActors.form;
 
-// How long the world waits for them and what happens when they don't answer.
+// If they go quiet: how long the world waits for them and what happens when they don't answer.
 export default function ActorFallbackFields({
   form,
   actor,
@@ -16,7 +16,8 @@ export default function ActorFallbackFields({
   const fallbackOptions = [
     ...fallbackWords.map((one) => ({
       value: fallbackKey({ kind: one.value, value: one.value }),
-      label: one.label,
+      // "Nothing happens" reads "then nothing happens" in the sentence.
+      label: one.label.charAt(0).toLowerCase() + one.label.slice(1),
     })),
     ...form.value("permitted").map((id) => ({
       value: fallbackKey({ kind: "action", value: id }),
@@ -32,26 +33,58 @@ export default function ActorFallbackFields({
     acts && parsedArguments(form.value("fallback_arguments")) === null
       ? F.fallbackArgumentsWrong
       : "";
-  const field = (name, label, extra = {}) => (
-    <ActorField form={form} name={name} label={label} {...extra} />
-  );
+  // 0 waits as long as the call lasts, as empty does.
+  const timeout = form.value("timeout");
   return (
-    <>
-      {field("timeout", F.timeout, {
-        type: "number",
-        helperText: F.timeoutHelp,
-        inputProps: { min: 0 },
-      })}
-      {field("fallback", F.fallback, {
-        options: fallbackOptions,
-        startLabel: actor.fallback.label,
-      })}
-      {acts &&
-        field("fallback_arguments", F.fallbackArguments, {
-          error: Boolean(argumentsWrong || form.problems.fallback_arguments),
-          helperText: argumentsWrong || F.fallbackArgumentsHelp,
-        })}
-    </>
+    <Step n={3} label={F.ifQuiet}>
+      <Sentence>
+        <Words>{F.worldWaits}</Words>
+        <FieldToken
+          form={form}
+          name="timeout"
+          label={F.timeout}
+          type="number"
+          suffix={F.secondsSuffix}
+          emptyLabel={F.asLongAsCall}
+          helper={F.timeoutHelp}
+          inputProps={{ min: 0 }}
+          {...(Number(timeout) === 0 && String(timeout ?? "") !== ""
+            ? { shownAs: F.asLongAsCall }
+            : {})}
+        />
+        <Words>{F.thenWord}</Words>
+        <FieldToken
+          form={form}
+          name="fallback"
+          label={F.fallback}
+          options={fallbackOptions}
+          startLabel={actor.fallback.label}
+          sentenceCase={false}
+          width={320}
+        />
+        {acts && (
+          <>
+            <Words>{F.takenWithWord}</Words>
+            <FieldToken
+              form={form}
+              name="fallback_arguments"
+              label={F.fallbackArguments}
+              emptyLabel={F.itsOwnValues}
+              placeholder={F.argumentsPlaceholder}
+              helper={F.fallbackArgumentsHelp}
+              danger={Boolean(argumentsWrong)}
+              mono
+            />
+          </>
+        )}
+        <Words>.</Words>
+      </Sentence>
+      <Problems
+        form={form}
+        names={["timeout", "fallback", "fallback_arguments"]}
+        extra={[argumentsWrong]}
+      />
+    </Step>
   );
 }
 

@@ -15,7 +15,8 @@ from urllib.parse import urlencode
 
 import structlog
 from django.db import DatabaseError, connection, models, transaction
-from django.db.models import Avg, Count, Max, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Avg, Count, Max, OuterRef, Prefetch, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -29,8 +30,13 @@ from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
 from model_hub.models.api_key import ApiKey
-from model_hub.models.develop_dataset import Cell, Column, Row
+from model_hub.models.develop_dataset import Column, Row
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.selectors.error_localizer import (
+    get_error_localizer_state_by_eval_config_for_calls,
+    list_error_localizer_tasks_for_call_executions,
+)
+from model_hub.services.error_localizer_service import error_localizer_enabled
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -166,6 +172,7 @@ from simulate.services.call_rerun import (
     reread_under_lock,
     restore_eval_only_rerun_state,
 )
+from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
     resolve_eval_groups,
@@ -258,19 +265,15 @@ from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.sql_query import (
     get_combined_call_executions_and_snapshots_count_query,
     get_combined_call_executions_and_snapshots_query,
-    get_kpi_eval_metrics_query,
     get_kpi_metrics_query,
-)
-from simulate.utils.test_execution import (
-    DEFAULT_CHAT_SIM_COL,
-    DEFAULT_VOICE_SIM_COL,
-    LEGACY_SIM_COLUMN_ID_MAP,
 )
 from simulate.utils.test_execution_utils import (
     TestExecutionUtils,
-    build_eval_column,
-    reconcile_eval_column_order,
-    reconcile_scenario_column_order,
+    build_call_detail_page_context,
+    collect_execution_eval_outputs,
+    repair_execution_column_order,
+    resolve_execution_agent_type,
+    visible_transcripts_prefetch,
 )
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.ee_gates import strip_turing_from_config_options
@@ -302,6 +305,7 @@ _RUN_TEST_LIST_WALL_MS = app_settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 _RUN_TEST_READ_MAX_RESPONSE_UNITS = (
     app_settings.INTERACTIVE_READ_DEFAULT_MAX_RESPONSE_UNITS
 )
+RUN_CALL_EXECUTIONS_MAX_LIMIT = 500
 
 
 class RunTestReadLimitExceeded(RuntimeError):
@@ -337,6 +341,53 @@ def _ensure_run_test_response_bounded(value):
             remaining -= 4 * len(str(item)) + 2
         if remaining < 0:
             raise RunTestReadLimitExceeded
+
+
+def _filter_run_test_list(
+    queryset: models.QuerySet[RunTest], query_data: dict[str, Any]
+) -> models.QuerySet[RunTest]:
+    simulation_type = query_data.get("simulation_type")
+    if simulation_type:
+        queryset = queryset.filter(source_type=simulation_type)
+    prompt_template_id = query_data.get("prompt_template_id")
+    if simulation_type == RunTest.SourceTypes.PROMPT and prompt_template_id:
+        queryset = queryset.filter(prompt_template_id=prompt_template_id)
+
+    if search := query_data.get("search", "").strip():
+        pattern = rf"(?i){re.escape(search)}"
+        queryset = queryset.filter(
+            Q(name__regex=pattern) | Q(agent_definition__agent_name__regex=pattern)
+        )
+
+    agent_type = query_data.get("agent_type")
+    if agent_type is None:
+        return queryset
+
+    # Match agent_field_for_run at dispatch: pin, then active, then latest.
+    active_first = models.Case(
+        models.When(status=AgentVersion.StatusChoices.ACTIVE, then=0),
+        default=1,
+    )
+    current_version = AgentVersion.objects.filter(
+        agent_definition_id=OuterRef("agent_definition_id"),
+    ).order_by(active_first, "-version_number")
+    queryset = queryset.alias(
+        run_snapshot=Coalesce(
+            "agent_version__configuration_snapshot",
+            Subquery(current_version.values("configuration_snapshot")[:1]),
+        ),
+    )
+    from_definition = Q(
+        run_snapshot__agent_type__isnull=True,
+        agent_definition__agent_type=agent_type,
+    )
+    predicate = Q(
+        source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        agent_definition__isnull=False,
+    ) & (Q(run_snapshot__agent_type=agent_type) | from_definition)
+    if agent_type == AgentDefinition.AgentTypeChoices.TEXT:
+        predicate |= Q(source_type=RunTest.SourceTypes.PROMPT)
+    return queryset.filter(predicate)
 
 
 def _run_test_read_queryset(queryset):
@@ -578,6 +629,27 @@ def _soft_delete_run_test_eval_configs(run_test):
     )
 
 
+def _environment_owned_refusal(gm, run_test):
+    """A 409 while an environment owns the run test, else None. Deleting it would
+    drop the environment's evals and hide its runs while it still accepts new ones.
+
+    Only the authored parent counts: deleting an environment hides it but leaves
+    its run jobs live, and those must not keep the run test undeletable."""
+    from simulate.models import HostedHarnessJob
+
+    owned = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test.id, environment__isnull=True
+    ).exists()
+    if not owned:
+        return None
+    return gm.custom_error_response(
+        status.HTTP_409_CONFLICT,
+        "This run test belongs to an environment, so it can't be deleted."
+        " Delete the environment instead.",
+        code="run_test_in_use",
+    )
+
+
 class RecordingVerdictUnavailable(RuntimeError):
     """Whether a read's runs keep their call recordings could not be answered."""
 
@@ -664,6 +736,8 @@ class RunTestListView(APIView):
             'agent_definition' or 'prompt')
         - prompt_template_id: filter by prompt template ID (used when
             simulation_type is 'prompt')
+        - agent_type: filter by agent type ('voice' or 'text'); 'text' also
+            matches prompt simulations
         - summary: return the bounded list-card representation
         """
         try:
@@ -676,43 +750,16 @@ class RunTestListView(APIView):
                 return self.gm.not_found("Organization not found for the user.")
 
             query_data = request.validated_query_data
-            search_query = query_data.get("search", "").strip()
-            simulation_type = query_data.get("simulation_type", "").strip()
-            prompt_template_id = query_data.get("prompt_template_id")
             summary = query_data.get("summary", False)
-
-            # Filter run tests by organization (only non-deleted)
-            # Prefetch simulate_eval_configs to avoid N+1 in serializer's to_representation
-            # Prefetch agent_definition__versions for latest_version lookup (ordered by version_number desc)
-            run_tests = RunTest.objects.filter(
-                organization=user_organization,
-                deleted=False,
+            run_tests = _filter_run_test_list(
+                RunTest.objects.filter(organization=user_organization, deleted=False),
+                query_data,
             )
             run_tests = (
                 _run_test_summary_queryset(run_tests)
                 if summary
                 else _run_test_read_queryset(run_tests)
             )
-
-            # Apply simulation_type filter using RunTest.SourceTypes enum
-            if simulation_type == RunTest.SourceTypes.PROMPT:
-                run_tests = run_tests.filter(source_type=RunTest.SourceTypes.PROMPT)
-                # Filter by prompt_template_id if provided
-                if prompt_template_id:
-                    run_tests = run_tests.filter(prompt_template_id=prompt_template_id)
-            elif simulation_type == RunTest.SourceTypes.AGENT_DEFINITION:
-                run_tests = run_tests.filter(
-                    source_type=RunTest.SourceTypes.AGENT_DEFINITION
-                )
-
-            # Apply search filter if search query is provided
-            if search_query:
-                # Create case-insensitive regex pattern for search
-                pattern = rf"(?i){re.escape(search_query)}"
-                run_tests = run_tests.filter(
-                    models.Q(name__regex=pattern)
-                    | models.Q(agent_definition__agent_name__regex=pattern)
-                )
 
             # Annotate with the most recent execution's created_at
             run_tests = run_tests.annotate(last_run_at=Max("executions__created_at"))
@@ -1077,6 +1124,10 @@ class RunTestDetailView(APIView):
             run_test = get_object_or_404(
                 RunTest, id=run_test_id, organization=user_organization, deleted=False
             )
+
+            refusal = _environment_owned_refusal(self.gm, run_test)
+            if refusal is not None:
+                return refusal
 
             # Soft delete the run test
             _soft_delete_run_test_eval_configs(run_test)
@@ -1875,6 +1926,12 @@ class RunTestAPIView(APIView):
         - search: search string to filter run tests by name
         - limit: number of items per page (default: 10)
         - page: page number (default: 1)
+        - simulation_type: filter by source type (RunTest.SourceTypes values:
+            'agent_definition' or 'prompt')
+        - prompt_template_id: filter by prompt template ID (used when
+            simulation_type is 'prompt')
+        - agent_type: filter by agent type ('voice' or 'text'); 'text' also
+            matches prompt simulations
         - summary: return the bounded list-card representation
         """
         try:
@@ -1887,28 +1944,16 @@ class RunTestAPIView(APIView):
                 return _gm.not_found("Organization not found for the user.")
 
             query_data = request.validated_query_data
-            search_query = query_data.get("search", "").strip()
             summary = query_data.get("summary", False)
-
-            # Filter run tests by organization (only non-deleted)
-            run_tests = RunTest.objects.filter(
-                organization=user_organization,
-                deleted=False,
+            run_tests = _filter_run_test_list(
+                RunTest.objects.filter(organization=user_organization, deleted=False),
+                query_data,
             )
             run_tests = (
                 _run_test_summary_queryset(run_tests)
                 if summary
                 else _run_test_read_queryset(run_tests)
             )
-
-            # Apply search filter if search query is provided
-            if search_query:
-                # Create case-insensitive regex pattern for search
-                pattern = rf"(?i){re.escape(search_query)}"
-                run_tests = run_tests.filter(
-                    models.Q(name__regex=pattern)
-                    | models.Q(agent_definition__agent_name__regex=pattern)
-                )
 
             if summary:
                 run_tests = run_tests.annotate(
@@ -1990,7 +2035,20 @@ class TestExecutionAPIView(APIView):
                     run_test__organization=user_organization,
                     run_test__deleted=False,
                 )
-                .select_related("run_test", "run_test__agent_definition")
+                .select_related(
+                    "run_test",
+                    "run_test__agent_definition",
+                    "simulator_agent",
+                    "agent_definition",
+                )
+                .prefetch_related(
+                    Prefetch(
+                        "calls",
+                        queryset=CallExecution.objects.select_related(
+                            "scenario"
+                        ).prefetch_related(visible_transcripts_prefetch()),
+                    )
+                )
             )
 
             # Apply search filter if search query is provided
@@ -2015,12 +2073,21 @@ class TestExecutionAPIView(APIView):
             # Serialize the data. Whether each run keeps recordings is asked
             # for the page at once; the nested calls read the shared answer.
             # Where that cannot be answered, the page is not served.
+            context = _recording_verdict(
+                recordings_kept_context_for_test_executions, result_page
+            )
+            page_call_ids = [
+                call.id for te in (result_page or ()) for call in te.calls.all()
+            ]
+            context["error_localizer_tasks_by_call"] = (
+                list_error_localizer_tasks_for_call_executions(
+                    page_call_ids, workspace=None
+                )
+            )
             serializer = TestExecutionSerializer(
                 result_page,
                 many=True,
-                context=_recording_verdict(
-                    recordings_kept_context_for_test_executions, result_page
-                ),
+                context=context,
             )
 
             # Return paginated response
@@ -2081,12 +2148,18 @@ class CallExecutionAPIView(APIView):
             )
 
             # Filter call executions by organization and workspace
-            call_executions = CallExecution.objects.filter(
-                run_test_workspace_filter(request, "test_execution__run_test"),
-                test_execution__run_test__organization=user_organization,
-                test_execution__run_test__deleted=False,
-                simulation_call_type=CallExecution.SimulationCallType.VOICE,
-            ).select_related("test_execution", "test_execution__run_test", "scenario")
+            call_executions = (
+                CallExecution.objects.filter(
+                    run_test_workspace_filter(request, "test_execution__run_test"),
+                    test_execution__run_test__organization=user_organization,
+                    test_execution__run_test__deleted=False,
+                    simulation_call_type=CallExecution.SimulationCallType.VOICE,
+                )
+                .select_related(
+                    "test_execution", "test_execution__run_test", "scenario"
+                )
+                .prefetch_related(visible_transcripts_prefetch())
+            )
 
             # Apply search filter if search query is provided
             if search_query:
@@ -2116,10 +2189,16 @@ class CallExecutionAPIView(APIView):
             # Serialize the data. The page's rows can belong to several run
             # tests: whether each keeps recordings is asked for all at once.
             # Where that cannot be answered, the page is not served.
+            context = _recording_verdict(recordings_kept_context, result_page)
+            context["error_localizer_tasks_by_call"] = (
+                list_error_localizer_tasks_for_call_executions(
+                    [call.id for call in (result_page or ())], workspace=None
+                )
+            )
             serializer = CallExecutionSerializer(
                 result_page,
                 many=True,
-                context=_recording_verdict(recordings_kept_context, result_page),
+                context=context,
             )
 
             # Return paginated response
@@ -2319,13 +2398,14 @@ class RunTestKPIsView(APIView):
             avg_turn_count = float(metrics.get("avg_turn_count") or 0)
             avg_csat_score = float(metrics.get("avg_csat_score") or 0)
 
-            # --- Eval metrics: aggregated in SQL via jsonb_each ---
-            eval_query, eval_params = get_kpi_eval_metrics_query(test_execution_id)
-            with connection.cursor() as cursor:
-                cursor.execute(eval_query, eval_params)
-                eval_rows = cursor.fetchall()
+            # --- Eval metrics: each cell graded as run results grade it ---
+            # The same calls get_kpi_metrics_query reads above.
+            eval_rows = kpi_eval_rows(
+                test_executor,
+                CallExecution.objects.filter(test_execution=test_executor),
+            )
 
-            # Assemble eval averages from SQL results
+            # Assemble eval averages from the graded rows
             eval_metrics: dict[tuple[str, str, str], object] = {}
             choice_counts: dict[tuple[str, str], dict[str, int]] = {}
 
@@ -2353,10 +2433,11 @@ class RunTestKPIsView(APIView):
                         if choice_value is not None:
                             counts[choice_value.lower()] = choice_count
 
-            # Fetch choices config for choice-type eval metrics
+            # Label lists come from this run test's live configs, by id; any
+            # other key shows the labels its cells hold.
             if choice_counts:
                 simulate_eval_configs = SimulateEvalConfig.objects.filter(
-                    id__in={metric_id for metric_id, _ in choice_counts}
+                    run_test_id=test_executor.run_test_id, deleted=False
                 ).select_related("eval_template")
                 config_choices_map = {}
                 for sec in simulate_eval_configs:
@@ -2505,10 +2586,8 @@ class RunTestKPIsView(APIView):
         except Http404:
             return _gm.not_found("Test execution not found.")
         except Exception as e:
-            traceback.print_exc()
-            return _gm.internal_server_error_response(
-                f"Failed to retrieve KPI data: {str(e)}"
-            )
+            logger.error("run_test_kpis_failed", error_type=type(e).__name__)
+            return _gm.internal_server_error_response("Failed to retrieve KPI data.")
 
 
 class RunTestCallExecutionsView(APIView):
@@ -2579,8 +2658,16 @@ class RunTestCallExecutionsView(APIView):
                 call_executions = call_executions.filter(status=status_filter)
 
             # Get pagination parameters
-            page_size = int(request.query_params.get("limit", 10))
-            page_number = int(request.query_params.get("page", 1))
+            try:
+                raw_limit = int(request.query_params.get("limit", 10))
+            except (ValueError, TypeError):
+                return _gm.bad_request("limit must be an integer.")
+            try:
+                raw_page = int(request.query_params.get("page", 1))
+            except (ValueError, TypeError):
+                return _gm.bad_request("page must be an integer.")
+            page_size = max(1, min(raw_limit, RUN_CALL_EXECUTIONS_MAX_LIMIT))
+            page_number = max(1, raw_page)
             offset = (page_number - 1) * page_size
 
             # Get SQL query and params for pagination
@@ -2644,8 +2731,16 @@ class RunTestCallExecutionsView(APIView):
                         "test_execution",
                         "test_execution__simulator_agent",
                         "test_execution__agent_definition",
+                        "test_execution__run_test",
+                        "test_execution__run_test__agent_definition",
                     )
-                    .prefetch_related("transcripts")
+                    .prefetch_related(
+                        Prefetch(
+                            "chat_messages",
+                            queryset=ChatMessageModel.objects.order_by("created_at"),
+                        ),
+                        visible_transcripts_prefetch(),
+                    )
                 )
 
                 for call_exec in call_execs:
@@ -2654,16 +2749,26 @@ class RunTestCallExecutionsView(APIView):
             # Batch load snapshots
             snapshots_dict = {}
             if snapshot_ids:
-                snapshots = CallExecutionSnapshot.objects.filter(
-                    id__in=snapshot_ids
-                ).select_related(
-                    "call_execution",
-                    "call_execution__scenario",
-                    "call_execution__test_execution",
-                    "call_execution__test_execution__simulator_agent",
-                    "call_execution__test_execution__agent_definition",
-                    "call_execution__test_execution__agent_version",
-                    "call_execution__agent_version",
+                snapshots = (
+                    CallExecutionSnapshot.objects.filter(id__in=snapshot_ids)
+                    .select_related(
+                        "call_execution",
+                        "call_execution__scenario",
+                        "call_execution__test_execution",
+                        "call_execution__test_execution__simulator_agent",
+                        "call_execution__test_execution__agent_definition",
+                        "call_execution__test_execution__agent_version",
+                        "call_execution__test_execution__run_test",
+                        "call_execution__test_execution__run_test__agent_definition",
+                        "call_execution__agent_version",
+                    )
+                    .prefetch_related(
+                        Prefetch(
+                            "call_execution__chat_messages",
+                            queryset=ChatMessageModel.objects.order_by("created_at"),
+                        ),
+                        visible_transcripts_prefetch("call_execution__transcripts"),
+                    )
                 )
 
                 for snapshot in snapshots:
@@ -2683,16 +2788,29 @@ class RunTestCallExecutionsView(APIView):
             page_eval_configs_map = build_eval_configs_map(
                 SimpleNamespace(eval_outputs=merged_eval_outputs)
             )
+            page_calls = [
+                *call_executions_dict.values(),
+                *(snapshot.call_execution for snapshot in snapshots_dict.values()),
+            ]
             # Whether each row's run keeps recordings, asked for the whole
             # page at once and shared by every serializer below. Where that
             # cannot be answered, the page is not served.
-            recordings_memo = _recording_verdict(
-                prime_recordings_kept,
-                [
-                    *call_executions_dict.values(),
-                    *(snapshot.call_execution for snapshot in snapshots_dict.values()),
-                ],
+            recordings_memo = _recording_verdict(prime_recordings_kept, page_calls)
+            page_detail_context = build_call_detail_page_context(
+                page_calls,
+                include_row_session_ids=False,
+                include_snapshots=False,
             )
+            call_serializer_context = {
+                **page_detail_context,
+                "eval_configs": page_eval_configs_map,
+                "mark_removed_only": True,
+                RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
+            }
+            snapshot_call_context = {
+                **page_detail_context,
+                RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
+            }
 
             # Process items in original order
             for item in paginated_items:
@@ -2715,11 +2833,7 @@ class RunTestCallExecutionsView(APIView):
                         # surface's shape stays unchanged except for that key.
                         serializer = CallExecutionDetailSerializer(
                             call_exec,
-                            context={
-                                "eval_configs": page_eval_configs_map,
-                                "mark_removed_only": True,
-                                RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
-                            },
+                            context=call_serializer_context,
                         )
                         call_data = serializer.data
                         call_data["is_snapshot"] = False
@@ -2746,7 +2860,7 @@ class RunTestCallExecutionsView(APIView):
                         original_call_exec = snapshot.call_execution
                         serializer = CallExecutionDetailSerializer(
                             original_call_exec,
-                            context={RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo},
+                            context=snapshot_call_context,
                         )
                         original_data = serializer.data
 
@@ -2942,6 +3056,39 @@ class ExecutionStatusOnlyView(APIView):
         return Response({"status": execution.status})
 
 
+def _save_column_order(
+    test_execution: TestExecution,
+    column_order: list[Any],
+    *,
+    mark_provider: bool = False,
+    touch_updated_at: bool = False,
+) -> None:
+    """Store ``column_order`` (and the ``Provider`` flag when asked) on the
+    execution's row as it is now, leaving its other metadata keys alone.
+
+    The instance may have been loaded before a runner stamped another key, such
+    as ``result_sink``; saving that stale copy whole would drop the stamp. Call
+    only on an execution already found within the caller's scope.
+    """
+    update_fields = ["execution_metadata"]
+    if touch_updated_at:
+        update_fields.append("updated_at")
+    with transaction.atomic():
+        current = (
+            TestExecution.all_objects.select_for_update()
+            .only("execution_metadata")
+            .get(pk=test_execution.pk)
+        )
+        stored = current.execution_metadata
+        metadata = dict(stored) if isinstance(stored, dict) else {}
+        metadata["column_order"] = column_order
+        if mark_provider:
+            metadata["Provider"] = True
+        current.execution_metadata = metadata
+        current.save(update_fields=update_fields)
+    test_execution.execution_metadata = metadata
+
+
 class TestExecutionDetailView(APIView):
     """
     API View to retrieve a specific test execution with all its details and paginated call executions
@@ -2989,7 +3136,13 @@ class TestExecutionDetailView(APIView):
             # same query so later test_execution.run_test access does not fire a
             # separate simulate_run_test SELECT. Fixes CORE-BACKEND-10G3.
             test_execution = get_object_or_404(
-                TestExecution.objects.select_related("run_test"),
+                TestExecution.objects.select_related(
+                    "run_test",
+                    "run_test__agent_definition",
+                    "agent_version",
+                    "agent_version__agent_definition",
+                    "agent_definition",
+                ),
                 run_test_workspace_filter(request, "run_test"),
                 id=test_execution_id,
                 run_test__organization=user_organization,
@@ -3043,227 +3196,23 @@ class TestExecutionDetailView(APIView):
             error_messages = []
 
             # Get agent_type from the test execution's historical data
-            run_test = test_execution.run_test
-            agent_version = test_execution.agent_version
-            agent_definition = test_execution.agent_definition
+            agent_type = resolve_execution_agent_type(test_execution)
 
-            if agent_version:
-                # Use snapshot for historical agent type
-                snapshot = agent_version.configuration_snapshot or {}
-                agent_type = (
-                    snapshot.get("agent_type")
-                    or (
-                        agent_version.agent_definition.agent_type
-                        if agent_version.agent_definition
-                        else None
-                    )
-                    or (agent_definition.agent_type if agent_definition else None)
-                    or AgentDefinition.AgentTypeChoices.VOICE
-                )
-            elif agent_definition:
-                agent_type = agent_definition.agent_type
-            elif run_test.agent_definition:
-                # Fallback to run_test's agent_definition for legacy executions
-                agent_type = run_test.agent_definition.agent_type
-            else:
-                # Prompt-based simulations are always TEXT/chat type
-                agent_type = AgentDefinition.AgentTypeChoices.TEXT
-
-            # Get or create default column order (needed for both grouped and non-grouped responses)
-            column_order = test_execution.execution_metadata.get("column_order", [])
-
-            # Normalize legacy camelCase keys and id values in stored column_order
-            # entries so the response is always snake_case for the frontend. Old
-            # records (and DEFAULT_*_SIM_COL constants) were written with
-            # "columnName" keys and camelCase id values like "callDetails";
-            # the frontend grid matches cell renderers by snake_case ids, so
-            # legacy rows render empty cells until normalized here.
-            column_order_mutated = False
-            for _col in column_order:
-                if not isinstance(_col, dict):
-                    continue
-                if "columnName" in _col and "column_name" not in _col:
-                    _col["column_name"] = _col.pop("columnName")
-                    column_order_mutated = True
-                legacy_id = _col.get("id")
-                if legacy_id in LEGACY_SIM_COLUMN_ID_MAP:
-                    _col["id"] = LEGACY_SIM_COLUMN_ID_MAP[legacy_id]
-                    column_order_mutated = True
-            if column_order_mutated:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
-
-            if not column_order or not test_execution.execution_metadata.get(
-                "Provider", False
-            ):
-                # Create default column order based on agent type
-                if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
-                    default_columns = copy.deepcopy(DEFAULT_VOICE_SIM_COL)
-                else:
-                    # Chat (text) agent type columns with chat metrics from conversation_metrics_data
-                    logger.info("Creating default column order for chat agent")
-                    default_columns = copy.deepcopy(DEFAULT_CHAT_SIM_COL)
-
-                for eval_config in eval_configs:
-                    default_columns.append(build_eval_column(eval_config))
-
-                # Save the default column order
-                test_execution.execution_metadata["column_order"] = default_columns
-                test_execution.execution_metadata["Provider"] = True
-                test_execution.save(update_fields=["execution_metadata"])
-                column_order = default_columns
-
-            column_order, scenario_columns_changed = reconcile_scenario_column_order(
-                scenarios=scenarios,
-                call_executions=call_executions,
-                column_order=column_order,
+            evaluated_eval_ids, harness_eval_outputs = collect_execution_eval_outputs(
+                test_execution
             )
-            if scenario_columns_changed:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
 
-            evaluated_eval_ids = set()
-            harness_eval_outputs = {}
-            for eo in CallExecution.objects.filter(
-                test_execution=test_execution
-            ).values_list("eval_outputs", flat=True):
-                if isinstance(eo, dict):
-                    evaluated_eval_ids.update(eo.keys())
-                    for eval_id, eval_output in eo.items():
-                        if (
-                            isinstance(eval_output, dict)
-                            and eval_output.get("source") == "harness"
-                        ):
-                            harness_eval_outputs.setdefault(str(eval_id), eval_output)
-            # Reconciled against every config the run test has ever had, so a
-            # removed eval keeps its column and the table can draw it marked.
-            column_order, eval_columns_changed = reconcile_eval_column_order(
-                column_order=column_order,
-                eval_configs=all_eval_configs,
+            # Repair column_order in memory (never writes on GET)
+            repair_execution_column_order(
+                test_execution,
+                all_eval_configs=all_eval_configs,
+                eval_configs=eval_configs,
+                scenarios=scenarios,
+                agent_type=agent_type,
                 evaluated_eval_ids=evaluated_eval_ids,
                 harness_eval_outputs=harness_eval_outputs,
             )
-            if eval_columns_changed:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
-
-            # Collect any missing tool evaluation columns from call executions' evaluation_data
-            # This ensures that tool columns that were added during execution are included
-
-            if (
-                test_execution.status == TestExecution.ExecutionStatus.COMPLETED
-                and test_execution.run_test.enable_tool_evaluation
-            ):
-                existing_column_ids = {col.get("id") for col in column_order}
-                existing_tool_column_names = {
-                    col.get("column_name") or col.get("columnName")
-                    for col in column_order
-                    if col.get("type") == "tool_evaluation"
-                }
-
-                missing_tool_columns = []
-                for call_execution in call_executions:
-                    if (
-                        call_execution.evaluation_data
-                        and "tool_column_order" in call_execution.evaluation_data
-                    ):
-                        tool_columns = call_execution.evaluation_data.get(
-                            "tool_column_order", []
-                        )
-                        for col in tool_columns:
-                            col_id = col.get("id")
-                            col_name = col.get("column_name") or col.get("columnName")
-                            # Only add if this column ID doesn't exist and name doesn't exist
-                            if (
-                                col_id
-                                and col_id not in existing_column_ids
-                                and col_name not in existing_tool_column_names
-                            ):
-                                missing_tool_columns.append(col)
-                                existing_column_ids.add(col_id)
-                                existing_tool_column_names.add(col_name)
-
-                # Append missing tool columns to column_order
-                if missing_tool_columns:
-                    column_order.extend(missing_tool_columns)
-                    # Update test_execution's column_order with the missing columns
-                    test_execution.execution_metadata["column_order"] = column_order
-                    test_execution.save(update_fields=["execution_metadata"])
-
-            # CSAT is the user-facing meaning of overall_score for simulation
-            # calls.  Older executions persisted this column as hidden and
-            # labelled "Overall Score", which made completed hosted CSAT look
-            # absent even though the value was present on every call.
-            csat_column_changed = False
-            for col in column_order:
-                if not isinstance(col, dict) or col.get("id") != "overall_score":
-                    continue
-                if col.get("column_name") != "CSAT":
-                    col["column_name"] = "CSAT"
-                    csat_column_changed = True
-                if col.get("visible") is not True:
-                    col["visible"] = True
-                    csat_column_changed = True
-            if csat_column_changed:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
-
-            # Ensure voice executions always expose per-call system metric columns.
-            if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
-                required_voice_columns = {
-                    "turn_count": {
-                        "column_name": "Turn Count",
-                        "id": "turn_count",
-                        "visible": True,
-                    },
-                    "agent_talk_percentage": {
-                        "column_name": "Agent Talk (%)",
-                        "id": "agent_talk_percentage",
-                        "visible": True,
-                    },
-                }
-
-                existing_by_id = {
-                    col.get("id"): col
-                    for col in column_order
-                    if isinstance(col, dict) and col.get("id")
-                }
-
-                did_update_columns = False
-
-                # Add missing columns
-                for column_id, required_col in required_voice_columns.items():
-                    if column_id not in existing_by_id:
-                        column_order.append(copy.deepcopy(required_col))
-                        did_update_columns = True
-
-                # Normalize existing column metadata (rename old labels, keep visible).
-                # Migrate any legacy camelCase "columnName" key to snake_case "column_name".
-                for col in column_order:
-                    if not isinstance(col, dict):
-                        continue
-                    column_id = col.get("id")
-                    if column_id not in required_voice_columns:
-                        continue
-
-                    # Migrate legacy camelCase key if present
-                    if "columnName" in col and "column_name" not in col:
-                        col["column_name"] = col.pop("columnName")
-                        did_update_columns = True
-
-                    required_col = required_voice_columns[column_id]
-                    required_name = required_col["column_name"]
-                    if col.get("column_name") != required_name:
-                        col["column_name"] = required_name
-                        did_update_columns = True
-
-                    if col.get("visible") is False:
-                        col["visible"] = True
-                        did_update_columns = True
-
-                if did_update_columns:
-                    test_execution.execution_metadata["column_order"] = column_order
-                    test_execution.save(update_fields=["execution_metadata"])
+            column_order = test_execution.execution_metadata.get("column_order") or []
 
             # Apply search
             call_executions = self.utils._apply_search(call_executions, search_query)
@@ -3361,19 +3310,6 @@ class TestExecutionDetailView(APIView):
                     status=status.HTTP_200_OK,
                 )
 
-            # Bulk fetch dataset session_ids (Row.metadata["session_id"]) for this page to avoid N+1.
-            row_ids = set()
-            for call_execution in paginated_calls:
-                row_id = getattr(call_execution, "row_id", None)
-                if (
-                    not row_id
-                    and hasattr(call_execution, "call_metadata")
-                    and isinstance(call_execution.call_metadata, dict)
-                ):
-                    row_id = call_execution.call_metadata.get("row_id")
-                if row_id:
-                    row_ids.add(str(row_id))
-
             # Check if any scenario is from a replay session — only query if
             # there are scenario IDs to avoid a pointless DB hit
             is_replay = (
@@ -3385,69 +3321,22 @@ class TestExecutionDetailView(APIView):
                 ).exists()
             )
 
-            row_session_id_map = {}
-            if row_ids:
-                for row_id, metadata in Row.all_objects.filter(
-                    id__in=row_ids
-                ).values_list("id", "metadata"):
-                    baseline_id = resolve_baseline_id(metadata, is_replay=is_replay)
-                    if baseline_id:
-                        row_session_id_map[str(row_id)] = baseline_id
+            page_detail_context = build_call_detail_page_context(
+                paginated_calls or [],
+                is_replay=is_replay,
+            )
 
-            # Batch-prefetch scenario column data (Row, Column, Cell) to avoid N+1 in serializer
-            rows_map = {}  # row_id -> Row instance
-            columns_by_dataset = {}  # dataset_id -> [Column, ...]
-            cells_by_row = {}  # row_id -> {column_id -> Cell}
-            if row_ids:
-                rows_qs = Row.all_objects.filter(id__in=row_ids).select_related(
-                    "dataset"
+            el_enabled_config_ids = [
+                str(cfg.id) for cfg in all_eval_configs if error_localizer_enabled(cfg)
+            ]
+            if el_enabled_config_ids and paginated_calls:
+                page_detail_context["error_localizer_state_by_call"] = (
+                    get_error_localizer_state_by_eval_config_for_calls(
+                        [ce.id for ce in paginated_calls],
+                        el_enabled_config_ids,
+                        workspace=None,
+                    )
                 )
-                for row in rows_qs:
-                    rows_map[str(row.id)] = row
-
-                # Collect all dataset column_order IDs across all rows
-                all_column_ids = set()
-                dataset_ids_seen = set()
-                for row in rows_map.values():
-                    if row.dataset and row.dataset.id not in dataset_ids_seen:
-                        dataset_ids_seen.add(row.dataset.id)
-                        all_column_ids.update(row.dataset.column_order or [])
-
-                # Batch-fetch all columns
-                columns_qs = Column.all_objects.filter(id__in=list(all_column_ids))
-                columns_map = {str(col.id): col for col in columns_qs}
-                for row in rows_map.values():
-                    if row.dataset:
-                        ds_id = str(row.dataset.id)
-                        if ds_id not in columns_by_dataset:
-                            columns_by_dataset[ds_id] = [
-                                columns_map[str(cid)]
-                                for cid in (row.dataset.column_order or [])
-                                if str(cid) in columns_map
-                            ]
-
-                # Batch-fetch all cells for these rows
-                cells_qs = Cell.all_objects.filter(row_id__in=list(row_ids))
-                for cell in cells_qs:
-                    r_id = str(cell.row_id)
-                    c_id = str(cell.column_id)
-                    if r_id not in cells_by_row:
-                        cells_by_row[r_id] = {}
-                    cells_by_row[r_id][c_id] = cell
-
-            # Batch-prefetch rerun snapshots for paginated calls
-            call_ids = [str(ce.id) for ce in paginated_calls]
-            snapshots_by_call = {}
-            if call_ids:
-                snapshots_qs = CallExecutionSnapshot.objects.filter(
-                    call_execution_id__in=call_ids,
-                    rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
-                ).order_by("-snapshot_timestamp")
-                for snapshot in snapshots_qs:
-                    ce_id = str(snapshot.call_execution_id)
-                    if ce_id not in snapshots_by_call:
-                        snapshots_by_call[ce_id] = []
-                    snapshots_by_call[ce_id].append(snapshot)
 
             # Whether each row's run keeps recordings, asked once for the
             # page, not once per row. Where that cannot be answered, the page
@@ -3467,11 +3356,7 @@ class TestExecutionDetailView(APIView):
                     # fallback and the error-localizer flag for live evals.
                     "eval_configs": all_eval_configs_map,
                     "scenarios": scenarios_map,
-                    "row_session_id_map": row_session_id_map,
-                    "rows_map": rows_map,
-                    "columns_by_dataset": columns_by_dataset,
-                    "cells_by_row": cells_by_row,
-                    "snapshots_by_call": snapshots_by_call,
+                    **page_detail_context,
                     "detail_mode": False,
                     RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
                 },
@@ -4734,9 +4619,12 @@ class TestExecutionColumnOrderView(APIView):
             )
 
             # Update column order in execution_metadata
+            if not isinstance(test_execution.execution_metadata, dict):
+                test_execution.execution_metadata = {}
             column_order = request.validated_data["column_order"]
-            test_execution.execution_metadata["column_order"] = column_order
-            test_execution.save()
+            _save_column_order(
+                test_execution, column_order, mark_provider=True, touch_updated_at=True
+            )
 
             return Response(
                 {
@@ -5051,6 +4939,10 @@ class RunTestDeleteView(APIView):
                 return self.gm.bad_request(
                     "Cannot delete a run test that has test executions currently running."
                 )
+
+            refusal = _environment_owned_refusal(self.gm, run_test)
+            if refusal is not None:
+                return refusal
 
             # Soft delete the run test
             _soft_delete_run_test_eval_configs(run_test)
@@ -5906,9 +5798,11 @@ class UpdateEvalConfigView(APIView):
                         "Only test executions with COMPLETED, CANCELLED, or FAILED status can have evaluations rerun"
                     )
 
-                # Get all call executions from this test execution
+                # Only finished calls are graded; failed or cancelled ones have
+                # nothing to evaluate.
                 call_executions = CallExecution.objects.filter(
-                    test_execution=test_execution
+                    test_execution=test_execution,
+                    status=CallExecution.CallStatus.COMPLETED,
                 )
 
                 if not call_executions.exists():
@@ -6126,6 +6020,14 @@ class RunTestExecutionsView(APIView):
             # A join over "calls" does not go through the model manager, so
             # every aggregate has to leave soft-deleted calls out itself.
             visible_calls = models.Q(calls__deleted=False)
+            duration_subquery = Subquery(
+                CallExecution.objects.filter(test_execution=OuterRef("pk"))
+                .order_by()
+                .values("test_execution")
+                .annotate(total=Sum("duration_seconds"))
+                .values("total"),
+                output_field=models.IntegerField(),
+            )
             test_executions = (
                 user_executions()
                 .filter(run_test=run_test)
@@ -6133,8 +6035,8 @@ class RunTestExecutionsView(APIView):
                     "agent_definition",
                     "agent_version",
                 )
-                .prefetch_related("calls")
                 .annotate(
+                    _duration_seconds=duration_subquery,
                     _total_calls=Count("calls", filter=visible_calls),
                     _completed_calls=Count(
                         "calls",
@@ -6319,13 +6221,19 @@ class RunTestExecutionsView(APIView):
             for test_execution in page_list:
                 # Use annotated values instead of querying
                 # For prompt-based sims, use chat message timestamps (covers old data without duration_seconds)
+                raw_duration = getattr(test_execution, "_duration_seconds", None)
+                execution_duration = (
+                    int(raw_duration)
+                    if raw_duration is not None and raw_duration > 0
+                    else None
+                )
                 if run_test.source_type == RunTest.SourceTypes.PROMPT:
                     duration = chat_duration_map.get(
                         str(test_execution.id),
-                        test_execution.duration_seconds or 0,
+                        execution_duration or 0,
                     )
                 else:
-                    duration = test_execution.duration_seconds or 0
+                    duration = execution_duration or 0
                 total_calls = getattr(test_execution, "_total_calls", None) or 0
                 completed_calls = getattr(test_execution, "_completed_calls", None) or 0
                 pending_calls = getattr(test_execution, "_pending_calls", None) or 0

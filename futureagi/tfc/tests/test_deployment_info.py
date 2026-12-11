@@ -96,3 +96,22 @@ def test_cloud_hands_out_no_sdk_urls(
     assert response.status_code == 200
     assert response.data["result"]["mode"] == "cloud"
     assert response.data["result"]["sdk_urls"] is None
+
+
+def test_dev_cloud_hands_out_api_url_without_localhost_collector(monkeypatch, settings):
+    """Non-production Cloud keeps mode='cloud' while advertising its own API URL."""
+    monkeypatch.setenv("CLOUD_DEPLOYMENT", "DEV")
+    settings.CLOUD_DEPLOYMENT = "DEV"
+    settings.FI_API_PUBLIC_URL = "https://dev.api.futureagi.com/"
+    settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+
+    response = DeploymentInfoView.as_view()(
+        APIRequestFactory().get("/api/deployment-info/")
+    )
+
+    assert response.status_code == 200
+    assert response.data["result"]["mode"] == "cloud"
+    assert response.data["result"]["sdk_urls"] == {
+        "api_url": "https://dev.api.futureagi.com",
+        "traces_url": "",
+    }
