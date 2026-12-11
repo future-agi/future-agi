@@ -2298,8 +2298,8 @@ def test_gateway_clones_exact_commit_without_archiving_git_credentials(
 
 
 class _ServedFiles(Mapping):
-    """The files a test serves through its own ``fs.download_file``, by path. A path
-    it has no file for (``KeyError``) is absent."""
+    """The files a test serves through its own ``fs.serve_file``, by path. A path it
+    has no file for (``KeyError``) is absent."""
 
     def __init__(self, download):
         self._download = download
@@ -2315,8 +2315,9 @@ class _ServedFiles(Mapping):
 
 
 def _served_download(fs):
-    """The ``download_file`` a test set on this fake filesystem, or None."""
-    return vars(fs).get("download_file") if fs is not None else None
+    """The ``serve_file`` a test set on this fake filesystem, or None. It is a hook of
+    the fake only, so a gateway read through ``download_file`` never reaches it."""
+    return vars(fs).get("serve_file") if fs is not None else None
 
 
 class _Filesystem:
@@ -2327,11 +2328,17 @@ class _Filesystem:
         self.uploads[path] = content
 
     def download_file(self, path, timeout=None):
+        # Guest files are read capped or streamed, so a whole read is a call site that
+        # went back to download_file: it must not get the bytes a test serves.
+        if type(self).download_file is _Filesystem.download_file:
+            raise AssertionError(f"a sandbox file was read whole: {path}")
+        # A subclass that answers whole reads itself (the seed filesystem in
+        # test_build_lifecycle_fixes) still falls back to the command id here.
         return b"command-1"
 
     def download_file_stream(self, path, timeout=None):
-        # An archive streams from the files a test serves through its own
-        # download_file; without them this fake has no archive to stream.
+        # An archive streams from the files a test serves through serve_file; without
+        # them this fake has no archive to stream.
         served = _served_download(self)
         if served is None:
             raise AttributeError("download_file_stream")
@@ -2349,8 +2356,8 @@ class _Process:
         self.process_output = ""
 
     def exec(self, command, **kwargs):
-        # A bounded read answers from the files a test serves through
-        # fs.download_file, when it serves any.
+        # A bounded read answers from the files a test serves through fs.serve_file,
+        # when it serves any.
         served = _served_download(self.fs)
         files = (
             _ServedFiles(served)
@@ -5320,11 +5327,12 @@ def _failed_poll(organization, monkeypatch, files, key):
         reads=reads,
     )
     downloads = []
-    command_id = client.sandbox.fs.download_file
+    whole = client.sandbox.fs.download_file
 
     def download(path, timeout=None):
+        # Recorded before the fake raises: the poll may swallow its AssertionError.
         downloads.append(path)
-        return command_id(path, timeout)
+        return whole(path, timeout)
 
     client.sandbox.fs.download_file = download
     monkeypatch.setattr(
@@ -10914,7 +10922,7 @@ def test_finished_provided_bundle_records_certified_version(
         }
     )
     client = _Daytona()
-    client.sandbox.fs.download_file = lambda path, timeout=None: files[path]
+    client.sandbox.fs.serve_file = lambda path, timeout=None: files[path]
     client.sandbox.process.command_exit_code = 0
     client.sandbox.process.command_status = "finished"
     # The command id is part of the real inspection path.
