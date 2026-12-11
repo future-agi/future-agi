@@ -1102,7 +1102,11 @@ class APIKeyAuthentication(BaseAuthentication):
 
 
 class MemberWorkspaceAuthentication(APIKeyAuthentication):
-    """Resolve a bound key on member endpoints without assigning a workspace."""
+    """Resolve a bound key on member endpoints to the key's own workspace.
+
+    The key's user is not given a seat there; MemberWorkspaceScope and the
+    view check the user's access to it.
+    """
 
     def _get_requested_workspace(self, request, user, organization):
         from tfc.permissions.rbac import (
@@ -1113,6 +1117,16 @@ class MemberWorkspaceAuthentication(APIKeyAuthentication):
         if not _is_workspace_bound_key(request):
             return super()._get_requested_workspace(request, user, organization)
 
+        # As on every route a bound key reaches: a route naming another
+        # workspace, or selections that disagree, are an unavailable selection.
+        # A header or query parameter naming another workspace on its own is
+        # refused by MemberWorkspaceScope.
+        explicit_scope_id(
+            request,
+            "workspace",
+            bound_id=_bound_workspace_id(request.org_api_key),
+            bound_route_only=True,
+        )
         workspace = request.org_api_key.workspace
         if (
             workspace is None

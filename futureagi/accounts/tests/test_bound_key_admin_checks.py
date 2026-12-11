@@ -208,6 +208,20 @@ def _refused(response):
     assert BOUND_KEY_OTHER_WORKSPACE in str(response.data)
 
 
+SELECTION_CODE = "tenant_selection_unavailable"
+
+
+def _selection_denied(response, other):
+    """Authentication refuses a bound key whose route names another workspace,
+    or whose workspace selections disagree, before any member check runs."""
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    body = response.content.decode()
+    assert SELECTION_CODE in body, body
+    assert BOUND_KEY_OTHER_WORKSPACE not in body
+    assert str(other.id) not in body
+    assert other.name not in body
+
+
 def _asks_for_sign_in(response):
     """A change made with an API key is refused before any workspace check."""
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
@@ -444,7 +458,7 @@ def test_workspace_member_list_scope(member_access):
     response = client.get(f"/accounts/workspace/{target.id}/members/")
 
     if caller == "bound-other":
-        _refused(response)
+        _selection_denied(response, target)
         assert "results" not in str(response.data)
         assert member.email not in str(response.data)
         return
@@ -548,7 +562,7 @@ def test_workspace_member_change_scope(member_access, action):
         response = client.delete(url, body, format="json")
 
     if caller == "bound-other":
-        _refused(response)
+        _selection_denied(response, target)
     elif caller in {"bound-own", "unbound", "system"}:
         _asks_for_sign_in(response)
     else:
@@ -626,7 +640,11 @@ def test_member_removal_requires_workspace_selectors_to_agree(selector):
         **headers,
     )
 
-    _refused(response)
+    if selector == "header":
+        # The route names the key's workspace and the header another one.
+        _selection_denied(response, other)
+    else:
+        _refused(response)
     memberships = WorkspaceMembership.no_workspace_objects.filter(
         user=member, is_active=True
     )
@@ -691,7 +709,7 @@ def test_user_list_checks_every_workspace_filter():
         "/accounts/user/list/", {"workspace_id": [str(other.id), str(key.workspace_id)]}
     )
 
-    _refused(response)
+    _selection_denied(response, other)
     assert member.email not in str(response.data)
 
 
