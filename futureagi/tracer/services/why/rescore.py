@@ -165,9 +165,11 @@ def _config(explanation: WhyExplanation) -> CustomEvalConfig:
     if metric.get("type") != series.EVAL_METRIC:
         raise Refused(NOT_AN_EVAL)
     try:
+        # Unvalidated request JSON: any value, None included, goes to the lookup.
+        metric_id: Any = metric.get("id")
         config: CustomEvalConfig | None = (
             CustomEvalConfig.no_workspace_objects.filter(
-                id=metric.get("id"),
+                id=metric_id,
                 project_id=explanation.project_id,
                 project__deleted=False,
             )
@@ -345,6 +347,7 @@ def _quote(found, taken, *, starting=False):
 def estimate(explanation: WhyExplanation, old: Any, new: Any, *, run=None) -> dict:
     """Read and price the eligible sample without writing or spending credits."""
     found = plan(explanation, old, new, run=run)
+    quote: dict[str, Any]
     quote, _ = _quote(found, sample(found, run))
     return quote
 

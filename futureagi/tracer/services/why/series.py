@@ -65,10 +65,10 @@ def _ask_points(project, metric, start, end, bucket) -> list[dict]:
     """The answer's share in percent for each bucket with an answered row,
     inside both ``[start, end)`` and the window the run read."""
     found = InstantEvalRun.objects.filter(eval_task_id=metric["task_id"])
-    run = found.values("date_from", "date_to").first() or {}
-    if run.get("date_from"):
+    run = found.values("date_from", "date_to").first()
+    if run and run.get("date_from"):
         start = max(start, utc(run["date_from"]))
-    if run.get("date_to"):
+    if run and run.get("date_to"):
         end = min(end, utc(run["date_to"]))
     if end <= start:
         return []

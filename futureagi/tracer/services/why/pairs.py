@@ -149,7 +149,7 @@ def _user_text(value) -> str:
         if match is None:
             return ""
         try:
-            return json.loads(f'"{match.group(1)}"')
+            return str(json.loads(f'"{match.group(1)}"'))
         except ValueError:
             return match.group(1)
     said = _said_by(parsed, _USER_ROLES)

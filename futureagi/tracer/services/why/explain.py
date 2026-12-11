@@ -5,6 +5,7 @@ and the verdict text is templated."""
 
 import math
 from datetime import datetime, timedelta
+from typing import TypeGuard
 
 from tracer.services.why import lanes
 
@@ -282,10 +283,11 @@ def _pair_odds(cmp: dict) -> dict | None:
     cis = [side.get("ci") for side in _sides(cmp)]
     extra: dict = {}
     if all(_finite(ci) and ci >= 0 for ci in cis):
-        width = math.hypot(*cis)
+        halves = [ci for ci in cis if _finite(ci)]
+        width = math.hypot(*halves)
         if math.isfinite(width):
             extra["range"] = width
-            extra["half_widths"] = dict(zip(SIDES, cis, strict=True))
+            extra["half_widths"] = dict(zip(SIDES, halves, strict=True))
     return _chance(float(cmp["p"]), **extra)
 
 
@@ -423,7 +425,7 @@ def _without_points(cmp: dict) -> list[dict]:
     return points
 
 
-def _finite(value) -> bool:
+def _finite(value) -> TypeGuard[float]:
     """A real number, not a bool, NaN or an infinity."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
@@ -459,7 +461,9 @@ def _held_tools(fits, roles, comparisons, lead, cmp, delta) -> dict[str, dict]:
         if held is None:
             continue
         metric = (event.get("diff") or {}).get("metric")
-        what = HELD_WHILE.get(metric, "the tool changed")
+        what = "the tool changed"
+        if metric is not None:
+            what = HELD_WHILE.get(metric, what)
         roles[event["id"]] = NOT_IT
         reasons[event["id"]] = {
             "reason": f"{who} held at {_num(held)} while {what}",

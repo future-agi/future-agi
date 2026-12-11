@@ -177,7 +177,8 @@ def _can_read_workspace(user, project) -> bool:
             .first()
         )
     if workspace is None:
-        return user.has_global_workspace_access(project.organization)
+        allowed: bool = user.has_global_workspace_access(project.organization)
+        return allowed
     return (
         workspace.is_active
         and not workspace.deleted
@@ -1268,7 +1269,7 @@ def _served(result: dict) -> dict:
     the pair's runs arrived, which only source retention reads."""
     behaviour = result.get("behaviour")
     summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
-    if not isinstance(summary, dict):
+    if not isinstance(behaviour, dict) or not isinstance(summary, dict):
         return result
     return {**result, "behaviour": {**behaviour, "summary": pairs.shown(summary)}}
 

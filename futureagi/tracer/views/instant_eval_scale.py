@@ -25,6 +25,7 @@ import json
 import math
 import time
 import uuid
+from typing import TypedDict
 
 import structlog
 from django.conf import settings
@@ -1217,6 +1218,12 @@ def _load(request, params, gm):
     return task, None
 
 
+# The read options a first read repeats in its write: ``versions`` only where
+# Ask's split by version is on, else none.
+class _FirstReadOptions(TypedDict, total=False):
+    versions: bool
+
+
 def _first_read_rows(task, unit: str):
     """Fetch legacy facets before taking the project's deletion lock: the
     ranked rows, their facets and the read options the write must repeat."""
@@ -1242,7 +1249,7 @@ def _first_read_rows(task, unit: str):
     if not ids:
         return None
     # One decision for both the read and the write, as a run's own read makes.
-    read = (
+    read: _FirstReadOptions = (
         {"versions": True}
         if version_split.enabled_for_id(task.project.organization_id)
         else {}
@@ -1457,9 +1464,12 @@ def _can_read_workspace(user, project) -> bool:
         workspace = Workspace.objects.filter(
             organization_id=project.organization_id, is_default=True, is_active=True
         ).first()
+    # Both checks return a bool (``accounts.models.user``); the locals say so.
     if workspace is None:
-        return user.has_global_workspace_access(project.organization)
-    return user.can_access_workspace(workspace)
+        global_access: bool = user.has_global_workspace_access(project.organization)
+        return global_access
+    can_access: bool = user.can_access_workspace(workspace)
+    return can_access
 
 
 # Hundreds of KB of counts every 2 s compress about tenfold.
