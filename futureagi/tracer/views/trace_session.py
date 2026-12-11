@@ -53,6 +53,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     no_rows_q,
+    reads_every_workspace,
     withholds_workspace_rows,
 )
 from tfc.utils.general_methods import GeneralMethods
@@ -839,6 +840,40 @@ def _project_queryset_for_request(request):
         _project_workspace_scope_q(request, project_prefix=""),
         deleted=False,
     )
+
+
+def _session_graph_scope(request: Any, project: Any) -> tuple[str | None, str | None]:
+    """Return ``(organization_id, workspace_id)`` for a session graph refresh.
+
+    A request with a workspace uses that workspace's id (checking the id
+    itself so a workspace object without one never becomes ``"None"``). When
+    an organization Admin or Owner with global workspace access arrives with
+    no workspace, fall back to the project's ``workspace_id`` within the same
+    organization so snapshot-backed session charts still schedule and fill
+    safely. Every other request without a workspace id returns ``(None, None)``
+    and queues nothing.
+    """
+    organization_id = getattr(project, "organization_id", None)
+    if not organization_id:
+        return None, None
+    request_workspace = getattr(request, "workspace", None)
+    if request_workspace is not None:
+        workspace_id = getattr(request_workspace, "id", None)
+        if not workspace_id:
+            return None, None
+        return str(organization_id), str(workspace_id)
+    if withholds_workspace_rows(request) or not reads_every_workspace(request):
+        return None, None
+    request_org = getattr(request, "organization", None) or getattr(
+        getattr(request, "user", None), "organization", None
+    )
+    request_org_id = getattr(request_org, "id", None)
+    if request_org_id is not None and str(request_org_id) != str(organization_id):
+        return None, None
+    project_workspace_id = getattr(project, "workspace_id", None)
+    if not project_workspace_id:
+        return None, None
+    return str(organization_id), str(project_workspace_id)
 
 
 def _trace_session_queryset_for_request(request):
@@ -1986,6 +2021,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
+            graph_organization_id, graph_workspace_id = _session_graph_scope(
+                request, project
+            )
             try:
                 graph = fetch_session_graph_ch(
                     analytics=V2AnalyticsQueryService(),
@@ -1995,17 +2033,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     req_data_config=req_data_config,
                     refresh=refresh,
                     wall_deadline_ms=graph_action_remaining_ms(deadline),
-                    # A request that resolved no workspace queues no refresh.
-                    organization_id=(
-                        str(project.organization_id)
-                        if getattr(request, "workspace", None)
-                        else None
-                    ),
-                    workspace_id=(
-                        str(request.workspace.id)
-                        if getattr(request, "workspace", None)
-                        else None
-                    ),
+                    organization_id=graph_organization_id,
+                    workspace_id=graph_workspace_id,
                 )
             except Exception as exc:
                 if isinstance(exc, BoundedGraphReadError):
@@ -2013,6 +2042,14 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         raise UnsupportedFilterShapeError(
                             "session graph filter configuration is invalid"
                         ) from None
+                    if exc.error_code == "workspace_required":
+                        return finish(
+                            self._gm.custom_error_response(
+                                drf_status.HTTP_400_BAD_REQUEST,
+                                "Select a workspace to view this session graph.",
+                                code="workspace_required",
+                            )
+                        )
                     if not (
                         exc.error_code in SESSION_GRAPH_RETRYABLE_ERROR_CODES
                         or exc.retryable
