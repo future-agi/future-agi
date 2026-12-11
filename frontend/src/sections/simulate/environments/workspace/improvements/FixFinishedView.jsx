@@ -38,6 +38,7 @@ import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
   candidateNumber,
   endingBroke,
+  checkRunHref,
   endingLabel,
   endingSentence,
   endingSpent,
@@ -276,15 +277,7 @@ function variationEvidence(fix, backTo) {
   if (fix.state !== "too_few_cases") return null;
   const kept = Object.entries(fix.request?.variation_parents || {});
   const names = fix.scenario_names;
-  const run = fix.check_runs?.find((check) => check.label === "variations");
-  const href =
-    fix.environment_id && run?.run_id && run.test_execution_id
-      ? paths.dashboard.simulate.environments.execution(
-          fix.environment_id,
-          run.run_id,
-          run.test_execution_id,
-        )
-      : null;
+  const href = checkRunHref(fix, "variations");
   if (!kept.length && !href) return null;
   return (
     <>
