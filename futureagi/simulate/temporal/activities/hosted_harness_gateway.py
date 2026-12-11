@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import math
 import threading
 
 from django.db import DatabaseError, close_old_connections
@@ -13,6 +14,10 @@ from temporalio.exceptions import ApplicationError
 from simulate.temporal.activities.hosted_runner import _run_db
 from simulate.temporal.constants import HOSTED_HARNESS_LAUNCH_HEARTBEAT_FACTOR
 from simulate.temporal.types.hosted_harness_gateway import (
+    DEFAULT_POLL_INTERVAL_SECONDS,
+    DEFAULT_STEADY_POLL_MAX_SECONDS,
+    MAX_POLL_CAP_SECONDS,
+    MAX_POLL_INITIAL_SECONDS,
     HostedHarnessAttemptInput,
     HostedHarnessGatewayInput,
     HostedHarnessLaunchFailureInput,
@@ -212,32 +217,90 @@ async def record_hosted_harness_launch_failure(
     return await _run_db(_recover)
 
 
+def _bounded_poll_seconds(
+    raw: object, default: float, *, low: float, high: float
+) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(value):
+        return default
+    return min(max(value, low), high)
+
+
 @activity.defn(name="poll_hosted_harness_attempt")
 async def poll_hosted_harness_attempt(
     input: HostedHarnessAttemptInput,
 ) -> HostedHarnessPollOutput:
-    from simulate.models import HostedHarnessAttempt, HostedHarnessJob
-    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from django.conf import settings
 
-    def _poll() -> tuple[bool, str, bool, bool, int]:
+    from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+    from simulate.services.harness_versioning import assembly as bundle_cache
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        is_fast_simulation_poll_job,
+    )
+
+    def _poll() -> HostedHarnessPollOutput:
         attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
             "job", "job__organization"
         ).get(id=input.attempt_id)
         job, active = HostedHarnessGateway().reconcile_completed_poll(attempt)
         watermark = int(attempt.event_watermark or 0)
         if job is None:
-            return False, attempt.job.state, False, active, watermark
+            attempt.refresh_from_db(fields=["terminal_event_received"])
+            attempt.job.refresh_from_db(fields=["payload"])
+            steady_state = is_fast_simulation_poll_job(
+                attempt.job
+            ) and not bundle_cache.wants_fill(attempt.job, attempt.attempt_number)
+            poll_initial: float | None = None
+            poll_max: float | None = None
+            if steady_state:
+                poll_initial = _bounded_poll_seconds(
+                    getattr(
+                        settings,
+                        "HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS",
+                        DEFAULT_POLL_INTERVAL_SECONDS,
+                    ),
+                    DEFAULT_POLL_INTERVAL_SECONDS,
+                    low=1.0,
+                    high=MAX_POLL_INITIAL_SECONDS,
+                )
+                poll_max = _bounded_poll_seconds(
+                    getattr(
+                        settings,
+                        "HOSTED_HARNESS_SIM_POLL_MAX_SECONDS",
+                        DEFAULT_STEADY_POLL_MAX_SECONDS,
+                    ),
+                    max(poll_initial, DEFAULT_STEADY_POLL_MAX_SECONDS),
+                    low=poll_initial,
+                    high=MAX_POLL_CAP_SECONDS,
+                )
+            return HostedHarnessPollOutput(
+                done=False,
+                state=attempt.job.state,
+                retryable=False,
+                active=active,
+                event_watermark=watermark,
+                steady_state=steady_state,
+                terminal_pending=bool(attempt.terminal_event_received),
+                poll_initial_seconds=poll_initial,
+                poll_max_seconds=poll_max,
+            )
         retryable = job.state == HostedHarnessJob.State.RETRY_WAIT
-        return (not retryable), job.state, retryable, active, watermark
+        return HostedHarnessPollOutput(
+            done=not retryable,
+            state=job.state,
+            retryable=retryable,
+            active=active,
+            event_watermark=watermark,
+        )
 
-    done, state, retryable, active, event_watermark = await _run_db(_poll)
-    return HostedHarnessPollOutput(
-        done=done,
-        state=state,
-        retryable=retryable,
-        active=active,
-        event_watermark=event_watermark,
-    )
+    result: HostedHarnessPollOutput = await _run_db(_poll)
+    return result
 
 
 @activity.defn(name="cancel_hosted_harness_attempt")

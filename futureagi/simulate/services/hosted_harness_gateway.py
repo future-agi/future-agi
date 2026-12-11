@@ -56,6 +56,7 @@ from simulate.models import (
     HostedHarnessConversationMessage,
     HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessScenario,
     HostedHarnessSecret,
     TestExecution,
 )
@@ -339,6 +340,7 @@ _SEED_DIFFERS = frozenset(
 _PROVIDER_PROFILE_PATH = "/work/provider-import-profile.json"
 _PROVIDER_POLL_TIMEOUT_SECONDS = 15
 _DIAGNOSTICS_POLL_INTERVAL_SECONDS = 10
+_SIM_DIAGNOSTICS_POLL_INTERVAL_SECONDS = 300
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
 
@@ -372,12 +374,40 @@ def _entrypoint_command_id(attempt: HostedHarnessAttempt, sandbox: Any) -> str:
     cached = (attempt.sandbox_runtime or {}).get("entrypoint_command_id")
     if isinstance(cached, str) and cached.strip():
         return cached.strip()
-    return (
+    return str(
         sandbox.fs.download_file(
             _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
         )
         .decode()
         .strip()
+    )
+
+
+def is_fast_simulation_poll_job(job: HostedHarnessJob | None) -> bool:
+    """Whether a job is a preallocated simulation-only run eligible for the fast poll path.
+
+    Requires ``simulation_only`` and a non-empty ``execution_manifest``, and excludes
+    authoring-freeze modes (``provided_bundle``, ``scenario_extend``): ALK skips
+    authoring and ``provision``/``begin`` control calls only under those conditions.
+    """
+    if job is None:
+        return False
+    metadata = (job.payload or {}).get("metadata") or {}
+    return bool(
+        metadata.get("simulation_only")
+        and metadata.get("execution_manifest")
+        and not metadata.get("provided_bundle")
+        and not metadata.get("scenario_extend")
+    )
+
+
+def _sim_diagnostics_poll_interval_seconds() -> int:
+    return int(
+        getattr(
+            settings,
+            "HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS",
+            _SIM_DIAGNOSTICS_POLL_INTERVAL_SECONDS,
+        )
     )
 
 
@@ -2804,7 +2834,12 @@ def mount_credential_files(sandbox, secret_values: dict[str, str]) -> list[str]:
 
 
 class PlatformSecretResolver:
-    def resolve(self, job: HostedHarnessJob) -> dict[str, str]:
+    def resolve(
+        self,
+        job: HostedHarnessJob,
+        *,
+        agent_version_id: Any = None,
+    ) -> dict[str, str]:
         from simulate.services.harness_agent_versions import (
             environment_credential_values,
             pinned_credential_values,
@@ -2814,7 +2849,9 @@ class PlatformSecretResolver:
         # A job pinned to an agent version with its own credential set reads it; a
         # legacy or unpinned one reads the stored secrets its refs name.
         # Locals holding values are named for the error tracker's scrubber.
-        pinned_secrets = pinned_credential_values(job)
+        pinned_secrets = pinned_credential_values(
+            job, agent_version_id=agent_version_id
+        )
         secret_refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
         environment_secrets = None
         if pinned_secrets is None and any(
@@ -2822,7 +2859,10 @@ class PlatformSecretResolver:
         ):
             # Names-only refs no pin answers (an unpinned run, or versioning off):
             # the environment's default version holds their values.
-            environment_secrets = environment_credential_values(job) or {}
+            environment_secrets = (
+                environment_credential_values(job, agent_version_id=agent_version_id)
+                or {}
+            )
         resolved_secrets: dict[str, str] = {}
         for alias, reference in secret_refs.items():
             if pinned_secrets is not None:
@@ -6897,13 +6937,26 @@ class HostedHarnessGateway:
         command: Any | None = None,
         final: bool = False,
     ) -> SandboxDiagnostics | None:
-        if (
-            not final
-            and attempt.diagnostics_captured_at
-            and (timezone.now() - attempt.diagnostics_captured_at).total_seconds()
-            < _DIAGNOSTICS_POLL_INTERVAL_SECONDS
-        ):
-            return None
+        simulation_only = is_fast_simulation_poll_job(getattr(attempt, "job", None))
+        if not final:
+            if simulation_only:
+                sim_interval = _sim_diagnostics_poll_interval_seconds()
+                if sim_interval <= 0:
+                    return None
+                reference = attempt.diagnostics_captured_at or getattr(
+                    attempt, "created_at", None
+                )
+                if (
+                    reference is None
+                    or (timezone.now() - reference).total_seconds() < sim_interval
+                ):
+                    return None
+            elif (
+                attempt.diagnostics_captured_at
+                and (timezone.now() - attempt.diagnostics_captured_at).total_seconds()
+                < _DIAGNOSTICS_POLL_INTERVAL_SECONDS
+            ):
+                return None
         secret_values = cached_attempt_redaction_values(attempt.id)
         if secret_values is None:
             try:
@@ -6951,6 +7004,7 @@ class HostedHarnessGateway:
                 command=command,
                 final=final,
                 secret_values=secret_values,
+                include_authored_files=not simulation_only,
             )
         finally:
             if final:
@@ -6967,7 +7021,11 @@ class HostedHarnessGateway:
             command_id,
             request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
         )
-        offline_changed = self._sync_offline_control(attempt, sandbox)
+        offline_changed = (
+            False
+            if is_fast_simulation_poll_job(getattr(attempt, "job", None))
+            else self._sync_offline_control(attempt, sandbox)
+        )
         # Probe the primary command before best-effort progress enrichment. If the provider
         # toolbox is unavailable, fail this poll promptly instead of multiplying the outage by
         # every optional artifact read below. Reconciliation applies a short grace period and
@@ -7268,6 +7326,87 @@ class HostedHarnessGateway:
         return locked
 
     @staticmethod
+    def _read_progress_json(sandbox, path: str):
+        try:
+            body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+            if len(body) > 8 * 1024 * 1024:
+                return None
+            return json.loads(body.decode("utf-8"))
+        except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
+            return None
+
+    @staticmethod
+    def _sync_bundle_certify_fill(
+        job: HostedHarnessJob,
+        attempt: HostedHarnessAttempt,
+        sandbox,
+        *,
+        bundle: Any,
+    ) -> bool:
+        """Fill the shared bundle cache once validation lands, or renew the single-flight claim."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        if not bundle_cache.wants_fill(job, attempt.attempt_number):
+            return False
+        if (
+            isinstance(bundle, dict)
+            and HostedHarnessGateway._read_progress_json(
+                sandbox, "/work/runtime-validation.json"
+            )
+            is not None
+        ):
+            bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
+            job.refresh_from_db(fields=["payload"])
+            return True
+        bundle_cache.renew_certify_claim(job)
+        return False
+
+    @staticmethod
+    def _sync_simulation_only_progress(
+        job: HostedHarnessJob, attempt: HostedHarnessAttempt, sandbox
+    ) -> bool:
+        """Minimal poll sync for simulation-only runs with zero authoring file reads.
+
+        Updates live sandbox runtime in Postgres without provider RPCs (full spend and
+        usage ledgers are still read unconditionally before sandbox deletion). Only while
+        a cache-miss leader still owes a bundle fill (``wants_fill``) does it index the
+        assembled suite once and run the shared bundle certify fill/claim renewal path.
+        """
+        from simulate.services.harness_usage import record_sandbox_runtime
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        record_sandbox_runtime(attempt)
+        if not bundle_cache.wants_fill(job, attempt.attempt_number):
+            return False
+
+        changed = False
+        # Certifying prunes /work/authoring/scenarios.json in place; index the
+        # assembled suite once while this miss is certifying.
+        if not HostedHarnessScenario.no_workspace_objects.filter(job=job).exists():
+            scenarios = HostedHarnessGateway._read_progress_json(
+                sandbox, bundle_cache.SUITE_INDEX_PATH
+            )
+            if isinstance(scenarios, list) and scenarios:
+                from simulate.services.harness_scenarios import index_scenarios
+
+                try:
+                    index_scenarios(job, scenarios, prune=False)
+                    changed = True
+                except Exception:  # noqa: BLE001 - indexing must never stop a run
+                    logger.exception(
+                        "could not index authored scenarios job=%s", job.id
+                    )
+
+        bundle = HostedHarnessGateway._read_progress_json(
+            sandbox, "/work/bundle/manifest.json"
+        )
+        if HostedHarnessGateway._sync_bundle_certify_fill(
+            job, attempt, sandbox, bundle=bundle
+        ):
+            changed = True
+        return changed
+
+    @staticmethod
     def _sync_authoring_progress(attempt: HostedHarnessAttempt, sandbox) -> bool:
         """Expose safe in-sandbox authoring outputs while the unified command is running."""
         from simulate.services.harness_versioning import assembly as bundle_cache
@@ -7276,6 +7415,10 @@ class HostedHarnessGateway:
         if reviewed_builds.sourced(job):
             # Snapshot-backed builds publish the suite only after the complete bundle is verified.
             return False
+        if is_fast_simulation_poll_job(job):
+            return HostedHarnessGateway._sync_simulation_only_progress(
+                job, attempt, sandbox
+            )
 
         metadata = (job.payload or {}).get("metadata") or {}
         if (
@@ -7295,13 +7438,7 @@ class HostedHarnessGateway:
             return changed
 
         def _json(path: str):
-            try:
-                body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
-                if len(body) > 8 * 1024 * 1024:
-                    return None
-                return json.loads(body.decode("utf-8"))
-            except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
-                return None
+            return HostedHarnessGateway._read_progress_json(sandbox, path)
 
         try:
             event_lines = (
@@ -7419,16 +7556,10 @@ class HostedHarnessGateway:
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
-        if bundle_cache.wants_fill(job, attempt.attempt_number):
-            if (
-                isinstance(bundle, dict)
-                and _json("/work/runtime-validation.json") is not None
-            ):
-                bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
-                job.refresh_from_db(fields=["payload"])
-                changed = True
-            else:
-                bundle_cache.renew_certify_claim(job)
+        if HostedHarnessGateway._sync_bundle_certify_fill(
+            job, attempt, sandbox, bundle=bundle
+        ):
+            changed = True
         authoring_complete = (
             isinstance(bundle, dict)
             and isinstance(scenarios, list)
@@ -8318,14 +8449,17 @@ class HostedHarnessGateway:
     def reconcile_completed(
         self, attempt: HostedHarnessAttempt
     ) -> HostedHarnessJob | None:
-        return self.reconcile_completed_poll(attempt)[0]
+        poll_active = [True]
+        result = self._reconcile_completed(attempt, poll_active)
+        self._last_poll_active = poll_active[0]
+        return result
 
     def reconcile_completed_poll(
         self, attempt: HostedHarnessAttempt
     ) -> tuple[HostedHarnessJob | None, bool]:
-        poll_active = [True]
-        result = self._reconcile_completed(attempt, poll_active)
-        return result, poll_active[0]
+        self._last_poll_active = True
+        result = self.reconcile_completed(attempt)
+        return result, bool(getattr(self, "_last_poll_active", True))
 
     def _reconcile_completed(
         self, attempt: HostedHarnessAttempt, poll_active: list[bool]

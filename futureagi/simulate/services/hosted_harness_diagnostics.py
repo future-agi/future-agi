@@ -311,6 +311,7 @@ def poll_sandbox_diagnostics(
     command: Any | None = None,
     final: bool = False,
     secret_values: Iterable[str] = (),
+    include_authored_files: bool = True,
 ) -> SandboxDiagnostics:
     """Poll one sandbox and persist its latest secret-safe diagnostics snapshot.
 
@@ -359,7 +360,10 @@ def poll_sandbox_diagnostics(
     authored_files = ""
     # A sandbox that just failed the process-log exec would most likely fail this one too;
     # skipping it keeps an outage from adding another 30 s wait before cleanup.
-    if not any(error.startswith("processes:") for error in errors):
+    # Simulation-only runs do not author files; their suite lives in the environment archive.
+    if include_authored_files and not any(
+        error.startswith("processes:") for error in errors
+    ):
         try:
             result = sandbox.process.exec(_authored_files_command(), timeout=30)
             authored_files = str(getattr(result, "result", "") or "")

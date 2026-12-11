@@ -325,3 +325,60 @@ export const scenarioStatus = (passed) => {
   if (passed === false) return "Failing";
   return "Not measured";
 };
+
+// Picked at least one failing case, but still below the minimum needed to start
+// even with generated variations.
+export const isBelowScenariosMin = (picked, limits) =>
+  picked > 0 && limits?.scenarios_min != null && picked < limits.scenarios_min;
+
+// Summary line for the Scenarios row: drops variation promises when picked is
+// below scenarios_min and Epoch cannot run.
+export function scenariosSummaryLine(picked, protectedCount, limits, heldBack) {
+  if (isBelowScenariosMin(picked, limits)) {
+    return `${picked} failing · ${protectedCount} must-pass`;
+  }
+  return countsLine(picked, protectedCount, limits, heldBack);
+}
+
+const LAUNCH_BLOCK_TITLE = "Can't run Epoch yet";
+
+// Top-of-panel callout when Epoch cannot start, replacing the ready-to-run
+// summary sentence so a blocked drawer never looks launchable.
+export function launchBlockNotice({
+  blockedReason,
+  error,
+  targets,
+  fixableScenarios = [],
+  limits,
+  testKeys = [],
+  excludedWithoutSubGoalCount = 0,
+}) {
+  if (blockedReason) {
+    return { title: LAUNCH_BLOCK_TITLE, message: blockedReason, hint: null };
+  }
+  if (!error) return null;
+  const fixableCount = fixableScenarios.length;
+  const allInTestSplit =
+    testKeys.length > 0 &&
+    targets.length > 0 &&
+    targets.every((key) => testKeys.includes(key));
+  let hint = null;
+  if (!allInTestSplit && isBelowScenariosMin(targets.length, limits)) {
+    const min = limits.scenarios_min;
+    if (fixableCount >= min) {
+      hint = `Select at least ${min} failing cases below to run Epoch.`;
+    } else if (fixableCount > 0) {
+      hint =
+        excludedWithoutSubGoalCount > 0
+          ? `Add more scenarios with failing checks or pick a run with at least ${min} failing cases.`
+          : `This run has only ${plural(fixableCount, "failing case", "failing cases")}. Add more scenarios or pick a run with at least ${min} failing cases.`;
+    }
+  } else if (
+    targets.length === 0 &&
+    fixableCount === 0 &&
+    excludedWithoutSubGoalCount <= 0
+  ) {
+    hint = "No scenario failed in this run. Pick a run with failing cases.";
+  }
+  return { title: LAUNCH_BLOCK_TITLE, message: error, hint };
+}
