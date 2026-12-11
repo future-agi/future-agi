@@ -321,7 +321,10 @@ class Command(BaseCommand):
         target_memory_usage = options["target_memory_usage"]
         target_cpu_usage = options["target_cpu_usage"]
         reload_dispatcher = options["reload_dispatcher"]
-        metrics_bind_address = options["metrics_prometheus_bind_address"]
+        metrics_bind_address = options.get(
+            "metrics_prometheus_bind_address",
+            os.getenv("TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""),
+        )
 
         # Clean up stale DB connections
         close_old_connections()
