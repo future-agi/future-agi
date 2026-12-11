@@ -7,6 +7,15 @@ import pytest
 
 
 @pytest.fixture
+def empty_metadata_properties():
+    """Keep config-only unit tests independent of the stored metadata schema."""
+    with patch(
+        "agentcc.services.config_push._load_metadata_properties", return_value=[]
+    ):
+        yield
+
+
+@pytest.fixture
 def provider_dns():
     """Stub the DNS lookups url_safety makes: ``provider_dns(answers)``.
 

@@ -1,3 +1,4 @@
+import MetadataEnforcementField from "./MetadataEnforcementField";
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -22,6 +23,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
   const [step, setStep] = useState("form"); // "form" | "success"
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
+  const [metadataEnforcement, setMetadataEnforcement] = useState("off");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
   const [createdKey, setCreatedKey] = useState("");
@@ -33,6 +35,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
     setStep("form");
     setName("");
     setOwner("");
+    setMetadataEnforcement("off");
     setAllowedModels([]);
     setAllowedProviders([]);
     setCreatedKey("");
@@ -50,6 +53,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
         gateway_id: gatewayId,
         name,
         owner,
+        metadata_enforcement: metadataEnforcement,
         allowed_models: allowedModels,
         allowed_providers: allowedProviders,
       },
@@ -153,6 +157,10 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
             value={owner}
             onChange={(e) => setOwner(e.target.value)}
             placeholder="e.g., team-backend"
+          />
+          <MetadataEnforcementField
+            value={metadataEnforcement}
+            onChange={setMetadataEnforcement}
           />
           <Autocomplete
             multiple

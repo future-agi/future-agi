@@ -2508,6 +2508,15 @@ export type AgentccAPIKeyApiAllowedProviders = { [key: string]: unknown };
 
 export type AgentccAPIKeyApiMetadata = { [key: string]: unknown };
 
+export type AgentccAPIKeyApiMetadataEnforcement =
+  (typeof AgentccAPIKeyApiMetadataEnforcement)[keyof typeof AgentccAPIKeyApiMetadataEnforcement];
+
+export const AgentccAPIKeyApiMetadataEnforcement = {
+  off: "off",
+  log_only: "log_only",
+  reject: "reject",
+} as const;
+
 export interface AgentccAPIKeyApi {
   readonly id?: string;
   project?: string;
@@ -2527,6 +2536,7 @@ export interface AgentccAPIKeyApi {
   allowed_models?: AgentccAPIKeyApiAllowedModels;
   allowed_providers?: AgentccAPIKeyApiAllowedProviders;
   metadata?: AgentccAPIKeyApiMetadata;
+  metadata_enforcement?: AgentccAPIKeyApiMetadataEnforcement;
   last_used_at?: string;
   expires_at?: string;
   readonly organization?: string;
@@ -2534,6 +2544,15 @@ export interface AgentccAPIKeyApi {
   readonly created_at?: string;
   readonly updated_at?: string;
 }
+
+export type APIKeyBulkItemApiMetadataEnforcement =
+  (typeof APIKeyBulkItemApiMetadataEnforcement)[keyof typeof APIKeyBulkItemApiMetadataEnforcement];
+
+export const APIKeyBulkItemApiMetadataEnforcement = {
+  off: "off",
+  log_only: "log_only",
+  reject: "reject",
+} as const;
 
 export type APIKeyBulkItemApiMetadata = { [key: string]: string };
 
@@ -2549,6 +2568,7 @@ export interface APIKeyBulkItemApi {
   models: string[];
   providers: string[];
   metadata: APIKeyBulkItemApiMetadata;
+  metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   expires_at: string | null;
 }
 
@@ -3098,6 +3118,7 @@ export const GatewayMCPToolTestResultApiGuardrailPost = {
 export interface GatewayMCPToolTestResultApi {
   content?: GatewayMCPToolTestContentApi[];
   is_error?: boolean;
+  metadata_error?: boolean;
   duration_ms?: number;
   guardrail_pre?: GatewayMCPToolTestResultApiGuardrailPre;
   guardrail_post?: GatewayMCPToolTestResultApiGuardrailPost;

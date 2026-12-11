@@ -124505,6 +124505,15 @@
                     "title": "Metadata",
                     "type": "object"
                 },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ]
+                },
                 "last_used_at": {
                     "title": "Last used at",
                     "type": "string",
@@ -124602,6 +124611,16 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ],
+                    "default": "off"
                 },
                 "expires_at": {
                     "title": "Expires at",
@@ -125988,6 +126007,10 @@
                 },
                 "is_error": {
                     "title": "Is error",
+                    "type": "boolean"
+                },
+                "metadata_error": {
+                    "title": "Metadata error",
                     "type": "boolean"
                 },
                 "duration_ms": {
