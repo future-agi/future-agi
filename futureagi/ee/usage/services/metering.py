@@ -135,9 +135,14 @@ def _lookup_configured_free_allowance(
     if isinstance(config, BillingConfig):
         return config.get_configured_free_allowance(dimension, plan)
     try:
-        return config.get_free_allowance(dimension, plan, default=None)
+        allowance = config.get_free_allowance(dimension, plan, default=None)
     except TypeError:
-        return config.get_free_allowance(dimension, plan)
+        allowance = config.get_free_allowance(dimension, plan)
+    if allowance is None:
+        return None
+    if isinstance(allowance, Decimal):
+        return allowance
+    return Decimal(str(allowance))
 
 
 def _check_developer_v2_admission(
