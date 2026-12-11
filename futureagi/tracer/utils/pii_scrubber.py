@@ -860,6 +860,9 @@ _COLUMN_SOURCE_KEYS = frozenset(
         "gen_ai.request.parameters",
         "llm.invocation_parameters",
         "tag.tags",
+        "trace.name",
+        "langfuse.trace.name",
+        "langfuse.trace.tags",
     }
 )
 # The same for the attributes the Langfuse adapter reads a span's model name and
@@ -953,18 +956,27 @@ def _scrub_nested(
         return _scrub_value(value, strict, cache)
     if isinstance(value, list):
         return [_scrub_nested(path, item, strict, cache, depth + 1) for item in value]
+    scrub_keys = path.lower() == "langfuse" or path.lower().startswith("langfuse.")
     scrubbed = {}
+    next_suffix: dict[str, int] = {}
     for key, item in value.items():
         name = str(key)
         nested = f"{path}.{name}"
+        out_key = key
+        if scrub_keys and isinstance(key, str):
+            scrubbed_key = scrub_langfuse_attribute_key(
+                f"langfuse.{key}", strict=strict, cache=cache
+            )
+            base = scrubbed_key[len("langfuse.") :]
+            out_key = _unique_scrubbed_key(base, key, value, scrubbed, next_suffix)
         if (
             _is_content_key(name)
             or _is_content_key(nested)
             or _is_column_source_key(nested)
         ):
-            scrubbed[key] = _scrub_value(item, strict, cache)
+            scrubbed[out_key] = _scrub_value(item, strict, cache)
         else:
-            scrubbed[key] = _scrub_nested(nested, item, strict, cache, depth + 1)
+            scrubbed[out_key] = _scrub_nested(nested, item, strict, cache, depth + 1)
     return scrubbed
 
 
@@ -997,6 +1009,111 @@ def _scrub_skill_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -
     return {**_scrub_value(rest, strict, cache), **kept}
 
 
+# Standard Langfuse OTel attribute names whose static namespace contains no
+# user text and must remain intact when PII redaction is enabled.
+_KNOWN_LANGFUSE_KEYS = frozenset(
+    {
+        "langfuse.environment",
+        "langfuse.observation.completion_start_time",
+        "langfuse.observation.cost_details",
+        "langfuse.observation.id",
+        "langfuse.observation.input",
+        "langfuse.observation.level",
+        "langfuse.observation.metadata",
+        "langfuse.observation.model.name",
+        "langfuse.observation.model.parameters",
+        "langfuse.observation.output",
+        "langfuse.observation.prompt.name",
+        "langfuse.observation.prompt.version",
+        "langfuse.observation.status_message",
+        "langfuse.observation.type",
+        "langfuse.observation.usage_details",
+        "langfuse.project.id",
+        "langfuse.release",
+        "langfuse.session.id",
+        "langfuse.trace.id",
+        "langfuse.trace.input",
+        "langfuse.trace.metadata",
+        "langfuse.trace.name",
+        "langfuse.trace.output",
+        "langfuse.trace.public",
+        "langfuse.trace.tags",
+        "langfuse.user.id",
+        "langfuse.version",
+    }
+)
+# Static Langfuse attribute prefixes whose namespace segment carries no user text.
+# Preserving the longest matching prefix keeps dot-accepting recognizers (such as
+# email) from absorbing the namespace into the replacement token.
+_LANGFUSE_KEY_PREFIXES = (
+    "langfuse.observation.metadata.",
+    "langfuse.trace.metadata.",
+    "langfuse.observation.",
+    "langfuse.trace.",
+    "langfuse.",
+)
+
+
+def _unique_scrubbed_key(
+    base: str,
+    original: str,
+    source: dict,
+    scrubbed: dict,
+    next_suffix: dict[str, int],
+) -> str:
+    """Return a collision-free key name for *base* when scrubbing *original*."""
+    name = base
+    if base != original:
+        suffix = next_suffix.get(base, 2)
+        while name in source or name in scrubbed:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        next_suffix[base] = suffix
+    return name
+
+
+def scrub_langfuse_attribute_key(
+    key: str, *, strict: bool = True, cache: ScrubCache | None = None
+) -> str:
+    """Scrub PII from the non-namespace portion of a ``langfuse.*`` key name.
+
+    Known Langfuse keys contain no PII and are returned unchanged. Keys outside
+    the ``langfuse.`` prefix are returned unchanged.
+    """
+    lower = key.lower()
+    if lower in _KNOWN_LANGFUSE_KEYS:
+        return key
+    for prefix in _LANGFUSE_KEY_PREFIXES:
+        if lower.startswith(prefix):
+            tail = key[len(prefix) :]
+            if not tail:
+                return key
+            scrubbed_tail = _scrub_text(tail, strict, cache)
+            if scrubbed_tail == tail:
+                return key
+            return f"{key[: len(prefix)]}{scrubbed_tail}"
+    return key
+
+
+def _scrub_langfuse_key_names(
+    attributes: dict, strict: bool, cache: _ScrubCache | None
+) -> dict:
+    """Return *attributes* with PII scrubbed from any ``langfuse.*`` key name."""
+    if not any(
+        isinstance(k, str) and k.lower().startswith("langfuse.") for k in attributes
+    ):
+        return attributes
+    renamed: dict = {}
+    next_suffix: dict[str, int] = {}
+    for key, value in attributes.items():
+        out_key = key
+        if isinstance(key, str) and key.lower().startswith("langfuse."):
+            base = scrub_langfuse_attribute_key(key, strict=strict, cache=cache)
+            out_key = _unique_scrubbed_key(base, key, attributes, renamed, next_suffix)
+        renamed[out_key] = value
+    return renamed
+
+
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
@@ -1004,6 +1121,7 @@ def _scrub_attributes(
     (metadata, and the sources of the model, provider, operation name, request
     parameters and tags columns, ``_is_column_source_key``) scrubbed, and content
     keys nested in the value of any other key (``_scrub_nested``)."""
+    attributes = _scrub_langfuse_key_names(attributes, strict, cache)
     scrubbed = {}
     for key, value in attributes.items():
         if (
