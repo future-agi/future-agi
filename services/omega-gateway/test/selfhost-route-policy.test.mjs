@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { loadRoutePolicy } from "../src/route-policy.mjs";
+import { loadRoutePolicy, checkPolicyAgainstManifest } from "../src/route-policy.mjs";
 import { decideProduct, productsForPath } from "../src/product-wall.mjs";
+import { compileConsoleRouteManifest } from "../src/manifest.mjs";
+import { decideRoute } from "../src/routes.mjs";
 import { readSigningKey } from "../src/manifest-source.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -117,3 +119,98 @@ test("init-selfhost.sh generates a 0600 host-events secrets file without printin
   assert.match(secondOut, /Preserved existing/);
   assert.deepEqual(fs.readFileSync(outFile), beforeBytes);
 });
+
+test("selfhost-route-policy admits deployment /scaling and /playground/invoke under deployments product (OME-1937)", () => {
+  const { policy, reason } = loadRoutePolicy(POLICY_FILE);
+  assert.equal(reason, undefined);
+  assert.ok(policy);
+
+  const scalingPath = "/workspace/deployments/dep-abc123/scaling";
+  const playgroundPath = "/workspace/deployments/dep-abc123/playground/invoke";
+
+  assert.deepEqual(productsForPath(policy.products, scalingPath), ["deployments"]);
+  assert.deepEqual(productsForPath(policy.products, playgroundPath), ["deployments"]);
+
+  const deploymentsActive = { products: { deployments: "active" } };
+  const consoleOnly = { products: { console: "active" } };
+
+  for (const [method, routePath] of [
+    ["GET", scalingPath],
+    ["POST", scalingPath],
+    ["POST", playgroundPath],
+  ]) {
+    assert.equal(
+      decideProduct(policy.products, method, routePath, deploymentsActive, {
+        verified: true,
+      }).ok,
+      true,
+      `${method} ${routePath} must be admitted when deployments is active`,
+    );
+    assert.equal(
+      decideProduct(policy.products, method, routePath, consoleOnly, {
+        verified: true,
+      }).error,
+      "product_not_admitted",
+      `${method} ${routePath} must be denied when deployments is not admitted`,
+    );
+  }
+
+  // Neither /scaling nor /playground/invoke is restricted to human-only sessionOnly.
+  assert.equal(
+    policy.sessionOnly.has("POST /workspace/deployments/{deployment}/scaling"),
+    false,
+  );
+  assert.equal(
+    policy.sessionOnly.has("POST /workspace/deployments/{deployment}/playground/invoke"),
+    false,
+  );
+
+  // When EE's runtime manifest declares these routes, the gateway compiles,
+  // validates against selfhost-route-policy, and admits them without 403 route_not_in_manifest.
+  const manifest = compileConsoleRouteManifest({
+    schemaVersion: "console-route-manifest/v1",
+    about: "deployment scaling and playground admission test",
+    params: { deployment: "[a-z0-9][a-z0-9-]{0,62}" },
+    scopeParams: {},
+    classes: {
+      role: ["member", "admin", "owner"],
+      body: ["none", "json"],
+      timeout: ["read", "write", "model"],
+      rate: ["read", "write", "model-start"],
+    },
+    hidden: {},
+    routes: [
+      {
+        method: "GET",
+        path: "/workspace/deployments/{deployment}/scaling",
+        role: "member",
+        body: "none",
+        timeout: "read",
+        rate: "read",
+      },
+      {
+        method: "POST",
+        path: "/workspace/deployments/{deployment}/scaling",
+        role: "admin",
+        body: "json",
+        timeout: "write",
+        rate: "write",
+      },
+      {
+        method: "POST",
+        path: "/workspace/deployments/{deployment}/playground/invoke",
+        role: "member",
+        body: "json",
+        timeout: "model",
+        rate: "model-start",
+      },
+    ],
+    eeOnly: [],
+  });
+  checkPolicyAgainstManifest(policy, manifest);
+
+  assert.equal(decideRoute("GET", scalingPath, manifest).allowed, true);
+  assert.equal(decideRoute("POST", scalingPath, manifest).allowed, true);
+  assert.equal(decideRoute("POST", playgroundPath, manifest).allowed, true);
+});
+
