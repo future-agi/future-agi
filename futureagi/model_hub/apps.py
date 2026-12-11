@@ -283,13 +283,14 @@ def guarded_management_command(argv: list[str]) -> str | None:
 
 
 def _seed_prompt_labels_after_migrate(sender, **kwargs):
-    """Auto-seed the global Production/Staging/Development prompt labels
-    after every migrate (TH-7261).
+    """Auto-seed global default prompt labels and starter prompt templates
+    after every migrate.
 
-    Nothing else ever creates these rows — the only other caller is an API
-    action the frontend never hits — so a fresh database shows "No labels
-    found" in the Add Tags modal. Mirrors the node-template seeding in
-    agent_playground.apps. Idempotent via get_or_create.
+    Fresh databases had neither the Production/Staging/Development system
+    labels (TH-7261) nor starter sample PromptBaseTemplate rows for the
+    "Start with a template" library. Both seeds are idempotent and run only
+    under the authorized migrate hook, keeping application startup
+    mutation-free.
     """
     try:
         from model_hub.models.prompt_label import PromptLabel
@@ -302,6 +303,18 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
             )
     except Exception:
         logger.exception("default_prompt_label_seed_failed")
+
+    try:
+        from model_hub.models.prompt_base_template import PromptBaseTemplate
+
+        created_templates = PromptBaseTemplate.create_default_sample_templates()
+        if created_templates:
+            logger.info(
+                "default_prompt_base_templates_seeded",
+                created=[template.name for template in created_templates],
+            )
+    except Exception:
+        logger.exception("default_prompt_base_template_seed_failed")
 
 
 class ModelHubConfig(AppConfig):
