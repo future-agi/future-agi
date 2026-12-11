@@ -10,6 +10,7 @@ from simulate.serializers.harness_job import (
     HarnessAgentConfigChangeSerializer,
     SecretReferenceSerializer,
 )
+from simulate.serializers.requests.agent_definition import validate_storable_json_text
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 
 # The bounds a variable name has everywhere else it is saved
@@ -116,6 +117,12 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
                         f"{', '.join(valid_languages)}"
                     )
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
 
 class AgentVersionSkillSelectorSerializer(serializers.Serializer):
