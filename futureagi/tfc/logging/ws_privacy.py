@@ -80,10 +80,11 @@ _MAX_JSON = 65_536  # characters of serialized JSON decoded to project its field
 _MAX_JSON_LEVELS = 8  # serialized JSON texts decoded one inside another
 
 # Each marker character and the query delimiter may be percent-encoded, once or
-# repeatedly ("%3F", "%253F"), in either letter case.
+# repeatedly ("%3F", "%253F"), or JSON-escaped ("\/", "\u002f", "\u003f"), in
+# either letter case. Backslash runs are bounded so scanning stays linear.
 _ENCODED = r"%(?:25)*"
-_SLASH = r"(?:/|" + _ENCODED + r"2f)"
-_COLON = r"(?::|" + _ENCODED + r"3a)"
+_SLASH = r"(?:/|\\{1,4}/|\\{1,4}u002f|" + _ENCODED + r"2f)"
+_COLON = r"(?::|\\{1,4}u003a|" + _ENCODED + r"3a)"
 _W = r"(?:w|" + _ENCODED + r"[57]7)"
 _S = r"(?:s|" + _ENCODED + r"[57]3)"
 _SCHEME = _W + _S + _S + r"?" + _COLON + _SLASH + _SLASH
@@ -94,15 +95,29 @@ _PATH_SEGMENT = _SLASH + _W + _S + _SLASH
 _WS_TARGET = re.compile(
     r"(?:" + _SCHEME + r"|" + _PATH_SEGMENT + r")\S*", re.I | re.ASCII
 )
-_QUERY = re.compile(r"\?|" + _ENCODED + r"3f", re.I)
-# A serialized ASGI scope names its query string as a key, an attribute or the
-# quoted name in a (name, value) pair, as its items render.
-_SCOPE_QUERY = re.compile(r"query_string(?:['\"]\s*[:=,)]|\s*[:=])")
-# A socket client can offer its credential as a "bearer." subprotocol. The
-# token runs to the next whitespace character, comma or quote. The prefix is
-# matched after any character, so an escape such as "\n" before it in a repr
-# or in JSON text does not hide it.
-_BEARER = re.compile(r"bearer\.(?P<token>[^\s,'\"]+)", re.I)
+_QUERY = re.compile(r"\?|" + _ENCODED + r"3f|\\{1,4}u003f", re.I)
+# A serialized ASGI scope names its query string as a mapping key, a bare
+# attribute or the first element of a (name, value) pair, not as a method-call
+# argument such as scope.get("query_string", b"").
+_SCOPE_QUERY = re.compile(
+    r"(?:b?['\"]query_string['\"]\s*:"
+    r"|(?<![A-Za-z0-9_])[\[(]\s*b?['\"]query_string['\"]\s*,"
+    r"|(?<![A-Za-z0-9_'\"])query_string\s*[:=])"
+)
+# Bearer credentials appear as "bearer.<tok>" subprotocols, HTTP "Bearer <tok>"
+# values, or with percent-encoded / non-word separators ("Bearer%20<tok>",
+# "bearer=<tok>", "bearer:<tok>", "Bearer+<tok>").
+_BEARER_STRICT = re.compile(
+    r"(?:bearer(?:\.|%(?:25)*(?:2e|20|3d)|[+=|/;])"
+    r"|(?<![A-Za-z0-9_])bearer:(?!\s))"
+    r"(?P<token>'[^'\n]*'|\"[^\"\n]*\"|[^\s,'\"`]+)",
+    re.I,
+)
+_BEARER_SPACED = re.compile(
+    r"(?<![A-Za-z0-9_])bearer(?P<sep>\s+|:[ \t]+)"
+    r"(?P<token>\"[^\"\n]*\"|'[^'\n]*'|[^\s,'\"`]+)",
+    re.I,
+)
 # Names of values that carry a socket's query, its handshake headers or a
 # client credential. A field, an added attribute, a mapping key or the name in
 # a (name, value) pair matches in any letter case, as text or as Latin-1 bytes,
@@ -119,12 +134,32 @@ _CREDENTIAL_KEYS = frozenset(
         "set_cookie",
         "x_api_key",
         "sec_websocket_protocol",
+        "bearer",
     }
 )
 # The same names, as they appear in serialized JSON before it is decoded.
 _CREDENTIAL_NAME = re.compile(
     r"query[-_]string|headers|subprotocols|cookie|authorization"
-    r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol",
+    r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol|bearer",
+    re.I,
+)
+# A quoted credential name followed by ":" (mapping entry) or "," (pair or
+# lookup call) in rendered, prefixed or exception text.
+_QUOTED_CREDENTIAL = re.compile(
+    r"b?(?P<quote>\\?['\"])"
+    r"(?:query[-_]string|headers|subprotocols|set[-_]cookie|cookies?"
+    r"|(?:proxy[-_])?authorization|x[-_]api[-_]key"
+    r"|sec[-_]websocket[-_]protocol|bearer)"
+    r"(?P=quote)\s*(?P<sep>[:,])\s*",
+    re.I,
+)
+# Unquoted HTTP credential header rendered in text ("Cookie: ...",
+# "Authorization: Bearer ...").
+_HEADER_VALUE = re.compile(
+    r"(?<![A-Za-z0-9_'\"-])"
+    r"(?:set[-_]cookie|cookies?|(?:proxy[-_])?authorization"
+    r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol)"
+    r":[ \t]*(?P<value>[^\r\n'\"\]})]+)",
     re.I,
 )
 # A JSON escape of a letter, "-" or "_". An encoder writes those characters as
@@ -215,27 +250,215 @@ _COPIED_TYPES = frozenset(
 
 
 def sanitize_websocket_text(text: str) -> str:
-    """Return ``text`` with the query of every WebSocket target replaced.
-
-    The token of every ``bearer.`` subprotocol is replaced as well.
-    """
+    """Return ``text`` with WebSocket targets and credential values projected."""
     if (
         "query_string" in text
         and _SCOPE_QUERY.search(text)
         and "websocket" in text.lower()
     ):
         return _FILTERED  # A serialized ASGI scope, not a standalone URL.
-    text = _BEARER.sub(_project_bearer, text)
-    if "?" not in text and "%" not in text:
+    text = _project_quoted_credentials(text)
+    text = _HEADER_VALUE.sub(_project_header_value, text)
+    text = _project_bearer_forms(text)
+    if "?" not in text and "%" not in text and "\\u003f" not in text.lower():
         return text
     return _WS_TARGET.sub(_project_target, text)
 
 
-def _project_bearer(match: re.Match[str]) -> str:
-    token = match["token"]
-    if token.startswith(_FILTERED) and not token[len(_FILTERED) :].strip(_CLOSING):
-        return match[0]  # An earlier check replaced it.
-    return match[0][: -len(token)] + _FILTERED
+def _trailing_backslashes(text: str, index: int) -> int:
+    count = 0
+    cursor = index - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        count += 1
+        cursor -= 1
+    return count
+
+
+def _consume_quoted_literal(text: str, pos: int, key_quote: str) -> tuple[int, str]:
+    """Consume a quoted string or bytes literal at ``pos`` and replace it."""
+    length = len(text)
+    if text[pos : pos + 2] in ('\\"', "\\'"):
+        quote = text[pos + 1]
+        marker = text[pos : pos + 2]
+        cursor = pos + 2
+        while cursor < length:
+            if text[cursor] == quote and _trailing_backslashes(text, cursor) % 4 == 1:
+                end = cursor + 1
+                replacement = marker + _FILTERED + marker
+                if text[pos:end] == replacement:
+                    return end, text[pos:end]
+                return end, replacement
+            cursor += 1
+        end = text.find("\n", pos)
+        return (length if end == -1 else end), marker + _FILTERED + marker
+
+    has_prefix = text[pos] in "bBrRuU" and pos + 1 < length and text[pos + 1] in "'\""
+    q_pos = pos + 1 if has_prefix else pos
+    quote = text[q_pos]
+    cursor = q_pos + 1
+    while cursor < length:
+        if text[cursor] == quote and _trailing_backslashes(text, cursor) % 2 == 0:
+            end = cursor + 1
+            replacement = quote + _FILTERED + quote
+            if not has_prefix and text[pos:end] == replacement:
+                return end, text[pos:end]
+            return end, replacement
+        cursor += 1
+    end = text.find("\n", pos)
+    plain = '"' if '"' in key_quote else "'"
+    return (length if end == -1 else end), plain + _FILTERED + plain
+
+
+def _consume_container_literal(text: str, pos: int, key_quote: str) -> tuple[int, str]:
+    """Consume a balanced ``{...}``, ``[...]`` or ``(...)`` literal at ``pos``."""
+    closers = {"{": "}", "[": "]", "(": ")"}
+    stack = [closers[text[pos]]]
+    cursor = pos + 1
+    length = len(text)
+    in_quote: str | None = None
+    while cursor < length and stack:
+        ch = text[cursor]
+        if in_quote is not None:
+            if ch == in_quote and _trailing_backslashes(text, cursor) % 2 == 0:
+                in_quote = None
+        elif ch in ("'", '"'):
+            in_quote = ch
+        elif ch in closers:
+            stack.append(closers[ch])
+        elif ch == stack[-1]:
+            stack.pop()
+        cursor += 1
+    plain = '"' if '"' in key_quote else "'"
+    if not stack:
+        return cursor, plain + _FILTERED + plain
+    end = text.find("\n", pos)
+    return (length if end == -1 else end), plain + _FILTERED + plain
+
+
+def _preceding_non_space(text: str, index: int) -> str:
+    cursor = index - 1
+    while cursor >= 0 and text[cursor].isspace():
+        cursor -= 1
+    return text[cursor] if cursor >= 0 else ""
+
+
+def _project_quoted_credentials(text: str) -> str:
+    """Project values following a quoted credential name in rendered text."""
+    if not _CREDENTIAL_NAME.search(text):
+        return text
+    parts: list[str] = []
+    pos = 0
+    length = len(text)
+    changed = False
+    while pos < length:
+        match = _QUOTED_CREDENTIAL.search(text, pos)
+        if match is None:
+            parts.append(text[pos:])
+            break
+        prev = _preceding_non_space(text, match.start())
+        if match["sep"] == "," and prev not in ("(", "["):
+            parts.append(text[pos : match.end()])
+            pos = match.end()
+            continue
+        val_pos = match.end()
+        if val_pos >= length:
+            parts.append(text[pos:])
+            break
+        ch = text[val_pos]
+        two = text[val_pos : val_pos + 2]
+        quote: str = match["quote"]
+        if (
+            ch in ("'", '"')
+            or two in ('\\"', "\\'")
+            or (ch in "bBrRuU" and val_pos + 1 < length and text[val_pos + 1] in "'\"")
+        ):
+            end, replacement = _consume_quoted_literal(text, val_pos, quote)
+        elif ch in ("{", "[", "("):
+            end, replacement = _consume_container_literal(text, val_pos, quote)
+        else:
+            parts.append(text[pos:val_pos])
+            pos = val_pos
+            continue
+        parts.append(text[pos:val_pos])
+        parts.append(replacement)
+        if replacement != text[val_pos:end]:
+            changed = True
+        pos = end
+    return "".join(parts) if changed else text
+
+
+def _project_header_value(match: re.Match[str]) -> str:
+    value: str = match["value"]
+    stripped = value.strip()
+    rest = stripped[len(_FILTERED) :]
+    if stripped.startswith(_FILTERED) and not rest.strip(_CLOSING):
+        return match[0]
+    return match[0][: -len(value)] + _FILTERED
+
+
+def _project_bearer_strict(match: re.Match[str]) -> str:
+    token: str = match["token"]
+    if token[0] in ("'", '"') and len(token) >= 2 and token[-1] == token[0]:
+        replacement = token[0] + _FILTERED + token[0]
+        if token == replacement:
+            return match[0]
+        return match[0][: -len(token)] + replacement
+    word = token.rstrip(_CLOSING)
+    if word.endswith("\\") and len(word) < len(token) and token[len(word)] in "'\"":
+        word = word[:-1]
+    if not word or word == _FILTERED:
+        return match[0]
+    tail = token[len(word) :]
+    return match[0][: -len(token)] + _FILTERED + tail
+
+
+def _project_bearer_spaced(text: str) -> str:
+    parts: list[str] = []
+    pos = 0
+    length = len(text)
+    changed = False
+    while pos < length:
+        match = _BEARER_SPACED.search(text, pos)
+        if match is None:
+            parts.append(text[pos:])
+            break
+        token: str = match["token"]
+        tok_start = match.start("token")
+        if token[0] in ("'", '"') and len(token) >= 2 and token[-1] == token[0]:
+            if match.start() > 0 and text[match.start() - 1] == token[0]:
+                # The quote closes a literal such as "Bearer ", not a token.
+                parts.append(text[pos:tok_start])
+                pos = tok_start
+                continue
+            replacement = token[0] + _FILTERED + token[0]
+            parts.append(text[pos:tok_start])
+            parts.append(replacement)
+            if replacement != token:
+                changed = True
+            pos = match.end()
+            continue
+        word = token.rstrip(_CLOSING + ".!?")
+        if (
+            not word
+            or word == _FILTERED
+            or (word.isascii() and word.isalpha() and len(word) < 20)
+        ):
+            parts.append(text[pos:tok_start])
+            pos = tok_start
+            continue
+        tail = token[len(word) :]
+        parts.append(text[pos:tok_start])
+        parts.append(_FILTERED + tail)
+        changed = True
+        pos = match.end()
+    return "".join(parts) if changed else text
+
+
+def _project_bearer_forms(text: str) -> str:
+    if "bearer" not in text.lower():
+        return text
+    text = _BEARER_STRICT.sub(_project_bearer_strict, text)
+    return _project_bearer_spaced(text)
 
 
 def _project_target(match: re.Match[str]) -> str:
@@ -274,7 +497,11 @@ def _project_template_target(match: re.Match[str]) -> str:
 
 
 def _project_template(template: str) -> str:
-    if "?" not in template and "%" not in template:
+    if (
+        "?" not in template
+        and "%" not in template
+        and "\\u003f" not in template.lower()
+    ):
         return template
     return _WS_TARGET.sub(_project_template_target, template)
 
@@ -312,14 +539,6 @@ def _render(value: object, convert: Callable[[object], str]) -> str:
     except Exception:  # noqa: BLE001 - an object's own rendering may raise anything
         return _UNRENDERABLE
     return str.__str__(text)
-
-
-def _project_bytes(data: bytes) -> bytes:
-    # Latin-1 maps each byte to one character and back, so the scan sees every
-    # byte and the bytes outside each query come back unchanged.
-    text = data.decode("latin-1")
-    clean = sanitize_websocket_text(text)
-    return data if clean == text else clean.encode("latin-1")
 
 
 def _credential_key(name: object) -> bool:
@@ -368,6 +587,61 @@ def _filters_new_query(text: str) -> bool:
     return False
 
 
+def _decode_json(text: str) -> tuple[Any, bool]:
+    """Decode JSON and report whether any object repeated a key."""
+    has_duplicates = False
+
+    def _object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        nonlocal has_duplicates
+        mapping: dict[str, Any] = {}
+        for key, val in pairs:
+            if key in mapping:
+                has_duplicates = True
+            mapping[key] = val
+        return mapping
+
+    return json.loads(text, object_pairs_hook=_object_pairs), has_duplicates
+
+
+def _close_compact_fallback(text: str) -> str | None:
+    """Close a compact JSON string truncated at a filtered WebSocket query."""
+    if not text.startswith(("{", "[")) or not text.endswith(_FILTERED):
+        return None
+    last_target: re.Match[str] | None = None
+    for match in _WS_TARGET.finditer(text):
+        last_target = match
+    if last_target is None or last_target.end() != len(text):
+        return None
+    delimiter = _QUERY.search(last_target[0])
+    if delimiter is None or last_target[0][delimiter.end() :] != _FILTERED:
+        return None
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            stack.append("}")
+        elif ch == "[":
+            stack.append("]")
+        elif ch in ("}", "]"):
+            if not stack or stack[-1] != ch:
+                return None
+            stack.pop()
+    if escaped or (not in_string and not stack):
+        return None
+    return text + ('"' if in_string else "") + "".join(reversed(stack))
+
+
 class _Snapshot:
     """A detached, filtered copy of one record's data, within shared ceilings."""
 
@@ -376,10 +650,24 @@ class _Snapshot:
         self.active: set[int] = set()
         self.levels = 0  # Serialized JSON texts being decoded, one inside another.
 
+    def raw_bytes(self, data: bytes, depth: int = 0) -> bytes:
+        """Copy bytes, decoding JSON payloads while keeping binary frames intact."""
+        if data.lstrip().startswith((b"{", b"[")):
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            else:
+                clean = self.text(text, depth)
+                return data if clean == text else clean.encode("utf-8")
+        text = data.decode("latin-1")
+        clean = self.text(text, depth)
+        return data if clean == text else clean.encode("latin-1")
+
     def text(self, value: str, depth: int = 0) -> str:
         """Copy text; ``depth`` is where it sits among the record's containers."""
         clean = sanitize_websocket_text(value)
-        if not value.startswith(("{", "[")):
+        if not value.lstrip().startswith(("{", "[")):
             return clean
         if len(value) > _MAX_JSON:
             # Too long to decode: filtered whole on the same names and escapes
@@ -410,8 +698,26 @@ class _Snapshot:
         again, or the text is returned as it is when no field changes.
         """
         try:
-            decoded = json.loads(text)
+            decoded, has_duplicates = _decode_json(text)
         except (RecursionError, ValueError):
+            if clean == text and not _ESCAPED_NAME.search(text):
+                closed = _close_compact_fallback(text)
+                if closed is not None:
+                    try:
+                        decoded, has_duplicates = _decode_json(closed)
+                    except (RecursionError, ValueError):
+                        return _FILTERED if named else clean
+                    if not has_duplicates:
+                        self.levels += 1
+                        try:
+                            projected = self.value(decoded, depth)
+                        finally:
+                            self.levels -= 1
+                        if (
+                            projected == decoded
+                            and json.dumps(projected, separators=(",", ":")) == closed
+                        ):
+                            return text
             return _FILTERED if named else clean
         self.levels += 1
         try:
@@ -422,7 +728,9 @@ class _Snapshot:
             compact = json.dumps(projected, separators=(",", ":"))
             if _filters_new_query(compact):
                 return sanitize_websocket_text(compact)
-        return text if projected == decoded else json.dumps(projected)
+        if not has_duplicates and projected == decoded:
+            return text
+        return json.dumps(projected)
 
     def value(self, item: object, depth: int) -> object:
         """Copy a value inside a container; a leaf renders as repr() does."""
@@ -431,7 +739,7 @@ class _Snapshot:
         if item is None or type(item) in (bool, int, float, _Omitted):
             return item
         if type(item) is bytes:
-            return _project_bytes(item)
+            return self.raw_bytes(item, depth)
         if type(item) is _Rendered:
             clean = self.text(item, depth)
             return item if clean == item else _Rendered(clean)
@@ -677,6 +985,8 @@ def _project_message(
         empty = None if args is None else ()
         if type(msg) is str:
             return snapshot.text(msg), empty
+        if type(msg) is bytes:
+            return snapshot.raw_bytes(msg), empty
         if isinstance(msg, Mapping):
             if "event" not in msg and _websocket_scope(msg):
                 # A scope logged as the message itself, not a structlog event.
