@@ -357,10 +357,10 @@ def _open() -> Any:
 
 def _metric_readable(explanation: WhyExplanation) -> bool:
     """Whether the metric asked about can still be read: an eval must still
-    be one of the project's own and not deleted, as the create view checked,
-    and so must an Ask answer's run. The eval reads filter on the eval
-    config alone, so this is checked again at the start of each stage and
-    each recheck."""
+    be one of the project's own and not deleted, as was checked when the
+    explanation was saved, and so must an Ask answer's run. The eval reads
+    filter on the eval config alone, so this is checked again at the start
+    of each stage and each recheck."""
     metric = explanation.request.get("metric") or {}
     if metric.get("type") == series.ASK_ANSWER:
         return series.ask_question_readable(explanation.project_id, metric)

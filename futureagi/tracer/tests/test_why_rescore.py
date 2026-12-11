@@ -1191,6 +1191,11 @@ def test_the_migration_creates_one_new_table_only():
     assert operation.name == "WhyRescore"
     assert operation.options["db_table"] == "tracer_why_rescore"
     assert WhyRescore._meta.db_table == "tracer_why_rescore"
+    # The link to the eval task adds no database constraint, so the
+    # migration takes no lock on the busy eval task table.
+    fields = dict(operation.fields)
+    assert fields["eval_task"].db_constraint is False
+    assert WhyRescore._meta.get_field("eval_task").db_constraint is False
     # It follows both migrations numbered 0151: the eval version pin directly,
     # change explanations through 0152.
     assert ("tracer", "0151_customevalconfig_pinned_version") in migration.dependencies

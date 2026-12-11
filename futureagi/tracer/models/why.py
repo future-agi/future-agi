@@ -395,11 +395,14 @@ class WhyRescore(BaseModel):
         blank=True,
         related_name="+",
     )
+    # No database constraint: adding one would lock the busy eval task table
+    # while the migration runs. Django still clears the link on delete.
     eval_task = models.ForeignKey(
         "tracer.EvalTask",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
+        db_constraint=False,
         related_name="why_rescores",
     )
     # The unit the rows are, and for "before" and "after" the window read and
