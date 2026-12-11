@@ -169,12 +169,13 @@ def _oauth_only(accounts):
     return [a for a in accounts if _is_oauth_listing(a)]
 
 
-def _enrich_owner_names(accounts):
+def _enrich_owner_names(org_id, accounts):
     """Add owner_name/owner_email so the UI never has to print raw user UUIDs."""
     from agentcc.views.account_pool_analytics import _resolve_users
 
     owners = _resolve_users(
-        [str(a.get("owner_user_id") or "") for a in accounts if isinstance(a, dict)]
+        org_id,
+        [str(a.get("owner_user_id") or "") for a in accounts if isinstance(a, dict)],
     )
     out = []
     for a in accounts:
@@ -291,33 +292,35 @@ class AccountPoolsCollectionView(APIView):
             gateway_ids = {str(a.get("id")) for a in gateway_accounts}
             missing = [a for a in persisted if str(a.get("id")) not in gateway_ids]
             if missing or (isinstance(raw_accounts, list) and not raw_accounts):
-                headers = _proxy_headers(*caller)
-                try:
-                    client = gateway_client.get_gateway_client()
-                    rehydrate_oauth_configs_to_gateway(client, org_id, headers)
-                    rehydrate_org_policy_to_gateway(client, org_id, headers)
-                    rehydrate_org_accounts_to_gateway(
-                        client, org_id, headers, existing_ids=gateway_ids
-                    )
-                except (GatewayClientError, OSError):
-                    logger.warning("account_pool_rehydrate_error", org_id=org_id)
+                if role in ("admin", "owner"):
+                    headers = _proxy_headers(*caller)
+                    try:
+                        client = gateway_client.get_gateway_client()
+                        rehydrate_oauth_configs_to_gateway(client, org_id, headers)
+                        rehydrate_org_policy_to_gateway(client, org_id, headers)
+                        rehydrate_org_accounts_to_gateway(
+                            client, org_id, headers, existing_ids=gateway_ids
+                        )
+                    except (GatewayClientError, OSError):
+                        logger.warning("account_pool_rehydrate_error", org_id=org_id)
             if missing:
                 return Response(
                     {
                         **body,
                         "accounts": _enrich_owner_names(
-                            _oauth_only(gateway_accounts + missing)
+                            org_id,
+                            _oauth_only(gateway_accounts + missing),
                         ),
-                        "rehydrated": True,
+                        "rehydrated": role in ("admin", "owner"),
                     }
                 )
             return Response(
-                {**body, "accounts": _enrich_owner_names(gateway_accounts)},
+                {**body, "accounts": _enrich_owner_names(org_id, gateway_accounts)},
                 status=gw_status,
             )
         return Response(
             {
-                "accounts": _enrich_owner_names(_oauth_only(persisted)),
+                "accounts": _enrich_owner_names(org_id, _oauth_only(persisted)),
                 "source": "persisted",
             }
         )
@@ -430,7 +433,9 @@ class AccountPoolsDetailView(APIView):
             "DELETE", f"/-/account-pools/{account_id}", caller
         )
         if 200 <= gw_status < 300 or gw_status == status.HTTP_404_NOT_FOUND:
-            soft_delete_persisted_account(caller[0], account_id)
+            soft_delete_persisted_account(
+                caller[0], account_id, caller_user_id=caller[1], role=caller[2]
+            )
         return Response(body or {}, status=gw_status)
 
 

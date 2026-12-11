@@ -2,6 +2,7 @@
 
 from datetime import UTC, timedelta
 from typing import Any
+from uuid import UUID
 
 from django.db.models import (
     Avg,
@@ -109,17 +110,48 @@ def _resolve_api_keys(org_id, key_ids):
     }
 
 
-def _resolve_users(user_ids):
-    unique = {u for u in user_ids if u}
-    if not unique:
+def _parse_uuid(value):
+    try:
+        return UUID(str(value).strip())
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _resolve_users(org_id, user_ids):
+    """Batch-resolve org-member user UUIDs to ``{email, name}``.
+
+    Strictly scoped to active members of ``org_id`` and matched by UUID only
+    (never by email) so caller-controlled ``user_id`` values in request logs
+    can never resolve or enumerate users from other tenants.
+    """
+    unique = {str(u).strip() for u in user_ids if u and str(u).strip()}
+    if not unique or not org_id:
         return {}
-    rows = User.objects.filter(
-        Q(id__in=[u for u in unique if len(u) == 36]) | Q(email__in=unique)
-    ).values("id", "email", "name")
+    uuid_map: dict[UUID, str] = {}
+    for raw in unique:
+        parsed = _parse_uuid(raw)
+        if parsed is not None:
+            uuid_map[parsed] = raw
+    if not uuid_map:
+        return {}
+    rows = (
+        User.objects.filter(
+            id__in=list(uuid_map.keys()),
+            organization_memberships__organization_id=org_id,
+            organization_memberships__deleted=False,
+        )
+        .distinct()
+        .values("id", "email", "name")
+    )
     out = {}
     for r in rows:
-        name = (r.get("name") or "").strip() or r["email"]
-        out[str(r["id"])] = out[r["email"]] = {"email": r["email"], "name": name}
+        email = r.get("email") or ""
+        name = (r.get("name") or "").strip() or email or str(r["id"])
+        info = {"email": email, "name": name}
+        out[str(r["id"])] = info
+        orig = uuid_map.get(r["id"])
+        if orig:
+            out[orig] = info
     return out
 
 
@@ -458,11 +490,12 @@ class AccountPoolsAnalyticsView(APIView):
         )
 
         resolved_users = _resolve_users(
+            org_id,
             [
                 r["_user_bucket"]
                 for r in user_rows
                 if r["_user_bucket"] != "unattributed"
-            ]
+            ],
         )
         resolved_keys = _resolve_api_keys(
             org_id,

@@ -203,7 +203,9 @@ def test_patch_and_delete_sync_persisted_record():
     mock_upd.assert_called_once_with(
         "org-1", "acc_mut_1", {"label": "After", "paused": True}
     )
-    mock_del.assert_called_once_with("org-1", "acc_mut_1")
+    mock_del.assert_called_once_with(
+        "org-1", "acc_mut_1", caller_user_id="user-1", role="owner"
+    )
 
 
 def test_persistence_encrypt_decrypt_roundtrip():
@@ -976,3 +978,37 @@ def test_analytics_pool_meta_falls_back_to_durable_labels_when_gateway_down():
         patch.object(analytics, "persisted_pool_meta", return_value=durable),
     ):
         assert analytics._fetch_pool_meta("org-1", "u", "admin") == durable
+
+
+def test_resolve_users_org_scoped_uuid_only_in_8991():
+    """OME-1868: Real _resolve_users filters strictly by org membership and UUID only."""
+    from uuid import UUID, uuid4
+
+    from agentcc.views.account_pool_analytics import _resolve_users
+
+    org_b_id = str(uuid4())
+    org_a_uid = uuid4()
+    org_b_uid = uuid4()
+
+    def _fake_filter(*args, **kwargs):
+        assert not args
+        assert "email__in" not in kwargs
+        assert kwargs.get("organization_memberships__organization_id") == org_b_id
+        assert kwargs.get("organization_memberships__deleted") is False
+        assert all(isinstance(u, UUID) for u in kwargs["id__in"])
+        qs = MagicMock()
+        qs.distinct.return_value.values.return_value = [
+            {"id": org_b_uid, "email": "b@org-b.example", "name": "Org B User"}
+        ]
+        return qs
+
+    with patch(
+        "agentcc.views.account_pool_analytics.User.objects.filter",
+        side_effect=_fake_filter,
+    ):
+        resolved = _resolve_users(
+            org_b_id, [str(org_a_uid), "victim@org-a.example", str(org_b_uid)]
+        )
+    assert str(org_a_uid) not in resolved
+    assert "victim@org-a.example" not in resolved
+    assert resolved[str(org_b_uid)]["email"] == "b@org-b.example"

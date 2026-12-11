@@ -104,12 +104,19 @@ def update_persisted_account(org_id, gateway_account_id, patch):
     return rec
 
 
-def soft_delete_persisted_account(org_id, gateway_account_id):
-    return AgentccAccountPoolRecord.objects.filter(
+def soft_delete_persisted_account(
+    org_id, gateway_account_id, *, caller_user_id="", role="admin"
+):
+    qs = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
         gateway_account_id=str(gateway_account_id),
         deleted=False,
-    ).update(deleted=True)
+    )
+    if role not in ("admin", "owner"):
+        if not caller_user_id:
+            return 0
+        qs = qs.filter(owner_user_id=str(caller_user_id))
+    return qs.update(deleted=True)
 
 
 def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
