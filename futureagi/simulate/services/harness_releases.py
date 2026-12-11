@@ -2518,13 +2518,18 @@ def _sample_scalar(value: Any, budget: int) -> tuple[Any, int]:
     return (value, size) if size <= budget else (None, 4)
 
 
+def _cell_reader(rows: Any) -> Callable[[int, int, int], Any]:
+    """Read cell ``[r][c]`` of a stored sample; the size limit is not needed here."""
+    return lambda r, c, _limit: rows[r][c]
+
+
 def _world_sample(
     width: int,
     rows: int,
     budget: int,
     read_cell: Callable[[int, int, int], Any],
 ) -> tuple[list[list[Any]], int]:
-    sample = []
+    sample: list[list[Any]] = []
     for offset in range(min(rows, _WORLD_SAMPLE_ROWS)):
         # Reserve a full-width row of nulls, including JSON brackets and separators.
         reserved = max(2, 6 * width) + (2 if sample else 0)
@@ -2728,7 +2733,7 @@ def bounded_cached_world(output: dict[str, Any]) -> dict[str, Any]:
                     len(table["columns"]),
                     len(rows),
                     budget,
-                    lambda r, c, _limit, rows=rows: rows[r][c],
+                    _cell_reader(rows),
                 )
                 entry = {**table, "sample": sample}
         bounded.append(entry)

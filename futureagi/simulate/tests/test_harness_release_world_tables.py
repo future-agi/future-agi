@@ -464,9 +464,7 @@ def test_cached_read_reloads_a_real_that_an_unmarked_cache_would_null(
     job.refresh_from_db(fields=["stage_outputs"])
     legacy = job.stage_outputs
     legacy[1]["data"]["tables"][0]["sample"] = [[10**16]]
-    HostedHarnessJob.no_workspace_objects.filter(pk=job.pk).update(
-        stage_outputs=legacy
-    )
+    HostedHarnessJob.no_workspace_objects.filter(pk=job.pk).update(stage_outputs=legacy)
 
     sample = read_sample()
     assert sample == [[1e16]]
