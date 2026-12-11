@@ -1957,6 +1957,34 @@ class TestExtend:
         assert refused.status_code == 422
         assert refused.json()["error"] == "scenario_limit_exceeded"
 
+    def test_the_cap_counts_none_once_an_edit_emptied_the_suite(
+        self, user, workspace, storage, auth_client, settings
+    ):
+        from simulate.services import hosted_harness_conversation
+
+        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+        environment = _built(user, workspace, "d-extend-emptied")
+        live = HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+        assert live.exists()
+        # An edit removed every scenario; the count the build asked for stays.
+        harness_scenarios.index_scenarios(environment, [], prune=True)
+        assert not live.exists()
+        with (
+            patch(
+                "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+            ),
+            patch(
+                "simulate.services.harness_usage.require_harness_authoring",
+                return_value=None,
+            ),
+            patch.object(
+                hosted_harness_conversation, "CHAT_CHECKPOINT_MAX_SCENARIOS", 3
+            ),
+        ):
+            response = self._extend(auth_client, environment, 3)
+
+        assert response.status_code == 200, response.content
+
     def test_a_retired_chat_cannot_take_the_request(
         self, user, workspace, storage, auth_client
     ):

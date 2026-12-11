@@ -6115,6 +6115,7 @@ class HostedHarnessProvider:
         unsaved changes."""
         from uuid import uuid4
 
+        from simulate.services.harness_environment import scenario_count
         from simulate.services.harness_versioning import drafts
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_conversation import (
@@ -6144,12 +6145,12 @@ class HostedHarnessProvider:
             )
         drafts.require_no_rebuild(job, piece="suite")
         suite_draft = drafts.fresh_draft(job, "suite")
-        held = (
-            suite_draft.scenario_count
-            if suite_draft is not None
-            else HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
-            or job.scenario_count
-        )
+        if suite_draft is not None:
+            held = suite_draft.scenario_count
+        else:
+            # A suite an edit has emptied holds none, whatever count it was built with.
+            live = HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
+            held = scenario_count(job, registered=live)
         # The builder's save has to hold them all, so a larger total would be refused later.
         if held + count > CHAT_CHECKPOINT_MAX_SCENARIOS:
             raise HostedHarnessError(
@@ -6231,6 +6232,7 @@ class HostedHarnessProvider:
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
                     )
+                from simulate.services.harness_environment import scenario_count
                 from simulate.services.harness_usage import require_harness_authoring
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
@@ -6247,11 +6249,12 @@ class HostedHarnessProvider:
                 # Add relative to what the environment actually holds: the scenarios
                 # registered by the last successful run are exactly what the saved authoring
                 # archive contains (it is only re-frozen on success). ``job.scenario_count``
-                # may still carry a target an earlier failed add never reached.
+                # may still carry a target an earlier failed add never reached, or the
+                # count of a suite an edit has since emptied: that suite holds none.
                 existing = HostedHarnessScenario.no_workspace_objects.filter(
                     job=job
                 ).count()
-                new_count = (existing or job.scenario_count) + count
+                new_count = scenario_count(job, registered=existing) + count
                 if new_count > 200:
                     raise HostedHarnessError(
                         "scenario_limit_exceeded",

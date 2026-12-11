@@ -262,6 +262,19 @@ class TestScenarioNumbersSurviveADeletion:
         index_scenarios(job, [suite[0]], prune=True)
         assert set(self._numbers(job)) == {"one"}
 
+    def test_an_amend_to_an_empty_suite_removes_every_scenario(self, user, workspace):
+        from simulate.services.harness_scenarios import index_scenarios
+
+        suite = [{"name": name, "tests": "t"} for name in ("one", "two")]
+        job = _job(user, workspace, suite)
+        index_scenarios(job, suite)
+        # A poll that reads no scenarios yet removes none.
+        index_scenarios(job, [])
+        assert set(self._numbers(job)) == {"one", "two"}
+
+        assert index_scenarios(job, [], prune=True) == 0
+        assert self._numbers(job) == {}
+
     def test_a_new_scenario_takes_the_next_free_number(self, user, workspace):
         from simulate.services.harness_scenarios import index_scenarios
 
@@ -730,6 +743,70 @@ def test_an_archive_that_cannot_take_the_edit_leaves_everything_unchanged(
     )
     assert [one["name"] for one in output.data] == ["one", "two"]
     pushed.assert_not_called()
+
+
+def test_dropping_every_scenario_leaves_the_environment_with_none(user, workspace):
+    from simulate.models import HostedHarnessScenario
+    from simulate.services.harness_environment import scenario_count
+    from simulate.services.harness_scenarios import index_scenarios
+
+    job = _job(user, workspace, SUITE)
+    index_scenarios(job, SUITE)
+    live = HostedHarnessScenario.no_workspace_objects.filter(job=job)
+    assert live.count() == 2
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
+            return_value=False,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",
+            return_value=None,
+        ),
+    ):
+        response = _post(
+            user,
+            job,
+            [{"op": "drop", "scenario": "one"}, {"op": "drop", "scenario": "two"}],
+        )
+    assert response.status_code == 200, response.content
+    receipts = response.json()["receipts"]
+    assert [one["outcome"] for one in receipts] == ["applied", "applied"]
+    assert not live.exists()
+    job.refresh_from_db()
+    assert scenario_count(job) == 0
+
+
+def test_adding_to_a_suite_an_edit_emptied_starts_from_none(user, workspace):
+    from simulate.services.harness_scenarios import index_scenarios
+
+    job = _job(user, workspace, SUITE)
+    index_scenarios(job, SUITE)
+    # An edit removed every scenario; the count the build asked for stays at two.
+    index_scenarios(job, [], prune=True)
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.payload = {**job.payload, "metadata": {"authoring_object_key": "authoring/a"}}
+    job.save(update_fields=["state", "payload"])
+    with (
+        patch(
+            "simulate.services.harness_usage.require_harness_authoring",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_provider.HostedHarnessProvider.rerun_saved",
+            return_value={},
+        ) as rerun,
+    ):
+        response = _client(user, job).post(
+            f"/simulate/api/harness-jobs/{job.id}/extend/",
+            {"count": 3},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    rerun.assert_called_once()
+    job.refresh_from_db()
+    assert job.payload["metadata"]["scenario_extend"]["target_count"] == 3
+    assert job.scenario_count == 3
 
 
 def _run_of(environment):
