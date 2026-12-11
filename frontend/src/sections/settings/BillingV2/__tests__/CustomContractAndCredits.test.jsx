@@ -343,4 +343,55 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
       expect(screen.getByTestId("plans-addons")).toBeInTheDocument();
     });
   });
+
+  it("never shows an expired contract as Active on CustomContractAndCreditsCard or PricingPage (OME-1818 / C0763)", async () => {
+    const EXPIRED_CONTRACT = {
+      ...ENTERPRISE_MERCURY_CONTRACT,
+      active: false,
+      expired: true,
+      status: "active", // even if stale raw DB status arrives, expired flag wins
+      plan_display_name: "Initech Enterprise",
+      contract_price_usd: 11250,
+      contract_end_date: "2026-12-09",
+    };
+
+    const { unmount } = renderWithQuery(
+      <CustomContractAndCreditsCard
+        customContract={EXPIRED_CONTRACT}
+        scopedCredits={{ grants: [] }}
+      />,
+    );
+
+    const card = screen.getByTestId("billing-custom-contract-card");
+    expect(within(card).getByText("Expired")).toBeInTheDocument();
+    expect(within(card).queryByText("Active")).not.toBeInTheDocument();
+    expect(within(card).getByText("Contract ended")).toBeInTheDocument();
+    expect(within(card).queryByText("Contract ends")).not.toBeInTheDocument();
+    expect(within(card).queryByText("$11,250.00")).not.toBeInTheDocument();
+    unmount();
+
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "developer",
+              billing_interval: "monthly",
+              custom_contract: EXPIRED_CONTRACT,
+              scoped_credits: { grants: [] },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByTestId("unified-plan-ladder")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("pricing-custom-contract-banner"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Initech Enterprise/)).not.toBeInTheDocument();
+  });
 });

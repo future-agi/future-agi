@@ -456,6 +456,11 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- end -}}
 {{- $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) -}}
 {{- $_ := set $plain "FI_AUTH_REDIS_TLS" (toString $redisTls) -}}
+{{- if $v.hosted.enabled -}}
+{{- /* Match backend/worker REDIS_URL billing DB so collector usage:events reach UsageConsumerWorkflow (OME-1816). */ -}}
+{{- $billingDB := dig "AGENTCC_REDIS_DB" (dig "redis" "db" 4 $v.agentccGateway) $v.agentccGateway.extraEnv -}}
+{{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
+{{- end -}}
 {{- $billing := include "futureagi.collector.billingEnforcement" $root -}}
 {{- $_ := set $plain "FI_BILLING_ENFORCEMENT_ENABLED" $billing -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "collector") | fromYaml) $overrides -}}

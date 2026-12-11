@@ -309,7 +309,12 @@ class Entitlements:
                     data_type=data_type,
                 )
 
-        feature_key = f"retention_{data_type}_days"
+        internal_type = (
+            "sim_recordings"
+            if data_type == "simulation_recordings"
+            else data_type
+        )
+        feature_key = f"retention_{internal_type}_days"
         days = (
             Entitlements.get_limit(org_id, feature_key)
             if use_cache

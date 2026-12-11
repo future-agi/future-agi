@@ -702,9 +702,10 @@ function PlanSubtitle({
 
   const endsOn =
     data?.pending_cancel === true ? formatApiDate(data?.cancel_at) : null;
-  const contractEnds = endsOn
-    ? null
-    : formatApiDate(data?.customDetails?.contract_end_date);
+  const contractEnds =
+    endsOn || customContract?.expired === true || customContract?.status === "expired"
+      ? null
+      : formatApiDate(data?.customDetails?.contract_end_date);
 
   return (
     <Box component="span" data-testid="plan-subtitle">
@@ -1173,8 +1174,14 @@ export default function PricingPage() {
     );
   }
 
-  const customContract =
+  const rawCustomContract =
     data?.custom_contract ?? customBilling?.custom_contract ?? null;
+  const customContract =
+    rawCustomContract &&
+    rawCustomContract.expired !== true &&
+    rawCustomContract.status !== "expired"
+      ? rawCustomContract
+      : null;
   const scopedCredits =
     data?.scoped_credits ?? customBilling?.scoped_credits ?? null;
   const rawCurrentPlan = data?.current_plan || null;

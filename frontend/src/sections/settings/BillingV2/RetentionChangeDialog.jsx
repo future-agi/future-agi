@@ -168,6 +168,7 @@ export default function RetentionChangeDialog({
 
   const [selectedDays, setSelectedDays] = useState(currentDays);
   const [selectedLogMode, setSelectedLogMode] = useState(currentLogMode);
+  const [syncedRow, setSyncedRow] = useState(null);
   const [confirmText, setConfirmText] = useState("");
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -179,20 +180,25 @@ export default function RetentionChangeDialog({
     row?.options ?? row?.allowed_windows,
   );
   const isDeveloper = plan === "developer";
-  const daysChanged = selectedDays !== currentDays;
-  const logModeChanged = isGatewayLogs && selectedLogMode !== currentLogMode;
+  const rowSynced = Boolean(open && row && syncedRow === row);
+  const effectiveSelectedDays = rowSynced ? selectedDays : currentDays;
+  const effectiveSelectedLogMode = rowSynced ? selectedLogMode : currentLogMode;
+  const daysChanged = effectiveSelectedDays !== currentDays;
+  const logModeChanged =
+    isGatewayLogs && effectiveSelectedLogMode !== currentLogMode;
   const hasChanges = daysChanged || logModeChanged;
-  const isShortening = selectedDays < currentDays;
-  const isExtending = selectedDays > currentDays;
+  const isShortening = effectiveSelectedDays < currentDays;
+  const isExtending = effectiveSelectedDays > currentDays;
   const confirmRequired = isShortening;
   const confirmValid = !confirmRequired || confirmText.trim() === "CONFIRM";
   const selectedLogOption = GATEWAY_LOG_STORAGE_OPTIONS.find(
-    (opt) => opt.key === selectedLogMode,
+    (opt) => opt.key === effectiveSelectedLogMode,
   );
 
   const resetFromRow = () => {
     setSelectedDays(currentDays);
     setSelectedLogMode(currentLogMode);
+    setSyncedRow(open && row ? row : null);
     setConfirmText("");
     setPreview(null);
     setPreviewLoading(false);
@@ -200,9 +206,13 @@ export default function RetentionChangeDialog({
   };
 
   useEffect(() => {
-    if (!open || !row) return;
+    if (!open || !row) {
+      setSyncedRow(null);
+      return;
+    }
     setSelectedDays(currentDays);
     setSelectedLogMode(currentLogMode);
+    setSyncedRow(row);
     setConfirmText("");
     setPreview(null);
     setPreviewLoading(false);
@@ -210,11 +220,26 @@ export default function RetentionChangeDialog({
   }, [open, row, currentDays, currentLogMode]);
 
   useEffect(() => {
-    if (!open || !row || !hasChanges) {
+    if (!open || !row || !rowSynced || !hasChanges) {
       setPreview(null);
       setPreviewLoading(false);
       setPreviewError(false);
       return;
+    }
+    if (daysChanged && plan !== "enterprise") {
+      const allowedOptions = buildWindowOptions(
+        plan,
+        row?.options ?? row?.allowed_windows,
+      );
+      const selectedOption = allowedOptions.find(
+        (opt) => opt.days === effectiveSelectedDays,
+      );
+      if (!selectedOption || !selectedOption.enabled) {
+        setPreview(null);
+        setPreviewLoading(false);
+        setPreviewError(false);
+        return;
+      }
     }
 
     const seq = ++previewSeqRef.current;
@@ -227,11 +252,11 @@ export default function RetentionChangeDialog({
       ...(daysChanged
         ? {
             data_type: canonicalDataType(row.data_type),
-            days: selectedDays,
+            days: effectiveSelectedDays,
           }
         : {}),
       ...(logModeChanged
-        ? { gateway_log_storage_mode: selectedLogMode }
+        ? { gateway_log_storage_mode: effectiveSelectedLogMode }
         : {}),
     };
 
@@ -253,11 +278,13 @@ export default function RetentionChangeDialog({
   }, [
     open,
     row,
+    plan,
+    rowSynced,
     hasChanges,
     daysChanged,
     logModeChanged,
-    selectedDays,
-    selectedLogMode,
+    effectiveSelectedDays,
+    effectiveSelectedLogMode,
   ]);
 
   const updateMutation = useMutation({

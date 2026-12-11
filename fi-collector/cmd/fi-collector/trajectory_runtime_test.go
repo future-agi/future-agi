@@ -141,8 +141,72 @@ func TestRedisClientErrorsNeverEchoTheAddress(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "sup3rsecret") {
 		t.Fatalf("invalid URL error must not include the value: %v", err)
 	}
-	if _, err := newRedisClient("cache:6379", "", func(string) string { return "sometimes" }); err == nil {
+	if _, err := newRedisClient("cache:6379", "", func(k string) string {
+		if k == "FI_REDIS_TLS" {
+			return "sometimes"
+		}
+		return ""
+	}); err == nil {
 		t.Fatal("an invalid FI_REDIS_TLS must be rejected")
+	}
+}
+
+func TestRedisClientSelectsDatabase(t *testing.T) {
+	// Bare host:port honors FI_AUTH_REDIS_DB (OME-1816).
+	c, err := newRedisClient("127.0.0.1:6380", "pw", func(k string) string {
+		if k == "FI_AUTH_REDIS_DB" {
+			return "4"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.Options().DB != 4 {
+		t.Fatalf("expected DB 4 from FI_AUTH_REDIS_DB, got %d", c.Options().DB)
+	}
+
+	// Explicit DB in redis:// URL wins over FI_AUTH_REDIS_DB.
+	cURL, err := newRedisClient("redis://cache:6380/2", "pw", func(k string) string {
+		if k == "FI_AUTH_REDIS_DB" {
+			return "4"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cURL.Close()
+	if cURL.Options().DB != 2 {
+		t.Fatalf("expected URL DB 2 to win over FI_AUTH_REDIS_DB, got %d", cURL.Options().DB)
+	}
+
+	// redis:// URL without an explicit DB path falls back to FI_AUTH_REDIS_DB.
+	cURLNoDB, err := newRedisClient("redis://cache:6380", "pw", func(k string) string {
+		if k == "FI_AUTH_REDIS_DB" {
+			return "4"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cURLNoDB.Close()
+	if cURLNoDB.Options().DB != 4 {
+		t.Fatalf("expected DB 4 when URL omits DB path, got %d", cURLNoDB.Options().DB)
+	}
+
+	// Invalid or negative FI_AUTH_REDIS_DB is rejected cleanly.
+	for _, bad := range []string{"-1", "abc"} {
+		if _, err := newRedisClient("127.0.0.1:6380", "", func(k string) string {
+			if k == "FI_AUTH_REDIS_DB" {
+				return bad
+			}
+			return ""
+		}); err == nil {
+			t.Fatalf("expected error for invalid FI_AUTH_REDIS_DB=%q", bad)
+		}
 	}
 }
 

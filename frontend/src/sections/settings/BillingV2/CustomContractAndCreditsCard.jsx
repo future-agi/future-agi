@@ -393,9 +393,14 @@ export default function CustomContractAndCreditsCard({
   if (!hasContract && !hasCredits) return null;
 
   const planDisplayName = customContract?.plan_display_name || "Custom Plan";
-  const bannerHeadline =
-    customContract?.plan_key === "startup" ||
-    planDisplayName.toLowerCase() === "startup plan"
+  const isExpired = Boolean(
+    customContract?.expired === true || customContract?.status === "expired",
+  );
+  const effectiveStatus = isExpired ? "expired" : customContract?.status;
+  const bannerHeadline = isExpired
+    ? `${planDisplayName} (Expired)`
+    : customContract?.plan_key === "startup" ||
+        planDisplayName.toLowerCase() === "startup plan"
       ? "You are on the Startup Plan"
       : `You are on ${planDisplayName}`;
   const cadenceLabel = formatCadenceLabel(customContract);
@@ -404,10 +409,13 @@ export default function CustomContractAndCreditsCard({
   const contractPriceUsd = Number(customContract?.contract_price_usd);
   const showPrice =
     hasContract &&
+    !isExpired &&
     Number.isFinite(contractPriceUsd) &&
     contractPriceUsd > 0;
   const endDateLabel = formatUtcDate(customContract?.contract_end_date);
-  const nextInvoiceLabel = formatUtcDate(customContract?.next_invoice_date);
+  const nextInvoiceLabel = isExpired
+    ? null
+    : formatUtcDate(customContract?.next_invoice_date);
   const wireInstructions =
     typeof customContract?.wire_instructions === "string"
       ? customContract.wire_instructions.trim()
@@ -477,9 +485,9 @@ export default function CustomContractAndCreditsCard({
                   label={planDisplayName}
                 />
               )}
-              {customContract?.status && (
+              {effectiveStatus && (
                 <StatusPill
-                  status={customContract.status}
+                  status={effectiveStatus}
                   map={CONTRACT_STATUS_META}
                 />
               )}
@@ -531,7 +539,7 @@ export default function CustomContractAndCreditsCard({
             {endDateLabel && (
               <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
                 <Typography typography="s3" color="text.secondary">
-                  Contract ends
+                  {isExpired ? "Contract ended" : "Contract ends"}
                 </Typography>
                 <Typography typography="s1" fontWeight={500} sx={TABULAR}>
                   {endDateLabel}

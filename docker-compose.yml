@@ -238,10 +238,11 @@ services:
       PGSSLROOTCERT: ${PGSSLROOTCERT:-}
       PGSSLCERT: ${PGSSLCERT:-}
       PGSSLKEY: ${PGSSLKEY:-}
-      # Key revocations and project deletions are published on REDIS_URL's
-      # Redis (the gateway's, 6380); pub/sub reaches subscribers of that
-      # instance only.
+      # Key revocations, project deletions, and usage:events are published on
+      # REDIS_URL's Redis (the gateway's, 6380) database 4; keep DB aligned so
+      # the billing consumer drains collector observe_add events (OME-1816).
       FI_AUTH_REDIS_ADDR: 127.0.0.1:6380
+      FI_AUTH_REDIS_DB: "4"
       # Billing usage events (collector and Django): only Future AGI Cloud
       # drains the usage:events stream; here it would only fill Redis.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}

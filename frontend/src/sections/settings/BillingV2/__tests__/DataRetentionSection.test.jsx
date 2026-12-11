@@ -241,10 +241,13 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(within(dialog).getByTestId("retention-window-90")).toBeEnabled();
     expect(within(dialog).getByTestId("retention-window-180")).toBeEnabled();
     expect(within(dialog).getByTestId("retention-window-365")).toBeEnabled();
+    // OME-1817: Opening the Business dialog must NEVER send a stale 30-day preview.
+    expect(mockPost).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByTestId("retention-window-365"));
 
     await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledTimes(1);
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/preview/", {
         data_type: "traces",
         days: 365,

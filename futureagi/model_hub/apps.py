@@ -151,6 +151,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "reconcile_usage_from_event_log",
         "start_usage_consumer",
         "sync_v2_retention",
+        "sync_v2_security_entitlements",
         "update_usage_entries",
         # The one-shot MCP secret migration: --apply writes credentials and
         # config versions, the bare form is a dry run. The deploy step runs

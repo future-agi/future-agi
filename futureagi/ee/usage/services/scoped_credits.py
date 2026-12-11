@@ -626,12 +626,17 @@ def get_org_custom_billing_summary(
         is_active = (
             contract.status == ContractStatusChoices.ACTIVE and not is_expired
         )
+        effective_status = (
+            ContractStatusChoices.EXPIRED
+            if is_expired and contract.status == ContractStatusChoices.ACTIVE
+            else contract.status
+        )
         custom_contract_payload = {
             "active": is_active,
             "expired": is_expired,
             "plan_key": contract.plan_key,
             "plan_display_name": contract.plan_display_name,
-            "status": contract.status,
+            "status": effective_status,
             "billing_cadence": contract.billing_cadence,
             "billing_cycle_months": contract.billing_cycle_months,
             "contract_price_usd": float(contract.contract_price_usd),
