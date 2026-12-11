@@ -165,7 +165,10 @@ def test_probe_reports_verified_vs_not_verified(monkeypatch):
         "model_hub.utils.provider_key_probe.requests.get",
         lambda *args, **kwargs: SimpleNamespace(status_code=200),
     )
-    assert validate_provider_api_key("openai", "sk-valid-test") == KEY_VERIFICATION_VERIFIED
+    assert (
+        validate_provider_api_key("openai", "sk-valid-test")
+        == KEY_VERIFICATION_VERIFIED
+    )
     # Unknown/custom provider without a read-only probe returns explicit not_verified.
     assert (
         validate_provider_api_key("custom_private_vllm", "sk-local-test")
@@ -173,7 +176,10 @@ def test_probe_reports_verified_vs_not_verified(monkeypatch):
     )
     # Disabled save-time probing also reports not_verified.
     monkeypatch.setenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", "false")
-    assert validate_provider_api_key("openai", "sk-valid-test") == KEY_VERIFICATION_NOT_VERIFIED
+    assert (
+        validate_provider_api_key("openai", "sk-valid-test")
+        == KEY_VERIFICATION_NOT_VERIFIED
+    )
 
 
 @pytest.mark.django_db
@@ -182,8 +188,8 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
 ):
     from unittest.mock import MagicMock
 
-    from model_hub.models.prompt_template import PromptTemplate
     from model_hub.models.prompt_version import PromptVersion
+    from model_hub.models.run_prompt import PromptTemplate
     from model_hub.utils.run_prompt_errors import classify_safe_provider_error
     from model_hub.views.prompt_template import PromptTemplateViewSet
 
