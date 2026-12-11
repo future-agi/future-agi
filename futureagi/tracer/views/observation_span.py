@@ -2156,6 +2156,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     def perform_update(self, serializer):
         try:
             self._save_span(serializer)
+        except serializers.ValidationError:
+            raise
         except SpanIdCollisionError:
             raise serializers.ValidationError({"id": ID_REFUSAL}) from None
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
