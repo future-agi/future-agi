@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import { describe, expect, it } from "vitest";
@@ -168,7 +169,8 @@ describe("contained Button/LoadingButton contrast guard (OME-1750)", () => {
   });
 
   it("confirms all fixed primary action surfaces have zero contained color overrides", () => {
-    const frontendRoot = path.resolve(__dirname, "..", "..", "..");
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const frontendRoot = path.resolve(currentDir, "..", "..", "..");
     const guardedFiles = [
       "src/sections/develop-detail/DevelopBarRightSection/CompareDataRightSection.jsx",
       "src/sections/develop/AddDatasetDrawer/ManuallyCreateDataset.jsx",
