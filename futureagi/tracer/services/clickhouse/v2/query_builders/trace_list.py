@@ -55,6 +55,7 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.simulation_recordings import recording_resource_path_sql
 from tracer.services.simulation_visibility import SIMULATION_FILTER_INCLUDE
 
 # Columns the trace-list content replay adds when it carries the trace
@@ -799,7 +800,16 @@ class _TraceRootReplayV2:
                 else column
                 for column in selected
             ]
+        # Whether any stored version of the root names a simulation mark or
+        # link key in its resource paths. Only the flag is read, never the
+        # resource attributes, and it is appended after every other column.
+        resource_mark_inner = ""
+        resource_mark_middle = ""
         if content:
+            resource_mark_inner = (
+                f", max({recording_resource_path_sql()}) AS _root_resource_mark"
+            )
+            resource_mark_middle = ", _root_resource_mark"
             selected.extend(self._root_replay_content_extra_select())
             if trace_rollup:
                 selected.extend(TRACE_ROLLUP_COLUMNS)
@@ -809,6 +819,7 @@ class _TraceRootReplayV2:
                         for project, trace, *_rest in identities
                     )
                 )
+            selected.append("_root_resource_mark AS has_resource_mark")
         else:
             selected.append("_root_observation_type AS observation_type")
         project_version = ""
@@ -820,13 +831,13 @@ class _TraceRootReplayV2:
         FROM (
             SELECT project_id, trace_id, root_span_id,
                 _root_observation_type, _root_service_name, _root_start_hour,
-                {", ".join(projected)}
+                {", ".join(projected)}{resource_mark_middle}
             FROM (
                 SELECT project_id, trace_id, id AS root_span_id,
                     observation_type AS _root_observation_type,
                     service_name AS _root_service_name,
                     toStartOfHour(start_time) AS _root_start_hour,
-                    argMax(tuple({", ".join(source for source, _ in fields)}), _version) AS _root_snapshot
+                    argMax(tuple({", ".join(source for source, _ in fields)}), _version) AS _root_snapshot{resource_mark_inner}
                 FROM {self.TABLE}
                 PREWHERE {self.project_filter_sql()}
                   AND (observation_type, service_name,

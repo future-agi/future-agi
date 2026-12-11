@@ -523,10 +523,11 @@ export function useToggleNotifyFixRun(fix) {
 
 export async function continueFixRun(
   fixId,
-  { budgetCredits, notifyMe = false },
+  { budgetCredits, extraMinutes, notifyMe = false },
 ) {
   const body = {
-    budget_credits: budgetCredits,
+    ...(budgetCredits != null ? { budget_credits: budgetCredits } : {}),
+    ...(extraMinutes != null ? { extra_minutes: extraMinutes } : {}),
     ...(notifyMe ? { notify_me: true } : {}),
   };
   const res = await axios.post(endpoints.agentFixRuns.continueRun(fixId), body);
@@ -538,9 +539,18 @@ export function useContinueFixRun(fix) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (
-      /** @type {{ budgetCredits: number, notifyMe?: boolean }} */ opts,
+      /** @type {{ budgetCredits?: number, extraMinutes?: number, notifyMe?: boolean }} */ opts,
     ) => continueFixRun(fix.id, opts),
-    onSuccess: () => refreshFix(queryClient, fix),
+    onSuccess: (updated) => {
+      if (updated?.id) {
+        queryClient.setQueryData(fixRunKey(fix.id), (prev) =>
+          prev ? { ...prev, ...updated } : updated,
+        );
+      }
+      refreshFix(queryClient, updated ?? fix);
+      queryClient.invalidateQueries({ queryKey: ["agent-fix-issues"] });
+      queryClient.invalidateQueries({ queryKey: ["agent-fix-issue"] });
+    },
   });
 }
 

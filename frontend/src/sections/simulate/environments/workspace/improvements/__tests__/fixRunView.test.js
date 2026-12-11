@@ -175,6 +175,17 @@ describe("headline", () => {
     expect(ending("out_of_budget")).toMatch(
       /Run a new epoch with a larger budget\.$/,
     );
+    expect(ending("out_of_time")).toMatch(
+      /Run a new epoch with a longer time limit\.$/,
+    );
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "out_of_time",
+        continuable: true,
+        report: { summary: "engine text" },
+      }),
+    ).toMatch(/Extend the time limit to continue this epoch/);
     expect(ending("failed", { code: "fix_deadline", message: "x" })).toMatch(
       /ran out of its time limit .* Run a new epoch with a longer time limit\.$/,
     );
@@ -231,6 +242,7 @@ describe("headline", () => {
     for (const state of [
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "too_few_cases",
       "failed",
@@ -939,6 +951,7 @@ describe("step rows", () => {
 
   it("names the ending of a fix with too few failing cases", () => {
     expect(STATE_LABEL.too_few_cases).toBe("Too few failing scenarios");
+    expect(STATE_LABEL.out_of_time).toBe("Stopped at time limit");
   });
 
   it("marks every step done once the fix is done", () => {
