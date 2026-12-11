@@ -11,6 +11,11 @@ from django.test import override_settings
 
 pytestmark = pytest.mark.requires_ee
 
+# The Jev evaluator module is imported for real when this file is collected, so
+# its classes are built from the real LLM base even if another test in the same
+# worker patches that base before anything else imports the module.
+pytest.importorskip("ee.evals.llm.jev_evaluator.evaluator")
+
 JEV_OK = {
     "model": "jev-1.13.0",
     "answers": {"q1": {"type": "noul", "noul": 0.91}},
