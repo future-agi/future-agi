@@ -2037,6 +2037,7 @@ import type {
   TracerSharedLinksList200,
   TracerSharedLinksListParams,
   TracerSharedSidebarListParams,
+  TracerSharedTracesReadParams,
   TracerSqlQueryCatalogParams,
   TracerSqlQueryDownloadParams,
   TracerSqlQueryListParams,
@@ -119354,8 +119355,25 @@ export type tracerSharedTracesReadResponse =
 export const getTracerSharedTracesReadUrl = (
   token: string,
   traceId: string,
+  params?: TracerSharedTracesReadParams,
 ) => {
-  return `/tracer/shared/${token}/traces/${traceId}/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/shared/${token}/traces/${traceId}/?${stringifiedParams}`
+    : `/tracer/shared/${token}/traces/${traceId}/`;
 };
 
 /**
@@ -119365,10 +119383,11 @@ export const getTracerSharedTracesReadUrl = (
 export const tracerSharedTracesRead = async (
   token: string,
   traceId: string,
+  params?: TracerSharedTracesReadParams,
   options?: RequestInit,
 ): Promise<tracerSharedTracesReadResponse> => {
   return apiMutator<tracerSharedTracesReadResponse>(
-    getTracerSharedTracesReadUrl(token, traceId),
+    getTracerSharedTracesReadUrl(token, traceId, params),
     {
       ...options,
       method: "GET",
