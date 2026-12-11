@@ -39170,6 +39170,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/agent-fix-engine/{id}/check-runs/{run_id}/cancel/": {
+      post: {
+        operationId:
+          "simulate_api_agent-fix-engine_check-runs_cancel_check_run",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixCheckRunCancelRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentFixCheckRunCancelResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-fix-engine/{id}/report/": {
       post: {
         operationId: "simulate_api_agent-fix-engine_report",
@@ -68755,6 +68775,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Preflight status",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    AgentFixCheckRunCancelRequest: {
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+      },
+    },
+    AgentFixCheckRunCancelResponse: {
+      required: ["run_id", "state"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: [
+            "received",
+            "queued",
+            "admitted",
+            "provisioning",
+            "running",
+            "finalizing",
+            "cleaning_up",
+            "retry_wait",
+            "parked",
+            "completed",
+            "failed",
+            "canceled",
+          ],
         },
       },
     },

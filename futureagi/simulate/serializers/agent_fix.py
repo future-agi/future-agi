@@ -1339,6 +1339,20 @@ class AgentFixCheckRunCreatedSerializer(serializers.Serializer):
     run_id = serializers.UUIDField()
 
 
+class AgentFixCheckRunCancelRequestSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+
+
+class AgentFixCheckRunCancelResponseSerializer(serializers.Serializer):
+    run_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=HostedHarnessJob.State.choices)
+
+
 class AgentFixCandidateUpdateSerializer(serializers.Serializer):
     candidate_id = serializers.UUIDField()
     outcome = serializers.ChoiceField(choices=[one.value for one in CandidateOutcome])
