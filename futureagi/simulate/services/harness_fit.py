@@ -2,10 +2,9 @@
 "Use with my agent").
 
 Each world tool is paired with one of the agent's own tools: the same name is a match, a
-tool that does the same job is suggested for the person to review, the rest are Not available.
-Rules pair what they can tell apart (`harness_tool_matching`: names, actions, arguments and
-descriptions); only the world tools they can't decide go to a model, in one call, each with its
-closest candidates. Without a model those take what the rules would. A scenario can be measured only when every tool its reference solution
+tool that does the same job is suggested by a model reading both tools' descriptions and
+arguments (or, without a model, by how alike their names read) for the person to review, the
+rest are Not available. A scenario can be measured only when every tool its reference solution
 calls is paired, as the adaptation's proof later decides (`binding_trajectories.
 derive_trajectories` in agent-learning-kit), so a pairing the person changes is counted again at
 once. The same model reads the agent's instructions against the world's rules and flags each
@@ -31,7 +30,6 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.services import harness_tool_matching
 from simulate.services.harness_environment import _TERMINAL_FAILED
 from simulate.services.harness_releases import (
     _chain,
@@ -65,9 +63,9 @@ _CACHE_SECONDS = 24 * 60 * 60
 # that runs out, or finds another already asking, is answered by names instead of waiting.
 _MODEL_BUDGET_SECONDS = 12.0
 _FLIGHT_SECONDS = int(_MODEL_BUDGET_SECONDS) + 5
-# The undecided pairs are a short choice among a few candidates: the model answers it with
-# little thinking, in a fraction of the time it takes by default. A pairing the model didn't
-# answer is not asked again for a while, so each change the person makes isn't held up by it.
+# Pairing tools needs little thinking: at low effort the model answers as well, in a fraction
+# of the time it takes by default. A pairing the model didn't answer is not asked again for a
+# while, so each change the person makes isn't held up by it.
 _PAIRING_EFFORT = "low"
 _UNANSWERED_SECONDS = 2 * 60
 
@@ -76,7 +74,6 @@ _PROGRESS_SECONDS = 10 * 60
 FIT_STEPS = (
     ("agent", "Reading your agent's tools"),
     ("map", "Mapping tools"),
-    ("check", "Checking unclear pairs"),
     ("count", "Counting the cases it can measure"),
 )
 
@@ -161,6 +158,98 @@ def fit_progress(organization: Organization, progress_id: str) -> dict[str, Any]
     """Where the fit the page asked for under `progress_id` has got; None before it starts."""
     progress = cache.get(_progress_key(organization, progress_id))
     return progress if isinstance(progress, dict) else None
+
+
+# Verbs that say what a tool does; two tools that read alike share one of these groups.
+_VERBS = (
+    {"get", "read", "fetch", "show", "detail", "details", "info", "lookup"},
+    {"find", "search", "list", "query"},
+    {"check", "verify", "validate", "confirm"},
+    {"create", "add", "new", "open", "make"},
+    {"update", "change", "edit", "set"},
+    {"cancel", "void"},
+    {"delete", "remove"},
+)
+_VERB_WORDS = set().union(*_VERBS)
+# The least a suggestion must score: one shared noun, or a shared verb and argument.
+_SUGGEST_AT = 1.5
+
+
+def _words(name: str) -> list[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
+    words = [w.lower() for w in re.split(r"[^A-Za-z0-9]+", spaced) if w]
+    return [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words]
+
+
+def _parameters(tool: dict[str, Any]) -> list[str]:
+    return list(((tool.get("parameters") or {}).get("properties") or {}).keys())
+
+
+def _score(agent_tool: dict[str, Any], world_tool: dict[str, Any]) -> float:
+    """How alike two tools read: shared nouns, a shared kind of action and shared arguments,
+    less the world tool's nouns the agent's name never mentions."""
+    agent_words, world_words = (
+        set(_words(agent_tool["name"])),
+        set(_words(world_tool["name"])),
+    )
+    agent_nouns, world_nouns = agent_words - _VERB_WORDS, world_words - _VERB_WORDS
+    verbs = any(agent_words & group and world_words & group for group in _VERBS)
+    arguments = sum(
+        any(
+            a == w or w.startswith(f"{a}_") or a in _words(w)
+            for w in _parameters(world_tool)
+        )
+        for a in _parameters(agent_tool)
+    )
+    return (
+        2 * len(agent_nouns & world_nouns)
+        + (0.5 if verbs else 0)
+        + arguments
+        - 0.5 * len(world_nouns - agent_nouns)
+    )
+
+
+def same_names(
+    agent_tools: list[dict[str, Any]], world_tools: list[dict[str, Any]]
+) -> dict[str, str | None]:
+    """World tool → the agent tool with the same name, read without casing or separators
+    (`getOrder` is `get_order`), or None. A plural is another name: `getTransactions` lists
+    what `get_transaction` reads one of."""
+    by_name: dict[str, str] = {}
+    for tool in agent_tools:
+        by_name.setdefault(_plain(tool["name"]), tool["name"])
+    return {tool["name"]: by_name.get(_plain(tool["name"])) for tool in world_tools}
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def suggested_pairing(
+    agent_tools: list[dict[str, Any]], world_tools: list[dict[str, Any]]
+) -> dict[str, str | None]:
+    """World tool → the agent tool it is paired with: the same name first, then the closest
+    reading pairs, each tool used once."""
+    pairing = same_names(agent_tools, world_tools)
+    free = {tool["name"]: tool for tool in agent_tools}
+    for name in pairing.values():
+        free.pop(name or "", None)
+    candidates = sorted(
+        (
+            (_score(agent, world), world["name"], agent["name"])
+            for world in world_tools
+            if pairing[world["name"]] is None
+            for agent in free.values()
+        ),
+        key=lambda item: -item[0],
+    )
+    for score, world, agent in candidates:
+        if score < _SUGGEST_AT:
+            break
+        if pairing[world] is None and agent in free:
+            pairing[world] = agent
+            del free[agent]
+    return pairing
 
 
 @lru_cache(maxsize=32)
@@ -319,15 +408,13 @@ def _one_at_a_time(
 
 
 _PAIRING_TASK = (
-    "You pair a customer's agent tools with a test world's tools. Each world tool lists its "
-    "candidates, the agent tools that might do its job. For each world tool choose the candidate "
-    "that does the same job (the same action on the same thing), judged by descriptions and "
-    "arguments, or null when none does. Names that read alike can do different jobs; a "
-    "candidate that lacks an argument can still do the job. A coarse agent tool that does "
-    "several jobs (for example locking a card and disputing its charges) may be chosen for each "
-    "world tool it does. `paired` lists the pairs already made. Answer JSON: "
-    '{"pairs": [{"world": world tool name, "agent": candidate name or null}]}, one entry per '
-    "world tool."
+    "You pair a customer's agent tools with a test world's tools. For each agent tool, name "
+    "every world tool whose job it does (the same action on the same thing), judged by "
+    "descriptions and arguments, not only names: usually one, but a coarse tool that does "
+    "several jobs (for example reporting a lost card and disputing a charge) pairs with each. "
+    "Use each world tool at most once and leave an agent tool out when no world tool does its "
+    'job. Answer JSON: {"pairs": [{"agent": agent tool name, "world": world tool name, '
+    '"reason": one short sentence}]}, one entry per world tool.'
 )
 _CONFLICTS_TASK = (
     "You compare a customer's agent instructions with the rules a test world grades it on. List "
@@ -364,49 +451,27 @@ def model_pairing(
     world_digest: str,
     progress: FitProgress | None = None,
 ) -> dict[str, str | None]:
-    """World tool → agent tool. The rules pair what they can tell apart; the world tools they
-    leave undecided go to the model together, each with its candidates, and without a model take
-    what the rules would. The same names always pair."""
+    """World tool → agent tool, as the model pairs them in one call over every tool, or by names
+    when it can't answer. The same names always pair, and when every world tool has its
+    namesake the model isn't asked."""
     progress = progress or FitProgress.silent()
     progress.start("map")
-    matching = harness_tool_matching.match_tools(agent["tools"], world_tools)
-    pairing = {world: pair.agent for world, pair in matching.pairs.items()}
-    undecided = {pair.world: pair for pair in matching.undecided}
-    # Only real pairs count as mapped: a world tool the rules left without one is not.
-    progress.done(
-        "map", f"{sum(1 for a in pairing.values() if a)} of {len(pairing)} tools mapped"
-    )
-    if not undecided:
-        progress.skip("check", "Nothing left unclear")
-        return pairing
-    progress.start("check", f"{len(undecided)} unclear")
-    # v3: only the world tools the rules leave undecided, each with its candidates.
-    key = f"harness-fit:pairing:v3:{agent['digest']}:{world_digest}"
+    pairing = same_names(agent["tools"], world_tools)
+    if all(pairing.values()):
+        return _mapped(progress, pairing)
+    # v4: compact descriptions, at low effort.
+    key = f"harness-fit:pairing:v4:{agent['digest']}:{world_digest}"
     found = cache.get(key)
     if found is None and cache.get(f"{key}:unanswered"):
-        pairing.update({world: pair.fallback for world, pair in undecided.items()})
-        progress.done("check", "Paired by the rules: the model didn't answer")
-        return pairing
+        return _mapped(progress, suggested_pairing(agent["tools"], world_tools))
     if found is None:
-        by_name = {tool["name"]: tool for tool in agent["tools"]}
-        shown = sorted(
-            {name for pair in undecided.values() for name in pair.candidates}
-        )
         try:
             answer = _one_at_a_time(
                 key,
                 _PAIRING_TASK,
                 {
-                    "world_tools": [
-                        {
-                            **_describe(tool),
-                            "candidates": undecided[tool["name"]].candidates,
-                        }
-                        for tool in world_tools
-                        if tool["name"] in undecided
-                    ],
-                    "agent_tools": [_describe(by_name[name]) for name in shown],
-                    "paired": {w: a for w, a in pairing.items() if a},
+                    "world_tools": [_describe(tool) for tool in world_tools],
+                    "agent_tools": [_describe(tool) for tool in agent["tools"]],
                 },
                 effort=_PAIRING_EFFORT,
             )
@@ -420,17 +485,25 @@ def model_pairing(
             ValueError,
             TypeError,
         ) as exc:
-            logger.warning("harness_fit_pairing_by_rules", world=world_digest)
+            logger.warning("harness_fit_pairing_by_names", world=world_digest)
             if not isinstance(exc, _Busy):
                 cache.set(f"{key}:unanswered", 1, _UNANSWERED_SECONDS)
-            pairing.update({world: pair.fallback for world, pair in undecided.items()})
-            progress.done("check", "Paired by the rules: the model didn't answer")
-            return pairing
+            return _mapped(progress, suggested_pairing(agent["tools"], world_tools))
+    names = {tool["name"] for tool in agent["tools"]}
     for one in found:
-        world, agent_tool = str(one.get("world") or ""), one.get("agent")
-        if world in undecided and agent_tool in undecided[world].candidates:
+        world, agent_tool = str(one.get("world") or ""), str(one.get("agent") or "")
+        if pairing.get(world, "") is None and agent_tool in names:
             pairing[world] = agent_tool
-    progress.done("check")
+    return _mapped(progress, pairing)
+
+
+def _mapped(
+    progress: FitProgress, pairing: dict[str, str | None]
+) -> dict[str, str | None]:
+    # Only real pairs count as mapped: a world tool left without one is not.
+    progress.done(
+        "map", f"{sum(1 for a in pairing.values() if a)} of {len(pairing)} tools mapped"
+    )
     return pairing
 
 
@@ -594,7 +667,6 @@ def _release_fit(
     paired = _frozen_pairing(pairing, world_tools, names) if frozen else None
     if paired:
         progress.skip("map", "Mapped when it was reviewed")
-        progress.skip("check")
     else:
         try:
             paired = resolved_pairing(

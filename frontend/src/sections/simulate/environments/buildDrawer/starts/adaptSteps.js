@@ -4,7 +4,6 @@
 export const FIT_STEPS = [
   { key: "agent", label: "Reading your agent's tools" },
   { key: "map", label: "Mapping tools" },
-  { key: "check", label: "Checking unclear pairs" },
   { key: "count", label: "Counting the cases it can measure" },
 ];
 

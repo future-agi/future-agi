@@ -229229,7 +229229,6 @@
                     "enum": [
                         "agent",
                         "map",
-                        "check",
                         "count"
                     ]
                 },

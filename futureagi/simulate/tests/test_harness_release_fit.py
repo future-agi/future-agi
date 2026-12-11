@@ -1,6 +1,7 @@
 """How a connected agent fits a ready environment, an adaptation's design awaiting approval, and
 one asked to run its measurable cases."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -23,8 +24,8 @@ from simulate.services.harness_fit import (
     release_conflicts,
     release_fit,
     resolved_pairing,
+    suggested_pairing,
 )
-from simulate.services.harness_tool_matching import match_tools, rules_pairing
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
@@ -77,7 +78,7 @@ class TestSuggestedPairing:
     def test_tools_that_read_alike_are_paired_each_once(self):
         assert {
             world: agent
-            for world, agent in rules_pairing(match_tools(AGENT, WORLD)).items()
+            for world, agent in suggested_pairing(AGENT, WORLD).items()
             if agent
         } == {
             "verify_order_owner": "check_owner",
@@ -88,12 +89,12 @@ class TestSuggestedPairing:
         }
 
     def test_the_same_name_is_paired_first(self):
-        pairing = rules_pairing(match_tools([_tool("get_order", "order_id")], WORLD))
+        pairing = suggested_pairing([_tool("get_order", "order_id")], WORLD)
         assert pairing["get_order"] == "get_order"
         assert pairing["get_order_invoice"] is None
 
     def test_a_tool_with_nothing_in_common_stays_unpaired(self):
-        pairing = rules_pairing(match_tools([_tool("play_music", "song")], WORLD))
+        pairing = suggested_pairing([_tool("play_music", "song")], WORLD)
         assert not any(pairing.values())
 
 
@@ -363,29 +364,28 @@ class TestReleaseFit:
         after = auth_client.get(url).json()
         after = after.get("result", after)
         steps = {step["key"]: step for step in after["steps"]}
-        assert [step["key"] for step in after["steps"]] == [
-            "agent",
-            "map",
-            "check",
-            "count",
-        ]
+        assert [step["key"] for step in after["steps"]] == ["agent", "map", "count"]
         assert steps["agent"] == {
             "key": "agent",
             "label": "Reading your agent's tools",
             "state": "done",
             "detail": "5 tools",
         }
-        assert steps["map"]["state"] == "done"
-        assert steps["map"]["detail"].endswith("tools mapped")
-        # The model is down in this fixture: the rules answer for what they left unclear.
-        assert steps["check"]["state"] in ("done", "skipped")
+        # The model is down in this fixture: the names pair what they can, and only real
+        # pairs count as mapped.
+        assert steps["map"] == {
+            "key": "map",
+            "label": "Mapping tools",
+            "state": "done",
+            "detail": "5 of 8 tools mapped",
+        }
         assert steps["count"] == {
             "key": "count",
             "label": "Counting the cases it can measure",
             "state": "done",
             "detail": "4 of 5 cases",
         }
-        assert after["done"] == after["total"] == 4
+        assert after["done"] == after["total"] == 3
         assert after["current"] is None and after["failed"] is False
 
     def test_a_page_without_randomuuid_follows_its_fit_with_another_id(
@@ -410,7 +410,7 @@ class TestReleaseFit:
             f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
         ).json()
         body = body.get("result", body)
-        assert body["done"] == body["total"] == 4
+        assert body["done"] == body["total"] == 3
 
     def test_a_progress_id_outside_the_safe_characters_is_refused(
         self, auth_client, retail, shopmate, fitted
@@ -1469,6 +1469,182 @@ def test_a_model_call_that_hits_a_gateway_error_is_tried_once_more(monkeypatch):
 
     assert harness_fit._ask_model("task", {}) == {"pairs": []}
     assert calls == ["https://gw/v1/chat/completions"] * 2
+
+
+def _agent(*tools):
+    return {"tools": list(tools), "digest": str(uuid.uuid4())}
+
+
+def _described(name, description, **arguments):
+    return {
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                a: {"type": t, "description": "x" * 50} for a, t in arguments.items()
+            },
+            "required": list(arguments)[:1],
+        },
+    }
+
+
+class TestOneModelCall:
+    """The pairing is one model call over every tool, at low effort, with each tool described
+    briefly; its answer is held to real tools, and without it the names pair."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_cache(self):
+        harness_fit.cache.clear()
+
+    def test_one_call_at_low_effort_with_each_tool_described_briefly(self, monkeypatch):
+        import httpx
+
+        monkeypatch.setenv("ALK_HARNESS_MODEL", "vertex_ai/gemini-3.8-flash")
+        monkeypatch.setattr(
+            harness_fit, "platform_model_gateway", lambda: ("https://gw", "k")
+        )
+        sent = []
+
+        def post(url, **kwargs):
+            sent.append(kwargs["json"])
+            answer = '{"pairs": [{"agent": "order_details", "world": "get_order"}]}'
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": answer}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        monkeypatch.setattr(harness_fit.httpx, "post", post)
+        world = [
+            _described("get_order", "Read an order. " * 60, order_id="string"),
+            _described("cancel_order", "Cancel an order.", order_id="string"),
+        ]
+        agent = _agent(_described("order_details", "Reads one order.", order="string"))
+
+        pairing = harness_fit.model_pairing(agent, world, "w1")
+
+        assert pairing == {"get_order": "order_details", "cancel_order": None}
+        assert len(sent) == 1
+        body = sent[0]
+        assert body["reasoning_effort"] == "low"
+        material = json.loads(body["messages"][1]["content"])
+        assert [t["name"] for t in material["world_tools"]] == [
+            "get_order",
+            "cancel_order",
+        ]
+        assert material["world_tools"][0] == {
+            "name": "get_order",
+            "description": ("Read an order. " * 60)[:400],
+            "arguments": {"order_id": "string"},
+            "required": ["order_id"],
+        }
+        assert material["agent_tools"] == [
+            {
+                "name": "order_details",
+                "description": "Reads one order.",
+                "arguments": {"order": "string"},
+                "required": ["order"],
+            }
+        ]
+
+    @pytest.mark.parametrize(
+        "answer, expected",
+        [
+            # A coarse agent tool may take several world tools.
+            (
+                [
+                    {"world": "report_lost_card", "agent": "card_help"},
+                    {"world": "dispute_charge", "agent": "card_help"},
+                ],
+                {"report_lost_card": "card_help", "dispute_charge": "card_help"},
+            ),
+            # A world tool is paired once: the first answer for it stands.
+            (
+                [
+                    {"world": "get_balance", "agent": "balance"},
+                    {"world": "get_balance", "agent": "card_help"},
+                ],
+                {"get_balance": "balance"},
+            ),
+            # Names the agent or the world doesn't have pair nothing.
+            (
+                [
+                    {"world": "get_balance", "agent": "no_such_tool"},
+                    {"world": "no_such_world_tool", "agent": "balance"},
+                    {"world": None, "agent": "balance"},
+                    "not a pair",
+                ],
+                {},
+            ),
+            # The same names stay paired whatever the model says.
+            (
+                [{"world": "transfer_funds", "agent": "balance"}],
+                {"transfer_funds": "transferFunds"},
+            ),
+        ],
+        ids=["coarse", "once", "unknown-names", "same-name-stands"],
+    )
+    def test_the_answer_is_held_to_real_tools(self, monkeypatch, answer, expected):
+        _model_says(monkeypatch, {"pairs": answer})
+        world = [
+            _tool("report_lost_card", "card_id"),
+            _tool("dispute_charge", "charge_id"),
+            _tool("get_balance", "account_id"),
+            _tool("transfer_funds", "from", "to"),
+        ]
+        agent = _agent(
+            _tool("card_help", "card"),
+            _tool("balance", "account"),
+            _tool("transferFunds", "source", "target"),
+        )
+
+        pairing = harness_fit.model_pairing(agent, world, "w2")
+
+        assert {w: a for w, a in pairing.items() if a} == {
+            "transfer_funds": "transferFunds",
+            **expected,
+        }
+
+    def test_an_agent_with_every_tool_by_name_needs_no_model(self, monkeypatch):
+        def never(*_arguments, **_options):
+            raise AssertionError("every world tool has its namesake")
+
+        monkeypatch.setattr(harness_fit, "_ask_model", never)
+        world = [_tool("get_order", "order_id"), _tool("search_orders", "email")]
+        agent = _agent(_tool("getOrder", "id"), _tool("SearchOrders", "email"))
+
+        assert harness_fit.model_pairing(agent, world, "w3") == {
+            "get_order": "getOrder",
+            "search_orders": "SearchOrders",
+        }
+
+    def test_a_plural_is_another_name(self, monkeypatch):
+        _model_says(monkeypatch, {"pairs": []})
+        world = [_tool("get_transaction", "transaction_id")]
+        agent = _agent(_tool("getTransactions", "account_id"))
+
+        assert harness_fit.model_pairing(agent, world, "w5") == {
+            "get_transaction": None
+        }
+
+    def test_without_the_model_the_names_pair_and_it_isnt_asked_again_at_once(
+        self, monkeypatch
+    ):
+        asked = []
+
+        def down(task, material, **options):
+            asked.append(options)
+            raise HostedHarnessError("agentcc_not_configured", "no gateway")
+
+        monkeypatch.setattr(harness_fit, "_ask_model", down)
+        agent = _agent(*AGENT)
+
+        first = harness_fit.model_pairing(agent, WORLD, "w4")
+        again = harness_fit.model_pairing(agent, WORLD, "w4")
+
+        assert first == again == suggested_pairing(AGENT, WORLD)
+        assert asked == [{"effort": "low"}]
 
 
 @pytest.mark.django_db

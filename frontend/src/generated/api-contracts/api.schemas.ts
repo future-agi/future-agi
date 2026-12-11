@@ -41726,7 +41726,6 @@ export type HarnessReleaseFitStepApiKey =
 export const HarnessReleaseFitStepApiKey = {
   agent: "agent",
   map: "map",
-  check: "check",
   count: "count",
 } as const;
 

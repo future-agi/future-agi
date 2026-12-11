@@ -25,7 +25,6 @@ describe("adaptSteps", () => {
       "version:running",
       "agent:pending",
       "map:pending",
-      "check:pending",
       "count:pending",
     ]);
   });
@@ -40,7 +39,6 @@ describe("adaptSteps", () => {
       "version:done",
       "agent:running",
       "map:pending",
-      "check:pending",
       "count:pending",
     ]);
     expect(steps[1].label).toBe("Reading your agent's tools");
@@ -64,15 +62,9 @@ describe("adaptSteps", () => {
             detail: "21 of 30 tools mapped",
           },
           {
-            key: "check",
-            label: "Checking unclear pairs",
-            state: "running",
-            detail: "9 unclear",
-          },
-          {
             key: "count",
             label: "Counting the cases it can measure",
-            state: "pending",
+            state: "running",
             detail: null,
           },
         ],
@@ -83,8 +75,7 @@ describe("adaptSteps", () => {
       "version:done",
       "agent:done",
       "map:done",
-      "check:running",
-      "count:pending",
+      "count:running",
     ]);
     expect(steps[2].detail).toBe("21 of 30 tools mapped");
   });
@@ -134,15 +125,15 @@ describe("AdaptProgress", () => {
       name: "Adapting the environment to ShopMate",
     });
     expect(
-      within(shown).getByText("Step 3 of 5 · 2 done, 3 left"),
+      within(shown).getByText("Step 3 of 4 · 2 done, 2 left"),
     ).toBeInTheDocument();
     expect(
       within(shown).getByText("map").closest("[data-state]"),
     ).toHaveAttribute("data-state", "running");
-    // Two of five done and a third under way: two and a half fifths of the bar.
+    // Two of four done and a third under way: two and a half quarters of the bar.
     expect(
-      within(shown).getByRole("progressbar", { name: "2 of 5 steps done" }),
-    ).toHaveAttribute("aria-valuenow", "50");
+      within(shown).getByRole("progressbar", { name: "2 of 4 steps done" }),
+    ).toHaveAttribute("aria-valuenow", "63");
     // Only the step under way is named; finished ones are counted, not listed.
     expect(within(shown).queryByText(/11 tools/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();

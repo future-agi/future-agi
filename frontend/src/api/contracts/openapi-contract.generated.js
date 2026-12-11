@@ -149789,7 +149789,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         key: {
           title: "Key",
           type: "string",
-          enum: ["agent", "map", "check", "count"],
+          enum: ["agent", "map", "count"],
         },
         label: {
           title: "Label",

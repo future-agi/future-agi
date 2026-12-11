@@ -100914,7 +100914,7 @@ export const SimulateApiHarnessReleasesFitFitProgressParams = zod.object({
 export const SimulateApiHarnessReleasesFitFitProgressResponse = zod.object({
   steps: zod.array(
     zod.object({
-      key: zod.enum(["agent", "map", "check", "count"]),
+      key: zod.enum(["agent", "map", "count"]),
       label: zod.string().min(1),
       state: zod.enum(["pending", "running", "done", "skipped", "failed"]),
       detail: zod
