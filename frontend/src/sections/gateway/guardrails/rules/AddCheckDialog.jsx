@@ -140,12 +140,22 @@ CheckAvatar.propTypes = {
   size: PropTypes.number,
 };
 
+const STAGE_STATUS_ROLE = {
+  secondary: "discovery",
+  warning: "warning",
+  info: "info",
+  error: "danger",
+  success: "success",
+};
+
 function StagePill({ entry }) {
   const theme = useTheme();
   const meta = stageMetaFor(entry);
+  const isDark = theme.palette.mode === "dark";
+  const statusRole = STAGE_STATUS_ROLE[meta.tone] || "info";
+  const statusTokens = theme.palette.status?.[statusRole];
   const paletteColor =
     theme.palette[meta.tone]?.main || theme.palette.info.main;
-  const isDark = theme.palette.mode === "dark";
 
   return (
     <Box
@@ -160,10 +170,11 @@ function StagePill({ entry }) {
         fontWeight: 600,
         lineHeight: 1.4,
         letterSpacing: "0.01em",
-        color: isDark ? theme.palette[meta.tone]?.light || paletteColor : paletteColor,
-        bgcolor: alpha(paletteColor, isDark ? 0.16 : 0.09),
+        color: statusTokens?.fg || (isDark ? "text.primary" : paletteColor),
+        bgcolor: statusTokens?.bg || alpha(paletteColor, isDark ? 0.16 : 0.09),
         border: "1px solid",
-        borderColor: alpha(paletteColor, isDark ? 0.3 : 0.18),
+        borderColor:
+          statusTokens?.border || alpha(paletteColor, isDark ? 0.3 : 0.18),
       }}
     >
       {meta.pill}
@@ -313,6 +324,7 @@ function CheckCatalogCard({ entry, onSelect }) {
         {isFirstParty && (
           <Box
             component="span"
+            data-testid="first-party-badge"
             sx={{
               display: "inline-flex",
               alignItems: "center",
@@ -322,14 +334,14 @@ function CheckCatalogCard({ entry, onSelect }) {
               fontSize: 11,
               fontWeight: 600,
               lineHeight: 1.4,
-              color: isDark ? "common.white" : "primary.main",
+              color:
+                theme.palette.status?.discovery?.fg ||
+                (isDark ? "text.primary" : "primary.dark"),
               border: "1px solid",
-              borderColor: isDark
-                ? alpha(theme.palette.common.white, 0.24)
-                : alpha(theme.palette.primary.main, 0.24),
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.14)
-                : alpha(theme.palette.primary.main, 0.1),
+              borderColor:
+                theme.palette.status?.discovery?.border || "divider",
+              bgcolor:
+                theme.palette.status?.discovery?.bg || "action.selected",
             }}
           >
             First-party
@@ -1364,20 +1376,23 @@ export default function AddCheckDialog({
                     {group.badge && (
                       <Box
                         component="span"
+                        data-testid={`group-badge-${group.id}`}
                         sx={{
                           px: 0.9,
                           py: 0.15,
                           borderRadius: 99,
-                          fontSize: 10.5,
+                          fontSize: 11,
                           fontWeight: 600,
-                          color: isDark ? "common.white" : "primary.main",
+                          color:
+                            theme.palette.status?.discovery?.fg ||
+                            (isDark ? "text.primary" : "primary.dark"),
                           border: "1px solid",
-                          borderColor: isDark
-                            ? alpha(theme.palette.common.white, 0.24)
-                            : alpha(theme.palette.primary.main, 0.24),
-                          bgcolor: isDark
-                            ? alpha(theme.palette.common.white, 0.14)
-                            : alpha(theme.palette.primary.main, 0.1),
+                          borderColor:
+                            theme.palette.status?.discovery?.border ||
+                            "divider",
+                          bgcolor:
+                            theme.palette.status?.discovery?.bg ||
+                            "action.selected",
                         }}
                       >
                         {group.badge}
