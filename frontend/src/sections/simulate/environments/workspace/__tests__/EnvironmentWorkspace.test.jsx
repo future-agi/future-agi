@@ -185,6 +185,10 @@ function renderWorkspace(entry) {
               element={<EnvironmentWorkspace />}
             >
               <Route
+                path="runs/preparing"
+                element={<WorkspaceExecutionDetail />}
+              />
+              <Route
                 path="runs/:testId/:executionId"
                 element={<WorkspaceExecutionDetail />}
               />
@@ -266,18 +270,25 @@ describe("EnvironmentWorkspace route shell", () => {
     });
     renderWorkspace("/dashboard/simulate/environments/job-done");
     expect(
-      await screen.findByRole("status", { name: "Preparing your run" }),
+      await screen.findByRole("status", { name: "Run preparation" }),
     ).toBeVisible();
     expect(screen.getByTestId("location")).toHaveTextContent(
-      "/environments/job-done",
+      "/environments/job-done/runs/preparing",
     );
     expect(
       screen.queryByRole("button", { name: "Approve and build" }),
     ).toBeNull();
-    expect(screen.getByText("Starting the run")).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
+    expect(
+      screen.getByText("Adaptation is complete. Starting your scenarios…"),
+    ).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Test runs" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Analytics" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run evals" })).toBeDisabled();
+    expect(
+      axios.get.mock.calls.some(([url]) =>
+        String(url).includes("/test-executions/"),
+      ),
+    ).toBe(false);
   });
 
   it("opens the execution instead of the composition workspace when the automatic run arrives", async () => {

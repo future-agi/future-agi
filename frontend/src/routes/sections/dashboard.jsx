@@ -1698,6 +1698,10 @@ export const dashboardRoutes = (
             },
             { path: "compare", element: <WorkspaceRunCompare /> },
             {
+              path: "runs/preparing",
+              element: <WorkspaceExecutionDetail />,
+            },
+            {
               path: "runs/:testId/:executionId",
               element: <WorkspaceExecutionDetail />,
               children: [

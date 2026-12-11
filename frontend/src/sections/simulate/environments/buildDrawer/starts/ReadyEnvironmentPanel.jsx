@@ -428,7 +428,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       onBusyChange?.(false);
       startTransition(() =>
         navigate(
-          paths.dashboard.simulate.environments.detail(created.job.job_id),
+          mode === "run"
+            ? paths.dashboard.simulate.environments.preparingRun(
+                created.job.job_id,
+              )
+            : paths.dashboard.simulate.environments.detail(created.job.job_id),
         ),
       );
     } catch (requestError) {

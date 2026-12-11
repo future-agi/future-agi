@@ -67,7 +67,6 @@ import { subscribeScenarioSelection } from "../buildEnvironment/console/scenario
 import BuildingStage from "../buildEnvironment/building/BuildingStage";
 import DesignProgress from "src/pages/dashboard/harness/DesignProgress";
 import ReviewTheDesign from "./adaptation/ReviewTheDesign";
-import PreparingRun from "./adaptation/PreparingRun";
 import CustomizeTheCopy from "./customize/CustomizeTheCopy";
 import WorkspaceHeader from "./WorkspaceHeader";
 import DesignReviewStage from "./designReview/DesignReviewStage";
@@ -461,6 +460,9 @@ export default function EnvironmentWorkspace() {
     onOpenPlan: openRunPlan,
   });
   const executionMatch = useMatch(EXECUTION_PATTERN);
+  const preparationMatch = useMatch(
+    "/dashboard/simulate/environments/:envId/runs/preparing",
+  );
   // Keyed by the re-run's versions and seed, which it reads only when it mounts.
   const runDialogEl = runDialog && (
     <RunDialog
@@ -639,12 +641,16 @@ export default function EnvironmentWorkspace() {
   const compositionId =
     jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
   useEffect(() => {
-    if (!automaticRun && compositionId && compositionId !== envId) {
+    if (automaticRun && !preparationMatch) {
+      navigate(paths.dashboard.simulate.environments.preparingRun(envId), {
+        replace: true,
+      });
+    } else if (!automaticRun && compositionId && compositionId !== envId) {
       navigate(paths.dashboard.simulate.environments.detail(compositionId), {
         replace: true,
       });
     }
-  }, [automaticRun, compositionId, envId, navigate]);
+  }, [automaticRun, compositionId, envId, navigate, preparationMatch]);
   const hadRemoteUsageLimit = useRef(false);
   useEffect(() => {
     if (usageLimit) {
@@ -677,17 +683,32 @@ export default function EnvironmentWorkspace() {
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
   const compareMatch = useMatch(COMPARE_PATTERN);
 
-  // Run mode is preparation for an execution, not a design awaiting approval.
-  // It stays here even after the composition is ready, until its run is recorded.
+  // Automatic preparation belongs to the existing Runs detail route. Until the
+  // execution exists, it reads the job; it must never invent an execution ID.
   if (automaticRun) {
-    return (
-      <PreparingRun
-        key={envId}
-        jobId={envId}
-        job={jobQuery.data}
-        error={jobQuery.error}
-        onRefresh={jobQuery.refetch}
-      />
+    return preparationMatch ? (
+      <Suspense fallback={<LoadingScreen />}>
+        <Outlet
+          context={{
+            env: {
+              id: envId,
+              name: jobQuery.data.job.metadata.name || "Environment",
+            },
+            envState,
+            backed: true,
+            onStartRun: startRun,
+            runStarting: true,
+            preparationJob: {
+              jobId: envId,
+              job: jobQuery.data,
+              error: jobQuery.error,
+              onRefresh: jobQuery.refetch,
+            },
+          }}
+        />
+      </Suspense>
+    ) : (
+      <LoadingScreen />
     );
   }
   // Adapt to my agent opens its design at once, before the job has anything else to show;

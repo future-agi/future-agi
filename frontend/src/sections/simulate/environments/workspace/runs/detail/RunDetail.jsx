@@ -24,6 +24,10 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import CancelBuildControl from "../../../buildEnvironment/building/CancelBuildControl";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -169,6 +173,7 @@ export default function RunDetail({
   trialsInPlan = false,
   runStarting = false,
   creditBanner = null,
+  preparation = null,
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -197,7 +202,7 @@ export default function RunDetail({
     report: showReportTab,
     logs: true,
   };
-  const tab = offered[linkedTab] ? linkedTab : "tasks";
+  const tab = !preparation && offered[linkedTab] ? linkedTab : "tasks";
   const setTab = (next) =>
     setSearchParams(
       (current) => {
@@ -276,7 +281,7 @@ export default function RunDetail({
   // it holds placeholders rather than a made-up title ("Run complete") and
   // zero counts that then swap for the real run. A failed load, from either
   // read, ends the wait.
-  const runPending = !identity && !runError && !callsError;
+  const runPending = !preparation && !identity && !runError && !callsError;
   const callNav = useCallListNavigation({
     executionId,
     openCall,
@@ -333,14 +338,16 @@ export default function RunDetail({
     setCostDrawerOpen(false);
   }, [executionId]);
 
-  const status = identity?.runState;
+  const status = preparation?.status ?? identity?.runState;
   // A fix's check run is not one of the user's runs: it has no run number, and
   // only the fix acts on it, so it offers no Stop, Re-run or Debug failures.
   const fixRun = identity?.fixRun ?? null;
   // A live run has no final results yet, so its header actions wait for it to
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
-    identity?.status === "running" || identity?.status === "cancelling";
+    Boolean(preparation) ||
+    identity?.status === "running" ||
+    identity?.status === "cancelling";
   // Why the person can't ask about this run: the Evaluate tab and the table's
   // "Ask a question" give the same reason.
   const askDisabledReason = !access.canRun
@@ -471,8 +478,15 @@ export default function RunDetail({
   // not in the Runs list, so Back would otherwise land somewhere without it.
   const back = () =>
     navigate(
-      location.state?.backTo ??
-        paths.dashboard.simulate.environments.workspaceTab(env.id, "runs"),
+      preparation
+        ? preparation.environmentId
+          ? paths.dashboard.simulate.environments.workspaceTab(
+              preparation.environmentId,
+              "runs",
+            )
+          : paths.dashboard.simulate.environments.root
+        : location.state?.backTo ??
+            paths.dashboard.simulate.environments.workspaceTab(env.id, "runs"),
     );
 
   const exportResults = async (format = "csv") => {
@@ -597,7 +611,11 @@ export default function RunDetail({
               />
             )}
             {status && (
-              <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
+              <StatusChip
+                status={status}
+                label={preparation?.label}
+                tip={stopTipOf(identity?.stop)}
+              />
             )}
             <ReliabilityHeadline
               executionId={executionId}
@@ -678,7 +696,14 @@ export default function RunDetail({
                 </ButtonBase>
               </Tooltip>
             )}
-            {!fixRun && (
+            {preparation && (
+              <CancelBuildControl
+                envId={preparation.jobId}
+                preparingRun
+                building={preparation.canCancel}
+              />
+            )}
+            {!preparation && !fixRun && (
               <StopRunControl
                 executionId={executionId}
                 stoppable={!!identity?.stoppable}
@@ -793,7 +818,9 @@ export default function RunDetail({
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+              endIcon={
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+              }
             >
               {exporting ? "Exporting…" : "Export"}
             </Button>
@@ -1106,13 +1133,68 @@ export default function RunDetail({
                 }
               />
             )}
-            <Tab value="analytics" label="Analytics" />
-            {backed && <Tab value="evaluate" label="Evaluate" />}
+            <Tab
+              value="analytics"
+              label="Analytics"
+              disabled={Boolean(preparation)}
+            />
+            {backed && (
+              <Tab
+                value="evaluate"
+                label="Evaluate"
+                disabled={Boolean(preparation)}
+              />
+            )}
             {showReportTab && <Tab value="report" label="Report" />}
-            <Tab value="logs" label="Logs" />
+            <Tab value="logs" label="Logs" disabled={Boolean(preparation)} />
           </CustomTabs>
 
-          {tab === "tasks" && (
+          {preparation && (
+            <Box role="status" aria-label="Run preparation" aria-live="polite">
+              {preparation.error && (
+                <ErrorState
+                  title="Couldn't refresh run status"
+                  detail={errorMessage(preparation.error)}
+                  onRetry={preparation.onRefresh}
+                  sx={{ mb: 2 }}
+                />
+              )}
+              {preparation.failure ? (
+                <ErrorState
+                  title={
+                    preparation.environmentId
+                      ? "Your run couldn't start"
+                      : "Run preparation failed"
+                  }
+                  detail={preparation.failure}
+                />
+              ) : (
+                <Alert severity="info">{preparation.message}</Alert>
+              )}
+              {preparation.active && (
+                <ContentSkeleton variant="panel" label="Preparing scenarios" />
+              )}
+              {preparation.failure && preparation.environmentId && (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  sx={{ mt: 2 }}
+                  onClick={() =>
+                    navigate(
+                      paths.dashboard.simulate.environments.workspaceTab(
+                        preparation.environmentId,
+                        "runs",
+                      ),
+                    )
+                  }
+                >
+                  Open environment runs
+                </Button>
+              )}
+            </Box>
+          )}
+          {!preparation && tab === "tasks" && (
             <>
               {hasBenchmarkReport && (
                 <Box sx={{ mb: 1.5 }}>
@@ -1461,6 +1543,8 @@ RunDetail.propTypes = {
   // A run start is in flight; the table's Re-run waits for it.
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
+  // An accepted automatic run before its backend execution has been created.
+  preparation: PropTypes.object,
 };
 
 function stopNoticeOf(identity, live) {

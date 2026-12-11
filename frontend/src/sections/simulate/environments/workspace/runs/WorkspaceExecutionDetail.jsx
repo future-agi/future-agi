@@ -1,5 +1,6 @@
 import { useOutletContext, useParams } from "react-router-dom";
 import RunDetail from "./detail/RunDetail";
+import useRunPreparation from "./useRunPreparation";
 
 // The run/execution detail. On the execution route the workspace early-returns
 // its Outlet, so this renders as its own full page (no workspace tab rail). The
@@ -25,8 +26,10 @@ export default function WorkspaceExecutionDetail() {
     trialsInPlan,
     runStarting,
     creditBanner,
+    preparationJob,
   } = useOutletContext() || {};
   const { testId, executionId } = useParams();
+  const preparation = useRunPreparation(preparationJob);
 
   if (!env) return null;
 
@@ -34,7 +37,7 @@ export default function WorkspaceExecutionDetail() {
     // Keyed by the run, so opening another one (a re-run opens the new run)
     // starts the page fresh instead of carrying this run's filters and tab.
     <RunDetail
-      key={executionId}
+      key={executionId || preparation?.jobId}
       env={env}
       envState={envState}
       backed={backed}
@@ -44,6 +47,7 @@ export default function WorkspaceExecutionDetail() {
       trialsInPlan={Boolean(trialsInPlan)}
       runStarting={!!runStarting}
       creditBanner={creditBanner}
+      preparation={preparation}
     />
   );
 }

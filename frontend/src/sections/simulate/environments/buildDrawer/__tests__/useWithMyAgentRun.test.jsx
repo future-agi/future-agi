@@ -140,7 +140,7 @@ describe("opening a run", () => {
     fireEvent.click(run());
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
-        "/dashboard/simulate/environments/adapt-job",
+        "/dashboard/simulate/environments/adapt-job/runs/preparing",
       ),
     );
     expect(createHarnessAdaptation).toHaveBeenCalledWith(
@@ -173,7 +173,7 @@ describe("opening a run", () => {
     expect(createHarnessAdaptation).toHaveBeenCalledTimes(1);
     await act(async () => resolve({ job: { job_id: "adapt-job" } }));
     expect(navigate).toHaveBeenCalledWith(
-      "/dashboard/simulate/environments/adapt-job",
+      "/dashboard/simulate/environments/adapt-job/runs/preparing",
     );
   });
 });
