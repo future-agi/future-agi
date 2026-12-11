@@ -38,6 +38,7 @@ import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
   candidateNumber,
   endingBroke,
+  checkRunHref,
   endingLabel,
   endingSentence,
   endingSpent,
@@ -45,6 +46,7 @@ import {
   isReadyToShip,
   isStaleForShip,
   noSafeNumbers,
+  ranVariations,
   winnerOf,
 } from "./fixRunView";
 
@@ -274,20 +276,25 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
 
 function variationEvidence(fix, backTo) {
   if (fix.state !== "too_few_cases") return null;
+  const showGuidance = ranVariations(fix) && Boolean(fix.failure?.message);
   const kept = Object.entries(fix.request?.variation_parents || {});
   const names = fix.scenario_names;
-  const run = fix.check_runs?.find((check) => check.label === "variations");
-  const href =
-    fix.environment_id && run?.run_id && run.test_execution_id
-      ? paths.dashboard.simulate.environments.execution(
-          fix.environment_id,
-          run.run_id,
-          run.test_execution_id,
-        )
-      : null;
-  if (!kept.length && !href) return null;
+  const href = checkRunHref(fix, "variations");
+  if (!showGuidance && !kept.length && !href) return null;
   return (
     <>
+      {showGuidance && (
+        <Typography
+          sx={{
+            typography: "s1",
+            color: "text.secondary",
+            mb: kept.length || href ? 1 : 0,
+          }}
+          data-testid="too-few-variations-guidance"
+        >
+          Add more failing scenarios to the environment or run again.
+        </Typography>
+      )}
       {kept.length > 0 && (
         <>
           <Typography component="h3" sx={{ typography: "s1", fontWeight: 500 }}>

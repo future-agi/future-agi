@@ -739,6 +739,20 @@ describe("VersionBar", () => {
     expect(screen.queryByText("×")).toBeNull();
   });
 
+  it("says a design has no agent yet instead of its scenario count", () => {
+    render(
+      <VersionBar
+        env={{ ...ENV, versioning: { enabled: false, untilAgent: true } }}
+        envState={{ scenarios: [1, 2] }}
+      />,
+    );
+    expect(screen.getByText("None yet")).toBeInTheDocument();
+    expect(
+      screen.getByText("Versions start once you connect an agent."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("2 scenarios")).not.toBeInTheDocument();
+  });
+
   it("follows agent checks while mounted, the drawer open or not", () => {
     versionsResponse.current = VERSIONS;
     refreshCalls.length = 0;
