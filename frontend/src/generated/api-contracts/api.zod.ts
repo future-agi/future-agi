@@ -117581,6 +117581,7 @@ export const TracerCustomEvalConfigListResponse = zod.object({
         .max(tracerCustomEvalConfigListResponseResultsItemModelMax)
         .optional(),
       eval_group: zod.string().optional(),
+      pinned_version: zod.string().uuid().optional(),
     }),
   ),
 });
@@ -117691,6 +117692,7 @@ export const TracerCustomEvalConfigListCustomEvalConfigsResponse = zod.object({
         )
         .optional(),
       eval_group: zod.string().optional(),
+      pinned_version: zod.string().uuid().optional(),
     }),
   ),
 });
@@ -117740,6 +117742,7 @@ export const TracerCustomEvalConfigReadResponse = zod.object({
     .max(tracerCustomEvalConfigReadResponseModelMax)
     .optional(),
   eval_group: zod.string().optional(),
+  pinned_version: zod.string().uuid().optional(),
 });
 
 export const TracerCustomEvalConfigUpdateParams = zod.object({
@@ -117784,6 +117787,7 @@ export const TracerCustomEvalConfigUpdateResponse = zod.object({
     .max(tracerCustomEvalConfigUpdateResponseModelMax)
     .optional(),
   eval_group: zod.string().optional(),
+  pinned_version: zod.string().uuid().optional(),
 });
 
 export const TracerCustomEvalConfigPartialUpdateParams = zod.object({
@@ -117834,6 +117838,7 @@ export const TracerCustomEvalConfigPartialUpdateResponse = zod.object({
     .max(tracerCustomEvalConfigPartialUpdateResponseModelMax)
     .optional(),
   eval_group: zod.string().optional(),
+  pinned_version: zod.string().uuid().optional(),
 });
 
 export const TracerCustomEvalConfigDeleteParams = zod.object({
@@ -140887,6 +140892,61 @@ export const TracerInsightsRunsAskCreateResponse = zod.object({
 });
 
 /**
+ * Eval results for the sessions a report run kept, inside the
+window it read: per eval, the pass rate (pass/fail evals) or the mean
+score (score evals) in percent, over all of them, per session and
+per UTC day. A kept session's evals count when written up to
+run_session_evals.EVAL_LATE_DAYS days after the window's end, so a
+day can fall after the window.
+ */
+export const TracerInsightsRunsEvalsCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const tracerInsightsRunsEvalsCreateBodyConfigIdsMax = 5;
+
+export const TracerInsightsRunsEvalsCreateBody = zod.object({
+  config_ids: zod
+    .array(zod.string().uuid())
+    .min(1)
+    .max(tracerInsightsRunsEvalsCreateBodyConfigIdsMax),
+});
+
+export const tracerInsightsRunsEvalsCreateResponseStatusDefault = true;
+
+export const TracerInsightsRunsEvalsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerInsightsRunsEvalsCreateResponseStatusDefault),
+  result: zod.object({
+    evals: zod.array(
+      zod.object({
+        config_id: zod.string().uuid(),
+        name: zod.string(),
+        output: zod.enum(["PASS_FAIL", "SCORE"]),
+        value: zod.number(),
+        units: zod.number(),
+        sessions: zod.array(
+          zod.object({
+            unit_id: zod.string().min(1),
+            value: zod.number(),
+            units: zod.number(),
+          }),
+        ),
+        days: zod.array(
+          zod.object({
+            day: zod.string().date(),
+            value: zod.number(),
+            units: zod.number(),
+          }),
+        ),
+      }),
+    ),
+    total: zod.number(),
+  }),
+});
+
+/**
  * An image an analysed unit's evidence cites, as the agent viewed it
 (at most 1,568 px on its longest side and 5 MiB), for the example
 panel. Only a unit of this organization's run that the report kept,
@@ -140908,6 +140968,36 @@ export const TracerInsightsRunsMediaListQueryParams = zod.object({
 });
 
 export const TracerInsightsRunsMediaListResponse = zod.instanceof(File);
+
+/**
+ * The sessions a report run kept that also match Observe filters,
+in the run's order. The run's own window decides time. No filters
+give every session the run kept.
+ */
+export const TracerInsightsRunsSliceCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const tracerInsightsRunsSliceCreateBodyFiltersDefault = [];
+
+export const TracerInsightsRunsSliceCreateBody = zod.object({
+  filters: zod
+    .array(zod.object({}).passthrough())
+    .default(tracerInsightsRunsSliceCreateBodyFiltersDefault),
+});
+
+export const tracerInsightsRunsSliceCreateResponseStatusDefault = true;
+
+export const TracerInsightsRunsSliceCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerInsightsRunsSliceCreateResponseStatusDefault),
+  result: zod.object({
+    unit_ids: zod.array(zod.string().min(1)),
+    matched: zod.number(),
+    total: zod.number(),
+  }),
+});
 
 /**
  * Stop a run in flight: it reads nothing more and isn't written. The
@@ -141919,12 +142009,16 @@ export const TracerInstantEvalStartCreateResponse = zod.object({
 /**
  * Everything the Ask page's charts draw for one run, as counts:
 progress, answer totals, a timeline in the viewer's time zone, and the
-counts per day, hour, user, model, turns and error.
+counts per day, hour, user, model, turns and error. With ``split``,
+also the answers of the run's rows of a model, a prompt version or a
+window against the rest.
  */
 export const tracerInstantEvalSummaryListQueryConfigIdsMax = 2000;
 
 export const tracerInstantEvalSummaryListQueryTzDefault = `UTC`;
 export const tracerInstantEvalSummaryListQueryTzMax = 64;
+
+export const tracerInstantEvalSummaryListQuerySplitMax = 1000;
 
 export const TracerInstantEvalSummaryListQueryParams = zod.object({
   project_id: zod.string().uuid(),
@@ -141939,6 +142033,7 @@ export const TracerInstantEvalSummaryListQueryParams = zod.object({
     .min(1)
     .max(tracerInstantEvalSummaryListQueryTzMax)
     .default(tracerInstantEvalSummaryListQueryTzDefault),
+  split: zod.string().max(tracerInstantEvalSummaryListQuerySplitMax).optional(),
 });
 
 export const tracerInstantEvalSummaryListResponseStatusDefault = true;
@@ -142003,6 +142098,7 @@ export const TracerInstantEvalSummaryListResponse = zod.object({
     groups: zod.object({}).passthrough(),
     cross: zod.object({}).passthrough(),
     sessions_read: zod.number().optional(),
+    split: zod.object({}).passthrough().optional(),
   }),
 });
 
@@ -152718,46 +152814,24 @@ export const TracerTraceCompareTracesBody = zod.object({
 });
 
 /**
- * Fetch all evaluation template names.
+ * List matching evaluation options for an observe project.
  */
 export const TracerTraceGetEvalNamesQueryParams = zod.object({
-  page: zod
-    .number()
-    .optional()
-    .describe("A page number within the paginated result set."),
-  limit: zod
-    .number()
-    .optional()
-    .describe("Number of results to return per page."),
+  project_id: zod.string().uuid(),
+  eval_id: zod.string().uuid().optional(),
+  name: zod.string().optional(),
 });
 
-export const tracerTraceGetEvalNamesResponseResultsItemNameMax = 2000;
-
-export const tracerTraceGetEvalNamesResponseResultsItemExternalIdMax = 255;
-
 export const TracerTraceGetEvalNamesResponse = zod.object({
-  count: zod.number(),
-  next: zod.string().url().optional(),
-  previous: zod.string().url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
-      id: zod.string().uuid().optional(),
-      project: zod.string().uuid(),
-      project_version: zod.string().uuid().optional(),
-      name: zod
-        .string()
-        .max(tracerTraceGetEvalNamesResponseResultsItemNameMax)
-        .optional(),
-      metadata: zod.object({}).passthrough().optional(),
-      input: zod.object({}).passthrough().optional(),
-      output: zod.object({}).passthrough().optional(),
-      error: zod.object({}).passthrough().optional(),
-      session: zod.string().uuid().optional(),
-      external_id: zod
-        .string()
-        .max(tracerTraceGetEvalNamesResponseResultsItemExternalIdMax)
-        .optional(),
-      tags: zod.object({}).passthrough().optional(),
+      id: zod.string().uuid(),
+      name: zod.string(),
+      output_type: zod.enum(["Pass/Fail", "score", "choices"]),
+      choices: zod.array(
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
     }),
   ),
 });
@@ -156915,6 +156989,10 @@ runs on the same days that did not.
  */
 export const tracerWhyBehaviourCreateBodyCandidateValueMax = 200;
 
+export const tracerWhyBehaviourCreateBodyMetricIdMax = 64;
+
+export const tracerWhyBehaviourCreateBodyMetricLabelMax = 255;
+
 export const TracerWhyBehaviourCreateBody = zod.object({
   project_id: zod.string().uuid(),
   start: zod.string().datetime({ offset: true }),
@@ -156926,6 +157004,23 @@ export const TracerWhyBehaviourCreateBody = zod.object({
       .min(1)
       .max(tracerWhyBehaviourCreateBodyCandidateValueMax),
   }),
+  metric: zod
+    .object({
+      type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
+      id: zod
+        .string()
+        .min(1)
+        .max(tracerWhyBehaviourCreateBodyMetricIdMax)
+        .optional(),
+      task_id: zod.string().uuid().optional(),
+      config_id: zod.string().uuid().optional(),
+      label: zod
+        .string()
+        .min(1)
+        .max(tracerWhyBehaviourCreateBodyMetricLabelMax)
+        .optional(),
+    })
+    .optional(),
 });
 
 export const tracerWhyBehaviourCreateResponseStatusDefault = true;
@@ -156933,12 +157028,22 @@ export const tracerWhyBehaviourCreateResponseStatusDefault = true;
 export const tracerWhyBehaviourCreateResponseResultPathAShareMin = 0;
 export const tracerWhyBehaviourCreateResponseResultPathAShareMax = 1;
 
+export const tracerWhyBehaviourCreateResponseResultPathAStepsItemMsMin = 0;
+
 export const tracerWhyBehaviourCreateResponseResultPathBShareMin = 0;
 export const tracerWhyBehaviourCreateResponseResultPathBShareMax = 1;
+
+export const tracerWhyBehaviourCreateResponseResultPathBStepsItemMsMin = 0;
 
 export const tracerWhyBehaviourCreateResponseResultTracesAMin = 0;
 
 export const tracerWhyBehaviourCreateResponseResultTracesBMin = 0;
+
+export const tracerWhyBehaviourCreateResponseResultFlipsWorseMin = 0;
+
+export const tracerWhyBehaviourCreateResponseResultFlipsBetterMin = 0;
+
+export const tracerWhyBehaviourCreateResponseResultFlipsSameMin = 0;
 
 export const TracerWhyBehaviourCreateResponse = zod.object({
   status: zod.boolean().default(tracerWhyBehaviourCreateResponseStatusDefault),
@@ -156970,6 +157075,10 @@ export const TracerWhyBehaviourCreateResponse = zod.object({
           zod.object({
             name: zod.string().min(1),
             ghost: zod.boolean(),
+            ms: zod
+              .number()
+              .min(tracerWhyBehaviourCreateResponseResultPathAStepsItemMsMin)
+              .optional(),
           }),
         ),
       }),
@@ -156983,6 +157092,10 @@ export const TracerWhyBehaviourCreateResponse = zod.object({
           zod.object({
             name: zod.string().min(1),
             ghost: zod.boolean(),
+            ms: zod
+              .number()
+              .min(tracerWhyBehaviourCreateResponseResultPathBStepsItemMsMin)
+              .optional(),
           }),
         ),
       }),
@@ -156991,7 +157104,52 @@ export const TracerWhyBehaviourCreateResponse = zod.object({
       a: zod.number().min(tracerWhyBehaviourCreateResponseResultTracesAMin),
       b: zod.number().min(tracerWhyBehaviourCreateResponseResultTracesBMin),
     }),
-    reason: zod.enum(["no_same_days", "too_few_traces"]),
+    reason: zod.enum([
+      "no_same_days",
+      "too_few_traces",
+      "path_budget_exceeded",
+    ]),
+    flips: zod.object({
+      worse: zod
+        .number()
+        .min(tracerWhyBehaviourCreateResponseResultFlipsWorseMin),
+      better: zod
+        .number()
+        .min(tracerWhyBehaviourCreateResponseResultFlipsBetterMin),
+      same: zod
+        .number()
+        .min(tracerWhyBehaviourCreateResponseResultFlipsSameMin),
+      matched_on: zod.string().min(1),
+    }),
+    example_pair: zod.object({
+      before: zod.object({
+        label: zod.string().min(1),
+        trace_id: zod.string().min(1),
+        turns: zod.array(
+          zod.object({
+            role: zod.enum(["user", "assistant", "tool"]),
+            text: zod.string().min(1),
+            differs: zod.boolean(),
+          }),
+        ),
+      }),
+      after: zod.object({
+        label: zod.string().min(1),
+        trace_id: zod.string().min(1),
+        turns: zod.array(
+          zod.object({
+            role: zod.enum(["user", "assistant", "tool"]),
+            text: zod.string().min(1),
+            differs: zod.boolean(),
+          }),
+        ),
+      }),
+    }),
+    pairs_reason: zod.enum([
+      "too_few_pairs",
+      "not_pass_fail",
+      "pairs_unreadable",
+    ]),
   }),
 });
 
@@ -157073,6 +157231,8 @@ traces on the same days that did not.
  */
 export const tracerWhyCompareCreateBodyMetricIdMax = 64;
 
+export const tracerWhyCompareCreateBodyMetricLabelMax = 255;
+
 export const tracerWhyCompareCreateBodyUnitDefault = `trace`;
 export const tracerWhyCompareCreateBodyCandidateValueMax = 200;
 
@@ -157081,8 +157241,19 @@ export const tracerWhyCompareCreateBodyBalanceOnMax = 3;
 export const TracerWhyCompareCreateBody = zod.object({
   project_id: zod.string().uuid(),
   metric: zod.object({
-    type: zod.enum(["system_metric", "eval_metric"]),
-    id: zod.string().min(1).max(tracerWhyCompareCreateBodyMetricIdMax),
+    type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
+    id: zod
+      .string()
+      .min(1)
+      .max(tracerWhyCompareCreateBodyMetricIdMax)
+      .optional(),
+    task_id: zod.string().uuid().optional(),
+    config_id: zod.string().uuid().optional(),
+    label: zod
+      .string()
+      .min(1)
+      .max(tracerWhyCompareCreateBodyMetricLabelMax)
+      .optional(),
   }),
   unit: zod.enum(["trace"]).default(tracerWhyCompareCreateBodyUnitDefault),
   start: zod.string().datetime({ offset: true }),
@@ -157101,6 +157272,14 @@ export const tracerWhyCompareCreateResponseStatusDefault = true;
 export const tracerWhyCompareCreateResponseResultWithoutNMin = 0;
 
 export const tracerWhyCompareCreateResponseResultWithoutItemsMin = 0;
+
+export const tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithoutOneNMin = 0;
+
+export const tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithoutOneItemsMin = 0;
+
+export const tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithOneNMin = 0;
+
+export const tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithOneItemsMin = 0;
 
 export const tracerWhyCompareCreateResponseResultDaysMin = 0;
 
@@ -157121,9 +157300,9 @@ export const TracerWhyCompareCreateResponse = zod.object({
         .min(tracerWhyCompareCreateResponseResultWithoutItemsMin),
       ci: zod.number(),
     }),
-    effect: zod.number(),
-    p: zod.number(),
-    share: zod.number(),
+    effect: zod.union([zod.number(), zod.null()]),
+    p: zod.union([zod.number(), zod.null()]),
+    share: zod.union([zod.number(), zod.null()]),
     balance: zod.object({
       dimension: zod.array(
         zod.object({
@@ -157135,16 +157314,69 @@ export const TracerWhyCompareCreateResponse = zod.object({
       ),
       balanced: zod.boolean(),
     }),
-    reweighted_effect: zod.number(),
+    reweighted_effect: zod.union([zod.number(), zod.null()]),
     also_moved: zod.array(
       zod.object({
         metric: zod.string().min(1),
         label: zod.string().min(1),
-        without: zod.number(),
+        without: zod.union([zod.number(), zod.null()]),
         unit: zod.string().min(1),
-        with: zod.number(),
+        with: zod.union([zod.number(), zod.null()]),
       }),
     ),
+    interaction_grid: zod.union([
+      zod.object({
+        by: zod.enum(["prompt", "model"]),
+        columns: zod.array(
+          zod.object({
+            level: zod.string().min(1),
+            without: zod.union([
+              zod.object({
+                value: zod.number(),
+                n: zod
+                  .number()
+                  .min(
+                    tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithoutOneNMin,
+                  ),
+                items: zod
+                  .number()
+                  .min(
+                    tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithoutOneItemsMin,
+                  ),
+                ci: zod.number(),
+              }),
+              zod.null(),
+            ]),
+            with: zod.union([
+              zod.object({
+                value: zod.number(),
+                n: zod
+                  .number()
+                  .min(
+                    tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithOneNMin,
+                  ),
+                items: zod
+                  .number()
+                  .min(
+                    tracerWhyCompareCreateResponseResultInteractionGridOneColumnsItemWithOneItemsMin,
+                  ),
+                ci: zod.number(),
+              }),
+              zod.null(),
+            ]),
+          }),
+        ),
+      }),
+      zod.null(),
+    ]),
+    sides: zod.union([
+      zod.object({
+        by: zod.enum(["prompt", "model"]),
+        with_dist: zod.record(zod.string(), zod.number()),
+        without_dist: zod.record(zod.string(), zod.number()),
+      }),
+      zod.null(),
+    ]),
     days: zod.number().min(tracerWhyCompareCreateResponseResultDaysMin),
     unit: zod.string().min(1),
     skipped_session_rows: zod
@@ -157161,9 +157393,12 @@ export const TracerWhyCompareCreateResponse = zod.object({
 
 /**
  * How much of a metric change each segment carries, and whether the
-change is even across them.
+change is even across them; for cost, its split into tokens per trace
+and cost per token.
  */
 export const tracerWhyDecomposeCreateBodyMetricIdMax = 64;
+
+export const tracerWhyDecomposeCreateBodyMetricLabelMax = 255;
 
 export const tracerWhyDecomposeCreateBodySegmentKeyMax = 4101;
 
@@ -157177,8 +157412,19 @@ export const tracerWhyDecomposeCreateBodyTopMax = 10;
 export const TracerWhyDecomposeCreateBody = zod.object({
   project_id: zod.string().uuid(),
   metric: zod.object({
-    type: zod.enum(["system_metric", "eval_metric"]),
-    id: zod.string().min(1).max(tracerWhyDecomposeCreateBodyMetricIdMax),
+    type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
+    id: zod
+      .string()
+      .min(1)
+      .max(tracerWhyDecomposeCreateBodyMetricIdMax)
+      .optional(),
+    task_id: zod.string().uuid().optional(),
+    config_id: zod.string().uuid().optional(),
+    label: zod
+      .string()
+      .min(1)
+      .max(tracerWhyDecomposeCreateBodyMetricLabelMax)
+      .optional(),
   }),
   before: zod.object({
     start: zod.string().datetime({ offset: true }),
@@ -157191,7 +157437,8 @@ export const TracerWhyDecomposeCreateBody = zod.object({
   segment_key: zod
     .string()
     .min(1)
-    .max(tracerWhyDecomposeCreateBodySegmentKeyMax),
+    .max(tracerWhyDecomposeCreateBodySegmentKeyMax)
+    .optional(),
   candidate: zod
     .object({
       kind: zod.enum([
@@ -157264,6 +157511,22 @@ export const TracerWhyDecomposeCreateResponse = zod.object({
         worst: zod.boolean(),
       }),
     ),
+    factors: zod.object({
+      tokens_per_trace: zod.object({
+        before: zod.number(),
+        after: zod.number(),
+        change: zod.number(),
+      }),
+      cost_per_token: zod.object({
+        before: zod.number(),
+        after: zod.number(),
+        change: zod.number(),
+      }),
+    }),
+    traces: zod.object({
+      before: zod.number(),
+      after: zod.number(),
+    }),
   }),
 });
 
@@ -157330,17 +157593,288 @@ export const TracerWhyEventsListResponse = zod.object({
 });
 
 /**
+ * A project's explanations, newest first. Without Instant eval an
+Ask answer's explanation is still listed, by its id and run, but
+without the answer, its label or its headline.
+ */
+export const TracerWhyExplanationsListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+});
+
+export const tracerWhyExplanationsListResponseStatusDefault = true;
+
+export const TracerWhyExplanationsListResponse = zod.object({
+  status: zod.boolean().default(tracerWhyExplanationsListResponseStatusDefault),
+  result: zod.object({
+    explanations: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        project_id: zod.string().uuid(),
+        status: zod.enum(["pending", "running", "completed", "failed"]),
+        stage: zod.string(),
+        metric: zod.object({}).passthrough(),
+        label: zod.string(),
+        window: zod.object({}).passthrough(),
+        headline: zod.string().min(1),
+        family: zod.string().min(1),
+        confidence: zod.string().min(1),
+        truth_status: zod.enum(["still_true", "recovered", "unknown"]),
+        truth_checked_at: zod.string().datetime({ offset: true }),
+        recovered_at: zod.string().datetime({ offset: true }),
+        snapshot_at: zod.string().datetime({ offset: true }),
+        created_at: zod.string().datetime({ offset: true }),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Start building an explanation of a metric's change in a window, or
+in the days either side of a recorded release. The same question
+while one is still running returns that one.
+ */
+export const tracerWhyExplanationsCreateBodyMetricIdMax = 64;
+
+export const tracerWhyExplanationsCreateBodyMetricLabelMax = 255;
+
+export const tracerWhyExplanationsCreateBodyBucketDefault = `hour`;
+export const tracerWhyExplanationsCreateBodyCompareDefault = `auto`;
+export const tracerWhyExplanationsCreateBodyScopeFiltersItemValueMax = 1000;
+
+export const TracerWhyExplanationsCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  metric: zod.object({
+    type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
+    id: zod
+      .string()
+      .min(1)
+      .max(tracerWhyExplanationsCreateBodyMetricIdMax)
+      .optional(),
+    task_id: zod.string().uuid().optional(),
+    config_id: zod.string().uuid().optional(),
+    label: zod
+      .string()
+      .min(1)
+      .max(tracerWhyExplanationsCreateBodyMetricLabelMax)
+      .optional(),
+  }),
+  start: zod.string().datetime({ offset: true }),
+  end: zod.string().datetime({ offset: true }),
+  bucket: zod
+    .enum(["hour", "day"])
+    .default(tracerWhyExplanationsCreateBodyBucketDefault),
+  compare: zod
+    .enum(["auto", "before_marker"])
+    .default(tracerWhyExplanationsCreateBodyCompareDefault),
+  marker_id: zod.string().uuid().optional(),
+  scope: zod
+    .object({
+      filters: zod
+        .array(
+          zod.object({
+            key: zod.string().min(1),
+            op: zod.enum(["eq"]),
+            value: zod
+              .string()
+              .min(1)
+              .max(tracerWhyExplanationsCreateBodyScopeFiltersItemValueMax),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  split_at: zod.string().datetime({ offset: true }).optional(),
+});
+
+export const tracerWhyExplanationsCreateResponseStatusDefault = true;
+
+export const TracerWhyExplanationsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerWhyExplanationsCreateResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    status: zod.enum(["pending", "running", "completed", "failed"]),
+  }),
+});
+
+/**
+ * An explanation's progress while it runs, and its snapshot once
+completed. An Ask answer's explanation needs Instant eval as well, as
+asking it did.
+ */
+export const TracerWhyExplanationsReadParams = zod.object({
+  explanation_id: zod.string(),
+});
+
+export const tracerWhyExplanationsReadResponseStatusDefault = true;
+
+export const TracerWhyExplanationsReadResponse = zod.object({
+  status: zod.boolean().default(tracerWhyExplanationsReadResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    project_id: zod.string().uuid(),
+    status: zod.enum(["pending", "running", "completed", "failed"]),
+    stage: zod.string(),
+    metric: zod.object({}).passthrough(),
+    label: zod.string(),
+    window: zod.object({}).passthrough(),
+    headline: zod.string().min(1),
+    family: zod.string().min(1),
+    confidence: zod.string().min(1),
+    truth_status: zod.enum(["still_true", "recovered", "unknown"]),
+    truth_checked_at: zod.string().datetime({ offset: true }),
+    recovered_at: zod.string().datetime({ offset: true }),
+    snapshot_at: zod.string().datetime({ offset: true }),
+    created_at: zod.string().datetime({ offset: true }),
+    progress: zod.object({}).passthrough(),
+    request: zod.object({}).passthrough(),
+    result: zod.object({}).passthrough(),
+    error: zod.string(),
+    error_code: zod.string(),
+    marked_expected: zod.boolean().optional(),
+  }),
+});
+
+/**
+ * Mark the change a completed explanation found as expected: a
+marker named after it, at its time. Marking the same change again,
+from this explanation or another, returns the marker already
+recorded, with 200. An Ask answer's explanation needs Instant eval
+as well, as reading it does. Signed-in sessions only.
+ */
+export const TracerWhyExplanationsExpectedCreateParams = zod.object({
+  explanation_id: zod.string(),
+});
+
+export const TracerWhyExplanationsExpectedCreateBody = zod.object({});
+
+export const tracerWhyExplanationsExpectedCreateResponseStatusDefault = true;
+
+export const TracerWhyExplanationsExpectedCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerWhyExplanationsExpectedCreateResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    project_id: zod.string().uuid(),
+    kind: zod.enum(["expected"]),
+    name: zod.string().min(1),
+    at: zod.string().datetime({ offset: true }),
+    source: zod.enum(["api", "ui"]),
+    metadata: zod.object({}).passthrough(),
+    created_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
+/**
+ * A project's newest release markers, latest first. With
+``recent``, only the 10 newest of the last 30 days, and a release
+timed later than now is left out until its time comes. With ``start``
+or ``end``, only those from ``start`` and before ``end``. Signed-in
+sessions only.
+ */
+export const tracerWhyMarkersListQueryRecentDefault = false;
+
+export const TracerWhyMarkersListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+  recent: zod.boolean().default(tracerWhyMarkersListQueryRecentDefault),
+  start: zod.string().datetime({ offset: true }).optional(),
+  end: zod.string().datetime({ offset: true }).optional(),
+});
+
+export const tracerWhyMarkersListResponseStatusDefault = true;
+
+export const TracerWhyMarkersListResponse = zod.object({
+  status: zod.boolean().default(tracerWhyMarkersListResponseStatusDefault),
+  result: zod.object({
+    markers: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        project_id: zod.string().uuid(),
+        kind: zod.enum(["release"]),
+        name: zod.string().min(1),
+        at: zod.string().datetime({ offset: true }),
+        source: zod.enum(["api", "ui"]),
+        metadata: zod.object({}).passthrough(),
+        created_at: zod.string().datetime({ offset: true }),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Record a release of the project's agent, signed in or with an API
+key. The same name and time again returns the marker already
+recorded, with 200.
+ */
+export const tracerWhyMarkersCreateBodyNameMax = 128;
+
+export const TracerWhyMarkersCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  name: zod.string().min(1).max(tracerWhyMarkersCreateBodyNameMax),
+  at: zod.string().datetime({ offset: true }),
+  metadata: zod.object({}).passthrough().optional(),
+});
+
+export const tracerWhyMarkersCreateResponseStatusDefault = true;
+
+export const TracerWhyMarkersCreateResponse = zod.object({
+  status: zod.boolean().default(tracerWhyMarkersCreateResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    project_id: zod.string().uuid(),
+    kind: zod.enum(["release"]),
+    name: zod.string().min(1),
+    at: zod.string().datetime({ offset: true }),
+    source: zod.enum(["api", "ui"]),
+    metadata: zod.object({}).passthrough(),
+    created_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Remove a marker. Signed-in sessions only; the same name and time
+can be recorded again afterwards.
+ */
+export const TracerWhyMarkersDeleteParams = zod.object({
+  marker_id: zod.string(),
+});
+
+export const tracerWhyMarkersDeleteResponseStatusDefault = true;
+
+export const TracerWhyMarkersDeleteResponse = zod.object({
+  status: zod.boolean().default(tracerWhyMarkersDeleteResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+  }),
+});
+
+/**
  * A project metric as hourly or daily points over a window.
  */
 export const tracerWhySeriesCreateBodyMetricIdMax = 64;
+
+export const tracerWhySeriesCreateBodyMetricLabelMax = 255;
 
 export const tracerWhySeriesCreateBodyBucketDefault = `hour`;
 
 export const TracerWhySeriesCreateBody = zod.object({
   project_id: zod.string().uuid(),
   metric: zod.object({
-    type: zod.enum(["system_metric", "eval_metric"]),
-    id: zod.string().min(1).max(tracerWhySeriesCreateBodyMetricIdMax),
+    type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
+    id: zod
+      .string()
+      .min(1)
+      .max(tracerWhySeriesCreateBodyMetricIdMax)
+      .optional(),
+    task_id: zod.string().uuid().optional(),
+    config_id: zod.string().uuid().optional(),
+    label: zod
+      .string()
+      .min(1)
+      .max(tracerWhySeriesCreateBodyMetricLabelMax)
+      .optional(),
   }),
   start: zod.string().datetime({ offset: true }),
   end: zod.string().datetime({ offset: true }),

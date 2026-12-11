@@ -53945,6 +53945,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/insights/runs/{run_id}/evals/": {
+      post: {
+        operationId: "tracer_insights_runs_evals_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InsightRunEvalsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightRunEvalsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/insights/runs/{run_id}/media/": {
       get: {
         operationId: "tracer_insights_runs_media_list",
@@ -53982,6 +54022,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/insights/runs/{run_id}/slice/": {
+      post: {
+        operationId: "tracer_insights_runs_slice_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InsightRunSliceRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightRunSliceResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          422: {
             $ref: "#/definitions/ApiErrorResponse",
           },
           429: {
@@ -54468,6 +54551,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
+          402: {
+            $ref: "#/definitions/InstantEvalRecentDenial",
+          },
           403: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -54873,6 +54959,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
               maxLength: 64,
               default: "UTC",
+            },
+          },
+          split: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 1000,
             },
           },
         },
@@ -59709,48 +59802,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/trace/get_eval_names/": {
       get: {
         operationId: "tracer_trace_get_eval_names",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
-          page: {
-            required: false,
+          project_id: {
+            required: true,
             schema: {
-              type: "integer",
+              type: "string",
+              format: "uuid",
             },
           },
-          limit: {
+          eval_id: {
             required: false,
             schema: {
-              type: "integer",
+              type: "string",
+              format: "uuid",
+            },
+          },
+          name: {
+            required: false,
+            schema: {
+              type: "string",
             },
           },
         },
         responses: {
           200: {
-            required: ["count", "results"],
-            type: "object",
-            properties: {
-              count: {
-                type: "integer",
-              },
-              next: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              previous: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              results: {
-                type: "array",
-                items: {
-                  $ref: "#/definitions/Trace",
-                },
-              },
-            },
+            $ref: "#/definitions/TraceEvalNamesResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -61665,6 +61744,284 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyEventsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/explanations/": {
+      get: {
+        operationId: "tracer_why_explanations_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "tracer_why_explanations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyExplanationRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/WhyExplanationLicenseResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/explanations/{explanation_id}/": {
+      get: {
+        operationId: "tracer_why_explanations_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/explanations/{explanation_id}/expected/": {
+      post: {
+        operationId: "tracer_why_explanations_expected_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExpectedMarkerResponse",
+          },
+          201: {
+            $ref: "#/definitions/WhyExpectedMarkerResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/markers/": {
+      get: {
+        operationId: "tracer_why_markers_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          recent: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyMarkerListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "tracer_why_markers_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyMarkerRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyMarkerResponse",
+          },
+          201: {
+            $ref: "#/definitions/WhyMarkerResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/markers/{marker_id}/": {
+      delete: {
+        operationId: "tracer_why_markers_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyMarkerDeletedResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -78368,6 +78725,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Eval group",
           type: "string",
           readOnly: true,
+        },
+        pinned_version: {
+          title: "Pinned version",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
         },
       },
     },
@@ -98041,6 +98405,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalsRequest: {
+      required: ["config_ids"],
+      type: "object",
+      properties: {
+        config_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 5,
+          minItems: 1,
+        },
+      },
+    },
+    InsightRunEvalsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InsightRunEvalsResult",
+        },
+      },
+    },
     InsightRunResponse: {
       required: ["result"],
       type: "object",
@@ -98052,6 +98445,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/InsightRunDetail",
+        },
+      },
+    },
+    InsightRunSliceRequest: {
+      type: "object",
+      properties: {
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+          default: [],
+        },
+      },
+    },
+    InsightRunSliceResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InsightRunSliceResult",
         },
       },
     },
@@ -98529,6 +98948,89 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/InstantEvalLimitDetail",
+        },
+      },
+    },
+    InstantEvalRecentDenial: {
+      required: ["error", "upgrade_required"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/ApiErrorObject",
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        upgrade_required: {
+          title: "Upgrade required",
+          type: "boolean",
+        },
+        upgrade_cta: {
+          title: "Upgrade cta",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
         },
       },
     },
@@ -120522,6 +121024,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceEvalNamesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TraceEvalOption",
+          },
+        },
+      },
+    },
     TraceGraphDataRequest: {
       required: ["project_id", "req_data_config"],
       type: "object",
@@ -124705,6 +125223,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         candidate: {
           $ref: "#/definitions/WhyBehaviourCandidate",
         },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
       },
     },
     WhyBehaviourResponse: {
@@ -124822,7 +125343,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     WhyDecomposeRequest: {
-      required: ["project_id", "metric", "before", "after", "segment_key"],
+      required: ["project_id", "metric", "before", "after"],
       type: "object",
       properties: {
         project_id: {
@@ -124882,6 +125403,259 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyEventsResult",
+        },
+      },
+    },
+    WhyExpectedMarkerResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExpectedMarker",
+        },
+      },
+    },
+    WhyExplanationCreatedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExplanationCreated",
+        },
+      },
+    },
+    WhyExplanationDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExplanationDetail",
+        },
+      },
+    },
+    WhyExplanationLicenseResponse: {
+      required: ["error", "upgrade_required"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/ApiErrorObject",
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        upgrade_required: {
+          title: "Upgrade required",
+          type: "boolean",
+        },
+        upgrade_cta: {
+          title: "Upgrade cta",
+          type: "object",
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    WhyExplanationListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExplanationListResult",
+        },
+      },
+    },
+    WhyExplanationRequest: {
+      required: ["project_id", "metric", "start", "end"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          enum: ["hour", "day"],
+          default: "hour",
+        },
+        compare: {
+          title: "Compare",
+          type: "string",
+          enum: ["auto", "before_marker"],
+          default: "auto",
+        },
+        marker_id: {
+          title: "Marker id",
+          type: "string",
+          format: "uuid",
+        },
+        scope: {
+          $ref: "#/definitions/WhyScope",
+        },
+        split_at: {
+          title: "Split at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyMarkerDeletedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyMarkerDeleted",
+        },
+      },
+    },
+    WhyMarkerListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyMarkerListResult",
+        },
+      },
+    },
+    WhyMarkerRequest: {
+      required: ["project_id", "name", "at"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
+      },
+    },
+    WhyMarkerResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyMarker",
         },
       },
     },
@@ -152625,6 +153399,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalsResult: {
+      required: ["evals", "total"],
+      type: "object",
+      properties: {
+        evals: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEval",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     InsightRunDetail: {
       required: [
         "id",
@@ -152775,6 +153565,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    InsightRunSliceResult: {
+      required: ["unit_ids", "matched", "total"],
+      type: "object",
+      properties: {
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
         },
       },
     },
@@ -152976,6 +153787,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/InstantEvalBusyRun",
+          },
+        },
+      },
+    },
+    ApiErrorObject: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
           },
         },
       },
@@ -153249,6 +154084,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Sessions read",
           type: "integer",
           "x-nullable": true,
+        },
+        split: {
+          title: "Split",
+          type: "object",
         },
       },
     },
@@ -173413,6 +174252,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceEvalOption: {
+      required: ["id", "name", "output_type", "choices"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["Pass/Fail", "score", "choices"],
+        },
+        choices: {
+          type: "array",
+          items: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+      },
+    },
     TraceNavigationResult: {
       required: ["next_trace_id", "previous_trace_id"],
       type: "object",
@@ -174746,30 +175615,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ApiErrorObject: {
-      type: "object",
-      properties: {
-        code: {
-          title: "Code",
-          type: "string",
-          "x-nullable": true,
-        },
-        message: {
-          title: "Message",
-          type: "string",
-          "x-nullable": true,
-        },
-        detail: {
-          title: "Detail",
-          type: "object",
-          additionalProperties: {
-            type: "object",
-            "x-json-value": true,
-            description: "Any valid JSON value.",
-          },
-        },
-      },
-    },
     UserAlertMonitorListResult: {
       required: ["column_config", "table", "metadata"],
       type: "object",
@@ -175172,8 +176017,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyMetric: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system_metric", "eval_metric", "ask_answer"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        task_id: {
+          title: "Task id",
+          type: "string",
+          format: "uuid",
+        },
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
     WhyBehaviourResult: {
-      required: ["a", "b", "rows", "path", "traces", "reason"],
+      required: [
+        "a",
+        "b",
+        "rows",
+        "path",
+        "traces",
+        "reason",
+        "flips",
+        "example_pair",
+        "pairs_reason",
+      ],
       type: "object",
       properties: {
         a: {
@@ -175198,7 +176087,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reason: {
           title: "Reason",
           type: "string",
-          enum: ["no_same_days", "too_few_traces"],
+          enum: ["no_same_days", "too_few_traces", "path_budget_exceeded"],
+          "x-nullable": true,
+        },
+        flips: {
+          $ref: "#/definitions/WhyFlips",
+        },
+        example_pair: {
+          $ref: "#/definitions/WhyExamplePair",
+        },
+        pairs_reason: {
+          title: "Pairs reason",
+          type: "string",
+          enum: ["too_few_pairs", "not_pass_fail", "pairs_unreadable"],
           "x-nullable": true,
         },
       },
@@ -175264,54 +176165,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    WhyDecomposeCandidate: {
-      required: ["kind"],
-      type: "object",
-      properties: {
-        kind: {
-          title: "Kind",
-          type: "string",
-          enum: [
-            "prompt",
-            "model",
-            "agent",
-            "tool",
-            "kb",
-            "gateway",
-            "eval",
-            "traffic",
-          ],
-        },
-        key: {
-          title: "Key",
-          type: "string",
-          maxLength: 4101,
-          minLength: 1,
-        },
-        value: {
-          title: "Value",
-          type: "string",
-          maxLength: 4096,
-        },
-      },
-    },
-    WhyMetric: {
-      required: ["type", "id"],
-      type: "object",
-      properties: {
-        type: {
-          title: "Type",
-          type: "string",
-          enum: ["system_metric", "eval_metric"],
-        },
-        id: {
-          title: "Id",
-          type: "string",
-          maxLength: 64,
-          minLength: 1,
-        },
-      },
-    },
     WhyCompareResult: {
       required: [
         "without",
@@ -175321,6 +176174,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "balance",
         "reweighted_effect",
         "also_moved",
+        "interaction_grid",
+        "sides",
         "days",
         "unit",
         "skipped_session_rows",
@@ -175360,6 +176215,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/WhyAlsoMoved",
           },
         },
+        interaction_grid: {
+          $ref: "#/definitions/WhyInteractionGrid",
+        },
+        sides: {
+          $ref: "#/definitions/WhySides",
+        },
         days: {
           title: "Days",
           type: "integer",
@@ -175377,6 +176238,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         with: {
           $ref: "#/definitions/WhyCompareSide",
+        },
+      },
+    },
+    WhyDecomposeCandidate: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 4101,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 4096,
         },
       },
     },
@@ -175412,6 +176304,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "score",
         "folded",
         "segments",
+        "factors",
+        "traces",
       ],
       type: "object",
       properties: {
@@ -175485,6 +176379,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/WhyDecomposeSegment",
           },
         },
+        factors: {
+          $ref: "#/definitions/WhyCostFactors",
+        },
+        traces: {
+          $ref: "#/definitions/WhyDecomposeTraces",
+        },
       },
     },
     WhyEventsResult: {
@@ -175502,6 +176402,304 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/WhyEvent",
           },
+        },
+      },
+    },
+    WhyExpectedMarker: {
+      required: [
+        "id",
+        "project_id",
+        "kind",
+        "name",
+        "at",
+        "source",
+        "metadata",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["expected"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["api", "ui"],
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyExplanationCreated: {
+      required: ["id", "status"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed"],
+        },
+      },
+    },
+    WhyExplanationDetail: {
+      required: [
+        "id",
+        "project_id",
+        "status",
+        "stage",
+        "metric",
+        "label",
+        "window",
+        "headline",
+        "family",
+        "confidence",
+        "truth_status",
+        "truth_checked_at",
+        "recovered_at",
+        "snapshot_at",
+        "created_at",
+        "progress",
+        "request",
+        "result",
+        "error",
+        "error_code",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed"],
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+        },
+        metric: {
+          title: "Metric",
+          type: "object",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        window: {
+          title: "Window",
+          type: "object",
+        },
+        headline: {
+          title: "Headline",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        family: {
+          title: "Family",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        truth_status: {
+          title: "Truth status",
+          type: "string",
+          enum: ["still_true", "recovered", "unknown"],
+        },
+        truth_checked_at: {
+          title: "Truth checked at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        recovered_at: {
+          title: "Recovered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        snapshot_at: {
+          title: "Snapshot at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        progress: {
+          title: "Progress",
+          type: "object",
+        },
+        request: {
+          title: "Request",
+          type: "object",
+        },
+        result: {
+          title: "Result",
+          type: "object",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+        },
+        marked_expected: {
+          title: "Marked expected",
+          type: "boolean",
+        },
+      },
+    },
+    WhyExplanationListResult: {
+      required: ["explanations"],
+      type: "object",
+      properties: {
+        explanations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyExplanationSummary",
+          },
+        },
+      },
+    },
+    WhyScope: {
+      type: "object",
+      properties: {
+        filters: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyScopeFilter",
+          },
+        },
+      },
+    },
+    WhyMarkerDeleted: {
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    WhyMarkerListResult: {
+      required: ["markers"],
+      type: "object",
+      properties: {
+        markers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyMarker",
+          },
+        },
+      },
+    },
+    WhyMarker: {
+      required: [
+        "id",
+        "project_id",
+        "kind",
+        "name",
+        "at",
+        "source",
+        "metadata",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["release"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["api", "ui"],
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -187572,6 +188770,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    InsightRunEval: {
+      required: [
+        "config_id",
+        "name",
+        "output",
+        "value",
+        "units",
+        "sessions",
+        "days",
+      ],
+      type: "object",
+      properties: {
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+          enum: ["PASS_FAIL", "SCORE"],
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+        sessions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEvalSession",
+          },
+        },
+        days: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEvalDay",
+          },
+        },
+      },
     },
     InsightUnitItem: {
       required: [
@@ -201463,6 +202710,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyExamplePair: {
+      required: ["before", "after"],
+      type: "object",
+      properties: {
+        before: {
+          $ref: "#/definitions/WhyExampleSide",
+        },
+        after: {
+          $ref: "#/definitions/WhyExampleSide",
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyFlips: {
+      required: ["worse", "better", "same", "matched_on"],
+      type: "object",
+      properties: {
+        worse: {
+          title: "Worse",
+          type: "integer",
+          minimum: 0,
+        },
+        better: {
+          title: "Better",
+          type: "integer",
+          minimum: 0,
+        },
+        same: {
+          title: "Same",
+          type: "integer",
+          minimum: 0,
+        },
+        matched_on: {
+          title: "Matched on",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
     WhyPath: {
       required: ["a", "b"],
       type: "object",
@@ -201624,6 +202911,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyInteractionGrid: {
+      required: ["by", "columns"],
+      type: "object",
+      properties: {
+        by: {
+          title: "By",
+          type: "string",
+          enum: ["prompt", "model"],
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyGridColumn",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    WhySides: {
+      required: ["by", "with_dist", "without_dist"],
+      type: "object",
+      properties: {
+        by: {
+          title: "By",
+          type: "string",
+          enum: ["prompt", "model"],
+        },
+        with_dist: {
+          title: "With dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        without_dist: {
+          title: "Without dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyCostFactors: {
+      required: ["tokens_per_trace", "cost_per_token"],
+      type: "object",
+      properties: {
+        tokens_per_trace: {
+          $ref: "#/definitions/WhyCostFactor",
+        },
+        cost_per_token: {
+          $ref: "#/definitions/WhyCostFactor",
+        },
+      },
+      "x-nullable": true,
+    },
     WhyDecomposeSegment: {
       required: [
         "key",
@@ -201713,6 +203057,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyDecomposeTraces: {
+      required: ["before", "after"],
+      type: "object",
+      properties: {
+        before: {
+          title: "Before",
+          type: "integer",
+        },
+        after: {
+          title: "After",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
+    },
     WhyEvent: {
       required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
       type: "object",
@@ -201795,6 +203154,127 @@ export const OPENAPI_CONTRACT = Object.freeze({
         origin: {
           title: "Origin",
           type: "string",
+        },
+      },
+    },
+    WhyExplanationSummary: {
+      required: [
+        "id",
+        "project_id",
+        "status",
+        "stage",
+        "metric",
+        "label",
+        "window",
+        "headline",
+        "family",
+        "confidence",
+        "truth_status",
+        "truth_checked_at",
+        "recovered_at",
+        "snapshot_at",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed"],
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+        },
+        metric: {
+          title: "Metric",
+          type: "object",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        window: {
+          title: "Window",
+          type: "object",
+        },
+        headline: {
+          title: "Headline",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        family: {
+          title: "Family",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        truth_status: {
+          title: "Truth status",
+          type: "string",
+          enum: ["still_true", "recovered", "unknown"],
+        },
+        truth_checked_at: {
+          title: "Truth checked at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        recovered_at: {
+          title: "Recovered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        snapshot_at: {
+          title: "Snapshot at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyScopeFilter: {
+      required: ["key", "op", "value"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["eq"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 1000,
+          minLength: 1,
         },
       },
     },
@@ -204709,6 +206189,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalDay: {
+      required: ["day", "value", "units"],
+      type: "object",
+      properties: {
+        day: {
+          title: "Day",
+          type: "string",
+          format: "date",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+      },
+    },
+    InsightRunEvalSession: {
+      required: ["unit_id", "value", "units"],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+      },
+    },
     JudgeAgreementSlice: {
       required: ["key", "n", "accuracy", "cohens_kappa"],
       type: "object",
@@ -207132,6 +208652,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyExampleSide: {
+      required: ["label", "trace_id", "turns"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        turns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyTurn",
+          },
+        },
+      },
+    },
+    WhyPathSide: {
+      required: ["share", "truncated", "steps"],
+      type: "object",
+      properties: {
+        share: {
+          title: "Share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPathStep",
+          },
+        },
+      },
+    },
     WhyBalanceDimension: {
       required: ["name", "with_dist", "without_dist", "smd"],
       type: "object",
@@ -207161,25 +208725,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    WhyPathSide: {
-      required: ["share", "truncated", "steps"],
+    WhyGridColumn: {
+      required: ["level", "without", "with"],
       type: "object",
       properties: {
-        share: {
-          title: "Share",
+        level: {
+          title: "Level",
+          type: "string",
+          minLength: 1,
+        },
+        without: {
+          $ref: "#/definitions/WhyGridCell",
+        },
+        with: {
+          $ref: "#/definitions/WhyGridCell",
+        },
+      },
+    },
+    WhyCostFactor: {
+      required: ["before", "after", "change"],
+      type: "object",
+      properties: {
+        before: {
+          title: "Before",
           type: "number",
-          maximum: 1,
-          minimum: 0,
         },
-        truncated: {
-          title: "Truncated",
-          type: "boolean",
+        after: {
+          title: "After",
+          type: "number",
         },
-        steps: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhyPathStep",
-          },
+        change: {
+          title: "Change",
+          type: "number",
         },
       },
     },
@@ -208075,6 +209652,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    WhyTurn: {
+      required: ["role", "text", "differs"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "assistant", "tool"],
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        differs: {
+          title: "Differs",
+          type: "boolean",
+        },
+      },
+    },
     WhyPathStep: {
       required: ["name", "ghost"],
       type: "object",
@@ -208088,7 +209685,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Ghost",
           type: "boolean",
         },
+        ms: {
+          title: "Ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
       },
+    },
+    WhyGridCell: {
+      required: ["value", "n", "items", "ci"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        items: {
+          title: "Items",
+          type: "integer",
+          minimum: 0,
+        },
+        ci: {
+          title: "Ci",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",
