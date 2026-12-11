@@ -1494,6 +1494,23 @@ class TestRequestedInstall:
         assert cache.get(github_app._request_key(REQUESTER_ID)) is None
         assert cache.get(github_app._request_key(3003)) is None
 
+    def test_a_requester_missed_by_the_organization_list_is_canceled_too(
+        self, client, organization, user, requested
+    ):
+        github_app._remember_request(
+            github_user_id=3003, user=user, organization=organization, workspace=None
+        )
+        cache.set(
+            github_app._org_request_key(organization.pk),
+            {"github_user_ids": [3003], "requested_at": "2026-12-11T00:00:00+00:00"},
+        )
+
+        github_app.cancel_install_request(organization)
+        _approved(client, requester_id=REQUESTER_ID)
+
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert cache.get(github_app._request_key(REQUESTER_ID)) is None
+
     def test_a_request_from_another_organization_takes_over_the_github_user(
         self, organization, user, requested
     ):

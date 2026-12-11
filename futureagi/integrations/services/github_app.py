@@ -684,16 +684,28 @@ def link_requested_installation(*, installation_id: str, requester_id: int) -> N
     pending = cache.get(key)
     if not isinstance(pending, dict):
         return
-    user = get_user_model().objects.filter(pk=pending.get("user_id")).first()
-    organization = Organization.objects.filter(
-        pk=pending.get("organization_id")
-    ).first()
-    if not can_manage_org_github(user, organization):
-        _forget_requester(requester_id, str(pending.get("organization_id")))
+    user_id = pending.get("user_id")
+    organization_id = pending.get("organization_id")
+    if (
+        not isinstance(user_id, str)
+        or not isinstance(organization_id, str)
+        or not isinstance(cache.get(_org_request_key(organization_id)), dict)
+    ):
+        cache.delete(key)
+        logger.info(
+            "github_install_request_canceled_before_approval",
+            installation_id=installation_id,
+            organization_id=organization_id,
+        )
+        return
+    user = get_user_model().objects.filter(pk=user_id).first()
+    organization = Organization.objects.filter(pk=organization_id).first()
+    if organization is None or not can_manage_org_github(user, organization):
+        _forget_requester(requester_id, organization_id)
         logger.warning(
             "github_install_request_dropped",
             installation_id=installation_id,
-            organization_id=pending.get("organization_id"),
+            organization_id=organization_id,
         )
         return
     workspace_id = pending.get("workspace_id")
