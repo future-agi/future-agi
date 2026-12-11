@@ -379,7 +379,11 @@ class TestExecutionChatBatchView(APIView):
                 try:
                     scenario = Scenarios.objects.select_related(
                         "simulator_agent", "dataset", "agent_definition"
-                    ).get(id=scenario_id, deleted=False)
+                    ).get(
+                        id=scenario_id,
+                        organization=run_test.organization,
+                        deleted=False,
+                    )
 
                     # Step 1: Resolve SimulatorAgent (cache it per scenario)
                     if scenario_id not in simulator_agent_cache:

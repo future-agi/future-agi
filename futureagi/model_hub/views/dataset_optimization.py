@@ -95,7 +95,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     - GET    /dataset-optimization/{id}/trial/{trial_id}/prompt/       - Get trial & baseline prompts
     """
 
-    queryset = OptimizeDataset.objects.all()
+    queryset = OptimizeDataset.no_workspace_objects.none()
     permission_classes = [IsAuthenticated]
     pagination_class = DatasetOptimizationPagination
     _gm = GeneralMethods()
@@ -118,7 +118,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         # Note: We don't call super().get_queryset() because BaseModelViewSetMixin
         # adds a deleted=False filter, but OptimizeDataset doesn't have that field
         queryset = (
-            self.queryset.select_related(
+            OptimizeDataset.no_workspace_objects.select_related(
                 "column__dataset__organization",
                 "optimizer_model",
             )

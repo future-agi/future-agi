@@ -1396,9 +1396,13 @@ class RunTestExecutionView(APIView):
         try:
             # Get simulator agent if provided
             simulator_agent = None
+            resolved_simulator_id = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        id=simulator_id, organization=run_test.organization
+                    )
+                    resolved_simulator_id = str(simulator_agent.id)
                 except SimulatorAgent.DoesNotExist:
                     simulator_agent = run_test.simulator_agent
             else:
@@ -1434,7 +1438,7 @@ class RunTestExecutionView(APIView):
                 run_test_id=str(run_test.id),
                 org_id=str(run_test.organization_id),
                 scenario_ids=scenario_ids,
-                simulator_id=str(simulator_id) if simulator_id else None,
+                simulator_id=resolved_simulator_id,
             )
 
             logger.info(
@@ -1513,9 +1517,13 @@ class RunTestExecutionView(APIView):
 
         try:
             simulator_agent = None
+            resolved_simulator_id = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        id=simulator_id, organization=run_test.organization
+                    )
+                    resolved_simulator_id = str(simulator_agent.id)
                 except SimulatorAgent.DoesNotExist:
                     simulator_agent = run_test.simulator_agent
             else:
@@ -1546,7 +1554,7 @@ class RunTestExecutionView(APIView):
                 org_id=str(run_test.organization_id),
                 scenario_ids=[str(sid) for sid in scenario_ids],
                 mode=self._hosted_runner_mode(run_test, test_execution),
-                simulator_id=str(simulator_id) if simulator_id else None,
+                simulator_id=resolved_simulator_id,
             )
 
             logger.info(

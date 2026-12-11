@@ -1041,7 +1041,9 @@ def run_eval_func_task(
         if workspace_id:
             from accounts.models.workspace import Workspace
 
-            workspace = Workspace.objects.filter(id=workspace_id).first()
+            workspace = Workspace.objects.filter(
+                id=workspace_id, organization=org
+            ).first()
 
         # The call the logged run was checked against, so the new log names
         # it too and feedback on it is checked the same way. Read before the

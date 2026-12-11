@@ -39,6 +39,39 @@ def workspace_scope_q(model, workspace) -> models.Q:
     return models.Q(workspace=workspace)
 
 
+def organization_scope_q(model, organization) -> models.Q:
+    """Return the organization visibility Q filter for ``model`` in ``organization``.
+
+    Used by workspace-scoped managers when an organization is bound without a
+    workspace (for example, an organization Admin or Owner with no default
+    workspace): every workspace of that organization is visible, plus legacy
+    rows with ``workspace IS NULL`` that belong to that organization. Uses a
+    workspace-id subquery rather than an outer join so ``select_for_update()``
+    keeps working on PostgreSQL.
+    """
+    org_id = getattr(organization, "pk", None)
+    if org_id is None:
+        org_id = getattr(organization, "id", None)
+    if org_id is None:
+        return models.Q(pk__isnull=True)
+    workspace_field = model._meta.get_field("workspace")
+    workspace_model = workspace_field.related_model
+    if workspace_model is None:
+        return models.Q(pk__isnull=True)
+    org_workspaces = workspace_model._base_manager.filter(
+        organization_id=org_id
+    ).values("pk")
+    q = models.Q(**{f"{workspace_field.attname}__in": org_workspaces})
+    if _has_db_field(model, "organization_id"):
+        q |= models.Q(
+            **{
+                f"{workspace_field.attname}__isnull": True,
+                "organization_id": org_id,
+            }
+        )
+    return q
+
+
 class WorkspaceAutoAssignMixin:
     """
     Mixin to automatically assign workspace from workspace context.
@@ -75,6 +108,12 @@ class BaseModelManager(models.Manager):
             # gets no row of a model with a workspace field. Other contexts
             # (tasks, jobs, management commands) are left unchanged.
             queryset = queryset.none()
+        elif _has_db_field(model, "workspace"):
+            current_organization = get_current_organization()
+            if current_organization is not None:
+                queryset = queryset.filter(
+                    organization_scope_q(model, current_organization)
+                )
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -95,6 +134,12 @@ class AllObjectsManager(models.Manager):
             # The same rule as BaseModelManager: no workspace row for a
             # context marked no_workspace_access.
             queryset = queryset.none()
+        elif _has_db_field(model, "workspace"):
+            current_organization = get_current_organization()
+            if current_organization is not None:
+                queryset = queryset.filter(
+                    organization_scope_q(model, current_organization)
+                )
 
         # Note: No soft delete filter for all_objects
         return queryset
