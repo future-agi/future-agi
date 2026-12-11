@@ -24,6 +24,8 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
+    BuildSecretAnswerResponseSerializer,
+    BuildSecretAnswerSerializer,
     HarnessBundleUploadResponseSerializer,
     HarnessBundleUploadSerializer,
     HarnessJobActionSerializer,
@@ -436,6 +438,54 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["post"])
     def adjust(self, request, pk=None):
         return get_harness_provider().adjust(request, pk)
+
+    @viewer_denied("answer a build question")
+    @validated_request(
+        request_serializer=BuildSecretAnswerSerializer,
+        responses={
+            200: BuildSecretAnswerResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"build-questions/(?P<question_id>[^/.]+)/secret",
+    )
+    def build_question_secret(self, request, pk=None, question_id=None):
+        """Submit a secret value for an open secret build question (PLAT-3 §6.6).
+
+        The value is write-only, never stored in message rows or job payloads, and
+        triggers a park-and-relaunch with a freshly minted secret_ref.
+        """
+        from simulate.services.harness_build_questions import answer_build_secret
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_ingress import _public_base_url
+
+        job = _scoped_job(request, pk)
+        if job is None or job.deleted or job.verify_of_id is not None:
+            return Response(
+                build_error_envelope(
+                    "Hosted harness job not found",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        try:
+            base_url = _public_base_url(request)
+            result = answer_build_secret(
+                job,
+                question_id=str(question_id or ""),
+                value=request.validated_data["value"],
+                user=request.user,
+                base_url=base_url,
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(result, status=status.HTTP_200_OK)
 
     @viewer_denied("extend a build")
     @validated_request(

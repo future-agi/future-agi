@@ -44434,6 +44434,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": {
+      post: {
+        operationId:
+          "simulate_api_harness-jobs_build-questions_build_question_secret",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BuildSecretAnswer",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BuildSecretAnswerResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-jobs/{id}/cancel/": {
       post: {
         operationId: "simulate_api_harness-jobs_cancel",
@@ -75030,6 +75062,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    BuildSecretAnswer: {
+      required: ["value"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+      },
+    },
+    BuildSecretAnswerResponse: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["accepted"],
         },
       },
     },
@@ -150649,6 +150704,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        build_options: {
+          $ref: "#/definitions/HarnessBuildOptions",
+        },
       },
     },
     HarnessConsumption: {
@@ -189206,6 +189264,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         name: {
           title: "Name",
           type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessBuildOptions: {
+      type: "object",
+      properties: {
+        python_version: {
+          title: "Python version",
+          type: "string",
+          enum: ["3.12", "3.13", "3.11", "3.14"],
+          "x-nullable": true,
+        },
+        node_lockfile: {
+          title: "Node lockfile",
+          type: "string",
+          enum: ["use_committed", "ignore_and_resolve"],
+          "x-nullable": true,
+        },
+        python_extras: {
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+            maxLength: 40,
+            minLength: 1,
+          },
+          maxItems: 8,
         },
       },
       "x-nullable": true,

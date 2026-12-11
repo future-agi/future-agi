@@ -119058,6 +119058,80 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": {
+            "post": {
+                "operationId": "simulate_api_harness-jobs_build-questions_build_question_secret",
+                "summary": "Submit a secret value for an open secret build question (PLAT-3 §6.6).",
+                "description": "The value is write-only, never stored in message rows or job payloads, and\ntriggers a park-and-relaunch with a freshly minted secret_ref.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BuildSecretAnswer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BuildSecretAnswerResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "question_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         }
     },
     "definitions": {
@@ -228294,6 +228368,9 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "build_options": {
+                    "$ref": "#/definitions/HarnessBuildOptions"
                 }
             }
         },
@@ -284401,6 +284478,71 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
+                }
+            }
+        },
+        "HarnessBuildOptions": {
+            "type": "object",
+            "properties": {
+                "python_version": {
+                    "title": "Python version",
+                    "type": "string",
+                    "enum": [
+                        "3.12",
+                        "3.13",
+                        "3.11",
+                        "3.14"
+                    ],
+                    "x-nullable": true
+                },
+                "node_lockfile": {
+                    "title": "Node lockfile",
+                    "type": "string",
+                    "enum": [
+                        "use_committed",
+                        "ignore_and_resolve"
+                    ],
+                    "x-nullable": true
+                },
+                "python_extras": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                        "maxLength": 40,
+                        "minLength": 1
+                    },
+                    "maxItems": 8
+                }
+            },
+            "x-nullable": true
+        },
+        "BuildSecretAnswer": {
+            "required": [
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                }
+            }
+        },
+        "BuildSecretAnswerResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "accepted"
+                    ]
                 }
             }
         }

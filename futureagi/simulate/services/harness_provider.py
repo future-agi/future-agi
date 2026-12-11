@@ -4126,6 +4126,61 @@ class HostedHarnessProvider:
         form_required_choices = payload.pop("required_env_choices", None) or []
         if test_focus := payload.pop("test_focus", None):
             payload["metadata"]["test_focus"] = test_focus
+        build_options = (payload.get("source") or {}).pop("build_options", None)
+        if build_options is not None:
+            from types import SimpleNamespace
+
+            from simulate.services.harness_build_overrides import (
+                declared_python_extras_from_archive,
+                validate_overrides,
+            )
+
+            try:
+                overrides = validate_overrides(build_options)
+                if overrides.get("python_extras"):
+                    src = payload.get("source") or {}
+                    archive_bytes: bytes | None = None
+                    if src.get("kind") in {"archive", "bundle"} and src.get(
+                        "archive_artifact_id"
+                    ):
+                        from simulate.services.hosted_harness_gateway import (
+                            load_source_archive,
+                        )
+
+                        archive_bytes = load_source_archive(
+                            organization.id, src["archive_artifact_id"]
+                        )
+                    elif (
+                        src.get("kind") == "github"
+                        and src.get("repository")
+                        and src.get("commit_sha")
+                    ):
+                        from simulate.services.hosted_harness_gateway import (
+                            stored_commit_archive,
+                        )
+
+                        archive_bytes = stored_commit_archive(
+                            organization_id=organization.id,
+                            workspace_id=getattr(
+                                request_workspace(request), "id", None
+                            ),
+                            repository=str(src["repository"]),
+                            commit_sha=str(src["commit_sha"]).lower(),
+                        )
+                    if archive_bytes is not None:
+                        declared = declared_python_extras_from_archive(
+                            archive_bytes, subfolder=src.get("subfolder")
+                        )
+                        overrides = validate_overrides(
+                            build_options, SimpleNamespace(python_extras=declared)
+                        )
+            except HostedHarnessError as exc:
+                return Response(exc.as_dict(), status=exc.status_code)
+            if overrides:
+                payload["metadata"] = {
+                    **(payload.get("metadata") or {}),
+                    "build_overrides": overrides,
+                }
         selection = payload.pop("source_selection", None)
         if selection is not None:
             from simulate.services.harness_source_reviews import require_source_scope
@@ -5358,6 +5413,9 @@ class HostedHarnessProvider:
         return Response(serialize_job(job, audience=audience))
 
     def adjust(self, request, pk) -> Response:
+        from simulate.services.harness_build_questions import (
+            enforce_build_free_text_gate,
+        )
         from simulate.services.harness_failure_attribution import viewer_audience
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_gateway import HostedHarnessGateway
@@ -5369,6 +5427,7 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         try:
+            enforce_build_free_text_gate(job, is_adjust=True)
             job = HostedHarnessGateway().adjust(job, request.validated_data)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -5487,6 +5546,14 @@ class HostedHarnessProvider:
                         fail_source_mismatch(conversation.id, exc.message)
                     return Response(exc.as_dict(), status=exc.status_code)
         data = request.validated_data
+        from simulate.services.harness_build_questions import (
+            enforce_build_free_text_gate,
+        )
+
+        try:
+            enforce_build_free_text_gate(job, kind=data["kind"])
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         attachment = {}
         if review_id := data.get("source_review_id"):
             from simulate.models import HarnessSourceReview
@@ -5513,23 +5580,23 @@ class HostedHarnessProvider:
             base_url = _public_base_url(request)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
+        replying_to_build = False
+        if data.get("reply_to") is not None:
+            existing_conv = (
+                HostedHarnessConversation.no_workspace_objects.filter(job=job)
+                .only("blocking_input")
+                .first()
+            )
+            blocking = (existing_conv.blocking_input or {}) if existing_conv else {}
+            if blocking.get("source") == "build" and str(
+                blocking.get("message_id") or ""
+            ) == str(data.get("reply_to")):
+                replying_to_build = True
         try:
-            with transaction.atomic():
-                content = data["content"]
-                if is_design((job.payload or {}).get("metadata") or {}):
-                    from simulate.services.harness_design_edits import (
-                        fold_into_reply,
-                    )
-
-                    content = fold_into_reply(
-                        job,
-                        content=content,
-                        reply_to=data.get("reply_to"),
-                        client_request_id=data["client_request_id"],
-                    )
+            if replying_to_build:
                 conversation, _message, _created = enqueue_message(
                     job,
-                    content=content,
+                    content=data["content"],
                     client_request_id=data["client_request_id"],
                     kind=data["kind"],
                     reply_to=data.get("reply_to"),
@@ -5542,10 +5609,46 @@ class HostedHarnessProvider:
                         **attachment,
                     },
                     server_payload={"_author_id": str(request.user.id)},
-                    admit_authoring=(
-                        job.state in terminal_states and data["kind"] == "user_message"
-                    ),
+                    admit_authoring=False,
+                    user=request.user,
+                    base_url=base_url,
                 )
+            else:
+                with transaction.atomic():
+                    content = data["content"]
+                    if is_design((job.payload or {}).get("metadata") or {}):
+                        from simulate.services.harness_design_edits import (
+                            fold_into_reply,
+                        )
+
+                        content = fold_into_reply(
+                            job,
+                            content=content,
+                            reply_to=data.get("reply_to"),
+                            client_request_id=data["client_request_id"],
+                        )
+                    conversation, _message, _created = enqueue_message(
+                        job,
+                        content=content,
+                        client_request_id=data["client_request_id"],
+                        kind=data["kind"],
+                        reply_to=data.get("reply_to"),
+                        payload={
+                            **{
+                                key: value
+                                for key, value in (data.get("payload") or {}).items()
+                                if key not in {"from_platform", "source_review_id"}
+                            },
+                            **attachment,
+                        },
+                        server_payload={"_author_id": str(request.user.id)},
+                        admit_authoring=(
+                            job.state in terminal_states
+                            and data["kind"] == "user_message"
+                        ),
+                        user=request.user,
+                        base_url=base_url,
+                    )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         except Exception as exc:
@@ -5553,17 +5656,18 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
-        try:
-            schedule_conversation_runtime(str(conversation.id), base_url)
-        except Exception:
-            return Response(
-                {
-                    "error": "conversation_scheduler_unavailable",
-                    "message": "The message was saved but its runtime could not be scheduled",
-                    "retryable": True,
-                },
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+        if not replying_to_build:
+            try:
+                schedule_conversation_runtime(str(conversation.id), base_url)
+            except Exception:
+                return Response(
+                    {
+                        "error": "conversation_scheduler_unavailable",
+                        "message": "The message was saved but its runtime could not be scheduled",
+                        "retryable": True,
+                    },
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
         conversation.refresh_from_db()
         from simulate.services.harness_failure_attribution import viewer_audience
 
