@@ -376,7 +376,7 @@ jobs:
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
@@ -502,7 +502,7 @@ jobs:
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
@@ -743,7 +743,7 @@ jobs:
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}

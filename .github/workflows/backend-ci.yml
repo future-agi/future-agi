@@ -886,7 +886,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
@@ -1427,7 +1427,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -1572,7 +1572,7 @@ jobs:
 
       - name: Check out the extended overlay
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:
