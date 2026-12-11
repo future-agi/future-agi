@@ -15,11 +15,11 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Section from "src/components/section";
-import axios, { endpoints } from "src/utils/axios";
+import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { getBillingV2Endpoint } from "./retentionConstants";
 
-const AUTO_RELOAD_ENDPOINT = () =>
-  endpoints?.settings?.v2?.autoReload || "/usage/v2/auto-reload/";
+const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
 
 const DEFAULT_CONSENT_VERSION = "auto-reload-v1";
 const DEFAULT_CONSENT_TERMS =

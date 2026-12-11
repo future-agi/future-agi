@@ -56,6 +56,7 @@ import { fCurrency } from "src/utils/format-number";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
+import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -570,8 +571,7 @@ export default function PricingPage() {
 
   const fetchPlanPreview = useCallback(
     async (targetPlan, interval) => {
-      const previewEndpoint =
-        endpoints?.settings?.v2?.planPreview || "/usage/v2/plan/preview/";
+      const previewEndpoint = getBillingV2Endpoint("planPreview");
       setPreviewState({ loading: true, data: null, error: null });
       try {
         const res = await axios.post(previewEndpoint, {

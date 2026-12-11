@@ -1,15 +1,17 @@
 import { endpoints } from "src/utils/axios";
 import { formatUsdCents } from "src/sections/common/format/money";
 
-// Pending OpenAPI paths for endpoints whose backends land in ee#319 and the
-// custom-billing slice. Once registered via apiPath(...) in src/utils/axios.js
-// (under endpoints.settings.v2.*), getBillingV2Endpoint resolves those keys
-// directly without component changes.
+// Pending OpenAPI paths for endpoints whose backends land in ee#319, ee#320,
+// and the custom-billing slice. Once registered via apiPath(...) in
+// src/utils/axios.js (under endpoints.settings.v2.*), getBillingV2Endpoint
+// resolves those keys directly without component changes.
 const PENDING_BILLING_V2_PATHS = Object.freeze({
   retention: "/usage/v2/retention/",
   retentionPreview: "/usage/v2/retention/preview/",
   retentionUpdate: "/usage/v2/retention/update/",
   customBilling: "/usage/custom-billing/",
+  planPreview: "/usage/v2/plan/preview/",
+  autoReload: "/usage/v2/auto-reload/",
 });
 
 export function getBillingV2Endpoint(key) {
