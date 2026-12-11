@@ -1187,111 +1187,92 @@ def _sql_array(values: Iterable[str]) -> str:
     return "[" + ", ".join(_sql_text(value) for value in values) + "]"
 
 
-def _json_args(doc: str, path: Sequence[str]) -> str:
+def _json_raw(doc: str, path: Sequence[str]) -> str:
+    """The trimmed raw JSON token at ``path`` of ``doc``, ``''`` where absent."""
     if not path:
-        return doc
-    return doc + ", " + ", ".join(_sql_text(part) for part in path)
+        return f"trimBoth(JSONExtractRaw({doc}))"
+    args = doc + ", " + ", ".join(_sql_text(part) for part in path)
+    return f"trimBoth(JSONExtractRaw({args}))"
 
 
-def _json_text(doc: str, path: Sequence[str]) -> str:
-    """The value at ``path`` of the JSON text ``doc`` as ``str(value)`` reads
-    it, ``''`` where it is absent or null."""
-    args = _json_args(doc, path)
-    kind = f"JSONType({args})"
+def _raw_to_text(raw: str) -> str:
+    """A trimmed raw JSON token as ``str(value)`` reads it, ``''`` for absent
+    or null."""
     return (
-        f"multiIf({kind} = 'String', JSONExtractString({args}), "
-        f"{kind} = 'Null', '', "
-        f"{kind} = 'Bool', if(JSONExtractBool({args}) = 1, 'True', 'False'), "
-        f"JSONExtractRaw({args}))"
+        f"multiIf({raw} IN ('', 'null'), '', "
+        f"{raw} = 'true', 'True', "
+        f"{raw} = 'false', 'False', "
+        f"startsWith({raw}, '\"'), JSONExtractString({raw}), "
+        f"{raw})"
     )
 
 
-def _json_truthy(doc: str, path: Sequence[str]) -> str:
-    """Whether the value at ``path`` of the JSON text ``doc`` is truthy, as
-    ``bool(value)`` reads it."""
-    args = _json_args(doc, path)
-    kind = f"JSONType({args})"
+def _raw_truthy(raw: str) -> str:
+    """Whether a trimmed raw JSON token is truthy, as ``bool(value)`` reads it."""
     return (
-        f"multiIf({kind} = 'String', JSONExtractString({args}) != '', "
-        f"{kind} = 'Bool', JSONExtractBool({args}) = 1, "
-        f"{kind} IN ('Int64', 'UInt64', 'Double'), JSONExtractFloat({args}) != 0, "
-        f"{kind} IN ('Array', 'Object'), JSONLength({args}) > 0, "
-        "0)"
+        f"multiIf({raw} IN ('', 'null', 'false', '\"\"'), toUInt8(0), "
+        f"{raw} = 'true', toUInt8(1), "
+        f"startsWith({raw}, '\"'), toUInt8(1), "
+        f"startsWith({raw}, '[') OR startsWith({raw}, '{{'), "
+        f"toUInt8(JSONLength({raw}) > 0), "
+        f"toUInt8(toFloat64OrZero({raw}) != 0))"
     )
 
 
-def _json_links(doc: str) -> list[str]:
-    """The links of the JSON object ``doc``, as ``_link_values`` reads them
-    (``''`` for none)."""
-    links = [_json_text(doc, (key,)) for key in SIMULATOR_CALL_EXECUTION_KEYS]
-    for key in _NESTED_LINK_KEYS:
-        path = (*_NESTED_LINK_PARENT, key)
-        links.append(f"if({_json_truthy(doc, path)}, {_json_text(doc, path)}, '')")
-    return links
+def _raw_truthy_text(raw: str) -> str:
+    """A trimmed raw JSON token as ``str(value)`` when truthy, else ``''``."""
+    return (
+        f"multiIf({raw} IN ('', 'null', 'false', '\"\"'), '', "
+        f"{raw} = 'true', 'True', "
+        f"startsWith({raw}, '\"'), JSONExtractString({raw}), "
+        f"startsWith({raw}, '[') OR startsWith({raw}, '{{'), "
+        f"if(JSONLength({raw}) > 0, {raw}, ''), "
+        f"if(toFloat64OrZero({raw}) != 0, {raw}, ''))"
+    )
 
 
-def _json_origin(doc: str) -> str:
-    """Whether the JSON object ``doc`` carries the origin mark, flat or
-    nested, as ``_mark_and_runs`` reads it."""
-    flat = _json_truthy(doc, (_MARK_PREFIX + _MARK_ORIGIN,))
-    nested = _json_truthy(doc, (*_MARK_PARENT, _MARK_ORIGIN))
-    return f"({flat} OR {nested})"
-
-
-def _json_references(doc: str) -> list[str]:
-    """The run references of the JSON object ``doc``, flat and nested, as
-    ``_mark_and_runs`` reads them (``(field, '')`` for none)."""
-    references = []
-    for run_field in _RUN_REFERENCE_FIELDS:
-        for path in ((_MARK_PREFIX + run_field,), (*_MARK_PARENT, run_field)):
-            references.append(
-                f"tuple({_sql_text(run_field)}, "
-                f"if({_json_truthy(doc, path)}, {_json_text(doc, path)}, ''))"
-            )
-    return references
-
-
-def _attribute_text(key: str) -> str:
-    """The value of the span attribute ``key`` as ``str(value)`` reads it in
-    the attributes ``merged_row_span_attributes`` builds: ``attributes_extra``
-    over ``attrs_bool`` over ``attrs_number`` over ``attrs_string``."""
+def _attr_map_text(key: str) -> str:
+    """The typed-map value of ``key`` as ``str(value)`` reads it:
+    ``attrs_bool`` over ``attrs_number`` over ``attrs_string``."""
     k = _sql_text(key)
     return (
-        f"multiIf(JSONHas(ev_xo, {k}), {_json_text('ev_xo', (key,))}, "
-        f"mapContains(attrs_bool, {k}), "
+        f"multiIf(mapContains(attrs_bool, {k}), "
         f"if(attrs_bool[{k}] != 0, 'True', 'False'), "
         f"mapContains(attrs_number, {k}), toString(attrs_number[{k}]), "
         f"attrs_string[{k}])"
     )
 
 
-def _attribute_truthy(key: str) -> str:
-    """Whether the span attribute ``key`` is truthy, read as
-    ``_attribute_text`` reads it."""
+def _attr_map_truthy(key: str) -> str:
+    """Whether the typed-map value of ``key`` is truthy."""
     k = _sql_text(key)
     return (
-        f"multiIf(JSONHas(ev_xo, {k}), {_json_truthy('ev_xo', (key,))}, "
-        f"mapContains(attrs_bool, {k}), attrs_bool[{k}] != 0, "
+        f"multiIf(mapContains(attrs_bool, {k}), attrs_bool[{k}] != 0, "
         f"mapContains(attrs_number, {k}), attrs_number[{k}] != 0, "
         f"attrs_string[{k}] != '')"
     )
 
 
-def _container_input(key: str, text_flag: str) -> str:
-    """The text of the attribute ``key`` (an object the link resolver looks
-    inside), to decode: ``attributes_extra``'s value where it holds the key
-    (an object as JSON text, or a string where its text names a token),
-    nothing where a typed number or flag holds it, and ``attrs_string``'s
-    where ``text_flag`` selects it."""
+def _attr_map_truthy_text(key: str) -> str:
+    """The typed-map value of ``key`` as ``str(value)`` when truthy, else ``''``."""
     k = _sql_text(key)
-    kind = f"JSONType(ev_xo, {k})"
     return (
-        f"multiIf(JSONHas(ev_xo, {k}), "
-        f"multiIf({kind} = 'Object', JSONExtractRaw(ev_xo, {k}), "
-        f"{kind} = 'String' AND ev_c_x, JSONExtractString(ev_xo, {k}), ''), "
-        f"mapContains(attrs_bool, {k}) OR mapContains(attrs_number, {k}), '', "
-        f"{text_flag}, attrs_string[{k}], '')"
+        f"multiIf(mapContains(attrs_bool, {k}), "
+        f"if(attrs_bool[{k}] != 0, 'True', ''), "
+        f"mapContains(attrs_number, {k}), "
+        f"if(attrs_number[{k}] != 0, toString(attrs_number[{k}]), ''), "
+        f"attrs_string[{k}])"
     )
+
+
+def _container_pair_sql(xo_expr: str, key: str, flag: str) -> str:
+    """``(raw_from_extra, map_text)`` for one container attribute ``key``."""
+    k = _sql_text(key)
+    map_text = (
+        f"if(mapContains(attrs_bool, {k}) OR mapContains(attrs_number, {k}), "
+        f"'', if({flag}, attrs_string[{k}], ''))"
+    )
+    return f"tuple({_json_raw(xo_expr, (key,))}, {map_text})"
 
 
 def _named(name: str) -> str:
@@ -1367,144 +1348,375 @@ def _fallback_pairs(column: str, value_type: str) -> str:
     return f"if(ev_fb, CAST({pairs}, '{array_type}'), CAST([], '{array_type}'))"
 
 
-def _let(names: Sequence[str], values: Sequence[str], body: str) -> str:
-    """``body`` with each of ``names`` bound to its value, computed once.
-
-    A lambda over one-element arrays: a value used many times in ``body`` is
-    one parameter there, not expanded into it at every use as an alias is.
-    """
-    head = names[0] if len(names) == 1 else "(" + ", ".join(names) + ")"
-    arrays = ", ".join(f"[{value}]" for value in values)
-    return f"arrayElement(arrayMap({head} -> {body}, {arrays}), 1)"
-
-
-def _decoded_sql() -> str:
-    """For ``ev_t``, a text, ``(object, rejected)``: the JSON object it holds
-    as ``_decoded_object`` decodes it, up to twice (``'{}'`` for none), and
-    whether the store rejects it as JSON at either step while it holds a
-    ``{``. Only such text can decode to an object in Python, so it is handed
-    to the link resolver (``ev_fb``)."""
-    inner = (
-        "if(ev_t != '' AND isValidJSON(ev_t) AND JSONType(ev_t) = 'String', "
-        "trimBoth(JSONExtractString(ev_t)), '')"
+def _ev_x_dec_sql() -> str:
+    """For ``ev_x``, ``(object, rejected)``: the JSON object it holds
+    (``'{}'`` for none) and whether invalid text holds a ``{``."""
+    return (
+        "multiIf("
+        "ev_x = '', tuple('{}', toUInt8(0)), "
+        "NOT isValidJSON(ev_x), tuple('{}', toUInt8(position(ev_x, '{') > 0)), "
+        "startsWith(ev_x, '{'), tuple(ev_x, toUInt8(0)), "
+        "tuple('{}', toUInt8(0)))"
     )
-    body = (
-        "tuple(multiIf(ev_t = '' OR NOT isValidJSON(ev_t), '{}', "
-        "JSONType(ev_t) = 'Object', ev_t, "
-        "ev_s != '' AND isValidJSON(ev_s) AND JSONType(ev_s) = 'Object', ev_s, "
-        "'{}'), "
-        "(ev_t != '' AND NOT isValidJSON(ev_t) AND position(ev_t, '{') > 0) "
-        "OR (ev_s != '' AND NOT isValidJSON(ev_s) AND position(ev_s, '{') > 0))"
-    )
-    return _let(["ev_s"], [inner], body)
 
 
-def _found_sql() -> str:
-    """For a candidate row whose texts are decoded (``ev_xo``, ``ev_o_*``,
-    ``ev_m``, ``ev_r``, ``ev_fb``), ``(hit, element)``: whether it names a
-    link, a provider call id or the origin mark, or is decided from its text,
-    and its tuple (``_ELEMENT_TYPE``)."""
-    attribute_links = [_attribute_text(key) for key in SIMULATOR_CALL_EXECUTION_KEYS]
-    for key in _NESTED_LINK_KEYS:
-        path = (*_NESTED_LINK_PARENT, key)
-        attribute_links.append(
-            f"if({_json_truthy('ev_xo', path)}, {_json_text('ev_xo', path)}, '')"
-        )
-    document_links = "ev_doc -> [" + ", ".join(_json_links("ev_doc")) + "]"
-    attribute_part = (
-        "arrayConcat(["
-        + ", ".join(attribute_links)
-        + f"], arrayFlatten(arrayMap({document_links}, "
-        "[ev_o_eval, ev_o_raw, ev_o_meta])))"
+def _ev_dec1_sql(xo_expr: str) -> str:
+    """First-pass decode of the three container attributes into
+    ``Array(Tuple(object, inner_string, rejected))``."""
+    pairs = ", ".join(
+        _container_pair_sql(xo_expr, key, flag) for _, key, flag in _CONTAINERS
     )
-    metadata_part = f"arrayFlatten(arrayMap({document_links}, [ev_m]))"
+    raw_text = (
+        "arrayMap(ev_p -> trimBoth("
+        "multiIf(tupleElement(ev_p, 1) != '', "
+        "multiIf(startsWith(tupleElement(ev_p, 1), '{'), tupleElement(ev_p, 1), "
+        "startsWith(tupleElement(ev_p, 1), '\"') AND ev_c_x, "
+        "JSONExtractString(tupleElement(ev_p, 1)), ''), "
+        f"tupleElement(ev_p, 2))), [{pairs}])"
+    )
+    first_pass = (
+        "arrayMap(ev_c -> multiIf("
+        "ev_c = '', tuple('{}', '', toUInt8(0)), "
+        "NOT isValidJSON(ev_c), tuple('{}', '', toUInt8(position(ev_c, '{') > 0)), "
+        "startsWith(ev_c, '{'), tuple(ev_c, '', toUInt8(0)), "
+        "startsWith(ev_c, '\"'), "
+        "tuple('{}', trimBoth(JSONExtractString(ev_c)), toUInt8(0)), "
+        f"tuple('{{}}', '', toUInt8(0))), {raw_text})"
+    )
+    empty = ", ".join("tuple('{}', '', toUInt8(0))" for _ in _CONTAINERS)
+    return f"if(ev_a_cand, {first_pass}, [{empty}])"
+
+
+def _ev_dec2_sql() -> str:
+    """Second-pass decode of ``ev_dec1`` into ``Array(Tuple(object, rejected))``."""
+    second_pass = (
+        "arrayMap(ev_p -> multiIf("
+        "tupleElement(ev_p, 2) = '', "
+        "tuple(tupleElement(ev_p, 1), tupleElement(ev_p, 3)), "
+        "NOT isValidJSON(tupleElement(ev_p, 2)), "
+        "tuple('{}', toUInt8(position(tupleElement(ev_p, 2), '{') > 0)), "
+        "startsWith(tupleElement(ev_p, 2), '{'), "
+        "tuple(tupleElement(ev_p, 2), toUInt8(0)), "
+        "tuple('{}', toUInt8(0))), ev_dec1)"
+    )
+    empty = ", ".join("tuple('{}', toUInt8(0))" for _ in _CONTAINERS)
+    return f"if(ev_a_cand, {second_pass}, [{empty}])"
+
+
+def _ev_fb_sql() -> str:
+    rejected = " OR ".join(
+        f"tupleElement(arrayElement(ev_dec, {index}), 2)"
+        for index in range(1, len(_CONTAINERS) + 1)
+    )
+    return f"toUInt8(ev_a_cand AND (ev_xbad OR {rejected}))"
+
+
+def _ev_links_sql() -> str:
+    """Distinct sorted links from attributes, containers, and metadata."""
+    attr_flat = ", ".join(
+        f"tuple({_json_raw('ev_xo', (key,))}, {_attr_map_text(key)})"
+        for key in SIMULATOR_CALL_EXECUTION_KEYS
+    )
+    doc_flat_items = ", ".join(
+        f"tuple({_json_raw('ev_doc', (key,))}, '')"
+        for key in SIMULATOR_CALL_EXECUTION_KEYS
+    )
+    flat_pairs = (
+        f"arrayConcat(if(ev_fb, CAST([], '{_REFERENCE_ARRAY}'), [{attr_flat}]), "
+        f"arrayFlatten(arrayMap(ev_doc -> [{doc_flat_items}], "
+        "if(ev_fb, [ev_m], [ev_o_eval, ev_o_raw, ev_o_meta, ev_m]))))"
+    )
+    flat_links = (
+        "arrayMap(ev_p -> if(tupleElement(ev_p, 1) != '', "
+        f"{_raw_to_text('tupleElement(ev_p, 1)')}, tupleElement(ev_p, 2)), "
+        f"{flat_pairs})"
+    )
+    nested_items = ", ".join(
+        _json_raw("ev_doc", (*_NESTED_LINK_PARENT, key)) for key in _NESTED_LINK_KEYS
+    )
+    nested_links = (
+        f"arrayMap(ev_v -> {_raw_truthy_text('ev_v')}, "
+        f"arrayFlatten(arrayMap(ev_doc -> [{nested_items}], "
+        "if(ev_fb, [ev_m], [ev_xo, ev_o_eval, ev_o_raw, ev_o_meta, ev_m]))))"
+    )
     links = (
         "arraySort(arrayDistinct(arrayFilter(ev_link -> ev_link != '', "
-        f"arrayConcat(if(ev_fb, emptyArrayString(), {attribute_part}), "
-        f"{metadata_part}))))"
+        f"arrayConcat({flat_links}, {nested_links}))))"
     )
-    provider_ids = ", ".join(
-        _json_text("ev_o_raw", (key,)) for key in PROVIDER_CALL_ID_KEYS
+    return f"if(ev_cand, {links}, emptyArrayString())"
+
+
+def _ev_provider_sql() -> str:
+    """First non-empty provider call id from ``ev_o_raw``, or ``''``."""
+    raw_items = ", ".join(
+        _json_raw("ev_o_raw", (key,)) for key in PROVIDER_CALL_ID_KEYS
     )
-    provider = f"if(ev_fb, '', arrayFirst(ev_id -> ev_id != '', [{provider_ids}]))"
+    provider = (
+        "arrayFirst(ev_id -> ev_id != '', "
+        f"arrayMap(ev_v -> {_raw_to_text('ev_v')}, [{raw_items}]))"
+    )
+    return f"if(ev_cand AND NOT ev_fb, {provider}, '')"
+
+
+def _ev_origin_sql() -> str:
+    """Whether attributes, metadata, or resource_attrs carry the origin mark."""
     origin_key = _MARK_PREFIX + _MARK_ORIGIN
-    origin = (
-        f"(NOT ev_fb AND ({_attribute_truthy(origin_key)} OR "
-        f"{_json_truthy('ev_xo', (*_MARK_PARENT, _MARK_ORIGIN))})) "
-        f"OR {_json_origin('ev_m')} OR {_json_origin('ev_r')}"
+    nested_origin = (*_MARK_PARENT, _MARK_ORIGIN)
+    map_origin = (
+        f"if({_json_raw('ev_xo', (origin_key,))} != '', toUInt8(0), "
+        f"{_attr_map_truthy(origin_key)})"
     )
-    attribute_references = []
+    xo_origins = (
+        f"[{_json_raw('ev_xo', (origin_key,))}, {_json_raw('ev_xo', nested_origin)}]"
+    )
+    doc_origins = (
+        f"[{_json_raw('ev_doc', (origin_key,))}, {_json_raw('ev_doc', nested_origin)}]"
+    )
+    json_origin = (
+        f"arrayExists(ev_v -> {_raw_truthy('ev_v')}, "
+        f"arrayConcat(if(ev_fb, emptyArrayString(), {xo_origins}), "
+        f"arrayFlatten(arrayMap(ev_doc -> {doc_origins}, [ev_m, ev_r]))))"
+    )
+    return f"toUInt8(ev_cand AND ((NOT ev_fb AND {map_origin}) OR {json_origin}))"
+
+
+def _ev_refs_sql() -> str:
+    """Distinct sorted run references when ``ev_origin`` or ``ev_fb`` is set."""
+    attr_items = []
+    doc_items = []
     for run_field in _RUN_REFERENCE_FIELDS:
+        field_lit = _sql_text(run_field)
         flat = _MARK_PREFIX + run_field
         nested = (*_MARK_PARENT, run_field)
-        attribute_references.append(
-            f"tuple({_sql_text(run_field)}, "
-            f"if({_attribute_truthy(flat)}, {_attribute_text(flat)}, ''))"
+        attr_items.append(
+            f"tuple({field_lit}, {_json_raw('ev_xo', (flat,))}, "
+            f"{_attr_map_truthy_text(flat)})"
         )
-        attribute_references.append(
-            f"tuple({_sql_text(run_field)}, "
-            f"if({_json_truthy('ev_xo', nested)}, {_json_text('ev_xo', nested)}, ''))"
-        )
-    empty_references = f"CAST([], '{_REFERENCE_ARRAY}')"
-    references = (
-        "if(ev_origin OR ev_fb, arraySort(arrayDistinct(arrayFilter("
-        "ev_ref -> tupleElement(ev_ref, 2) != '', arrayConcat("
-        f"if(ev_fb, {empty_references}, [{', '.join(attribute_references)}]), "
-        f"[{', '.join(_json_references('ev_m'))}], "
-        f"[{', '.join(_json_references('ev_r'))}])))), {empty_references})"
+        attr_items.append(f"tuple({field_lit}, {_json_raw('ev_xo', nested)}, '')")
+        doc_items.append(f"tuple({field_lit}, {_json_raw('ev_doc', (flat,))}, '')")
+        doc_items.append(f"tuple({field_lit}, {_json_raw('ev_doc', nested)}, '')")
+    triple_array = "Array(Tuple(String, String, String))"
+    all_items = (
+        f"arrayConcat(if(ev_fb, CAST([], '{triple_array}'), "
+        f"[{', '.join(attr_items)}]), "
+        f"arrayFlatten(arrayMap(ev_doc -> [{', '.join(doc_items)}], [ev_m, ev_r])))"
     )
+    resolved = (
+        "arrayMap(ev_p -> tuple(tupleElement(ev_p, 1), "
+        "if(tupleElement(ev_p, 2) != '', "
+        f"{_raw_truthy_text('tupleElement(ev_p, 2)')}, tupleElement(ev_p, 3))), "
+        f"{all_items})"
+    )
+    empty_refs = f"CAST([], '{_REFERENCE_ARRAY}')"
+    return (
+        "if(ev_cand AND (ev_origin OR ev_fb), "
+        "arraySort(arrayDistinct(arrayFilter("
+        f"ev_ref -> tupleElement(ev_ref, 2) != '', {resolved}))), {empty_refs})"
+    )
+
+
+def _ev_e_sql() -> str:
+    return (
+        "toUInt8(ev_cand AND "
+        "(ev_fb OR notEmpty(ev_links) OR ev_provider != '' OR ev_origin))"
+    )
+
+
+def _ev_element_sql() -> str:
+    empty = f"CAST(tuple([], '', 0, [], 0, [], [], [], ''), '{_ELEMENT_TYPE}')"
     element = (
-        "CAST(tuple(ev_links, ev_provider, toUInt8(ev_origin), "
-        f"{references}, toUInt8(ev_fb), "
+        "CAST(tuple(ev_links, ev_provider, ev_origin, "
+        f"{_ev_refs_sql()}, ev_fb, "
         f"{_fallback_pairs('attrs_string', 'String')}, "
         f"{_fallback_pairs('attrs_number', 'Float64')}, "
         f"{_fallback_pairs('attrs_bool', 'UInt8')}, "
         f"if(ev_fb, attributes_extra, '')), '{_ELEMENT_TYPE}')"
     )
-    hit = "ev_fb OR notEmpty(ev_links) OR ev_provider != '' OR ev_origin"
-    return _let(
-        ["ev_links", "ev_provider", "ev_origin"],
-        [links, provider, origin],
-        f"tuple(toUInt8({hit}), {element})",
-    )
+    return f"if(ev_cand, {element}, {empty})"
 
 
-def _row_sql() -> str:
-    """For a candidate row, ``(hit, element)`` (``_found_sql``), each text
-    read and decoded once: ``attributes_extra`` as
-    ``merged_row_span_attributes`` reads it, the ``metadata`` and
-    ``resource_attrs`` columns as JSON text where a path selects them, and
-    each container the link resolver looks inside, decoded as
-    ``_decoded_object`` decodes it."""
-    texts = ", ".join(
-        f"trimBoth({_container_input(key, flag)})" for _, key, flag in _CONTAINERS
-    )
-    decoded = [
-        f"tupleElement(arrayElement(ev_dec, {index}), 1)"
-        for index in range(1, len(_CONTAINERS) + 1)
+def _candidate_expressions() -> list[tuple[str, str]]:
+    key_test = _named("ev_key")
+    text_tokens = _sql_array(_TEXT_TOKENS)
+    path_test = _named("ev_path")
+    return [
+        (
+            "ev_c_keys",
+            " OR ".join(
+                f"arrayExists(ev_key -> {key_test}, mapKeys({column}))"
+                for column in ("attrs_string", "attrs_number", "attrs_bool")
+            ),
+        ),
+        ("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(_EXTRA_TOKENS)})"),
+        (
+            "ev_c_s_eval",
+            f"multiSearchAny(attrs_string[{_sql_text(_EVAL_ATTRIBUTES_KEY)}], "
+            f"{text_tokens})",
+        ),
+        (
+            "ev_c_s_meta",
+            f"multiSearchAny(attrs_string[{_sql_text(_METADATA_KEY)}], {text_tokens})",
+        ),
+        ("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})"),
+        ("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))"),
+        ("ev_c_r", recording_resource_path_sql()),
     ]
-    rejected = " OR ".join(
-        f"tupleElement(arrayElement(ev_dec, {index}), 2)"
-        for index in range(1, len(_CONTAINERS) + 1)
+
+
+def _select_stage(columns: Sequence[str], source: str) -> str:
+    projected = ",\n    ".join(columns)
+    return "\n".join(("SELECT", f"    {projected}", source))
+
+
+def evidence_row_select_sql(source_sql: str) -> str:
+    """Staged ``SELECT`` projecting ``(project_id, trace_id, ev_e, ev_element)``
+    over ``source_sql``, computing each intermediate column once rather than
+    re-expanding ``WITH`` aliases across aggregates and lambdas."""
+    base_cols = (
+        "project_id",
+        "trace_id",
+        "attrs_string",
+        "attrs_number",
+        "attrs_bool",
+        "attributes_extra",
     )
-    containers = _let(
-        [*(f"ev_o_{suffix}" for suffix, _, _ in _CONTAINERS), "ev_fb"],
-        [*decoded, f"ev_a_cand AND (ev_xbad OR {rejected})"],
-        _found_sql(),
-    )
-    with_decoded = _let(
-        ["ev_dec"], [f"arrayMap(ev_t -> {_decoded_sql()}, [{texts}])"], containers
-    )
-    with_extra = _let(
-        ["ev_xo", "ev_xbad"],
+    container_flags = ("ev_c_x", "ev_c_s_eval", "ev_c_s_meta", "ev_c_s_raw")
+    a_cand_expr = "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw"
+
+    stage = _select_stage(
         [
-            "if(ev_x != '' AND isValidJSON(ev_x) AND JSONType(ev_x) = 'Object', "
-            "ev_x, '{}')",
-            # Only text holding a ``{`` can decode to an object in Python.
-            "ev_x != '' AND NOT isValidJSON(ev_x) AND position(ev_x, '{') > 0",
+            *base_cols,
+            "metadata",
+            "resource_attrs",
+            *(f"{expr} AS {name}" for name, expr in _candidate_expressions()),
         ],
-        with_decoded,
+        source_sql,
     )
+    stage = _select_stage(
+        [
+            *base_cols,
+            *container_flags,
+            f"toUInt8({a_cand_expr}) AS ev_a_cand",
+            f"toUInt8({a_cand_expr} OR ev_c_m OR ev_c_r) AS ev_cand",
+            f"if({a_cand_expr}, trimBoth(attributes_extra), '') AS ev_x",
+            "if(ev_c_m, toJSONString(metadata), '{}') AS ev_m",
+            "if(ev_c_r, toJSONString(resource_attrs), '{}') AS ev_r",
+        ],
+        f"FROM (\n{stage}\n)",
+    )
+    stage = _select_stage(
+        [
+            *base_cols,
+            *container_flags,
+            "ev_a_cand",
+            "ev_cand",
+            "ev_m",
+            "ev_r",
+            f"{_ev_x_dec_sql()} AS ev_x_dec",
+        ],
+        f"FROM (\n{stage}\n)",
+    )
+    stage = _select_stage(
+        [
+            *base_cols,
+            "ev_a_cand",
+            "ev_cand",
+            "ev_m",
+            "ev_r",
+            "tupleElement(ev_x_dec, 1) AS ev_xo",
+            "tupleElement(ev_x_dec, 2) AS ev_xbad",
+            f"{_ev_dec1_sql('tupleElement(ev_x_dec, 1)')} AS ev_dec1",
+        ],
+        f"FROM (\n{stage}\n)",
+    )
+    stage = _select_stage(
+        [
+            *base_cols,
+            "ev_a_cand",
+            "ev_cand",
+            "ev_m",
+            "ev_r",
+            "ev_xo",
+            "ev_xbad",
+            f"{_ev_dec2_sql()} AS ev_dec",
+        ],
+        f"FROM (\n{stage}\n)",
+    )
+    stage = _select_stage(
+        [
+            *base_cols,
+            "ev_cand",
+            "ev_m",
+            "ev_r",
+            "ev_xo",
+            *(
+                f"tupleElement(arrayElement(ev_dec, {index}), 1) AS ev_o_{suffix}"
+                for index, (suffix, _, _) in enumerate(_CONTAINERS, start=1)
+            ),
+            f"{_ev_fb_sql()} AS ev_fb",
+        ],
+        f"FROM (\n{stage}\n)",
+    )
+    stage = _select_stage(
+        [
+            *base_cols,
+            "ev_cand",
+            "ev_fb",
+            "ev_xo",
+            "ev_m",
+            "ev_r",
+            f"{_ev_links_sql()} AS ev_links",
+            f"{_ev_provider_sql()} AS ev_provider",
+            f"{_ev_origin_sql()} AS ev_origin",
+        ],
+        f"FROM (\n{stage}\n)",
+    )
+    return _select_stage(
+        [
+            "project_id",
+            "trace_id",
+            f"{_ev_e_sql()} AS ev_e",
+            f"{_ev_element_sql()} AS ev_element",
+        ],
+        f"FROM (\n{stage}\n)",
+    )
+
+
+def _let(names: Sequence[str], values: Sequence[str], body: str) -> str:
+    """``body`` with each of ``names`` bound to its value, computed once."""
+    head = names[0] if len(names) == 1 else "(" + ", ".join(names) + ")"
+    arrays = ", ".join(f"[{value}]" for value in values)
+    return f"arrayElement(arrayMap({head} -> {body}, {arrays}), 1)"
+
+
+def _alias_row_sql() -> str:
+    """Bounded single-SELECT row tuple ``(ev_e, ev_element)`` for callers of
+    ``evidence_aliases_sql`` (avoids recursive ``WITH`` alias expansion)."""
+    leaf = f"tuple({_ev_e_sql()}, {_ev_element_sql()})"
+    with_fields = _let(
+        ["ev_links", "ev_provider", "ev_origin"],
+        [_ev_links_sql(), _ev_provider_sql(), _ev_origin_sql()],
+        leaf,
+    )
+    with_unpacked = _let(
+        [*(f"ev_o_{suffix}" for suffix, _, _ in _CONTAINERS), "ev_fb"],
+        [
+            *(
+                f"tupleElement(arrayElement(ev_dec, {index}), 1)"
+                for index in range(1, len(_CONTAINERS) + 1)
+            ),
+            _ev_fb_sql(),
+        ],
+        with_fields,
+    )
+    with_dec2 = _let(["ev_dec"], [_ev_dec2_sql()], with_unpacked)
+    with_dec1 = _let(["ev_dec1"], [_ev_dec1_sql("ev_xo")], with_dec2)
+    with_xo = _let(
+        ["ev_xo", "ev_xbad"],
+        ["tupleElement(ev_x_dec, 1)", "tupleElement(ev_x_dec, 2)"],
+        with_dec1,
+    )
+    with_x_dec = _let(["ev_x_dec"], [_ev_x_dec_sql()], with_xo)
     return _let(
         ["ev_x", "ev_m", "ev_r"],
         [
@@ -1512,7 +1724,7 @@ def _row_sql() -> str:
             "if(ev_c_m, toJSONString(metadata), '{}')",
             "if(ev_c_r, toJSONString(resource_attrs), '{}')",
         ],
-        with_extra,
+        with_x_dec,
     )
 
 
@@ -1522,59 +1734,31 @@ def evidence_aliases_sql() -> str:
 
     Ending in ``ev_e`` (whether the row names a link, a provider call id or
     the origin mark, or holds a value the store cannot read as JSON) and
-    ``ev_element`` (its tuple, ``_ELEMENT_TYPE``). A row is decoded only
-    where a candidate selects it: a typed map key that is a link spelling or
-    a ``fi.simulator.``/``fi.simulation.`` key; a ``metadata`` or
-    ``resource_attrs`` path that is one; a token in ``attributes_extra`` or
-    in the ``eval_attributes`` or ``metadata`` attribute text; a ``raw_log``
-    attribute.
+    ``ev_element`` (its tuple, ``_ELEMENT_TYPE``). ``evidence_statement`` and
+    ``SessionEvidenceRead.cells`` prefer ``evidence_row_select_sql`` so each
+    intermediate expression is analysed once per statement.
     """
-    aliases: list[tuple[str, str]] = []
-
-    def alias(name: str, expression: str) -> None:
-        aliases.append((name, expression))
-
-    key_test = _named("ev_key")
-    alias(
-        "ev_c_keys",
-        " OR ".join(
-            f"arrayExists(ev_key -> {key_test}, mapKeys({column}))"
-            for column in ("attrs_string", "attrs_number", "attrs_bool")
-        ),
-    )
-    alias("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(_EXTRA_TOKENS)})")
-    text_tokens = _sql_array(_TEXT_TOKENS)
-    alias(
-        "ev_c_s_eval",
-        f"multiSearchAny(attrs_string[{_sql_text(_EVAL_ATTRIBUTES_KEY)}], "
-        f"{text_tokens})",
-    )
-    alias(
-        "ev_c_s_meta",
-        f"multiSearchAny(attrs_string[{_sql_text(_METADATA_KEY)}], {text_tokens})",
-    )
-    alias("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})")
-    path_test = _named("ev_path")
-    alias("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))")
-    alias("ev_c_r", recording_resource_path_sql())
-    alias(
-        "ev_a_cand",
-        "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw",
-    )
-    alias("ev_cand", "ev_a_cand OR ev_c_m OR ev_c_r")
+    aliases: list[tuple[str, str]] = list(_candidate_expressions())
     empty = f"CAST(tuple([], '', 0, [], 0, [], [], [], ''), '{_ELEMENT_TYPE}')"
-    # The texts of a row are read and decoded only where a candidate selects
-    # it; every value used more than once is bound once (``_let``).
-    alias("ev_out", f"if(ev_cand, {_row_sql()}, tuple(toUInt8(0), {empty}))")
-    alias("ev_e", "tupleElement(ev_out, 1) = 1")
-    alias("ev_element", "tupleElement(ev_out, 2)")
+    aliases.extend(
+        [
+            (
+                "ev_a_cand",
+                "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw",
+            ),
+            ("ev_cand", "ev_a_cand OR ev_c_m OR ev_c_r"),
+            ("ev_out", f"if(ev_cand, {_alias_row_sql()}, tuple(toUInt8(0), {empty}))"),
+            ("ev_e", "tupleElement(ev_out, 1) = 1"),
+            ("ev_element", "tupleElement(ev_out, 2)"),
+        ]
+    )
     return ",\n    ".join(f"{expression} AS {name}" for name, expression in aliases)
 
 
 def evidence_aggregates_sql(cap: int) -> str:
-    """The evidence columns of a statement grouped by trace, over the
-    aliases of ``evidence_aliases_sql``: ``evidence_rows`` (the rows that
-    name anything) and ``evidence`` (at most ``cap`` + 1 distinct tuples)."""
+    """The evidence columns of a statement grouped by trace, over ``ev_e`` and
+    ``ev_element``: ``evidence_rows`` (the rows that name anything) and
+    ``evidence`` (at most ``cap`` + 1 distinct tuples)."""
     return (
         "countIf(ev_e) AS evidence_rows, "
         f"groupUniqArrayIf({int(cap) + 1})(ev_element, ev_e) AS evidence"
@@ -1590,6 +1774,7 @@ _KEY_FILTER = (
     "WHERE (toString(project_id), trace_id) IN %(ev_pairs)s\n"
     "GROUP BY project_id, trace_id"
 )
+_KEY_SCAN = _KEY_FILTER.removesuffix("\nGROUP BY project_id, trace_id")
 _KEY_COLUMNS = "toString(project_id) AS ev_project_id, trace_id AS ev_trace_id"
 
 
@@ -1615,9 +1800,13 @@ def evidence_statement(cap: int) -> str:
     every physical row of it read, with no row limit, time window or
     version collapse."""
     aggregates = evidence_aggregates_sql(cap)
-    return (
-        f"WITH\n    {evidence_aliases_sql()}\n"
-        f"SELECT {_KEY_COLUMNS}, {aggregates}\n{_KEY_FILTER}"
+    rows = evidence_row_select_sql(_KEY_SCAN)
+    return "\n".join(
+        (
+            f"SELECT {_KEY_COLUMNS}, {aggregates}",
+            f"FROM (\n{rows}\n)",
+            "GROUP BY project_id, trace_id",
+        )
     )
 
 
