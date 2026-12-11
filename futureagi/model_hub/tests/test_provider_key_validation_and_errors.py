@@ -188,8 +188,7 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
 ):
     from unittest.mock import MagicMock
 
-    from model_hub.models.prompt_version import PromptVersion
-    from model_hub.models.run_prompt import PromptTemplate
+    from model_hub.models.run_prompt import PromptTemplate, PromptVersion
     from model_hub.utils.run_prompt_errors import classify_safe_provider_error
     from model_hub.views.prompt_template import PromptTemplateViewSet
 
