@@ -203,3 +203,58 @@ def test_file_import_limits_shape_and_value_normalization():
     prepared = prepare_import_values(df, cols, set(), lambda v: str(v))
     assert prepared["a"] == {0: "x", 1: "y"}
     assert MAX_IMPORT_COLUMNS == 1000
+
+
+@pytest.mark.unit
+def test_model_endpoints_and_gateway_provider_keys_exports():
+    from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+    from integrations.permissions import CanManageIntegrations
+    from integrations.temporal.activities import _unpack_upsert_result
+    from integrations.views.slack import SlackInstallView
+    from model_hub.services.gateway_provider_keys import (
+        is_platform_secret_value,
+        lookup_model_hub_provider_key,
+    )
+    from model_hub.utils.model_endpoints import (
+        ModelConfigurationRefused,
+        assert_model_config_endpoints_allowed,
+        refuse_platform_values,
+        refuse_platform_values_in_call,
+    )
+
+    assert callable(lookup_model_hub_provider_key)
+    assert is_platform_secret_value(None) is False
+    assert is_platform_secret_value("") is False
+
+    refuse_platform_values({"api_key": "sk-literal-test"})
+    with pytest.raises(ModelConfigurationRefused):
+        refuse_platform_values({"api_key": "os.environ/OPENAI_API_KEY"})
+    with pytest.raises(ModelConfigurationRefused):
+        refuse_platform_values_in_call(
+            {"api_key": "oidc/google", "messages": [{"content": "os.environ/FOO"}]}
+        )
+    assert callable(assert_model_config_endpoints_allowed)
+
+    perms = set(SlackInstallView.permission_classes)
+    assert RequiresUserSignIn in perms
+    assert RefusesSupportSession in perms
+    assert CanManageIntegrations in perms
+
+    assert _unpack_upsert_result((True, 4, 2)) == (True, 4, 2, 4, 2, 0)
+    assert _unpack_upsert_result((False, 4, 2)) == (False, 4, 2, 0, 0, 0)
+    assert _unpack_upsert_result((False, 4, 2), is_backfill=True) == (
+        False,
+        4,
+        2,
+        4,
+        2,
+        0,
+    )
+    assert _unpack_upsert_result((True, 4, 2, 3, 1, SimpleNamespace(count=2))) == (
+        True,
+        4,
+        2,
+        3,
+        1,
+        2,
+    )

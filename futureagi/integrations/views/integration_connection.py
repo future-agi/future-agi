@@ -91,6 +91,23 @@ SYNC_IN_PROGRESS_MESSAGE = (
 )
 
 
+def _claim_for_sync(connection):
+    """Atomically move the connection to SYNCING before a sync is dispatched.
+
+    The UPDATE only matches while the row still has the status the caller read,
+    so of two overlapping requests exactly one claims it. SYNCING is also a
+    state the worker accepts, which is what lets Sync Now run an ERROR row.
+
+    Returns the claim's ``updated_at`` (the claim token), or None when another
+    request or the worker changed the row first.
+    """
+    claimed_at = datetime.now(UTC)
+    claimed = IntegrationConnection.no_workspace_objects.filter(
+        pk=connection.pk, status=connection.status, deleted=False
+    ).update(status=ConnectionStatus.SYNCING, updated_at=claimed_at)
+    return claimed_at if claimed else None
+
+
 def _release_sync_claim(connection, previous_status, claimed_at) -> None:
     """Undo ``_claim_for_sync`` when no workflow was started for the claim.
 
@@ -241,7 +258,9 @@ BACKFILL_START_FAILED_MESSAGE = (
 )
 
 
-def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
+def _dispatch_sync_response(
+    connection, previous_status=None, claimed_at=None, *, retry: bool = False
+):
     """Start the connection's sync workflow and build the Sync Now response.
 
     The shared per-connection workflow id makes Temporal the judge of whether
@@ -252,7 +271,10 @@ def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
     from tfc.temporal.drop_in.runner import is_workflow_already_started
 
     try:
-        dispatch_connection_sync(str(connection.id))
+        if retry:
+            dispatch_connection_sync(str(connection.id), retry=True)
+        else:
+            dispatch_connection_sync(str(connection.id))
     except Exception as e:  # noqa: BLE001 - Temporal dispatch boundary maps already-started/transport errors to HTTP responses
         if claimed_at is not None:
             _release_sync_claim(connection, previous_status, claimed_at)
@@ -261,11 +283,13 @@ def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
         logger.warning(
             "Failed to dispatch sync activity",
             connection_id=str(connection.id),
-            error=str(e),
+            **exception_fields(e),
         )
         return _error_response("Failed to trigger sync. Please try again.")
 
-    return _success_response({"message": "Sync triggered."})
+    return _success_response(
+        {"message": "Retry started." if retry else "Sync triggered."}
+    )
 
 
 def _validation_error_response(errors):
@@ -987,23 +1011,18 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         f"Please wait {remaining} seconds before {again}."
                     )
 
-            # Dispatch sync activity
-            try:
-                from integrations.temporal.activities import sync_integration_connection
-
-                if retry:
-                    sync_integration_connection.delay(str(instance.id), retry=True)
-                else:
-                    sync_integration_connection.delay(str(instance.id))
-            except Exception as e:  # noqa: BLE001 - sync dispatch boundary logs transport failure
-                logger.warning(
-                    "Failed to dispatch sync activity",
-                    connection_id=str(instance.id),
-                    **exception_fields(e),
+            claimed_from = instance.status
+            claimed_at = _claim_for_sync(instance)
+            if claimed_at is None:
+                return _error_response(
+                    SYNC_IN_PROGRESS_MESSAGE, status.HTTP_409_CONFLICT
                 )
 
-            return _success_response(
-                {"message": "Retry started." if retry else "Sync triggered."}
+            # A conflict here means a scheduled sync for this connection is
+            # queued or running; the claim is handed back unless that sync's
+            # worker has already taken the row over.
+            return _dispatch_sync_response(
+                instance, claimed_from, claimed_at, retry=retry
             )
 
         except Http404:

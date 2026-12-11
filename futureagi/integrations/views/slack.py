@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
 from integrations.models import (
     ConnectionStatus,
     IntegrationConnection,
@@ -23,7 +24,10 @@ from integrations.permissions import CanManageIntegrations, can_manage_integrati
 from integrations.services import credentials as _credentials_mod
 from integrations.services.credentials import CredentialManager
 from integrations.services.slack_oauth import (
+    STATE_TTL_SECONDS,
+    browser_cookie_name,
     consume_slack_state,
+    cookie_secure,
     exchange_slack_code,
     start_slack_install,
 )
@@ -76,7 +80,13 @@ class SlackChannelsResponseSerializer(serializers.Serializer):
 
 
 class SlackInstallView(APIView):
-    permission_classes = [IsAuthenticated, CanManageIntegrations]
+    # Linking an outside workspace needs the user's own sign-in and integration management rights.
+    permission_classes = [
+        IsAuthenticated,
+        RequiresUserSignIn,
+        RefusesSupportSession,
+        CanManageIntegrations,
+    ]
 
     @validated_request(
         SlackInstallSerializer, responses={200: SlackInstallResponseSerializer}
@@ -101,10 +111,27 @@ class SlackInstallView(APIView):
                 workspace=workspace,
                 user=request.user,
                 connection_id=request.validated_data.get("connection_id"),
+                browser_value=request.COOKIES.get(browser_cookie_name(), ""),
             )
         except ValueError as exc:
             return Response(build_error_envelope(str(exc), status_code=400), status=400)
-        return Response({"status": True, "result": result})
+        response = Response(
+            {
+                "status": True,
+                "result": {"authorization_url": result["authorization_url"]},
+            }
+        )
+        if result.get("browser_value"):
+            response.set_cookie(
+                browser_cookie_name(),
+                result["browser_value"],
+                max_age=STATE_TTL_SECONDS,
+                httponly=True,
+                samesite="Lax",
+                secure=cookie_secure(),
+                path="/",
+            )
+        return response
 
 
 def _callback_redirect(*, state: str, connection_id: str = "") -> HttpResponseRedirect:
@@ -123,7 +150,9 @@ def slack_oauth_callback(request):
     if not state:
         return _callback_redirect(state="error")
     try:
-        context = consume_slack_state(state)
+        context = consume_slack_state(
+            state, browser_value=request.COOKIES.get(browser_cookie_name(), "")
+        )
         if request.GET.get("error") or not request.GET.get("code"):
             return _callback_redirect(state="error")
 

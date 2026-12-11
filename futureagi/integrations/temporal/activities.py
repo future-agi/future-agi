@@ -15,6 +15,7 @@ from integrations.services.export_failures import (
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tracer.utils import langfuse_upsert as _langfuse_upsert_mod
 from tracer.utils.langfuse_upsert import (
+    LangfuseIdCollisionError,
     langfuse_pii_redaction_enabled,
     redact_langfuse_traces,
     upsert_langfuse_trace,
@@ -65,13 +66,25 @@ _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
 def _trace_to_store(full_trace: dict, redact: bool, project_pk: object = None) -> dict:
     """The fetched trace as it is stored: its redacted copy when *redact* is on.
 
+    Always delegates to ``redact_langfuse_traces(..., redact=redact)`` so
+    reserved-token and ambiguous-id checks still run when redaction is off.
     Raises ``PIIScrubError``, which never carries a value, when the engines are
     unavailable or a value cannot be scrubbed; the caller then stores nothing of
     the trace.
     """
-    if not redact:
-        return full_trace
-    return redact_langfuse_traces([full_trace], project_pk)[0]
+    return redact_langfuse_traces([full_trace], project_pk, redact=redact)[0]
+
+
+def _unpack_upsert_result(upserted, *, is_backfill: bool = False):
+    """Normalize 3-tuple (dev) and 6-tuple (release) upsert_langfuse_trace results."""
+    if len(upserted) == 3:
+        created, spans_count, scores_count = upserted
+        new_spans = spans_count if (created or is_backfill) else 0
+        new_scores = scores_count if (created or is_backfill) else 0
+        return created, spans_count, scores_count, new_spans, new_scores, 0
+    created, spans_count, scores_count, new_spans, new_scores, refused = upserted
+    refused_count = getattr(refused, "count", refused or 0)
+    return created, spans_count, scores_count, new_spans, new_scores, refused_count
 
 
 def _hold_for_redaction(connection, redaction_failed: int) -> bool:
@@ -96,7 +109,11 @@ def _hold_for_redaction(connection, redaction_failed: int) -> bool:
 
 
 def _redaction_failure_message(
-    redaction_failed: int, backfill_redaction_failed: int, *, skipped: bool
+    redaction_failed: int,
+    backfill_redaction_failed: int,
+    id_refusals: int = 0,
+    *,
+    skipped: bool,
 ) -> str:
     """The notice for traces not stored because redaction failed.
 
@@ -105,6 +122,11 @@ def _redaction_failure_message(
     """
     retried = backfill_redaction_failed + (0 if skipped else redaction_failed)
     parts = []
+    if id_refusals:
+        parts.append(
+            "Observation ids are reserved, ambiguous, or would change without a key; "
+            f"{id_refusals} trace(s) not stored."
+        )
     if retried:
         parts.append(
             f"PII redaction failed for {retried} trace(s); they were not stored. "
@@ -117,6 +139,17 @@ def _redaction_failure_message(
             "are skipped."
         )
     return " ".join(parts)
+
+
+def _log_redaction_failure(connection_id, trace_id, exc, *, stage):
+    # The error type only, without a traceback: nothing of the trace is logged.
+    logger.warning(
+        "langfuse_sync_trace_redaction_failed",
+        connection_id=connection_id,
+        trace_id=trace_id,
+        stage=stage,
+        error_type=type(exc).__name__,
+    )
 
 
 def _heartbeat_sync_claim(connection_id) -> None:
@@ -348,6 +381,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
     # without spans, so the next backfill pass fetches it again whatever the
     # window: it neither holds the window nor decides the status.
     backfill_redaction_failed = 0
+    # Traces refused because an observation id is reserved, ambiguous, or would
+    # change without an ID_TOKEN_SECRET key.
+    id_refusals = 0
 
     try:
         # Decrypt credentials
@@ -475,8 +511,8 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                         scores_count,
                         new_spans,
                         new_scores,
-                        refused,
-                    ) = upserted
+                        refused_count,
+                    ) = _unpack_upsert_result(upserted)
 
                     total_traces_fetched += 1
                     if created is None:
@@ -489,8 +525,16 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     total_scores += scores_count
                     total_spans_created += new_spans
                     total_scores_created += new_scores
-                    total_refused += refused.count
+                    total_refused += refused_count
 
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
+                except PIIScrubError as e:
+                    # Not stored and not queued for the rate-limit retry below.
+                    redaction_failed += 1
+                    _log_redaction_failure(
+                        connection_id, trace_summary.get("id"), e, stage="sync"
+                    )
                 except SpanIdCheckUnavailable:
                     # Nothing of this trace was stored. Stop the sync: it is
                     # not a success and keeps its window (see the handler
@@ -534,6 +578,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                         label=f"retry_{trace_id[:8]}",
                         max_retries=5,
                     )
+                    full_trace = _trace_to_store(
+                        full_trace, redact_pii, connection.project_id
+                    )
                     upserted = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,
@@ -550,8 +597,8 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                         scores_count,
                         new_spans,
                         new_scores,
-                        refused,
-                    ) = upserted
+                        refused_count,
+                    ) = _unpack_upsert_result(upserted)
                     total_traces_fetched += 1
                     if created is None:
                         total_traces_skipped += 1
@@ -563,7 +610,12 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     total_scores += scores_count
                     total_spans_created += new_spans
                     total_scores_created += new_scores
-                    total_refused += refused.count
+                    total_refused += refused_count
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
+                except PIIScrubError as e:
+                    redaction_failed += 1
+                    _log_redaction_failure(connection_id, trace_id, e, stage="retry")
                 except SpanIdCheckUnavailable:
                     # Stops the sync, as above.
                     raise
@@ -614,6 +666,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                         max_retries=5,
                     )
                     if full_trace.get("observations"):
+                        full_trace = _trace_to_store(
+                            full_trace, redact_pii, connection.project_id
+                        )
                         upserted = upsert_langfuse_trace(
                             assembled_trace=full_trace,
                             transformer=transformer,
@@ -630,19 +685,26 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                             scores_count,
                             new_spans,
                             new_scores,
-                            refused,
-                        ) = upserted
+                            refused_count,
+                        ) = _unpack_upsert_result(upserted, is_backfill=True)
                         total_spans += spans_count
                         total_scores += scores_count
                         total_spans_created += new_spans
                         total_scores_created += new_scores
-                        total_refused += refused.count
+                        total_refused += refused_count
                     else:
                         logger.info(
                             "backfill_still_empty",
                             trace_id=inc_trace.external_id,
                         )
                     time.sleep(1)
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
+                except PIIScrubError as e:
+                    backfill_redaction_failed += 1
+                    _log_redaction_failure(
+                        connection_id, inc_trace.external_id, e, stage="backfill"
+                    )
                 except SpanIdCheckUnavailable:
                     # Stops the sync, as above.
                     raise
@@ -660,15 +722,24 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
         # those traces are skipped. A backfilled one stays without spans, so the
         # next backfill pass fetches it again whatever the window.
         hold_window = _hold_for_redaction(connection, redaction_failed)
-        _redaction_failure_message(
-            redaction_failed, backfill_redaction_failed, skipped=not hold_window
+        redaction_message = _redaction_failure_message(
+            redaction_failed,
+            backfill_redaction_failed,
+            id_refusals,
+            skipped=not hold_window,
         )
 
         # Success: update connection state
         update_fields = ["status", "status_message", "sync_cursor", "updated_at"]
         connection.status = ConnectionStatus.ACTIVE
-        connection.last_synced_at = sync_to
-        connection.status_message = ""
+        connection.status_message = redaction_message
+        if not hold_window:
+            connection.last_synced_at = sync_to
+            update_fields.append("last_synced_at")
+            # Mark backfill complete if this was a backfill run
+            if not connection.backfill_completed:
+                connection.backfill_completed = True
+                update_fields.append("backfill_completed")
         # A sync that succeeds ends an unsupported-version stop.
         if UNSUPPORTED_SINCE in (connection.sync_cursor or {}):
             connection.sync_cursor = {
@@ -676,11 +747,6 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 for key, value in connection.sync_cursor.items()
                 if key != UNSUPPORTED_SINCE
             }
-            update_fields.append("sync_cursor")
-        # Mark backfill complete if this was a backfill run
-        if not connection.backfill_completed:
-            connection.backfill_completed = True
-            update_fields.append("backfill_completed")
         connection.save(update_fields=update_fields)
 
         # Atomically update counters. They count each row once, when it was
@@ -695,6 +761,10 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
         sync_log.status = (
             SyncStatus.SUCCESS if total_traces_fetched > 0 else SyncStatus.NO_NEW_DATA
         )
+        if redaction_failed or id_refusals:
+            sync_log.status = (
+                SyncStatus.PARTIAL if total_traces_fetched > 0 else SyncStatus.FAILED
+            )
         sync_log.completed_at = datetime.now(UTC)
         sync_log.traces_fetched = total_traces_fetched
         sync_log.traces_created = total_traces_created
@@ -702,10 +772,13 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
         sync_log.spans_synced = total_spans
         sync_log.scores_synced = total_scores
         _note_refused_rows(sync_log, total_refused)
+        log_messages = [m for m in [redaction_message] if m]
         if total_refused:
             # Sync History shows the log's message: say there how many rows
             # this sync did not store.
-            sync_log.error_message = _refused_rows_sentence(total_refused)
+            log_messages.append(_refused_rows_sentence(total_refused))
+        if log_messages:
+            sync_log.error_message = " ".join(log_messages)
         sync_log.save()
 
         logger.info(
@@ -716,6 +789,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             spans=total_spans,
             scores=total_scores,
             refused_rows=total_refused,
+            id_refusals=id_refusals,
+            redaction_failed=redaction_failed,
+            backfill_redaction_failed=backfill_redaction_failed,
         )
 
     except Exception as e:
@@ -736,6 +812,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
 
         # With no trace stored the window stays where it was, and so does the
         # count of runs held for redaction.
+        redaction_skipped = False
         # Credit traces that were already ingested before the failure.
         # Data was upserted per-trace, so the DB has them even if sync didn't complete.
         if total_traces_fetched > 0:
@@ -747,7 +824,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             # A trace whose span ids could not be checked was not stored: keep
             # the last sync time, so the next sync reads that trace again.
             if not isinstance(e, SpanIdCheckUnavailable):
-                connection.last_synced_at = datetime.now(UTC)
+                if not _hold_for_redaction(connection, redaction_failed):
+                    connection.last_synced_at = datetime.now(UTC)
+                    redaction_skipped = True
             sync_log.status = SyncStatus.PARTIAL
             IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
                 total_traces_synced=F("total_traces_synced") + total_traces_created,
@@ -755,7 +834,24 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 total_scores_synced=F("total_scores_synced") + total_scores_created,
             )
 
-        update_fields = ["status", "status_message", "last_synced_at", "updated_at"]
+        redaction_message = _redaction_failure_message(
+            redaction_failed,
+            backfill_redaction_failed,
+            id_refusals,
+            skipped=redaction_skipped,
+        )
+        if redaction_message:
+            connection.status_message = " ".join(
+                filter(None, [redaction_message, connection.status_message])
+            )
+
+        update_fields = [
+            "status",
+            "status_message",
+            "last_synced_at",
+            "sync_cursor",
+            "updated_at",
+        ]
         # The connection's page and row say since when its Langfuse stopped
         # serving the list API: keep the first such failure until a sync
         # succeeds.
@@ -765,10 +861,11 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 **(connection.sync_cursor or {}),
                 UNSUPPORTED_SINCE: sync_log.started_at.isoformat(),
             }
-            update_fields.append("sync_cursor")
         connection.save(update_fields=update_fields)
 
-        sync_log.error_message = failure.message
+        sync_log.error_message = " ".join(
+            filter(None, [redaction_message, failure.message])
+        )[:1000]
         sync_log.error_details = failure.details(e)
         _note_refused_rows(sync_log, total_refused)
         sync_log.completed_at = datetime.now(UTC)
@@ -1405,10 +1502,26 @@ def check_integration_error_alerts():
     for conn in connections_in_error:
         if in_error_since(conn) > one_hour_ago:
             continue
+        recipients = _reachable_admin_emails(conn)
+        if not recipients:
+            logger.info(
+                "integration_error_alert_no_recipients", connection_id=str(conn.id)
+            )
+            continue
+        notified_at = datetime.now(UTC)
+        claimed = False
         try:
-            _send_error_notification(conn)
-            conn.last_error_notified_at = datetime.now(UTC)
-            conn.save(update_fields=["last_error_notified_at"])
+            claimed = bool(
+                IntegrationConnection.no_workspace_objects.filter(id=conn.id)
+                .filter(
+                    Q(last_error_notified_at__isnull=True)
+                    | Q(last_error_notified_at__lte=twenty_four_hours_ago)
+                )
+                .update(last_error_notified_at=notified_at)
+            )
+            if not claimed:
+                continue
+            _send_error_notification(conn, recipients)
         except Exception as e:
             # email_helper raises only when no admin was reached, so the stamp
             # is given back below and a later pass retries.
@@ -1417,27 +1530,55 @@ def check_integration_error_alerts():
                 connection_id=str(conn.id),
                 **exception_fields(e),
             )
+            if claimed:
+                _release_error_notified_at(conn, notified_at)
 
 
-def _send_error_notification(connection):
-    """Send email notification for a connection in error state."""
+def _admin_emails(connection) -> list[str]:
+    """Active owners and admins of the connection's org."""
     from accounts.models.organization_membership import OrganizationMembership
-    from integrations.services.diagnostic_projection import public_status_message
+    from accounts.models.user import User
     from tfc.constants.levels import Level
-    from tfc.utils.email import email_helper
-    from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
+    from tfc.constants.roles import OrganizationRoles
 
-    # The legacy user.organization FK survives membership removal. Notifications
-    # use active membership in this org, including the legacy role fallback.
     memberships = OrganizationMembership.no_workspace_objects.filter(
         organization=connection.organization,
         is_active=True,
         deleted=False,
         user__is_active=True,
     ).select_related("user")
-    recipient_emails = sorted(
+    emails = sorted(
         {m.user.email for m in memberships if m.level_or_legacy >= Level.ADMIN}
     )
+    if emails:
+        return emails
+    return list(
+        User.objects.filter(
+            organization=connection.organization,
+            organization_role__in=[OrganizationRoles.OWNER, OrganizationRoles.ADMIN],
+            is_active=True,
+        ).values_list("email", flat=True)
+    )
+
+
+def _reachable_admin_emails(connection) -> list[str]:
+    """Admin addresses still subscribed to integration error emails."""
+    from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS, recipient_links
+
+    return [
+        link.email
+        for link in recipient_links(_admin_emails(connection), INTEGRATION_ERRORS)
+    ]
+
+
+def _send_error_notification(connection, recipient_emails=None):
+    """Send email notification for a connection in error state."""
+    from integrations.services.diagnostic_projection import public_status_message
+    from tfc.utils.email import email_helper
+    from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
+
+    if recipient_emails is None:
+        recipient_emails = _admin_emails(connection)
     if not recipient_emails:
         return
 
@@ -1456,7 +1597,7 @@ def _send_error_notification(connection):
     )
 
 
-def dispatch_connection_sync(connection_id: str):
+def dispatch_connection_sync(connection_id: str, *, retry: bool = False):
     """Start the sync workflow for a connection, at most one at a time.
 
     Manual sync, the scheduled poller and the initial backfill all use the
@@ -1467,6 +1608,13 @@ def dispatch_connection_sync(connection_id: str):
     """
     from temporalio.common import WorkflowIDConflictPolicy
 
+    if retry:
+        return sync_integration_connection.apply_async(
+            args=(connection_id,),
+            kwargs={"retry": True},
+            task_id=f"integration-sync-{connection_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+        )
     return sync_integration_connection.apply_async(
         args=(connection_id,),
         task_id=f"integration-sync-{connection_id}",

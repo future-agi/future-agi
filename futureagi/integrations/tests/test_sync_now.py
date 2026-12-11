@@ -24,7 +24,7 @@ from integrations.models import (
 from integrations.services.credentials import CredentialManager
 
 URL = "/integrations/connections/"
-SYNC = "integrations.temporal.activities.sync_integration_connection"
+DISPATCH = "integrations.temporal.activities.dispatch_connection_sync"
 
 
 def _export(organization, workspace, user, status, last_synced_minutes_ago=180):
@@ -69,9 +69,9 @@ def _failed_attempt(connection, seconds_ago):
 
 @pytest.mark.django_db
 class TestSyncNow:
-    @patch(SYNC)
+    @patch(DISPATCH)
     def test_on_an_active_connection_it_syncs(
-        self, sync, auth_client, organization, workspace, user
+        self, dispatch, auth_client, organization, workspace, user
     ):
         connection = _export(organization, workspace, user, ConnectionStatus.ACTIVE)
 
@@ -81,11 +81,11 @@ class TestSyncNow:
             http_status.HTTP_200_OK,
             {"message": "Sync triggered."},
         )
-        sync.delay.assert_called_once_with(str(connection.id))
+        dispatch.assert_called_once_with(str(connection.id))
 
-    @patch(SYNC)
+    @patch(DISPATCH)
     def test_on_a_connection_in_error_it_retries(
-        self, sync, auth_client, organization, workspace, user
+        self, dispatch, auth_client, organization, workspace, user
     ):
         connection = _export(organization, workspace, user, ConnectionStatus.ERROR)
         _failed_attempt(connection, 300)
@@ -96,11 +96,11 @@ class TestSyncNow:
             http_status.HTTP_200_OK,
             {"message": "Retry started."},
         )
-        sync.delay.assert_called_once_with(str(connection.id), retry=True)
+        dispatch.assert_called_once_with(str(connection.id), retry=True)
 
-    @patch(SYNC)
+    @patch(DISPATCH)
     def test_a_minute_must_pass_since_the_last_failed_attempt(
-        self, sync, auth_client, organization, workspace, user
+        self, dispatch, auth_client, organization, workspace, user
     ):
         # The last success was hours ago; the last attempt, which failed,
         # 20 seconds ago.
@@ -111,11 +111,11 @@ class TestSyncNow:
 
         assert code == http_status.HTTP_400_BAD_REQUEST
         assert "before retrying" in json.dumps(result)
-        sync.delay.assert_not_called()
+        dispatch.assert_not_called()
 
-    @patch(SYNC)
+    @patch(DISPATCH)
     def test_on_a_paused_connection_it_refuses_with_the_reason(
-        self, sync, auth_client, organization, workspace, user
+        self, dispatch, auth_client, organization, workspace, user
     ):
         connection = _export(organization, workspace, user, ConnectionStatus.PAUSED)
 
@@ -123,4 +123,4 @@ class TestSyncNow:
 
         assert code == http_status.HTTP_400_BAD_REQUEST
         assert "Resume it before triggering a sync" in json.dumps(result)
-        sync.delay.assert_not_called()
+        dispatch.assert_not_called()

@@ -14,11 +14,17 @@ organization/workspace tenancy boundaries and credential-masking invariants.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
 import structlog
+from django.db.models import Q
 
+from model_hub.utils.model_endpoints import (
+    assert_model_config_endpoints_allowed,
+    refuse_platform_values,
+)
 from tfc.middleware.workspace_context import get_current_workspace
 
 logger = structlog.get_logger(__name__)
@@ -296,7 +302,10 @@ def _extract_model_hub_credential(
             cfg = {"api_key": api_key, "api_base": base_url}
             if isinstance(api_version, str) and api_version.strip():
                 cfg["api_version"] = api_version.strip()
+            refuse_platform_values(cfg)
+            assert_model_config_endpoints_allowed(cfg, allow_unresolvable=True)
             return None, cfg
+        refuse_platform_values(api_key)
         return api_key, None
 
     api_key = decrypted.get("api_key")
@@ -338,6 +347,75 @@ def lookup_gateway_provider_credential(
         if plain_key or config_json:
             return plain_key, config_json
     return None, None
+
+
+_PLATFORM_SECRET_ENV_VARS: tuple[str, ...] = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "XAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "COHERE_API_KEY",
+    "PERPLEXITYAI_API_KEY",
+    "TOGETHERAI_API_KEY",
+    "FIREWORKS_AI_API_KEY",
+    "AZURE_API_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "INTEGRATION_ENCRYPTION_KEY",
+    "SECRET_KEY",
+)
+
+
+def is_platform_secret_value(candidate: str | None) -> bool:
+    """Return True if ``candidate`` matches a platform secret env var value."""
+    if not isinstance(candidate, str):
+        return False
+    cleaned = candidate.strip()
+    if not cleaned:
+        return False
+    for var in _PLATFORM_SECRET_ENV_VARS:
+        val = os.getenv(var)
+        if val and val.strip() == cleaned:
+            return True
+    return False
+
+
+def lookup_model_hub_provider_key(
+    organization_id: Any,
+    provider: str | None,
+    workspace_id: Any = None,
+) -> str | None:
+    """Look up an active ``model_hub.ApiKey`` plain key for ``provider``."""
+    if not organization_id or not isinstance(provider, str) or not provider.strip():
+        return None
+    if workspace_id and not _workspace_allowed_for_org(organization_id, workspace_id):
+        return None
+    try:
+        from model_hub.models.api_key import ApiKey
+    except ImportError:
+        return None
+
+    mh_provider = provider.strip().lower()
+    base_qs = ApiKey.no_workspace_objects.filter(
+        organization_id=organization_id,
+        provider__iexact=mh_provider,
+        deleted=False,
+    )
+    entry = None
+    if workspace_id:
+        entry = base_qs.filter(workspace_id=workspace_id).first()
+    if entry is None:
+        entry = base_qs.filter(workspace_id__isnull=True).first()
+    if entry is None:
+        return None
+    actual = getattr(entry, "actual_key", None)
+    if isinstance(actual, str) and actual.strip():
+        return actual.strip()
+    return None
 
 
 def get_gateway_provider_names(
@@ -525,7 +603,7 @@ def _active_model_hub_native_keys(
 
         qs = ApiKey.objects.filter(organization_id=organization_id)
         if workspace_id:
-            qs = qs.filter(workspace_id__in=[workspace_id, None])
+            qs = qs.filter(Q(workspace_id=workspace_id) | Q(workspace_id__isnull=True))
         return list(qs.only("id", "provider", "config_json"))
     except Exception:  # noqa: BLE001 - optional catalog discovery boundary returns empty list on DB error
         return []
