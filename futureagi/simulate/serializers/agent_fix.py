@@ -1281,8 +1281,20 @@ class AgentFixNotifyResponseSerializer(serializers.Serializer):
 
 
 class AgentFixContinueSerializer(serializers.Serializer):
-    budget_credits = serializers.IntegerField(min_value=1, max_value=BUDGET_CREDITS_MAX)
+    budget_credits = serializers.IntegerField(
+        min_value=1, max_value=BUDGET_CREDITS_MAX, required=False, allow_null=True
+    )
+    extra_minutes = serializers.IntegerField(
+        min_value=1, max_value=MAX_MINUTES_MAX, required=False, allow_null=True
+    )
     notify_me = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs.get("budget_credits") is None and attrs.get("extra_minutes") is None:
+            raise serializers.ValidationError(
+                "Specify budget_credits, extra_minutes, or both."
+            )
+        return attrs
 
 
 class AgentFixRecheckRequestSerializer(serializers.Serializer):
@@ -1370,6 +1382,7 @@ class AgentFixEngineReportSerializer(serializers.Serializer):
     stopped_at_budget = AgentFixStoppedAtBudgetSerializer(
         required=False, allow_null=True, default=None
     )
+    checkpoint = serializers.JSONField(required=False, allow_null=True, default=None)
 
 
 class AgentFixEngineStateSerializer(serializers.Serializer):
