@@ -3770,6 +3770,15 @@ class HarnessRunCostEstimateSerializer(serializers.Serializer):
     )
 
 
+class HarnessRunPlanSelectionSerializer(serializers.Serializer):
+    """Ready-release cases admitted by the saved binding proof."""
+
+    requested = serializers.IntegerField(min_value=0)
+    running = serializers.IntegerField(min_value=0)
+    held_back = HarnessRunHeldBackSerializer()
+    reasons = serializers.DictField(child=serializers.CharField())
+
+
 class HarnessRunPlanSerializer(serializers.Serializer):
     """What a run of the picked versions would use and should be warned about."""
 
@@ -3802,14 +3811,18 @@ class HarnessRunPlanSerializer(serializers.Serializer):
     held_back = serializers.IntegerField(
         min_value=0,
         help_text=(
-            "Selected scenarios held back by blocked tools or readiness when the"
-            " run would be refused; 0 when it runs."
+            "Selected scenarios held back by the ready release's binding proof, or"
+            " by blocked tools or readiness when the run would be refused."
         ),
     )
     scenario_keys = serializers.ListField(
         child=serializers.CharField(),
         required=False,
-        help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
+        help_text="The scenarios a split or ready-release run would run, in suite order.",
+    )
+    selection = HarnessRunPlanSelectionSerializer(
+        required=False,
+        help_text="For ready-release environments, runnable cases and the binding proof's held-back reasons.",
     )
     trials = serializers.IntegerField(help_text="Trials per scenario, as asked.")
     calls = serializers.IntegerField(

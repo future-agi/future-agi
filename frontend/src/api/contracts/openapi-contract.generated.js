@@ -93097,18 +93097,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         held_back: {
           title: "Held back",
           description:
-            "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
+            "Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.",
           type: "integer",
           minimum: 0,
         },
         scenario_keys: {
           description:
-            "The scenarios a run of the split would run, in suite order; absent without a split.",
+            "The scenarios a split or ready-release run would run, in suite order.",
           type: "array",
           items: {
             type: "string",
             minLength: 1,
           },
+        },
+        selection: {
+          $ref: "#/definitions/HarnessRunPlanSelection",
         },
         trials: {
           title: "Trials",
@@ -150473,6 +150476,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessRunPlanSelection: {
+      description:
+        "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
+      required: ["requested", "running", "held_back", "reasons"],
+      type: "object",
+      properties: {
+        requested: {
+          title: "Requested",
+          type: "integer",
+          minimum: 0,
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+          minimum: 0,
+        },
+        held_back: {
+          $ref: "#/definitions/HarnessRunHeldBack",
+        },
+        reasons: {
+          title: "Reasons",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },

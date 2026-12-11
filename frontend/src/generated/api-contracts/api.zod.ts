@@ -91262,6 +91262,14 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
 
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionRequestedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionRunningMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackByMinOne = 0;
+
 export const simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin = 0;
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin = 0;
@@ -91364,13 +91372,67 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .number()
     .min(simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin)
     .describe(
-      "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
+      "Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.",
     ),
   scenario_keys: zod
     .array(zod.string().min(1))
     .optional()
     .describe(
-      "The scenarios a run of the split would run, in suite order; absent without a split.",
+      "The scenarios a split or ready-release run would run, in suite order.",
+    ),
+  selection: zod
+    .object({
+      requested: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunPlanResponseSelectionRequestedMin,
+        ),
+      running: zod
+        .number()
+        .min(simulateApiHarnessEnvironmentsRunPlanResponseSelectionRunningMin),
+      held_back: zod.object({
+        count: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackCountMin,
+          ),
+        keys: zod.array(zod.string().min(1)),
+        truncated: zod.boolean(),
+        names: zod
+          .record(zod.string(), zod.string().min(1))
+          .describe(
+            "Each listed case's current name, by its key; a case without one is shown by its key.",
+          ),
+        by: zod
+          .record(
+            zod.string(),
+            zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackByMinOne,
+              ),
+          )
+          .describe(
+            "Held-back cases per row that held them: a readiness row, worker:<id>, worker_limits, scenario_dropped, no_world_door, or a lifecycle row (not_validated, not_active, proof_failed, tool_not_on_agent, scenario_archived, and unreadable for a case whose cited seed records could not be read just now).",
+          ),
+        by_key: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional()
+          .describe(
+            "The row each listed case is counted under in `by`, by its key; its words are in `reasons`.",
+          ),
+        reason_by_key: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional()
+          .describe(
+            "Each listed case's own reason, by its key, where its lifecycle gives one (not validated, not active, proof failed, archived, seed records unread): show it for that case instead of the row's `reasons`.",
+          ),
+      }),
+      reasons: zod.record(zod.string(), zod.string().min(1)),
+    })
+    .optional()
+    .describe(
+      "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
     ),
   trials: zod.number().describe("Trials per scenario, as asked."),
   calls: zod
