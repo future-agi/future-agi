@@ -235,6 +235,7 @@ from simulate.utils.agent_optimiser import (
     get_or_create_optimiser_for_test_execution,
 )
 from simulate.utils.baseline import resolve_baseline_id
+from simulate.utils.csv_export import escape_csv_cell, prepare_csv_cell
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
@@ -6786,10 +6787,10 @@ class CSVExportView(APIView):
                 fieldnames.append(f"{tool_name}_reason")
 
             # Create a CSV writer
-            writer = csv.DictWriter(response, fieldnames=fieldnames)
+            writer = csv.writer(response)
 
-            # Write the header
-            writer.writeheader()
+            # Write the header with formula-like column names kept as plain text
+            writer.writerow([escape_csv_cell(column) for column in fieldnames])
 
             # Write data rows
             for call_execution in call_executions:
@@ -6845,8 +6846,8 @@ class CSVExportView(APIView):
                     eval_name = eval_data.get("name", f"Eval_{eval_config_id}")
                     eval_output = eval_data.get("output", "")
                     eval_reason = eval_data.get("reason", "")
-                    row_data[eval_name] = str(eval_output)
-                    row_data[f"{eval_name}_reason"] = str(eval_reason)
+                    row_data[eval_name] = prepare_csv_cell(eval_output)
+                    row_data[f"{eval_name}_reason"] = prepare_csv_cell(eval_reason)
 
                 # Initialize all tool output columns with empty values
                 for tool_name in tool_columns:
@@ -6862,8 +6863,8 @@ class CSVExportView(APIView):
                         tool_name = tool_data.get("name", f"Tool_{tool_eval_id}")
                         tool_value = tool_data.get("value", "")
                         tool_reason = tool_data.get("reason", "")
-                        row_data[tool_name] = str(tool_value)
-                        row_data[f"{tool_name}_reason"] = str(tool_reason)
+                        row_data[tool_name] = prepare_csv_cell(tool_value)
+                        row_data[f"{tool_name}_reason"] = prepare_csv_cell(tool_reason)
 
                 if not export_keeps_recordings:
                     # Every column, not only the audio URL: an eval or tool
@@ -6875,7 +6876,9 @@ class CSVExportView(APIView):
                         for column, value in row_data.items()
                     }
 
-                writer.writerow(row_data)
+                writer.writerow(
+                    [escape_csv_cell(row_data.get(col, "")) for col in fieldnames]
+                )
 
             return response
 
