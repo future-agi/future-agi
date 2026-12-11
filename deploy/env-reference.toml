@@ -996,7 +996,7 @@ Distributed's `backend` read them too.
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Shared secret for the platform's internal service routes: the LiveKit agent worker uses it on the internal LiveKit routes, and the hosted runner uses it when it reports run results. Each sends it as a Bearer token, and those routes refuse a request when the API's value is empty or the token is missing or different. Set the same value for the API and the simulation worker. Generate it once with `openssl rand -hex 32`, which gives a printable ASCII value that fits an HTTP header."
+    text = "Shared secret for the platform's internal service routes. The simulation worker passes it to hosted runs, which send it when they report run results. The LiveKit agent worker sends it on its call routes while `VOICE_INTERNAL_LEGACY_SECRET` is `true`, and on phone number resolution while `VOICE_PHONE_RESOLUTION_LEGACY_SECRET` is `true`. Each sends it as a Bearer token. While the API's value is empty, no request is accepted with it. Set the same value for the API and the simulation worker; Standalone's `app` runs both. `VOICE_CALL_TOKEN_KEY`, `VOICE_CALL_TOKEN_KEY_FALLBACKS` and `VOICE_PHONE_RESOLUTION_SECRET` must differ from it, or the API refuses to start. Generate it once with `openssl rand -hex 32`, which gives a printable ASCII value that fits an HTTP header."
 
     [[part.section.row]]
     keys = ["VOICE_CALL_TOKEN_KEY"]
