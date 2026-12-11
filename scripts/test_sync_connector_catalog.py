@@ -159,6 +159,44 @@ class TestSyncConnectorCatalog(unittest.TestCase):
         )
         self.assertTrue(ok, msgs)
 
+    def test_bundle_validation_refuses_fixed_selfhosted_and_test_rest_origins(self) -> None:
+        for app_id, origin, want in (
+            ("jenkins", "https://ci.jenkins.io", "ci.jenkins.io"),
+            ("discourse", "https://meta.discourse.org", "meta.discourse.org"),
+            ("coder-workspaces", "https://dev.coder.com", "dev.coder.com"),
+            ("forgejo", "https://codeberg.org", "codeberg.org"),
+            ("worldpay", "https://try.access.worldpay.com", "try.access.worldpay.com"),
+        ):
+            doc = json.loads(GOLDEN_BUNDLE.read_text(encoding="utf-8"))
+            doc["providers"] = [
+                {
+                    "app": app_id,
+                    "id": "futureagi-rest",
+                    "kind": "rest",
+                    "lifecycle": {"status": "active"},
+                    "auth": {
+                        "credentialParts": [
+                            {"in": "header", "name": "Authorization", "secret": True}
+                        ]
+                    },
+                    "tools": {
+                        "items": [
+                            {
+                                "name": "probe",
+                                "inputSchema": {"type": "object", "x-origin": origin},
+                            }
+                        ]
+                    },
+                }
+            ]
+            doc["sha256"] = sync_mod.compute_bundle_digest(doc)
+            raw = (json.dumps(doc) + "\n").encode("utf-8")
+            _, errs = sync_mod.parse_and_validate_bundle(raw, f"test-{app_id}")
+            self.assertTrue(
+                any(want in e for e in errs),
+                f"expected error mentioning {want!r} for {app_id}, got: {errs}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

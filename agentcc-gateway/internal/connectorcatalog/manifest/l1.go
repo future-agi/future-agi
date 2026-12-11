@@ -104,22 +104,115 @@ func checkProviderL1(p *Provider) []error {
 	return errs
 }
 
-// checkRestDemoOrigins is the build-time admission gate (OME-1686 / OME-1436):
-// no active REST provider may ship a public demo or sandbox x-origin host,
-// and a placeholder origin (your-*) is admitted only when the provider
-// declares a customer host_selector credential part that overrides it at call time.
+// knownFixedNonCustomerHosts lists public project/community instances and vendor
+// test environments that must never receive customer credentials as a fixed REST
+// x-origin without customer host selection.
+var knownFixedNonCustomerHosts = map[string]string{
+	"moodledemo.net":          "public demo host",
+	"ci.jenkins.io":           "public Jenkins project instance",
+	"meta.discourse.org":      "public Discourse community instance",
+	"dev.coder.com":           "public Coder development instance",
+	"codeberg.org":            "public Forgejo hosting instance",
+	"try.access.worldpay.com": "vendor test/try environment",
+	"demo.goharbor.io":        "public Harbor demo instance",
+}
+
+// selfHostedAppIDs lists self-hosted products whose active REST providers carry
+// customer credentials and therefore MUST declare a customer host_selector
+// credential part instead of routing to a single hard-coded origin.
+var selfHostedAppIDs = map[string]bool{
+	"jenkins":             true,
+	"discourse":           true,
+	"coder":               true,
+	"coder-workspaces":    true,
+	"forgejo":             true,
+	"gitea":               true,
+	"harbor":              true,
+	"harbor-registry":     true,
+	"moodle":              true,
+	"nextcloud":           true,
+	"mattermost":          true,
+	"sonarqube":           true,
+	"argocd":              true,
+	"grafana":             true,
+	"prometheus":          true,
+	"backstage":           true,
+	"gitlab-self-hosted":  true,
+}
+
+func matchesHostOrSubdomain(host, blocked string) bool {
+	return host == blocked || strings.HasSuffix(host, "."+blocked)
+}
+
+func isNonProductionHostLabel(label string) bool {
+	switch label {
+	case "demo", "sandbox", "example", "try", "test", "uat", "staging", "stage", "dev":
+		return true
+	}
+	for _, prefix := range []string{
+		"demo-", "sandbox-", "try-", "test-", "uat-", "staging-", "stage-", "dev-",
+	} {
+		if strings.HasPrefix(label, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckBlockedFixedRestOrigin returns a non-empty reason when a REST tool's
+// x-origin host is unsafe to ship for the given app and host_selector status.
+func CheckBlockedFixedRestOrigin(host, appID string, hasHostSelector bool) string {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".test") || strings.HasSuffix(h, ".invalid") || strings.HasSuffix(h, ".localhost") {
+		return ""
+	}
+	for blocked, why := range knownFixedNonCustomerHosts {
+		if matchesHostOrSubdomain(h, blocked) {
+			return fmt.Sprintf("targets %s (%s) and cannot be shipped as a fixed origin", why, blocked)
+		}
+	}
+	isPlaceholder := false
+	for _, label := range strings.Split(h, ".") {
+		if isNonProductionHostLabel(label) {
+			return fmt.Sprintf("targets a non-production/demo/test host label %q and cannot be shipped as a fixed origin", label)
+		}
+		if strings.HasPrefix(label, "your-") {
+			isPlaceholder = true
+		}
+	}
+	if isPlaceholder && !hasHostSelector {
+		return "is a placeholder host and requires a host_selector credential part"
+	}
+	if selfHostedAppIDs[strings.ToLower(strings.TrimSpace(appID))] && !hasHostSelector {
+		return fmt.Sprintf("belongs to self-hosted app %q and requires a host_selector credential part so customer credentials are never sent to a fixed host", appID)
+	}
+	return ""
+}
+
+// checkRestDemoOrigins is the build-time admission gate for REST origins:
+// no active REST provider may ship a public demo, sandbox, community, or vendor
+// test/try/uat/staging/dev x-origin host; placeholder origins (your-*) and
+// self-hosted apps carrying credentials are admitted only when the provider
+// declares a customer host_selector credential part that overrides the origin
+// at call time.
 func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
 	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" {
 		return nil
 	}
 	hasHostSelector := false
+	hasSecretCredential := false
 	for _, cp := range p.Auth.CredentialParts {
 		if cp.Kind == "host_selector" {
 			hasHostSelector = true
-			break
+		}
+		if cp.Secret {
+			hasSecretCredential = true
 		}
 	}
 	var errs []error
+	if selfHostedAppIDs[strings.ToLower(strings.TrimSpace(p.App))] && hasSecretCredential && !hasHostSelector {
+		errs = append(errs, fmt.Errorf("%s: self-hosted REST provider %s/%s carries secret credentials without a host_selector credential part", p.path, p.App, p.ID))
+	}
 	for i, t := range tools {
 		if len(t.InputSchema) == 0 {
 			continue
@@ -135,24 +228,8 @@ func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
 			continue
 		}
 		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-		if host == "" || host == "localhost" || strings.HasSuffix(host, ".test") || strings.HasSuffix(host, ".invalid") || strings.HasSuffix(host, ".localhost") {
-			continue
-		}
-		isPublicDemo := host == "moodledemo.net" || strings.HasSuffix(host, ".moodledemo.net")
-		isPlaceholder := false
-		for _, label := range strings.Split(host, ".") {
-			if label == "demo" || label == "sandbox" || label == "example" ||
-				strings.HasPrefix(label, "demo-") || strings.HasPrefix(label, "sandbox-") {
-				isPublicDemo = true
-			}
-			if strings.HasPrefix(label, "your-") {
-				isPlaceholder = true
-			}
-		}
-		if isPublicDemo {
-			errs = append(errs, fmt.Errorf("%s: tool %s x-origin host %s targets a public demo, sandbox, or example host and cannot be shipped", p.toolFile(i), t.Name, host))
-		} else if isPlaceholder && !hasHostSelector {
-			errs = append(errs, fmt.Errorf("%s: tool %s x-origin host %s is a placeholder host and requires a host_selector credential part", p.toolFile(i), t.Name, host))
+		if reason := CheckBlockedFixedRestOrigin(host, p.App, hasHostSelector); reason != "" {
+			errs = append(errs, fmt.Errorf("%s: tool %s x-origin host %s %s", p.toolFile(i), t.Name, host, reason))
 		}
 	}
 	return errs

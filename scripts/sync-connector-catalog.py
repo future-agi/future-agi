@@ -21,6 +21,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GATEWAY_BUNDLE = (
@@ -40,6 +41,139 @@ VERSION_RE = re.compile(
 )
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+
+BLOCKED_FIXED_REST_HOSTS: dict[str, str] = {
+    "moodledemo.net": "public demo host",
+    "ci.jenkins.io": "public Jenkins project instance",
+    "meta.discourse.org": "public Discourse community instance",
+    "dev.coder.com": "public Coder development instance",
+    "codeberg.org": "public Forgejo hosting instance",
+    "try.access.worldpay.com": "vendor test/try environment",
+    "demo.goharbor.io": "public Harbor demo instance",
+}
+
+SELF_HOSTED_APP_IDS: frozenset[str] = frozenset(
+    {
+        "jenkins",
+        "discourse",
+        "coder",
+        "coder-workspaces",
+        "forgejo",
+        "gitea",
+        "harbor",
+        "harbor-registry",
+        "moodle",
+        "nextcloud",
+        "mattermost",
+        "sonarqube",
+        "argocd",
+        "grafana",
+        "prometheus",
+        "backstage",
+        "gitlab-self-hosted",
+    }
+)
+
+NON_PRODUCTION_HOST_LABELS: frozenset[str] = frozenset(
+    {"demo", "sandbox", "example", "try", "test", "uat", "staging", "stage", "dev"}
+)
+NON_PRODUCTION_HOST_PREFIXES: tuple[str, ...] = (
+    "demo-",
+    "sandbox-",
+    "try-",
+    "test-",
+    "uat-",
+    "staging-",
+    "stage-",
+    "dev-",
+)
+
+
+def _check_rest_provider_origins(doc: dict[str, Any], label: str) -> list[str]:
+    """Fail closed if any active REST provider targets a fixed community, demo,
+    vendor-test, or self-hosted origin without a customer host_selector."""
+    errors: list[str] = []
+    for provider in doc.get("providers", []):
+        if not isinstance(provider, dict):
+            continue
+        if provider.get("kind") != "rest":
+            continue
+        lifecycle = provider.get("lifecycle") or {}
+        if isinstance(lifecycle, dict) and lifecycle.get("status") == "sunset":
+            continue
+        app_id = str(provider.get("app") or "").strip().lower()
+        pid = str(provider.get("id") or "").strip()
+        auth = provider.get("auth") if isinstance(provider.get("auth"), dict) else {}
+        parts = auth.get("credentialParts") if isinstance(auth.get("credentialParts"), list) else []
+        has_host_selector = any(
+            isinstance(p, dict) and p.get("kind") == "host_selector" for p in parts
+        )
+        has_secret = any(
+            isinstance(p, dict) and bool(p.get("secret")) for p in parts
+        )
+        if app_id in SELF_HOSTED_APP_IDS and has_secret and not has_host_selector:
+            errors.append(
+                f"{label}: self-hosted REST provider {app_id}/{pid} carries secret "
+                "credentials without a host_selector credential part"
+            )
+        tools_obj = provider.get("tools") if isinstance(provider.get("tools"), dict) else {}
+        items = tools_obj.get("items") if isinstance(tools_obj.get("items"), list) else []
+        for tool in items:
+            if not isinstance(tool, dict):
+                continue
+            schema = tool.get("inputSchema")
+            origin = schema.get("x-origin") if isinstance(schema, dict) else None
+            if not isinstance(origin, str) or not origin.strip():
+                continue
+            host = (urlparse(origin.strip()).hostname or "").strip().lower().rstrip(".")
+            if (
+                not host
+                or host == "localhost"
+                or host.endswith((".test", ".invalid", ".localhost"))
+            ):
+                continue
+            matched_blocked = next(
+                (
+                    (blocked, why)
+                    for blocked, why in BLOCKED_FIXED_REST_HOSTS.items()
+                    if host == blocked or host.endswith(f".{blocked}")
+                ),
+                None,
+            )
+            if matched_blocked:
+                blocked, why = matched_blocked
+                errors.append(
+                    f"{label}: {app_id}/{pid} tool {tool.get('name')} x-origin host {host} "
+                    f"targets {why} ({blocked}) and cannot be shipped as a fixed origin"
+                )
+                continue
+            labels = host.split(".")
+            bad_label = next(
+                (
+                    lbl
+                    for lbl in labels
+                    if lbl in NON_PRODUCTION_HOST_LABELS
+                    or lbl.startswith(NON_PRODUCTION_HOST_PREFIXES)
+                ),
+                None,
+            )
+            if bad_label:
+                errors.append(
+                    f"{label}: {app_id}/{pid} tool {tool.get('name')} x-origin host {host} "
+                    f"targets non-production host label {bad_label!r}"
+                )
+                continue
+            if any(lbl.startswith("your-") for lbl in labels) and not has_host_selector:
+                errors.append(
+                    f"{label}: {app_id}/{pid} tool {tool.get('name')} x-origin host {host} "
+                    "is a placeholder host and requires a host_selector credential part"
+                )
+            elif app_id in SELF_HOSTED_APP_IDS and not has_host_selector:
+                errors.append(
+                    f"{label}: {app_id}/{pid} tool {tool.get('name')} x-origin host {host} "
+                    "belongs to a self-hosted app and requires a host_selector credential part"
+                )
+    return errors
 
 
 def _utf16_sort_key(text: str) -> bytes:
@@ -140,6 +274,7 @@ def parse_and_validate_bundle(
             errors.append(
                 f"{label}: sha256 {doc['sha256']} does not match canonical record digest {expected_sha}"
             )
+        errors.extend(_check_rest_provider_origins(doc, label))
     return doc, errors
 
 
