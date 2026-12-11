@@ -106,9 +106,10 @@ def nested_references_allowed(
     Return whether every subgraph link reachable from ``version_ids`` is
     allowed for the graph that holds it.
 
-    Each link is checked with ``reference_allowed`` against its own owner
-    graph. Versions are visited once (cycle guard), and a chain with more
-    than ``max_depth`` levels of links is treated as not allowed.
+    Each link is checked with ``version_reference_allowed`` against its own
+    owner graph, so a deleted version is not allowed either. Versions are
+    visited once (cycle guard), and a chain with more than ``max_depth``
+    levels of links is treated as not allowed.
 
     Args:
         version_ids: GraphVersion IDs whose nested links should be checked.
@@ -118,7 +119,7 @@ def nested_references_allowed(
         True if every reachable link is allowed, False otherwise.
     """
     from agent_playground.models.node import Node
-    from agent_playground.utils.reference_locks import reference_allowed
+    from agent_playground.utils.reference_locks import version_reference_allowed
 
     visited: set[UUID] = set(version_ids)
     frontier: list[UUID] = list(visited)
@@ -138,8 +139,8 @@ def nested_references_allowed(
         next_frontier: list[UUID] = []
         for link in links:
             child_version = link.ref_graph_version
-            if child_version is None or not reference_allowed(
-                link.graph_version.graph, child_version.graph
+            if child_version is None or not version_reference_allowed(
+                link.graph_version.graph, child_version
             ):
                 return False
             if child_version.id not in visited:
@@ -157,8 +158,8 @@ def can_reference_graph_version(
     """
     Return whether ``owner_graph`` may run ``ref_version`` as a subgraph.
 
-    The direct link must pass ``reference_allowed``, and so must every link
-    nested inside ``ref_version`` (see ``nested_references_allowed``).
+    The direct link must pass ``version_reference_allowed``, and so must every
+    link nested inside ``ref_version`` (see ``nested_references_allowed``).
 
     Args:
         owner_graph: The Graph whose version contains the subgraph node.
@@ -168,11 +169,9 @@ def can_reference_graph_version(
     Returns:
         True if the referenced version and its nested links may be used.
     """
-    from agent_playground.utils.reference_locks import reference_allowed
+    from agent_playground.utils.reference_locks import version_reference_allowed
 
-    if ref_version is None:
-        return False
-    if not reference_allowed(owner_graph, ref_version.graph):
+    if not version_reference_allowed(owner_graph, ref_version):
         return False
     return nested_references_allowed([ref_version.id], max_depth=max_depth)
 

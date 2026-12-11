@@ -2,6 +2,9 @@
 Tests for validate_version_for_activation() holistic validation.
 """
 
+from itertools import pairwise
+from unittest.mock import patch
+
 import pytest
 from django.core.exceptions import ValidationError
 
@@ -14,7 +17,13 @@ from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
-from agent_playground.utils.graph_validation import validate_version_for_activation
+from agent_playground.services import dataset_bridge
+from agent_playground.utils import graph_validation
+from agent_playground.utils.graph_validation import (
+    MAX_REFERENCE_DEPTH,
+    nested_references_allowed,
+    validate_version_for_activation,
+)
 
 
 def _create_node_no_validation(**kwargs):
@@ -304,8 +313,6 @@ class TestActivationReferenceScope:
     ):
         """Reference checks run before the checks that would name the other
         graph, and the version stays a draft."""
-        from agent_playground.services import dataset_bridge
-
         other_graph = other_org_active_graph_version.graph
         second_version = GraphVersion.no_workspace_objects.create(
             graph=other_graph,
@@ -374,10 +381,6 @@ class TestActivationReferenceScope:
         self, graph, user, store_reference
     ):
         """Nested links are followed at most ``max_depth`` levels deep."""
-        from agent_playground.utils.graph_validation import (
-            nested_references_allowed,
-        )
-
         scope = (graph.organization, graph.workspace, user)
         first = _active_version("Chain One", *scope)
         second = _active_version("Chain Two", *scope)
@@ -387,3 +390,70 @@ class TestActivationReferenceScope:
 
         assert nested_references_allowed([first.id], max_depth=2) is True
         assert nested_references_allowed([first.id], max_depth=1) is False
+
+    def test_default_depth_cap_refuses_one_level_more(
+        self, graph, graph_version, user, store_reference
+    ):
+        """With the default cap, a link whose nested chain is one level deeper
+        than MAX_REFERENCE_DEPTH is refused, and a link at the cap passes."""
+        scope = (graph.organization, graph.workspace, user)
+        chain = [
+            _active_version(f"Chain {index}", *scope)
+            for index in range(MAX_REFERENCE_DEPTH + 2)
+        ]
+        for upper, lower in pairwise(chain):
+            _link(upper, lower, "Down", store_reference)
+        _link(graph_version, chain[0], "Deep", store_reference)
+        _link(graph_version, chain[1], "At Cap", store_reference)
+
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(graph_version)
+
+        assert exc_info.value.messages == [
+            "Node 'Deep': Referenced graph version not found"
+        ]
+
+    def test_links_to_one_version_share_one_check(
+        self, graph_version, other_org_active_graph_version, store_reference
+    ):
+        """Two nodes linking the same version share one chain check, and each
+        still gets the fixed error."""
+        other = other_org_active_graph_version
+        for name in ("First", "Second"):
+            _link(graph_version, other, name, store_reference)
+
+        original = graph_validation.can_reference_graph_version
+        with patch.object(
+            graph_validation, "can_reference_graph_version", wraps=original
+        ) as check:
+            with pytest.raises(ValidationError) as exc_info:
+                validate_version_for_activation(graph_version)
+
+        assert check.call_count == 1
+        assert sorted(exc_info.value.messages) == [
+            "Node 'First': Referenced graph version not found",
+            "Node 'Second': Referenced graph version not found",
+        ]
+
+    def test_deleted_version_is_refused_directly_and_nested(
+        self, graph, graph_version, user, store_reference
+    ):
+        """A link to a deleted version, or to a version holding a link to a
+        deleted version, gets the fixed error. A live version passes."""
+        scope = (graph.organization, graph.workspace, user)
+        gone = _active_version("Gone", *scope)
+        holder = _active_version("Holder", *scope)
+        live = _active_version("Live", *scope)
+        _link(holder, gone, "To Gone", store_reference)
+        GraphVersion.no_workspace_objects.filter(pk=gone.pk).update(deleted=True)
+        _link(graph_version, gone, "Direct", store_reference)
+        _link(graph_version, holder, "Nested", store_reference)
+        _link(graph_version, live, "Live", store_reference)
+
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(graph_version)
+
+        assert sorted(exc_info.value.messages) == [
+            "Node 'Direct': Referenced graph version not found",
+            "Node 'Nested': Referenced graph version not found",
+        ]

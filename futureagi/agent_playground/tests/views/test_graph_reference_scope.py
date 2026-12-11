@@ -699,3 +699,163 @@ class TestNodeConnectionNodeScope:
         assert not NodeConnection.all_objects.filter(
             source_node=node_in_active_version
         ).exists()
+
+
+# =====================================================================
+# Responses: ports that mirror a graph the graph may not use
+# =====================================================================
+
+
+def _mirrored_port(parent, other, direction=PortDirection.OUTPUT):
+    """A port on ``parent`` mirroring the other organization's graph: the
+    output mirrors its port, the input only carries a name from it."""
+    is_output = direction == PortDirection.OUTPUT
+    return Port.no_workspace_objects.create(
+        node=parent,
+        key="custom",
+        display_name="other_summary" if is_output else "other_question",
+        direction=direction,
+        data_schema={"type": "string", "title": "other_summary"},
+        ref_port=other["port"] if is_output else None,
+    )
+
+
+@pytest.mark.unit
+class TestResponsesLeaveOutUnusableLinks:
+    """Routes that describe ports leave out or blank the ports of a link the
+    graph may not use."""
+
+    def test_node_detail_masks_the_link(
+        self, authenticated_client, graph, graph_version, other_org
+    ):
+        parent = _parent_pointing_at(graph_version, other_org["draft"])
+        _mirrored_port(parent, other_org)
+
+        response = authenticated_client.get(
+            _node_detail_url(graph, graph_version, parent.id)
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["ref_graph_version_id"] is None
+        assert result["ref_graph_name"] is None
+        assert [p["display_name"] for p in result["ports"]] == [""]
+        assert result["ports"][0]["ref_port_id"] is None
+        _assert_other_org_names_absent(response, other_org)
+        assert "other_summary" not in response.content.decode()
+
+    def test_port_patch_response_masks_the_port(
+        self, authenticated_client, graph, graph_version, other_org
+    ):
+        parent = _parent_pointing_at(graph_version, other_org["draft"])
+        port = _mirrored_port(parent, other_org)
+        url = reverse(
+            "graph-version-port-update",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "port_id": port.id,
+            },
+        )
+
+        response = authenticated_client.patch(
+            url, {"display_name": "renamed"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["display_name"] == ""
+        assert result["data_schema"] == {}
+        assert result["ref_port_id"] is None
+        assert str(other_org["port"].id) not in response.content.decode()
+
+    def test_possible_edge_mappings_mask_the_source_ports(
+        self, authenticated_client, graph, graph_version, node_template, other_org
+    ):
+        parent = _parent_pointing_at(graph_version, other_org["draft"])
+        _mirrored_port(parent, other_org)
+        target = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Target Node",
+            config={},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version, source_node=parent, target_node=target
+        )
+        url = reverse(
+            "node-possible-edge-mappings",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "node_id": target.id,
+            },
+        )
+
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        [entry] = response.data["result"]
+        assert entry["source_node_name"] == "Parent Node"
+        [port] = entry["output_ports"]
+        assert port["display_name"] == ""
+        assert port["data_schema"] == {}
+        assert port["ref_port_id"] is None
+        _assert_other_org_names_absent(response, other_org)
+
+    def test_version_list_leaves_out_mirrored_inputs(
+        self, authenticated_client, graph, graph_version, dynamic_node, other_org
+    ):
+        parent = _parent_pointing_at(graph_version, other_org["draft"])
+        _mirrored_port(parent, other_org, PortDirection.INPUT)
+        Port.no_workspace_objects.create(
+            node=dynamic_node,
+            key="custom",
+            display_name="own_input",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        )
+
+        response = authenticated_client.get(_versions_url(graph))
+
+        assert response.status_code == status.HTTP_200_OK
+        [version] = response.data["result"]["versions"]
+        assert version["global_variables"] == ["own_input"]
+
+    def test_referenceable_graphs_leave_out_mirrored_ports(
+        self,
+        authenticated_client,
+        graph,
+        active_referenced_graph_version,
+        node_template,
+        other_org,
+    ):
+        candidate = active_referenced_graph_version
+        parent = _parent_pointing_at(candidate, other_org["draft"])
+        _mirrored_port(parent, other_org, PortDirection.INPUT)
+        own = Node.no_workspace_objects.create(
+            graph_version=candidate,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Own Step",
+            config={},
+        )
+        Port.no_workspace_objects.create(
+            node=own,
+            key="input1",
+            display_name="own_input",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        )
+
+        response = authenticated_client.get(
+            reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        [listed] = response.data["result"]["graphs"]
+        [version] = listed["versions"]
+        names = [p["display_name"] for p in version["exposed_ports"]]
+        assert names == ["own_input"]
+        assert "other_question" not in response.content.decode()

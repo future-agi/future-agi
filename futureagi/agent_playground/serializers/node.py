@@ -13,9 +13,12 @@ from agent_playground.serializers.port import (
     PortCreateSerializer,
     PortReadSerializer,
     PortWriteSerializer,
-    redact_port_data,
+    reference_checks,
 )
-from agent_playground.utils.reference_locks import node_reference_unusable
+from agent_playground.utils.reference_locks import (
+    node_reference_unusable,
+    port_reference_unusable,
+)
 from tfc.utils.serializer_fields import StringOrObjectField
 
 
@@ -66,15 +69,14 @@ class NodeReadSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if node_reference_unusable(instance):
+        if node_reference_unusable(instance, reference_checks(self)):
             # Describe a referenced graph only when this node's graph may use
-            # it. The node keeps its own id, name and port ids.
+            # it and every link nested inside it. The node keeps its own id,
+            # name and port ids; PortReadSerializer blanks the ports.
             data["ref_graph_version_id"] = None
             data["ref_graph_name"] = None
             data["ref_graph_id"] = None
             data["input_mappings"] = None
-            for port_data in data.get("ports") or []:
-                redact_port_data(port_data)
         return data
 
     def get_prompt_template(self, obj):
@@ -138,7 +140,8 @@ class NodeReadSerializer(serializers.ModelSerializer):
             {"key": "context", "value": "DataLoader.output"},
             {"key": "question", "value": None}
         ] for subgraph nodes, or None for atomic nodes. An input fed by a
-        subgraph node whose link may not be used has value None.
+        port that mirrors a graph its node's graph may not use has value
+        None, and an input port that itself mirrors one has key "".
 
         Uses prefetched ``ports`` and ``incoming_edges`` when available
         (see ``prefetch_version_detail``) to avoid N+1 queries.
@@ -149,13 +152,19 @@ class NodeReadSerializer(serializers.ModelSerializer):
         input_ports = [p for p in obj.ports.all() if p.direction == PortDirection.INPUT]
         if not input_ports:
             return None
+        checks = reference_checks(self)
         mappings = []
         for port in input_ports:
+            if port_reference_unusable(port, checks):
+                # The port's name comes from a graph this node's graph may
+                # not use, through its current or an earlier link.
+                mappings.append({"key": "", "value": None})
+                continue
             # Use prefetched incoming_edges reverse relation
             edges = list(port.incoming_edges.all())
             edge = edges[0] if edges else None
-            if edge and node_reference_unusable(edge.source_port.node):
-                # The source port mirrors a graph this node's graph may not
+            if edge and port_reference_unusable(edge.source_port, checks):
+                # The source port mirrors a graph its node's graph may not
                 # use, so its name is not shown.
                 value = None
             elif edge:

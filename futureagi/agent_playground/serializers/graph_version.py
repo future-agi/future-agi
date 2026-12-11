@@ -32,13 +32,14 @@ def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
                     Prefetch(
                         "ports",
                         queryset=Port.no_workspace_objects.select_related(
-                            "ref_port"
+                            "ref_port__node"
                         ).prefetch_related(
                             Prefetch(
                                 "incoming_edges",
                                 queryset=Edge.no_workspace_objects.select_related(
                                     "source_port__node__graph_version__graph",
                                     "source_port__node__ref_graph_version__graph",
+                                    "source_port__ref_port__node",
                                 ),
                             ),
                         ),

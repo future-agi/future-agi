@@ -1,12 +1,15 @@
 import structlog
+from django.db.models import Prefetch
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
-from agent_playground.models.choices import NodeType
+from agent_playground.models.choices import NodeType, PortDirection
 from agent_playground.models.execution_data import ExecutionData
 from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.node_execution import NodeExecution
+from agent_playground.models.port import Port
+from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
 from agent_playground.serializers.graph_execution import (
     GraphExecutionDetailResponseSerializer,
     GraphExecutionListResponseSerializer,
@@ -15,17 +18,32 @@ from agent_playground.serializers.graph_execution import (
     NodeExecutionBriefSerializer,
     NodeExecutionDetailResponseSerializer,
 )
-from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
     prefetch_version_detail,
 )
-from agent_playground.utils.reference_locks import reference_allowed
+from agent_playground.utils.reference_locks import (
+    ReferenceChecks,
+    node_reference_unusable,
+    port_reference_unusable,
+    reference_allowed,
+)
 from common.utils.pagination import paginate_queryset
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _child_run_hidden(owner_graph, node_execution) -> bool:
+    """Return whether an inner run of ``node_execution`` belongs to a graph
+    ``owner_graph`` may not use."""
+    if node_execution is None:
+        return False
+    return any(
+        not reference_allowed(owner_graph, child.graph_version.graph)
+        for child in node_execution.child_graph_executions.all()
+    )
 
 
 class GraphExecutionViewSet(GenericViewSet):
@@ -128,43 +146,83 @@ class GraphExecutionViewSet(GenericViewSet):
         - ``nodes`` with ports and attached ``node_execution`` details
         - Subgraph nodes augmented with ``sub_graph`` containing the
           inner execution detail (recursive)
+
+        A node whose link, or whose inner run, belongs to a graph this graph
+        may not use is hidden: it gets no ``sub_graph`` and its run shows no
+        error message. The run's payloads drop the keys of ports that mirror
+        such a graph, unless a shown port uses the same key.
         """
         data = GraphExecutionSerializer(graph_execution).data
 
         version = prefetch_version_detail(graph_execution.graph_version)
-        version_data = GraphVersionDetailSerializer(version).data
+        checks: ReferenceChecks = {}
+        version_data = GraphVersionDetailSerializer(
+            version, context={"reference_checks": checks}
+        ).data
+        owner_graph = version.graph
 
+        child_runs = GraphExecution.no_workspace_objects.select_related(
+            "graph_version__graph"
+        )
+        child_prefetch = Prefetch("child_graph_executions", queryset=child_runs)
         node_executions = (
             NodeExecution.no_workspace_objects.filter(
                 graph_execution=graph_execution,
             )
             .select_related("node")
-            .prefetch_related("child_graph_executions")
+            .prefetch_related(child_prefetch)
         )
         exec_map = {str(ne.node_id): ne for ne in node_executions}
+
+        hidden_nodes: set[str] = set()
+        hidden_keys: dict[str, set[str]] = {}
+        shown_keys: dict[str, set[str]] = {}
+        for node in version.nodes.all():
+            node_id = str(node.id)
+            if node_reference_unusable(node, checks):
+                hidden_nodes.add(node_id)
+            elif _child_run_hidden(owner_graph, exec_map.get(node_id)):
+                hidden_nodes.add(node_id)
+            node_hidden = node_id in hidden_nodes
+            for port in node.ports.all():
+                if node_hidden or port_reference_unusable(port, checks):
+                    keys = hidden_keys
+                else:
+                    keys = shown_keys
+                keys.setdefault(port.direction, set()).add(port.routing_key)
 
         for node_data in version_data.get("nodes", []):
             node_id = str(node_data["id"])
             node_exec = exec_map.get(node_id)
+            hidden = node_id in hidden_nodes
 
-            node_data["node_execution"] = (
-                NodeExecutionBriefSerializer(node_exec).data if node_exec else None
-            )
+            brief: dict | None = None
+            if node_exec:
+                brief = NodeExecutionBriefSerializer(node_exec).data
+                if hidden:
+                    # The run's message may describe the linked graph.
+                    brief["error_message"] = None
+            node_data["node_execution"] = brief
 
             # For subgraph nodes, recursively attach inner graph
-            if node_data["type"] == NodeType.SUBGRAPH and node_exec:
+            is_subgraph = node_data["type"] == NodeType.SUBGRAPH
+            if is_subgraph and node_exec and not hidden:
                 child_exec = node_exec.child_graph_executions.first()
-                if child_exec and not reference_allowed(
-                    graph_execution.graph_version.graph,
-                    child_exec.graph_version.graph,
-                ):
-                    # Show the inner run only for a graph this graph may use.
-                    child_exec = None
                 node_data["sub_graph"] = (
                     self._build_execution_detail(child_exec) if child_exec else None
                 )
             else:
                 node_data["sub_graph"] = None
+
+        for field, direction in (
+            ("input_payload", PortDirection.INPUT),
+            ("output_payload", PortDirection.OUTPUT),
+        ):
+            drop = hidden_keys.get(direction, set())
+            drop = drop - shown_keys.get(direction, set())
+            payload = data.get(field)
+            if drop and isinstance(payload, dict):
+                data[field] = {k: v for k, v in payload.items() if k not in drop}
 
         data["nodes"] = version_data.get("nodes", [])
         data["node_connections"] = version_data.get("node_connections", [])
@@ -183,6 +241,10 @@ class GraphExecutionViewSet(GenericViewSet):
 
         All execution data (inputs/outputs) organized by port.
         """
+        # When the node's link, or its inner run, belongs to a graph this
+        # graph may not use, the payloads, validation errors and error
+        # message are left blank; so are the payloads and validation errors
+        # of a port that mirrors such a graph.
         try:
             graph_execution = self.get_queryset(exclude_children=False).get(
                 id=execution_id
@@ -194,6 +256,25 @@ class GraphExecutionViewSet(GenericViewSet):
             )
 
             node = node_execution.node
+
+            checks: ReferenceChecks = {}
+            run_hidden = node_reference_unusable(node, checks)
+            if not run_hidden:
+                owner_graph = graph_execution.graph_version.graph
+                run_hidden = _child_run_hidden(owner_graph, node_execution)
+            node_ports = Port.all_objects.filter(node=node).select_related(
+                "node__graph_version__graph",
+                "node__ref_graph_version__graph",
+                "ref_port__node",
+            )
+            hidden_ports = {
+                port.id
+                for port in node_ports
+                if run_hidden or port_reference_unusable(port, checks)
+            }
+            error_message: str | None = node_execution.error_message
+            if run_hidden:
+                error_message = None
 
             # Duration
             duration = None
@@ -212,13 +293,14 @@ class GraphExecutionViewSet(GenericViewSet):
             inputs = []
             outputs = []
             for ed in exec_data_qs:
+                blank = run_hidden or ed.port_id in hidden_ports
                 entry = {
                     "port_id": ed.port_id,
                     "port_key": ed.port.key,
                     "port_direction": ed.port.direction,
-                    "payload": ed.payload,
+                    "payload": None if blank else ed.payload,
                     "is_valid": ed.is_valid,
-                    "validation_errors": ed.validation_errors,
+                    "validation_errors": None if blank else ed.validation_errors,
                 }
                 if ed.port.direction == "input":
                     inputs.append(entry)
@@ -235,7 +317,7 @@ class GraphExecutionViewSet(GenericViewSet):
                     "started_at": node_execution.started_at,
                     "completed_at": node_execution.completed_at,
                     "duration_seconds": duration,
-                    "error_message": node_execution.error_message,
+                    "error_message": error_message,
                     "inputs": inputs,
                     "outputs": outputs,
                 }

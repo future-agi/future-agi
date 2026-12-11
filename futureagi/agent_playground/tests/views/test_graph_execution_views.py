@@ -367,6 +367,76 @@ class TestGraphExecutionRetrieve:
         assert "other_answer" not in other_text
         assert "Other Subgraph Inner" not in other_text
 
+    def test_detail_hides_run_message_and_payload_keys_of_unusable_link(
+        self,
+        authenticated_client,
+        graph,
+        active_graph_version,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """A run of a subgraph node whose link may not be used shows no error
+        message, and the run's payloads drop the keys of that node's ports.
+        A usable link keeps both."""
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            status=GraphExecutionStatus.FAILED,
+            input_payload={"own_question": "a", "other_question": "b"},
+            output_payload={"own_answer": "c", "other_answer": "d"},
+        )
+        messages = {}
+        for prefix, ref_version in (
+            ("own", active_referenced_graph_version),
+            ("other", other_org_active_graph_version),
+        ):
+            node = Node(
+                graph_version=active_graph_version,
+                type=NodeType.SUBGRAPH,
+                name=f"{prefix} subgraph",
+                config={},
+                position={"x": 0, "y": 0},
+            )
+            node.save(skip_validation=True)
+            node = store_reference(node, ref_version)
+            for direction, label in (
+                (PortDirection.INPUT, "question"),
+                (PortDirection.OUTPUT, "answer"),
+            ):
+                Port.no_workspace_objects.create(
+                    node=node,
+                    key="custom",
+                    display_name=f"{prefix}_{label}",
+                    direction=direction,
+                    data_schema={"type": "string"},
+                )
+            messages[prefix] = f"Inner run of {ref_version.graph.name} failed"
+            NodeExecution.no_workspace_objects.create(
+                graph_execution=execution,
+                node=node,
+                status=NodeExecutionStatus.FAILED,
+                error_message=messages[prefix],
+            )
+
+        url = reverse(
+            "graph-execution-detail",
+            kwargs={"graph_id": graph.id, "execution_id": execution.id},
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["input_payload"] == {"own_question": "a"}
+        assert result["output_payload"] == {"own_answer": "c"}
+        nodes = {n["name"]: n for n in result["nodes"]}
+        own_run = nodes["own subgraph"]["node_execution"]
+        other_run = nodes["other subgraph"]["node_execution"]
+        assert own_run["error_message"] == messages["own"]
+        assert other_run["error_message"] is None
+        content = response.content.decode()
+        assert other_org_active_graph_version.graph.name not in content
+        assert "other_answer" not in content
+
     def test_not_found_random_execution_id(self, authenticated_client, graph):
         """404 when execution_id doesn't exist."""
         url = reverse(
@@ -781,6 +851,77 @@ class TestNodeExecutionDetail:
         result = response.data["result"]
         assert str(result["node_execution_id"]) == str(child_node_exec.id)
         assert result["node_name"] == "Inner Node"
+
+    def test_run_of_unusable_link_shows_no_payloads_or_message(
+        self,
+        authenticated_client,
+        active_graph_version,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """A node run whose link may not be used shows no payloads,
+        validation errors or error message. A usable link shows all three."""
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            status=GraphExecutionStatus.FAILED,
+        )
+        runs = {}
+        for prefix, ref_version in (
+            ("own", active_referenced_graph_version),
+            ("other", other_org_active_graph_version),
+        ):
+            node = Node(
+                graph_version=active_graph_version,
+                type=NodeType.SUBGRAPH,
+                name=f"{prefix} subgraph",
+                config={},
+                position={"x": 0, "y": 0},
+            )
+            node.save(skip_validation=True)
+            node = store_reference(node, ref_version)
+            port = Port.no_workspace_objects.create(
+                node=node,
+                key="custom",
+                display_name="answer",
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+            )
+            runs[prefix] = NodeExecution.no_workspace_objects.create(
+                graph_execution=execution,
+                node=node,
+                status=NodeExecutionStatus.FAILED,
+                error_message=f"GraphVersion not found: {ref_version.id}",
+            )
+            # An integer fails the string schema, so validation errors are set.
+            ExecutionData.no_workspace_objects.create(
+                node_execution=runs[prefix],
+                port=port,
+                payload=123,
+            )
+
+        results = {}
+        for prefix, run in runs.items():
+            url = reverse(
+                "graph-node-execution-detail",
+                kwargs={"execution_id": execution.id, "node_execution_id": run.id},
+            )
+            response = authenticated_client.get(url)
+            assert response.status_code == status.HTTP_200_OK
+            results[prefix] = response
+
+        own = results["own"].data["result"]
+        assert own["error_message"] == runs["own"].error_message
+        assert own["outputs"][0]["payload"] == 123
+        assert own["outputs"][0]["validation_errors"] is not None
+
+        other = results["other"].data["result"]
+        assert other["error_message"] is None
+        assert other["outputs"][0]["payload"] is None
+        assert other["outputs"][0]["validation_errors"] is None
+        assert other["node_name"] == "other subgraph"
+        other_text = results["other"].content.decode()
+        assert str(other_org_active_graph_version.id) not in other_text
 
     def test_unauthenticated(self, api_client):
         """403/401 when not authenticated."""

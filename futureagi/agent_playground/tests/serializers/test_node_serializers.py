@@ -1,7 +1,7 @@
 """Comprehensive tests for node serializers."""
 
 import uuid
-from unittest.mock import PropertyMock
+from unittest.mock import PropertyMock, patch
 
 import pytest
 
@@ -14,6 +14,7 @@ from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
+from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.serializers.graph_version import (
@@ -27,6 +28,8 @@ from agent_playground.serializers.node import (
     PromptTemplateDataSerializer,
     UpdateNodeSerializer,
 )
+from agent_playground.serializers.port import PortReadSerializer
+from agent_playground.utils import graph_validation
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
 
@@ -492,8 +495,6 @@ class TestNodeReadSerializerInputMappings:
         dynamic_node_template,
     ):
         """Subgraph node with edges returns reconstructed input_mappings dict."""
-        from agent_playground.models.node_connection import NodeConnection
-
         # Create source node with output port (dynamic template allows custom keys)
         source_node = Node.no_workspace_objects.create(
             graph_version=graph_version,
@@ -645,6 +646,36 @@ def _linked_node(owner_version, ref_version, prefix, store_reference, template):
     return node, mirrored
 
 
+def _port_from_earlier_link(node, earlier_version, template):
+    """An input port on ``node`` that still points at a port of
+    ``earlier_version``, as a port left from an earlier link does. Returns
+    the port and the port it points at."""
+    earlier_inner = Node.no_workspace_objects.create(
+        graph_version=earlier_version,
+        node_template=template,
+        type=NodeType.ATOMIC,
+        name="earlier inner",
+        config={},
+    )
+    earlier_port = Port.no_workspace_objects.create(
+        node=earlier_inner,
+        key="input1",
+        display_name="input1",
+        direction=PortDirection.INPUT,
+        data_schema={"type": "string"},
+    )
+    stale = Port(
+        node=node,
+        key="custom",
+        display_name="earlier_question",
+        direction=PortDirection.INPUT,
+        data_schema={"type": "string", "title": "earlier_question"},
+        ref_port=earlier_port,
+    )
+    stale.save(skip_validation=True)
+    return stale, earlier_port
+
+
 @pytest.mark.unit
 class TestNodeReadSerializerReferenceScope:
     """NodeReadSerializer describes only referenced graphs that the node's
@@ -739,8 +770,6 @@ class TestNodeReadSerializerReferenceScope:
         value None, also in the prefetched version detail, whose prefetch
         loads the graphs that check reads. An input fed by a usable link names
         its source port."""
-        from agent_playground.models.node_connection import NodeConnection
-
         feeds = (
             ("context", "HiddenSource", other_org_active_graph_version),
             ("question", "SharedSource", active_template_graph_version),
@@ -812,6 +841,176 @@ class TestNodeReadSerializerReferenceScope:
             assert mappings == expected
         assert "context_out" not in str(node_data)
         assert "context_out" not in str(version_data)
+
+    def test_nested_unusable_link_masks_until_it_is_removed(
+        self,
+        graph_version,
+        user,
+        node_template,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """A link the graph may use directly is not described while a link
+        nested in the linked version may not be used by the graph holding
+        it. Once that nested link is gone, the link is described."""
+        middle = _scope_version(graph_version, user, "Middle Graph")
+        nested = Node(
+            graph_version=middle,
+            type=NodeType.SUBGRAPH,
+            name="Nested Link",
+            config={},
+            position={},
+        )
+        nested.save(skip_validation=True)
+        nested = store_reference(nested, other_org_active_graph_version)
+        node, _ = _linked_node(
+            graph_version, middle, "outer", store_reference, node_template
+        )
+
+        hidden = NodeReadSerializer(node).data
+        assert hidden["ref_graph_version_id"] is None
+        assert hidden["ref_graph_name"] is None
+        assert hidden["input_mappings"] is None
+        assert {p["display_name"] for p in hidden["ports"]} == {""}
+        assert "Middle Graph" not in str(hidden)
+
+        Node.no_workspace_objects.filter(pk=nested.pk).update(deleted=True)
+        shown = NodeReadSerializer(node).data
+        assert shown["ref_graph_version_id"] == str(middle.id)
+        assert shown["ref_graph_name"] == "Middle Graph"
+        names = {p["display_name"] for p in shown["ports"]}
+        assert names == {"outer_question", "outer_answer"}
+
+    def test_each_linked_version_is_checked_once_per_response(
+        self,
+        graph_version,
+        node_template,
+        active_referenced_graph_version,
+        store_reference,
+    ):
+        """Nodes and ports linked to the same version share one chain check
+        while one response is built."""
+        linked = active_referenced_graph_version
+        template = node_template
+        for prefix in ("first", "second"):
+            _linked_node(graph_version, linked, prefix, store_reference, template)
+
+        original = graph_validation.can_reference_graph_version
+        with patch.object(
+            graph_validation, "can_reference_graph_version", wraps=original
+        ) as check:
+            version = prefetch_version_detail(graph_version)
+            data = GraphVersionDetailSerializer(version).data
+
+        assert check.call_count == 1
+        linked_ids = {n["ref_graph_version_id"] for n in data["nodes"]}
+        assert linked_ids == {str(linked.id)}
+
+    def test_deleted_linked_version_is_not_described(
+        self, graph_version, user, node_template, store_reference
+    ):
+        """A link to a deleted version of a same-scope graph is not described;
+        a link to a live version is."""
+        gone = _scope_version(graph_version, user, "Gone Graph")
+        live = _scope_version(graph_version, user, "Live Graph")
+        for prefix, ref_version in (("gone", gone), ("live", live)):
+            _linked_node(
+                graph_version, ref_version, prefix, store_reference, node_template
+            )
+        GraphVersion.no_workspace_objects.filter(pk=gone.pk).update(deleted=True)
+
+        nodes = Node.no_workspace_objects.filter(graph_version=graph_version)
+        data = {
+            item["name"]: item
+            for item in NodeReadSerializer(list(nodes), many=True).data
+        }
+
+        assert data["gone"]["ref_graph_version_id"] is None
+        assert data["gone"]["ref_graph_name"] is None
+        assert {p["display_name"] for p in data["gone"]["ports"]} == {""}
+        assert data["live"]["ref_graph_version_id"] == str(live.id)
+        assert data["live"]["ref_graph_name"] == "Live Graph"
+
+    @pytest.mark.parametrize(
+        "earlier_fixture",
+        [
+            "other_org_active_graph_version",
+            "sibling_workspace_active_graph_version",
+        ],
+    )
+    def test_port_left_from_a_disallowed_link_is_not_described(
+        self,
+        request,
+        graph_version,
+        node_template,
+        active_referenced_graph_version,
+        store_reference,
+        earlier_fixture,
+    ):
+        """A port still pointing at a port of a version the node's graph may
+        not use is blanked, alone and among the node's ports and input
+        mappings, although the node's current link may be used. The node's
+        current ports are shown."""
+        earlier_version = request.getfixturevalue(earlier_fixture)
+        linked = active_referenced_graph_version
+        node, mirrored = _linked_node(
+            graph_version, linked, "now", store_reference, node_template
+        )
+        stale, earlier_port = _port_from_earlier_link(
+            node, earlier_version, node_template
+        )
+
+        port_data = PortReadSerializer(stale).data
+        node_data = NodeReadSerializer(node).data
+
+        assert port_data["display_name"] == ""
+        assert port_data["data_schema"] == {}
+        assert port_data["ref_port_id"] is None
+        assert node_data["ref_graph_version_id"] == str(linked.id)
+        ports = {p["id"]: p for p in node_data["ports"]}
+        assert ports[str(stale.id)]["display_name"] == ""
+        assert ports[str(stale.id)]["ref_port_id"] is None
+        for port_id in mirrored:
+            assert ports[port_id]["display_name"].startswith("now_")
+        keys = sorted(m["key"] for m in node_data["input_mappings"])
+        assert keys == ["", "now_question"]
+        assert "earlier_question" not in str(node_data)
+        assert str(earlier_port.id) not in str(node_data)
+
+    def test_port_left_from_an_allowed_earlier_version_is_shown(
+        self,
+        graph_version,
+        node_template,
+        active_referenced_graph_version,
+        store_reference,
+    ):
+        """After an ordinary bump to a newer version of the same graph, a port
+        still pointing at the older version is shown in full, alone and among
+        the node's ports and input mappings."""
+        linked = active_referenced_graph_version
+        earlier_version = GraphVersion.no_workspace_objects.create(
+            graph=linked.graph,
+            version_number=1,
+            status=GraphVersionStatus.INACTIVE,
+            tags=[],
+        )
+        node, _ = _linked_node(
+            graph_version, linked, "now", store_reference, node_template
+        )
+        stale, earlier_port = _port_from_earlier_link(
+            node, earlier_version, node_template
+        )
+
+        port_data = PortReadSerializer(stale).data
+        node_data = NodeReadSerializer(node).data
+
+        assert port_data["display_name"] == "earlier_question"
+        assert port_data["data_schema"]["title"] == "earlier_question"
+        assert port_data["ref_port_id"] == str(earlier_port.id)
+        ports = {p["id"]: p for p in node_data["ports"]}
+        assert ports[str(stale.id)]["display_name"] == "earlier_question"
+        keys = sorted(m["key"] for m in node_data["input_mappings"])
+        assert keys == ["earlier_question", "now_question"]
 
 
 class TestNodeWriteSerializer:
