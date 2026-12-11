@@ -41,6 +41,8 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     missing = serializers.ListField(child=serializers.CharField(), required=False)
     invalid = serializers.ListField(child=serializers.CharField(), required=False)
     files = serializers.ListField(child=serializers.CharField(), required=False)
+    calls = serializers.IntegerField(required=False)
+    limit = serializers.IntegerField(required=False)
 
 
 class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):
@@ -430,6 +432,9 @@ class AgentVersionChangeResponseSerializer(serializers.Serializer):
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
     )
+    missing_required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
+    )
     # For a values change: how many environments that follow production keep their
     # values until they are rebuilt, because nothing can be prepared for them here.
     followers_to_rebuild = serializers.IntegerField(read_only=True)
@@ -451,6 +456,12 @@ class AgentVersionValuesResponseSerializer(serializers.Serializer):
     names = AgentValueNameSerializer(many=True, read_only=True)
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
+    )
+    required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
+    )
+    missing_required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
     )
     made_by_environment = serializers.ListField(
         child=serializers.CharField(), read_only=True
@@ -520,7 +531,8 @@ class AgentVersionCompatibilityResponseSerializer(serializers.Serializer):
 class AgentBuildPreflightCheckSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     status = serializers.ChoiceField(
-        choices=("ok", "warning", "blocked"), read_only=True
+        choices=("ok", "warning", "pending", "in_progress", "blocked"),
+        read_only=True,
     )
     message = serializers.CharField(read_only=True)
 

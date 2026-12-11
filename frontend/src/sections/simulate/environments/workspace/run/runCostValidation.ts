@@ -12,19 +12,6 @@ function noPriceLabel(voice?: boolean): string {
   return "this simulation";
 }
 
-export function unavailableCostReasonText(
-  reason: HarnessRunCostEstimateApi["reason"],
-  voice?: boolean,
-): string | null {
-  if (reason === "no_history") {
-    return "Can't estimate · no earlier run of this environment";
-  }
-  if (reason === "no_price") {
-    return `Can't estimate · no price set for ${noPriceLabel(voice)}`;
-  }
-  return null;
-}
-
 export function validateRunMaxCredits(
   raw: string,
   cost: HarnessRunCostEstimateApi | null | undefined,

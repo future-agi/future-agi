@@ -88,10 +88,11 @@ const headerSx = {
   flexShrink: 0,
 };
 
-const titleOf = (layer) =>
-  layer.kind === "connect"
+const titleOf = (layer, titles = {}) =>
+  titles[layer.at] ||
+  (layer.kind === "connect"
     ? connectTitleFor(layer.modality)
-    : layer.item.setup.title || layer.item.name;
+    : layer.item.setup.title || layer.item.name);
 
 /**
  * the design's Build environment drawer: every way in, and the picked one's setup in
@@ -120,7 +121,8 @@ export default function BuildEnvironmentDrawer({
   if (open) lastCatalogue.current = Boolean(catalogueOpen);
   const showingCatalogue = lastCatalogue.current;
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
-  // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
+  // onConnected, at }. `at` keys a layer, so opening a way again starts fresh,
+  // keeping the agents it found.
   const [layers, setLayers] = useState([]);
   // "catalog", or "worlds" while browsing every prebuilt world (standalone fallback).
   const [view, setView] = useState("catalog");
@@ -130,6 +132,30 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
+  const [backSteps, setBackSteps] = useState({});
+  const [layerTitles, setLayerTitles] = useState({});
+  const setLayerTitle = useCallback(
+    (at, title) =>
+      setLayerTitles((titles) => {
+        if ((titles[at] || null) === (title || null)) return titles;
+        const next = { ...titles };
+        if (title) next[at] = title;
+        else delete next[at];
+        return next;
+      }),
+    [],
+  );
+  const setBackStep = useCallback(
+    (at, step) =>
+      setBackSteps((steps) => {
+        if (steps[at] === step) return steps;
+        const next = { ...steps };
+        if (step) next[at] = step;
+        else delete next[at];
+        return next;
+      }),
+    [],
+  );
   const {
     items: availableItems,
     note: availabilityNote,
@@ -156,7 +182,7 @@ export default function BuildEnvironmentDrawer({
     setLayers((ls) => [...ls, { ...layer, at }]);
   }, []);
   const pick = (it) => {
-    clearBuildDrafts(it.id);
+    clearBuildDrafts(it.id, ["flow"]);
     push({ kind: "setup", item: it });
   };
   const requestConnect = useCallback(
@@ -225,6 +251,11 @@ export default function BuildEnvironmentDrawer({
   };
   const back = () => {
     if (busy || !top) return;
+    const step = backSteps[top.at];
+    if (step) {
+      step();
+      return;
+    }
     setLayers((ls) =>
       ls.map((l) => (l.at === top.at ? { ...l, leaving: true } : l)),
     );
@@ -363,11 +394,13 @@ export default function BuildEnvironmentDrawer({
     const index = live.indexOf(layer);
     const under = index > 0 ? live[index - 1] : null;
     const isTop = layer === top;
-    const backLabel = under
-      ? `Back to ${titleOf(under)}`
-      : view === "worlds"
-        ? "Back to ready environments"
-        : "Back to build environment";
+    const backLabel = backSteps[layer.at]
+      ? "Back to the agents we found"
+      : under
+        ? `Back to ${titleOf(under, layerTitles)}`
+        : view === "worlds"
+          ? "Back to ready environments"
+          : "Back to build environment";
     const item = layer.kind === "setup" ? layer.item : null;
     const setup = item?.setup;
     return (
@@ -390,7 +423,7 @@ export default function BuildEnvironmentDrawer({
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
             <Typography noWrap sx={{ ...T14, fontWeight: 600, minWidth: 0 }}>
-              {titleOf(layer)}
+              {titleOf(layer, layerTitles)}
             </Typography>
             {item?.tag && <QuietTag>{item.tag}</QuietTag>}
             {(setup?.uiOnly || layer.connect) && <UiOnlyFlag />}
@@ -538,6 +571,9 @@ export default function BuildEnvironmentDrawer({
       <Form
         item={layer.item}
         onBusyChange={setBusy}
+        layerAt={layer.at}
+        onBackStep={setBackStep}
+        onTitle={setLayerTitle}
         onOtherWorld={() => {
           if (busy) return;
           back();

@@ -29,6 +29,8 @@ class FakeDNS:
         self.calls = []
 
     def __call__(self, host, port, *args, **kwargs):
+        if isinstance(host, bytes):
+            host = host.decode("ascii")
         self.calls.append(host)
         try:
             addresses = self.table[host]
@@ -215,6 +217,14 @@ def test_async_client_checks_each_connection_too(dns, connects):
     with pytest.raises(Connected):
         asyncio.run(call())
     assert connects == [(PUBLIC_IP, 80)]
+
+
+async def test_async_client_requires_every_address_to_be_allowed(dns, connects):
+    dns.table["service.example.com"] = [PUBLIC_IP, "::ffff:203.0.113.10"]
+    async with pinned_async_client() as client:
+        with pytest.raises(SsrfBlocked):
+            await client.get("https://service.example.com/")
+    assert connects == []
 
 
 class _OneResponseStream(httpcore.NetworkStream):

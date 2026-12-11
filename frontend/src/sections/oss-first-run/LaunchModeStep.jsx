@@ -1,138 +1,45 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography, Divider } from "@mui/material";
-import LoadingButton from "@mui/lab/LoadingButton";
-import Iconify from "src/components/iconify";
+import { Button, Head, Ic } from "src/sections/auth/signal/parts";
 import { LAUNCH_MODES, MODE_NOTE } from "./constants";
 
 export default function LaunchModeStep({ value, onChange, onContinue }) {
-  const renderHead = (
-    <Stack sx={{ mb: 4 }}>
-      <Typography
-        variant="l2"
-        component="h1"
-        fontWeight="fontWeightSemiBold"
-        sx={{ color: "text.primary" }}
-      >
-        Plan your launch
-      </Typography>
-      <Typography
-        variant="s1_2"
-        sx={{ color: "text.secondary", maxWidth: 440, mt: 1 }}
-      >
-        Tell us how you&apos;ll launch this instance and we&apos;ll run the
-        right pre-flight checks.
-      </Typography>
-    </Stack>
-  );
-
-  const renderOptions = (
-    <Stack spacing={1.5} sx={{ maxWidth: 440 }}>
-      {LAUNCH_MODES.map((mode) => {
-        const selected = value === mode.id;
-        return (
-          <Box
-            key={mode.id}
-            role="button"
-            tabIndex={0}
-            aria-pressed={selected}
-            onClick={() => onChange(mode.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onChange(mode.id);
-              }
-            }}
-            sx={{
-              cursor: "pointer",
-              borderRadius: "8px",
-              border: "1px solid",
-              borderColor: selected ? "primary.main" : "border.default",
-              bgcolor: selected ? "action.selected" : "background.paper",
-              p: 1.5,
-              transition: "border-color 0.2s ease, background-color 0.2s ease",
-              "&:hover": {
-                borderColor: selected ? "primary.main" : "text.disabled",
-              },
-            }}
-          >
-            <Stack direction="row" spacing={1.5} alignItems="flex-start">
-              <Box
-                sx={{
-                  width: 28,
-                  height: 28,
-                  borderRadius: "6px",
-                  flexShrink: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  bgcolor: selected ? "primary.main" : "action.hover",
-                  color: selected ? "primary.contrastText" : "text.secondary",
-                }}
-              >
-                <Iconify icon={mode.icon} width={16} />
-              </Box>
-              <Stack sx={{ flex: 1 }}>
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
-                >
-                  <Typography
-                    variant="s2_1"
-                    fontWeight="fontWeightSemiBold"
-                    sx={{ color: "text.primary" }}
-                  >
-                    {mode.title}
-                  </Typography>
-                  <Iconify
-                    icon={
-                      selected
-                        ? "solar:check-circle-bold"
-                        : "solar:record-linear"
-                    }
-                    width={20}
-                    sx={{ color: selected ? "primary.main" : "text.disabled" }}
-                  />
-                </Stack>
-                <Typography
-                  variant="s2_1"
-                  sx={{ color: "text.secondary", mt: 0.5 }}
-                >
-                  {mode.description}
-                </Typography>
-              </Stack>
-            </Stack>
-          </Box>
-        );
-      })}
-
-      <Divider sx={{ borderStyle: "dashed", my: 1 }} />
-
-      <Typography
-        variant="s2_1"
-        sx={{ color: "text.secondary", textAlign: "center" }}
-      >
-        {MODE_NOTE[value]}
-      </Typography>
-
-      <LoadingButton
-        fullWidth
-        color="primary"
-        variant="contained"
-        onClick={onContinue}
-        disabled={!value}
-        sx={{ mt: 1 }}
-      >
-        Continue
-      </LoadingButton>
-    </Stack>
-  );
-
+  const icon = (id) => (id === "live" ? Ic.rocket(16) : Ic.flask(16));
   return (
     <>
-      {renderHead}
-      {renderOptions}
+      <Head
+        title="Plan your launch"
+        sub="Tell us how you’ll launch this instance and we’ll run the right pre-flight checks."
+      />
+      <div className="sg-opts" role="radiogroup" aria-label="Launch mode">
+        {LAUNCH_MODES.map((mode) => {
+          const selected = value === mode.id;
+          return (
+            <label
+              key={mode.id}
+              className={`sg-opt goal launch ${selected ? "on" : ""}`}
+            >
+              <input
+                type="radio"
+                name="launch-mode"
+                value={mode.id}
+                checked={selected}
+                onChange={() => onChange(mode.id)}
+              />
+              <span className="sg-launch-ic">{icon(mode.id)}</span>
+              <div style={{ flex: 1 }}>
+                <b>{mode.title}</b>
+                <span className="d">{mode.description}</span>
+              </div>
+              <span className="sg-radio" />
+            </label>
+          );
+        })}
+      </div>
+      {value && <div className="sg-note">{MODE_NOTE[value]}</div>}
+      <Button onClick={onContinue} disabled={!value}>
+        Continue
+      </Button>
     </>
   );
 }

@@ -162,7 +162,7 @@ class MergeGroupForksTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
 
-    def run_main(self, candidate=None, routes=None, event=None, env=None, opener=None):
+    def run_main(self, candidate=None, routes=None, event=None, env=None, opener=None, argv=()):
         directory = pathlib.Path(self.dir.name)
         if event is None:
             head = candidate.head if candidate else sha("x")
@@ -193,7 +193,7 @@ class MergeGroupForksTest(unittest.TestCase):
         self.opener = opener or FakeOpener(routes)
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            code = forks.main(full_env, lambda token: forks.GitHub(token, opener=self.opener))
+            code = forks.main(full_env, lambda token: forks.GitHub(token, opener=self.opener), argv)
         self.assertEqual(code, 0)
         log = stdout.getvalue()
         self.assertNotIn(TOKEN, log)
@@ -518,6 +518,46 @@ class MergeGroupForksTest(unittest.TestCase):
 
         output, log = self.run_main(Candidate([(101, REPO)]), opener=boom)
         self.assertHosted(output, log, "unexpected RuntimeError")
+
+    def test_the_save_gate_saves_only_when_every_member_is_from_this_repository(self):
+        # The control job saves a merge group's dump only on save=true.
+        gate = [forks.SAVE_GATE]
+        output, log = self.run_main(Candidate([(101, REPO), (102, REPO)]), argv=gate)
+        self.assertEqual(output, "save=true\n")
+        self.assertIn("::notice title=Database dump::saving this merge group's dump: 2 pull", log)
+
+    def test_the_save_gate_refuses_a_group_with_a_fork_member(self):
+        gate = [forks.SAVE_GATE]
+        output, log = self.run_main(Candidate([(101, REPO), (102, FORK)]), argv=gate)
+        self.assertEqual(output, "save=false\n")
+        self.assertIn(
+            f"::notice title=Database dump::not saving this merge group's dump: pull request #102 comes from {FORK}",
+            log,
+        )
+
+    def test_the_save_gate_refuses_when_the_check_fails(self):
+        gate = [forks.SAVE_GATE]
+        candidate = Candidate([(101, REPO)])
+        compare_url = next(iter(candidate.routes()))
+        routes = candidate.routes()
+        routes[compare_url] = urllib.error.HTTPError(compare_url, 502, "Bad Gateway", {}, None)
+        output, log = self.run_main(candidate, routes=routes, argv=gate)
+        self.assertEqual(output, "save=false\n")
+        self.assertIn("not saving this merge group's dump: HTTP 502 at", log)
+
+        def boom(request, timeout):
+            raise RuntimeError(TOKEN)
+
+        output, log = self.run_main(candidate, opener=boom, argv=gate)
+        self.assertEqual(output, "save=false\n")
+        self.assertIn("not saving this merge group's dump: unexpected RuntimeError", log)
+
+    def test_the_save_gate_answers_nothing_for_another_event(self):
+        output, log = self.run_main(
+            Candidate([(101, REPO)]), env={"GITHUB_EVENT_NAME": "push"}, argv=[forks.SAVE_GATE]
+        )
+        self.assertEqual(output, "save=false\n")
+        self.assertEqual(self.opener.urls, [])
 
     def test_an_unwritable_output_still_exits_zero(self):
         stdout = io.StringIO()

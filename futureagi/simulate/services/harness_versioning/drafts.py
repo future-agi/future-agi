@@ -225,9 +225,13 @@ def rebuild_running(piece: str | None) -> HostedHarnessError:
 def _conversations(environment: HostedHarnessJob):
     """The environment's chat and its runs' chats, which publish into it. An
     evidence import's drafting chat never publishes, so it holds up no Save."""
-    return HostedHarnessConversation.no_workspace_objects.filter(
-        Q(job_id=environment.id) | Q(job__environment_id=environment.id)
-    ).exclude(job__evidence_drafting__isnull=False)
+    return (
+        HostedHarnessConversation.no_workspace_objects.filter(
+            Q(job_id=environment.id) | Q(job__environment_id=environment.id)
+        )
+        .exclude(job__evidence_drafting__isnull=False)
+        .exclude(job__evidence_reproducing__isnull=False)
+    )
 
 
 def _awaiting_answer(conversation: HostedHarnessConversation) -> bool:
@@ -1748,7 +1752,17 @@ def save_drafts(
             if piece in pieces
         }
         before = {piece: getattr(locked, f"{piece}_version_id") for piece in pieces}
+        from simulate.services.hosted_harness import refuse_ungradable_suite_version
+
         activated = activate_drafts(locked, pieces, origin=None, user=user)
+        refuse_ungradable_suite_version(
+            activated["suite"][0] if "suite" in activated else locked.suite_version,
+            (
+                activated["environment"][0]
+                if "environment" in activated
+                else locked.environment_version
+            ),
+        )
         name_saved(
             activated,
             name=next((one.name for one in requests.values() if one.name), ""),

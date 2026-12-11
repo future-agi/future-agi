@@ -39,6 +39,7 @@ from simulate.services.hosted_harness import (
     ResolvedPins,
     VersionPicks,
     job_pins,
+    refuse_unpaired_pins,
     resolve_run_pins,
 )
 
@@ -153,9 +154,11 @@ def _reached(proof: object) -> bool:
 def _credential_warnings(runtime: HarnessAgentVersionRuntime) -> list[dict[str, Any]]:
     """What the pinned agent version's credentials lack, by name; no value is read
     except to learn whether its set can be decrypted at all."""
+    from simulate.credential_validation import choice_label
     from simulate.serializers.harness_job import CONNECTOR_ALIASES
     from simulate.services.harness_agent_versions import (
         credential_set_readable,
+        missing_required_choices,
         own_credential_set,
         version_credential_names,
     )
@@ -173,6 +176,14 @@ def _credential_warnings(runtime: HarnessAgentVersionRuntime) -> list[dict[str, 
                     "agent",
                 )
             )
+    for choice in missing_required_choices(runtime):
+        warnings.append(
+            _warning(
+                "variable_missing",
+                f"This agent version has no value for {choice_label(choice)}",
+                "agent",
+            )
+        )
     if not own_credential_set(runtime):
         return warnings
     agent_payload = runtime.agent_payload or {}
@@ -437,6 +448,8 @@ def preview_run(
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     pins = resolve_run_pins(environment, picks=picks)
+    # The run would be refused, so the preview is too.
+    refuse_unpaired_pins(environment, pins)
     locked_version = None
     if split is not None:
         selection = select_split(environment, pins, split, scenario_keys)

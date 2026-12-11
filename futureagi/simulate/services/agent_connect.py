@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -21,6 +22,7 @@ from simulate.models import (
     AgentVersion,
     AgentVersionSetup,
     HarnessAgentVersionRuntime,
+    HostedHarnessJob,
 )
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
@@ -67,6 +69,9 @@ class Connected:
     definition: AgentDefinition
     version: AgentVersion
     created: bool
+    # The version whose entry row this connect claimed, held until the caller's
+    # transaction ends; None where it claimed none.
+    claimed: Any = None
 
 
 def _clean_source(source: Mapping[str, Any]) -> dict[str, Any]:
@@ -273,6 +278,74 @@ def _require_reading() -> None:
         )
 
 
+SCAN_CONTENT_KEY = "content_key"
+SCAN_REUSE_DAYS = 7
+
+
+def _scan_content_key(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> str | None:
+    """The same code gets the same key, whichever page or upload sent it: a GitHub
+    commit and folder, or the file contents of an upload."""
+    folder = _subfolder(source)
+    if source.get("kind") == "github":
+        commit = str(source.get("commit_sha") or "")
+        if not commit:
+            from simulate.services.agent_versions import branch_head_of
+
+            try:
+                commit = str(
+                    branch_head_of(organization_id, workspace_id, dict(source)) or ""
+                )
+            except Exception:  # noqa: BLE001 - an unknown head just scans afresh
+                logger.info("agent_scan_content_key_unavailable", kind="github")
+                return None
+        if not commit:
+            return None
+        repository = str(source.get("repository") or "").lower()
+        return f"github:{repository}:{commit}:{folder}"
+    if source.get("kind") != "archive":
+        return None
+    import hashlib
+
+    from simulate.services.harness_versioning.archives import (
+        get_archive,
+        member_digests,
+    )
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    try:
+        digests = member_digests(
+            get_archive(
+                _source_object_key(
+                    organization_id, str(source.get("archive_artifact_id"))
+                )
+            )
+        )
+    except Exception:  # noqa: BLE001 - an unreadable upload just scans afresh
+        logger.info("agent_scan_content_key_unavailable")
+        return None
+    body = "\n".join(f"{path}:{sha}" for path, (sha, _) in sorted(digests.items()))
+    return f"archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
+
+
+def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan | None:
+    if not content_key:
+        return None
+    return (
+        AgentScan.no_workspace_objects.filter(
+            organization=organization,
+            workspace=workspace,
+            status=AgentScan.Status.FOUND,
+            report__isnull=False,
+            finished_at__gte=timezone.now() - timedelta(days=SCAN_REUSE_DAYS),
+            **{f"source__{SCAN_CONTENT_KEY}": content_key},
+        )
+        .order_by("-finished_at")
+        .first()
+    )
+
+
 def start_scan(
     *, organization, workspace, user, source: Mapping[str, Any]
 ) -> AgentScan:
@@ -283,11 +356,34 @@ def start_scan(
 
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, getattr(workspace, "id", None), cleaned)
+    content_key = _scan_content_key(
+        organization.id, getattr(workspace, "id", None), cleaned
+    )
+    earlier = _earlier_scan(organization, workspace, content_key)
+    if earlier is not None:
+        now = timezone.now()
+        scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user if getattr(user, "pk", None) else None,
+            source={**cleaned, SCAN_CONTENT_KEY: content_key},
+            status=earlier.status,
+            report=earlier.report,
+            started_at=now,
+            finished_at=now,
+        )
+        logger.info(
+            "agent_scan_reused",
+            scan_id=str(scan.id),
+            reused_scan_id=str(earlier.id),
+            kind=cleaned.get("kind"),
+        )
+        return scan
     scan = AgentScan.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
         created_by=user if getattr(user, "pk", None) else None,
-        source=cleaned,
+        source={**cleaned, SCAN_CONTENT_KEY: content_key} if content_key else cleaned,
     )
     transaction.on_commit(lambda: schedule_agent_scan(scan.id))
     logger.info(
@@ -325,6 +421,15 @@ def _picked(
         _subfolder(source),
         str(agent_payload.get("entry") or ""),
         str(source.get("ref") or ""),
+    )
+
+
+def _lock_definition(definition_id: Any) -> None:
+    """Lock an agent's row until the transaction ends."""
+    list(
+        AgentDefinition._base_manager.select_for_update()
+        .filter(id=definition_id)
+        .values_list("id", flat=True)
     )
 
 
@@ -435,6 +540,7 @@ def _match_candidates(
     ref: str,
     default: str,
     claim: bool = False,
+    claimed: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     on_branch = [
         (row, row_entry)
@@ -445,8 +551,14 @@ def _match_candidates(
     if match is None and kind != "archive":
         if entry:
             match = next((row for row, row_entry in on_branch if not row_entry), None)
-            if match is not None and claim and not _claim_entry(match, entry):
-                match = None
+            if match is not None and claim:
+                # The agent's row before its version's, the order a bind takes them
+                # in; held until the caller's transaction ends.
+                _lock_definition(match.agent_definition_id)
+                if not _claim_entry(match, entry):
+                    match = None
+                elif claimed is not None:
+                    claimed.append(match.agent_version_id)
         elif len({row_entry for _, row_entry in on_branch}) == 1:
             match = on_branch[0][0]
     if match is None:
@@ -478,13 +590,15 @@ def existing_connected_agent(
     default_branch: Any = _UNSET,
     allow_network: bool = True,
     raise_on_uncached: bool = False,
+    claimed: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     """The agent already connected from this repository, folder and branch (or
     upload) and entry file in the workspace, with its first version. A blank branch
     is the repository's default one. From GitHub, a source naming no entry file is
     the one agent of its folder and branch, and an agent connected with no entry
     file stands for the first entry picked there; with ``claim`` that entry is
-    recorded on it, so another entry gets its own agent."""
+    recorded on it, so another entry gets its own agent, and the version whose row
+    was claimed is appended to ``claimed`` when one is given."""
     rows = _connected_rows(organization_id, workspace_id, source)
     subfolder, entry, ref = _picked(source, source)
     candidates = _subfolder_candidates(rows, subfolder)
@@ -507,6 +621,7 @@ def existing_connected_agent(
         ref=ref,
         default=default,
         claim=claim,
+        claimed=claimed,
     )
 
 
@@ -590,15 +705,26 @@ def connect_checked_source(
     queue_check: bool = True,
     source_fingerprint: str | None = None,
     project_selection: ProductionProjectSelection | None = None,
+    required_names: Iterable[str] | None = None,
+    found_checked: bool = False,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
-    instead. Without ``queue_check`` the version's check is left to the caller."""
+    instead. Without ``queue_check`` the version's check is left to the caller. With
+    ``found_checked`` a newly created agent is marked confirmed right away (used when
+    made by an environment build rather than connected on its own). A found agent's
+    project selection runs after the lock block, in a transaction of its own, never
+    while the agent's row is held."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
+    found = None
+    claimed: list[Any] = []
     while True:
+        # A retried attempt's claim was rolled back with it.
+        claimed.clear()
         try:
             with transaction.atomic():
                 advisory_xact_lock(
@@ -612,18 +738,10 @@ def connect_checked_source(
                     default_branch=default_branch,
                     allow_network=not can_retry_outside_lock,
                     raise_on_uncached=can_retry_outside_lock,
+                    claimed=claimed,
                 )
                 if found is not None:
-                    definition, version = found
-                    if project_selection is not None and project_selection.has_any:
-                        apply_production_project_selection(
-                            agent_definition=definition,
-                            selection=project_selection,
-                            workspace=workspace,
-                            user_id=user_id,
-                            existing_agent=True,
-                        )
-                    return Connected(definition, version, created=False)
+                    break
                 definition = AgentDefinition.no_workspace_objects.create(
                     organization=organization,
                     workspace=workspace,
@@ -631,6 +749,7 @@ def connect_checked_source(
                     agent_type=AgentDefinition.AgentTypeChoices.TEXT,
                     inbound=True,
                     description="",
+                    found_checked_at=timezone.now() if found_checked else None,
                 )
                 version = create_agent_version(
                     definition,
@@ -649,6 +768,8 @@ def connect_checked_source(
                     user=user if getattr(user, "pk", None) else None,
                     activate=queue_check,
                     source_fingerprint=source_fingerprint,
+                    required_names=required_names,
+                    required_choices=required_choices,
                 )
                 if project_selection is not None and project_selection.has_any:
                     apply_production_project_selection(
@@ -662,6 +783,23 @@ def connect_checked_source(
         except _DefaultBranchUncached:
             default_branch = _default_branch(organization.id, workspace_id, source)
             can_retry_outside_lock = False
+    if found is not None:
+        definition, version = found
+        if project_selection is not None and project_selection.has_any:
+            with transaction.atomic():
+                apply_production_project_selection(
+                    agent_definition=definition,
+                    selection=project_selection,
+                    workspace=workspace,
+                    user_id=user_id,
+                    existing_agent=True,
+                )
+        return Connected(
+            definition,
+            version,
+            created=False,
+            claimed=claimed[0] if claimed else None,
+        )
     logger.info(
         "agent_connect_created",
         agent_definition_id=str(definition.id),
@@ -673,6 +811,79 @@ def connect_checked_source(
     return Connected(definition, version, created=True)
 
 
+def _claimed_lookup(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> tuple[AgentDefinition, AgentVersion] | None:
+    """The agent already connected from this source, with the entry it names
+    recorded on an agent connected with none, in a transaction of its own under the
+    lock a build's claim of the source takes. GitHub is asked only outside it."""
+    default_branch = _warm_default_branch(organization_id, workspace_id, source)
+    can_retry_outside_lock = not connection.in_atomic_block
+    while True:
+        try:
+            with transaction.atomic():
+                advisory_xact_lock(
+                    connect_lock_name(organization_id, workspace_id, source)
+                )
+                return existing_connected_agent(
+                    organization_id,
+                    workspace_id,
+                    source,
+                    claim=True,
+                    default_branch=default_branch,
+                    allow_network=not can_retry_outside_lock,
+                    raise_on_uncached=can_retry_outside_lock,
+                )
+        except _DefaultBranchUncached:
+            default_branch = _default_branch(organization_id, workspace_id, source)
+            can_retry_outside_lock = False
+
+
+def claim_admitted_entry(
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping[str, Any],
+    definition_id: Any,
+    *,
+    default_branch: Any = _UNSET,
+) -> Any:
+    """Record the entry a build names on the connected agent its admission matched,
+    under the connect lock and the agent's row the caller holds; GitHub is never
+    asked. The version whose row was claimed, or None when the build names no entry
+    or the row records it already. Refused when the source no longer stands for
+    this agent, or when the claim did not land."""
+    from simulate.services.harness_agent_versions import _side_row
+
+    def removed() -> HostedHarnessError:
+        return HostedHarnessError(
+            "agent_not_found",
+            "The agent this build reuses was removed; build again",
+            status_code=409,
+        )
+
+    found = existing_connected_agent(
+        organization_id,
+        workspace_id,
+        source,
+        claim=False,
+        default_branch=default_branch,
+        allow_network=False,
+    )
+    if found is None or found[0].id != definition_id:
+        raise removed()
+    entry = str(source.get("entry") or "")
+    if not entry:
+        return None
+    row = _side_row(found[1].id)
+    if row is None:
+        raise removed()
+    if _picked(row.source or {}, row.agent_payload or {})[1]:
+        return None
+    if not _claim_entry(row, entry):
+        raise removed()
+    return row.agent_version_id
+
+
 def connect_agent(
     *,
     organization,
@@ -681,7 +892,10 @@ def connect_agent(
     source: Mapping[str, Any],
     name: str,
     env_values: Mapping[str, str] | None = None,
+    secret_files: list | None = None,
     project_selection: ProductionProjectSelection | None = None,
+    required_names: Iterable[str] | None = None,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
     reading. The same repository, folder and branch connected again answers the
@@ -693,7 +907,7 @@ def connect_agent(
     user_id = str(getattr(user, "pk", "") or "") or None
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, workspace_id, cleaned)
-    found = existing_connected_agent(organization.id, workspace_id, cleaned, claim=True)
+    found = _claimed_lookup(organization.id, workspace_id, cleaned)
     if found is not None:
         definition, version = found
         if project_selection is not None and project_selection.has_any:
@@ -720,22 +934,38 @@ def connect_agent(
         source=cleaned,
         name=name,
         secret_values=env_values,
+        secret_files=secret_files,
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
         project_selection=project_selection,
+        required_names=required_names,
+        required_choices=required_choices,
     )
+
+
+def has_bound_environment(definition_id: Any) -> bool:
+    """Whether an environment build has already been bound to any version of this
+    agent (including cancelled, failed or soft-deleted builds)."""
+    return HostedHarnessJob._base_manager.filter(
+        environment__isnull=True,
+        agent_version__agent_definition_id=definition_id,
+    ).exists()
 
 
 def found_check_required(definition: AgentDefinition) -> bool:
     """A code agent connected on its own is built or run only once someone confirmed
     what its first reading found. A Vapi, Retell, LiveKit or phone agent's
-    definition is read from its platform or entered by hand, so nothing waits."""
+    definition is read from its platform or entered by hand, so nothing waits. An
+    agent created by (or already bound to) an environment build also does not wait."""
     if definition.found_checked_at is not None:
         return False
-    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
+    has_code_connect = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_definition_id=definition.id,
         trigger=Trigger.CONNECT,
         source_kind__in=(SourceKind.GITHUB, SourceKind.ARCHIVE),
     ).exists()
+    if not has_code_connect:
+        return False
+    return not has_bound_environment(definition.id)
 
 
 def require_found_check(definition: AgentDefinition) -> None:

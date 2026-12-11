@@ -64,11 +64,19 @@ _SENSITIVE_ASSIGNMENT = re.compile(
         \s*[:=]\s*
         ["']?
     )
-    [^"',}\s]+
+    (?:(?<=")[^"\n]+|(?<=')[^'\n]+|[^"',}\s]+)
     """
 )
+_ENV_SECRET_ASSIGNMENT = re.compile(
+    r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)S?\s*=\s*[\"']?)"
+    r"(?:(?<=\")[^\"\n]+|(?<=')[^'\n]+|[^\s\"'=,;&][^\s\"',;&]*)"
+)
+_BASIC_AUTH = re.compile(
+    r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?basic\s+)[A-Za-z0-9+/=._~-]+"
+)
 _PRIVATE_KEY = re.compile(
-    r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----",
+    r"-----BEGIN [^-\n]*PRIVATE KEY-----"
+    r"(?:.*?-----END [^-\n]*PRIVATE KEY-----|[A-Za-z0-9+/=\s]*)",
     re.DOTALL,
 )
 _JWT_TOKEN = re.compile(
@@ -76,14 +84,12 @@ _JWT_TOKEN = re.compile(
 )
 _AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b")
 _PROVIDER_API_KEY = re.compile(
-    r"\b(?:fagi_ep_|sk-(?:proj-|live-|test-|ant-)?|pk_(?:live|test)_|rk_(?:live|test)_"
-    r"|gh[pousr]_|glpat-|xox[baprs]-|AIza)[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])"
+    r"\b(?:fagi_ep_|sk-(?:proj-|live-|test-|ant-)?|(?:sk|pk|rk)_(?:live|test)_"
+    r"|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|xapp-|whsec_|hf_|AIza)"
+    r"[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])"
 )
 _GENERIC_PK_KEY = re.compile(r"\bpk_[A-Za-z0-9_-]{20,}\b")
-_URL_CREDENTIALS = re.compile(
-    r"(?i)(\b(?:https?|postgres(?:ql)?|mysql|redis|rediss|amqp|amqps"
-    r"|mongodb(?:\+srv)?)://[^/\s:@]+:)[^@\s/]+(@)"
-)
+_URL_CREDENTIALS = re.compile(r"(?i)(\b[a-z][a-z0-9+.\-]{0,20}://[^/\s:@]+:)[^\s/]+(@)")
 _SCOPE_SEGMENT = re.compile(r"^[a-z0-9_-]{1,32}$")
 _AUTHORED_CUT = re.compile(r"\n(?=\[truncated after \d+ of \d+ bytes\]$)", re.MULTILINE)
 _CUT_TOKEN_LIMIT_CHARS = 4096
@@ -152,12 +158,22 @@ class SandboxDiagnostics:
     command_status: str | None
     exit_code: int | None
     authored_files: str = ""
+    changed: bool = True
 
 
 def redaction_values(
     values: Mapping[str, Any], *, extra: Iterable[str] = ()
 ) -> tuple[str, ...]:
+    from simulate.services.harness_credentials import decode_credential_file
+
     selected = [str(value) for value in values.values() if value]
+    for value in tuple(selected):
+        credential_file = decode_credential_file(value)
+        if credential_file is not None:
+            # Both launch-time and cache-miss diagnostics call this helper before
+            # mount_credential_files replaces the envelope with a private path.
+            text = credential_file[1].decode("utf-8", errors="replace")
+            selected.extend((text, text.strip()))
     selected.extend(str(value) for value in extra if value)
     return tuple(selected)
 
@@ -225,12 +241,14 @@ def _redact(text: str, secret_fragments: Iterable[str]) -> str:
         redacted = redacted.replace(secret, "[REDACTED]")
     redacted = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", redacted)
     redacted = _URL_CREDENTIALS.sub(r"\1[REDACTED]\2", redacted)
+    redacted = _BASIC_AUTH.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)
     redacted = _QUERY_TOKEN.sub(r"\1[REDACTED]", redacted)
     redacted = _JWT_TOKEN.sub("[REDACTED]", redacted)
     redacted = _AWS_ACCESS_KEY.sub("[REDACTED]", redacted)
     redacted = _PROVIDER_API_KEY.sub("[REDACTED]", redacted)
     redacted = _GENERIC_PK_KEY.sub("[REDACTED]", redacted)
+    redacted = _ENV_SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", redacted)
     return _SENSITIVE_ASSIGNMENT.sub(r"\1[REDACTED]", redacted)
 
 
@@ -301,6 +319,7 @@ def poll_sandbox_diagnostics(
     command: Any | None = None,
     final: bool = False,
     secret_values: Iterable[str] = (),
+    include_authored_files: bool = True,
 ) -> SandboxDiagnostics:
     """Poll one sandbox and persist its latest secret-safe diagnostics snapshot.
 
@@ -349,7 +368,10 @@ def poll_sandbox_diagnostics(
     authored_files = ""
     # A sandbox that just failed the process-log exec would most likely fail this one too;
     # skipping it keeps an outage from adding another 30 s wait before cleanup.
-    if not any(error.startswith("processes:") for error in errors):
+    # Simulation-only runs do not author files; their suite lives in the environment archive.
+    if include_authored_files and not any(
+        error.startswith("processes:") for error in errors
+    ):
         try:
             result = sandbox.process.exec(_authored_files_command(), timeout=30)
             authored_files = str(getattr(result, "result", "") or "")
@@ -374,15 +396,15 @@ def poll_sandbox_diagnostics(
         exit_code=exit_code,
         authored_files=authored_files,
     )
-    captured_at = timezone.now()
-    document = {
+    from django.db import transaction
+
+    content_payload = {
         "schema_version": "futureagi.harness-diagnostics.v1",
         "job_id": str(attempt.job_id),
         "attempt_id": str(attempt.id),
         "attempt_number": attempt.attempt_number,
         "sandbox_id": str(attempt.provider_ref or ""),
         "snapshot_name": str(attempt.snapshot_name or ""),
-        "captured_at": captured_at.isoformat(),
         "final": final,
         "command_status": capture.command_status,
         "exit_code": capture.exit_code,
@@ -390,6 +412,34 @@ def poll_sandbox_diagnostics(
         "entrypoint_log": capture.entrypoint_log,
         "process_logs": capture.process_logs,
         "authored_files": capture.authored_files,
+    }
+    content_sha256 = hashlib.sha256(
+        json.dumps(content_payload, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+    prior_content_sha256 = (attempt.sandbox_runtime or {}).get(
+        "diagnostics_content_sha256"
+    )
+    if (
+        not final
+        and bool(attempt.diagnostics_object_key)
+        and not str(attempt.diagnostics_error or "").startswith("storage:")
+        and prior_content_sha256 == content_sha256
+    ):
+        return SandboxDiagnostics(
+            entrypoint_log=capture.entrypoint_log,
+            process_logs=capture.process_logs,
+            command_status=capture.command_status,
+            exit_code=capture.exit_code,
+            authored_files=capture.authored_files,
+            changed=False,
+        )
+
+    captured_at = timezone.now()
+    document = {
+        **content_payload,
+        "captured_at": captured_at.isoformat(),
     }
     body = gzip.compress(
         json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8"),
@@ -414,25 +464,49 @@ def poll_sandbox_diagnostics(
         attempt.diagnostics_error = f"storage:{type(exc).__name__}"
         attempt.save(update_fields=["diagnostics_error", "updated_at"])
         logger.exception("could not persist sandbox diagnostics attempt=%s", attempt.id)
-        return capture
+        return SandboxDiagnostics(
+            entrypoint_log=capture.entrypoint_log,
+            process_logs=capture.process_logs,
+            command_status=capture.command_status,
+            exit_code=capture.exit_code,
+            authored_files=capture.authored_files,
+            changed=False,
+        )
 
-    attempt.diagnostics_object_key = object_key
-    attempt.diagnostics_sha256 = digest
-    attempt.diagnostics_size = len(body)
-    attempt.diagnostics_captured_at = captured_at
-    attempt.diagnostics_final = final
-    attempt.diagnostics_error = ",".join(errors)[:500]
-    attempt.save(
-        update_fields=[
-            "diagnostics_object_key",
-            "diagnostics_sha256",
-            "diagnostics_size",
-            "diagnostics_captured_at",
-            "diagnostics_final",
-            "diagnostics_error",
-            "updated_at",
-        ]
-    )
+    diagnostics_error = ",".join(errors)[:500]
+    with transaction.atomic():
+        locked = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
+        runtime = dict(locked.sandbox_runtime or {})
+        runtime["diagnostics_content_sha256"] = content_sha256
+        locked.diagnostics_object_key = object_key
+        locked.diagnostics_sha256 = digest
+        locked.diagnostics_size = len(body)
+        locked.diagnostics_captured_at = captured_at
+        locked.diagnostics_final = final
+        locked.diagnostics_error = diagnostics_error
+        locked.sandbox_runtime = runtime
+        locked.save(
+            update_fields=[
+                "diagnostics_object_key",
+                "diagnostics_sha256",
+                "diagnostics_size",
+                "diagnostics_captured_at",
+                "diagnostics_final",
+                "diagnostics_error",
+                "sandbox_runtime",
+                "updated_at",
+            ]
+        )
+
+    attempt.diagnostics_object_key = locked.diagnostics_object_key
+    attempt.diagnostics_sha256 = locked.diagnostics_sha256
+    attempt.diagnostics_size = locked.diagnostics_size
+    attempt.diagnostics_captured_at = locked.diagnostics_captured_at
+    attempt.diagnostics_final = locked.diagnostics_final
+    attempt.diagnostics_error = locked.diagnostics_error
+    attempt.sandbox_runtime = locked.sandbox_runtime
     return capture
 
 

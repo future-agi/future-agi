@@ -15,21 +15,48 @@ const PAGE_LINES = {
   retell: "Add your Retell AI API key and the agent · Voice and chat",
 };
 
-// The SDK frameworks traceAI instruments, none connectable from here yet:
-// the build drawer's list without its setup, so they show as Soon.
-export const SOON_FRAMEWORKS = FRAMEWORK_ITEMS.map(
-  ({ setup: _setup, ...item }) => item,
-);
+const LIVE_FRAMEWORK_ORDER = [
+  "fw-langgraph",
+  "fw-langchain",
+  "fw-openai-agents",
+  "fw-crewai",
+  "fw-claude-agent-sdk",
+  "fw-livekit-agents",
+  "fw-google-adk",
+  "fw-pydantic-ai",
+  "fw-deepagents",
+];
+
+export const LIVE_FRAMEWORK_IDS = new Set(LIVE_FRAMEWORK_ORDER);
+
+const frameworkById = new Map(FRAMEWORK_ITEMS.map((item) => [item.id, item]));
+
+export const LIVE_FRAMEWORKS = LIVE_FRAMEWORK_ORDER.map((id) => {
+  const item = frameworkById.get(id);
+  if (!item) {
+    throw new Error(`Unknown live framework id: ${id}`);
+  }
+  return {
+    ...item,
+    setup: { panel: "repo" },
+    next: "Connect via GitHub",
+  };
+});
+
+export const COMING_SOON_FRAMEWORKS = FRAMEWORK_ITEMS.filter(
+  (item) => !LIVE_FRAMEWORK_IDS.has(item.id),
+).map(({ setup: _setup, ...item }) => item);
 
 /**
- * The ways in on the New agent page: the build drawer's live ones, plus the
- * SDK frameworks that aren't connectable yet.
+ * The ways in on the New agent page: the build drawer's live ones, plus
+ * supported and coming-soon SDK frameworks.
  */
 export const AGENT_CONNECT_ITEMS = [
   ...CATALOG_ITEMS.map((item) =>
     PAGE_LINES[item.id] ? { ...item, next: PAGE_LINES[item.id] } : item,
   ),
-  ...SOON_FRAMEWORKS,
+  ...LIVE_FRAMEWORKS,
+  ...COMING_SOON_FRAMEWORKS,
 ];
 
 export const connectItemOf = (id) =>

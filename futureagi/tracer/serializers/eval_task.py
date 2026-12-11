@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JsonValueField
@@ -42,6 +43,21 @@ EVAL_TASK_LIST_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_LIST_DEFAULT_PAGE_SIZE
 EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE = (
     settings.EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE
 )
+EVAL_TASK_USAGE_MAX_RANGE = timedelta(days=366)
+# A DST rollback can add two elapsed hours between the picker's local midnights.
+EVAL_TASK_USAGE_DST_ALLOWANCE = timedelta(hours=2)
+
+
+def _in_sent_offset(raw, value):
+    """Return ``value`` in the UTC offset its client wrote, if it wrote one.
+
+    ``DateTimeField`` converts aware input to the server timezone, so the
+    offset is read back from the raw input.
+    """
+    sent = parse_datetime(raw) if isinstance(raw, str) else raw
+    if not isinstance(sent, datetime) or sent.utcoffset() is None:
+        return value
+    return value.astimezone(sent.tzinfo)
 
 
 class PageSizeQuerySerializer(serializers.Serializer):
@@ -110,7 +126,7 @@ class EvalTaskUsageQuerySerializer(StrictInputSerializer):
         if (
             start_date is not None
             and end_date is not None
-            and end_date - start_date > timedelta(days=366)
+            and not self._within_max_range(start_date, end_date)
         ):
             raise serializers.ValidationError(
                 "Evaluation usage date range cannot exceed 366 days."
@@ -123,6 +139,27 @@ class EvalTaskUsageQuerySerializer(StrictInputSerializer):
                 )
             attrs["page_size"] = legacy_limit
         return attrs
+
+    def _within_max_range(self, start_date, end_date):
+        """Whether ``[start_date, end_date)`` covers at most 366 calendar dates.
+
+        Each bound's date is read in the UTC offset it was sent with, so a pick
+        of 366 local dates passes whatever the offsets of its endpoints. Bounds
+        sent in one offset (the web app sends both in UTC) cannot show a clock
+        change between the picker's local midnights, so those also pass when
+        the elapsed time fits 366 days plus the clock-change allowance.
+        """
+        local_start = _in_sent_offset(self.initial_data.get("start_date"), start_date)
+        local_end = _in_sent_offset(self.initial_data.get("end_date"), end_date)
+        last_date = (local_end - timedelta(microseconds=1)).date()
+        calendar_dates = (last_date - local_start.date()).days + 1
+        if calendar_dates <= EVAL_TASK_USAGE_MAX_RANGE.days:
+            return True
+        return (
+            local_start.utcoffset() == local_end.utcoffset()
+            and end_date - start_date
+            <= EVAL_TASK_USAGE_MAX_RANGE + EVAL_TASK_USAGE_DST_ALLOWANCE
+        )
 
 
 class EvalTaskUsageStatsSerializer(serializers.Serializer):

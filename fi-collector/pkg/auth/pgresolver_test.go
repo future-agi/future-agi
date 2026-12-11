@@ -427,6 +427,10 @@ func TestEnsureSimulationProject(t *testing.T) {
 			row.Workspace == nil || *row.Workspace != ownWS {
 			t.Fatalf("row = %+v", row)
 		}
+		// Routing stamps the type the call returns, not the stored row's.
+		if got.TraceType != row.TraceType {
+			t.Fatalf("returned trace type %q, stored %q", got.TraceType, row.TraceType)
+		}
 	})
 
 	t.Run("is idempotent", func(t *testing.T) {
@@ -438,6 +442,10 @@ func TestEnsureSimulationProject(t *testing.T) {
 		second, err := r.EnsureSimulationProject(ctx, org, agent)
 		if err != nil || second.Created || second.ID != first.ID {
 			t.Fatalf("second = %+v, %v", second, err)
+		}
+		// Both the create and the lookup of the existing row return its type.
+		if row := f.projectOf(agent); first.TraceType != row.TraceType || second.TraceType != row.TraceType {
+			t.Fatalf("returned trace types %q, %q; stored %q", first.TraceType, second.TraceType, row.TraceType)
 		}
 		if n := f.count(`SELECT count(*) FROM tracer_project WHERE simulation_agent_id = $1`, agent); n != 1 {
 			t.Fatalf("%d rows", n)

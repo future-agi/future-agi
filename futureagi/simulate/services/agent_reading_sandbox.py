@@ -63,6 +63,7 @@ from simulate.services.hosted_sandbox import (
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
+from simulate.services.reading_archive import scope_archive_to_subfolder
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
 logger = structlog.get_logger(__name__)
@@ -119,6 +120,7 @@ class ReadOutcome:
     retryable: bool = False
     spend: dict[str, Any] | None = None
     commit_sha: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -185,12 +187,15 @@ def _sandbox(
     job_document: Mapping[str, Any],
     labels,
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
 ):
     """A sandbox with the source and job document in place, deleted on the way out."""
     provider = _provider()
     spec, env, material, timeout = _launch_spec(provider, labels)
     sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
     try:
+        if on_created is not None:
+            on_created(sandbox)
         sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
         sandbox.fs.upload_file(
             json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
@@ -250,10 +255,11 @@ def run_reading(
     labels: dict[str, str],
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
-    with _sandbox(source_archive, job_document, labels, files) as (
+    with _sandbox(source_archive, job_document, labels, files, on_created) as (
         sandbox,
         env,
         timeout,
@@ -567,6 +573,9 @@ def read_version(
         version_source(runtime),
         label=str(version_id),
     )
+    subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+    if subfolder:
+        source_archive = scope_archive_to_subfolder(source_archive, subfolder)
     labels = {
         "futureagi.agent_version": str(version_id),
         "futureagi.reading": "agent",
@@ -597,6 +606,7 @@ def read_version(
             message=str(failure["message"])[:2000],
             retryable=bool(failure["retryable"]),
             spend=spend,
+            details=dict(failure.get("details") or {}),
         )
     return _store_reading(
         runtime, definition, agent, contract, spend, document_only=document_only
@@ -764,6 +774,10 @@ def read_version_contract(
         label=str(version_id),
     )
     source = job_document["source"]
+    if not hosted and source.get("subfolder"):
+        source_archive = scope_archive_to_subfolder(
+            source_archive, str(source["subfolder"])
+        )
     if commit_sha and source["kind"] == "github" and not source.get("commit_sha"):
         job_document["source"] = {**source, "commit_sha": commit_sha}
 
@@ -796,6 +810,7 @@ def read_version_contract(
             message=str(failure["message"])[:2000],
             retryable=bool(failure["retryable"]),
             spend=spend,
+            details=dict(failure.get("details") or {}),
         )
     outcome = _store_contract_reading(
         runtime, runtime.agent_definition, agent, contract, spend
@@ -1078,9 +1093,11 @@ def scan_source(scan_id: UUID | str) -> None:
     scan = AgentScan.no_workspace_objects.select_related("organization").get(id=scan_id)
     if scan.status not in (AgentScan.Status.PENDING, AgentScan.Status.RUNNING):
         return
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
-        status=AgentScan.Status.RUNNING, started_at=timezone.now()
-    )
+    if not AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(status=AgentScan.Status.RUNNING, started_at=timezone.now()):
+        return
     try:
         require_harness_authoring(str(scan.organization_id))
         source = dict(scan.source or {})
@@ -1126,14 +1143,28 @@ def scan_source(scan_id: UUID | str) -> None:
             return _crashed(run), None, _spend(run.sandbox)
         return None, found.scan, _spend(run.sandbox)
 
+    def keep_sandbox_id(sandbox) -> None:
+        kept = AgentScan.no_workspace_objects.filter(
+            id=scan.id, status=AgentScan.Status.RUNNING
+        ).update(source={**source, SCAN_SANDBOX_KEY: str(sandbox.id)})
+        if not kept:
+            raise ScanStopped(str(scan.id))
+
     job_document = scan_job_document(scan)
-    failure, report, spend = run_reading(
-        source_archive,
-        job_document,
-        args=SCAN_ARGS,
-        labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
-        collect=collect,
-    )
+    try:
+        failure, report, spend = run_reading(
+            source_archive,
+            job_document,
+            args=SCAN_ARGS,
+            labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
+            collect=collect,
+            on_created=keep_sandbox_id,
+        )
+    except Exception:
+        if _scan_stopped(scan.id):
+            logger.info("agent_scan_stopped_while_reading", scan_id=str(scan.id))
+            return
+        raise
     diagnostics_meta = captured_diagnostics[0]
     if spend:
         try:
@@ -1170,6 +1201,64 @@ def scan_source(scan_id: UUID | str) -> None:
 
 SCAN_UNAVAILABLE = "scan_unavailable"
 SCAN_TIMED_OUT = "scan_timed_out"
+SCAN_STOPPED = "scan_stopped"
+SCAN_SANDBOX_KEY = "sandbox_id"
+
+
+class ScanStopped(Exception):
+    """The scan was stopped while its sandbox was starting."""
+
+
+def _scan_stopped(scan_id: UUID | str) -> bool:
+    return not AgentScan.no_workspace_objects.filter(
+        id=scan_id, status=AgentScan.Status.RUNNING
+    ).exists()
+
+
+def stop_scan(scan: AgentScan) -> bool:
+    """Stop a scan still looking, and delete its sandbox if one is up. A finished
+    scan is left alone. Returns whether this call stopped it."""
+    now = timezone.now()
+    stopped = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
+        status=AgentScan.Status.FAILED,
+        failure={
+            "domain": "environment",
+            "stage": "reading",
+            "code": SCAN_STOPPED,
+            "message": "This scan was stopped.",
+            "retryable": True,
+            "details": {},
+        },
+        finished_at=now,
+        updated_at=now,
+    )
+    if not stopped:
+        return False
+    source = (
+        AgentScan.no_workspace_objects.filter(id=scan.id)
+        .values_list("source", flat=True)
+        .first()
+        or {}
+    )
+    sandbox_id = str(source.get(SCAN_SANDBOX_KEY) or "")
+    logger.info("agent_scan_stopped", scan_id=str(scan.id), sandbox=sandbox_id or None)
+    if sandbox_id:
+        try:
+            provider = _provider()
+            provider.delete(
+                provider.get(sandbox_id, request_timeout=30), timeout=30, wait=False
+            )
+        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+            logger.warning(
+                "agent_scan_sandbox_not_deleted",
+                scan_id=str(scan.id),
+                sandbox=sandbox_id,
+                exc_info=True,
+            )
+    return True
 
 
 def fail_scan(
@@ -1237,13 +1326,18 @@ def _platform_failure(exc: HostedHarnessError) -> dict[str, Any]:
 
 
 def _finish_scan(scan: AgentScan, status: str, *, report=None, failure=None) -> None:
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
+    finished = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
         status=status,
         report=report,
         failure=failure,
         finished_at=timezone.now(),
         updated_at=timezone.now(),
     )
+    if not finished:
+        return
     logger.info(
         "agent_scan_finished",
         scan_id=str(scan.id),

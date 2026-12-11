@@ -3,8 +3,8 @@
 
     service_receipt.py OUT.json
 
-Run in futureagi after the compose health gate and before any pytest. The
-services use floating tags (postgres:16-alpine, redis:7-alpine,
+Run in futureagi after the compose health gate and before any pytest. Some
+services use floating tags (redis:7-alpine,
 clickhouse/clickhouse-server:25.3-alpine), so the tag alone does not say what
 a run tested against. key.sh already hashes the running image IDs into the
 migrated-DB key, which is in receipt.json and must agree across shards, but a
@@ -207,8 +207,13 @@ def collect(reader):
         },
         "services": {},
     }
-    names = reader.run((*COMPOSE, "config", "--services"), "compose services")
-    for service in sorted((names or "").split()):
+    requested = os.environ.get("SERVICES", "").split()
+    if requested:
+        service_names = sorted(set(requested))
+    else:
+        names = reader.run((*COMPOSE, "config", "--services"), "compose services")
+        service_names = sorted((names or "").split())
+    for service in service_names:
         receipt["services"][service] = service_entry(reader, service)
     return receipt
 

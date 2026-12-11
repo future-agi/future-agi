@@ -15,6 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
+import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { insightsKeys, patchConfig } from "./insightsApi";
 import { formatCount } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
@@ -131,6 +132,7 @@ export default function EditDrawer({
   const busy = saving.state.status === "busy";
   return (
     <Drawer
+      {...INSIGHTS_REPLAY_BLOCK_PROPS}
       anchor="right"
       open={open}
       onClose={onClose}

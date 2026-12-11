@@ -66,11 +66,9 @@ class HostUpdateAuthentication(APIKeyAuthentication):
             GET=request.GET if scope is not None else {},
             auth_scope=scope,
         )
-        request.organization = self._resolve_organization(selection, user)
-        request.workspace = None
-        set_workspace_context(
-            workspace=None, organization=request.organization, user=user
-        )
+        organization = self._resolve_organization(selection, user)
+        self._bind_request_scope(request, organization=organization, workspace=None)
+        set_workspace_context(workspace=None, organization=organization, user=user)
 
 
 class CanReadHostUpdateStatus(BasePermission):

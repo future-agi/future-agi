@@ -36,8 +36,7 @@ from typing import Any
 import structlog
 from django.http import HttpRequest, HttpResponse
 
-from tfc.utils.client_ip import get_client_ip as resolve_client_ip
-from tfc.utils.client_ip import trusted_proxies_configured
+from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 
 from .context import set_request_context, set_user_context
@@ -72,11 +71,36 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # A coding agent's attempt carries the agent's source tree, refused by size before
     # the view reads it.
     "/simulate/api/agent-fix-runs/coding-agent-attempts/",
+    # The recording view streams the file; do not read the multipart body here.
+    "/simulate/api/alk-simulate/call-executions/*/recording/",
     # A Langfuse ingestion batch carries the raw trace input and output.
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # A bulk span create carries every span's raw content, before PII redaction.
+    "/tracer/observation-span/bulk_create/",
+    # A bulk trace create carries each trace's raw input, output and metadata.
+    "/tracer/trace/bulk_create/",
+    # An agent step's detail carries its raw port payloads and error message,
+    # and is polled while the step runs.
+    "/agent-playground/executions/*/nodes/",
 )
+# Collection paths whose bodies are never recorded, matched as the path itself
+# only: the list and query actions routed below each one are still recorded.
+# Their detail routes are covered by method below (SENSITIVE_UPDATE_BODY_PATHS),
+# so a detail read and every action keep their bodies.
+SENSITIVE_BODY_EXACT_PATHS = (
+    # A REST span create carries the span's raw input, output and metadata.
+    "/tracer/observation-span/",
+    # A REST trace create carries the trace's raw input, output and metadata.
+    "/tracer/trace/",
+)
+UPDATE_METHODS = frozenset({"PUT", "PATCH"})
+# Match the router's decoded path segment, including escaped '?' and '#'.
+ANY_ID_SEGMENT = r"[^/.]+"
+# A segment a UUID primary key accepts: 32 hex digits, with any hyphens, braces
+# or "urn:"/"uuid:" prefix that uuid.UUID ignores. No action name has this shape.
+UUID_ID_SEGMENT = r"(?i:(?:[{}-]|urn:|uuid:)*(?:[0-9a-f](?:[{}-]|urn:|uuid:)*){32})"
 
 
 def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
@@ -88,15 +112,63 @@ def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
     return re.compile(stem + r"(?:[/.?#]|$)")
 
 
-# The prefixes as patterns: ``match`` a path, ``search`` a full URL.
+def sensitive_exact_path_pattern(path: str) -> re.Pattern[str]:
+    """``path`` as a pattern for that path alone, never a path below it. Its
+    routed forms are covered as for a prefix: with or without the trailing slash,
+    with a format suffix such as ".json", and before a query."""
+    stem = re.escape(path.rstrip("/"))
+    return re.compile(stem + r"(?:\.[a-z0-9]+)?/?(?:[?#]|$)")
+
+
+def sensitive_detail_path_pattern(collection: str, segment: str) -> re.Pattern[str]:
+    """The detail path below ``collection``: one id matching the ``segment``
+    pattern and nothing after it, in the routed forms an exact path has."""
+    stem = "(?P<collection>" + re.escape(collection.rstrip("/")) + ")/" + segment
+    return re.compile(stem + r"(?:\.[a-z0-9]+)?/?(?:[?#]|$)")
+
+
+# Both as patterns: ``match`` a path, ``search`` a full URL.
 SENSITIVE_BODY_PATHS = tuple(
     sensitive_path_pattern(prefix) for prefix in SENSITIVE_BODY_PATH_PREFIXES
+) + tuple(sensitive_exact_path_pattern(path) for path in SENSITIVE_BODY_EXACT_PATHS)
+# Detail routes whose bodies are never recorded for the listed methods only:
+# (methods, pattern). A detail read keeps its own capture rules.
+SENSITIVE_UPDATE_BODY_PATHS = (
+    # A span update carries the span's raw input, output and metadata. A span id
+    # is free text, so any segment counts; no span action takes PUT or PATCH.
+    (
+        UPDATE_METHODS,
+        sensitive_detail_path_pattern("/tracer/observation-span/", ANY_ID_SEGMENT),
+    ),
+    # A trace update carries the trace's raw input, output and metadata.
+    (UPDATE_METHODS, sensitive_detail_path_pattern("/tracer/trace/", UUID_ID_SEGMENT)),
 )
 
 
-def is_sensitive_body_path(path: str) -> bool:
-    """Whether a request to ``path`` must never have its body recorded."""
-    return any(pattern.match(path) for pattern in SENSITIVE_BODY_PATHS)
+def sensitive_body_patterns(method: str | None = None) -> tuple[re.Pattern[str], ...]:
+    """The patterns that apply to a request with ``method``. An unknown method
+    (``None``) gets every pattern, the method-bound ones included."""
+    verb = method.upper() if method is not None else None
+    return SENSITIVE_BODY_PATHS + tuple(
+        pattern
+        for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS
+        if verb is None or verb in methods
+    )
+
+
+def is_sensitive_body_path(path: str, method: str | None = None) -> bool:
+    """Whether a ``method`` request to ``path`` must never have its body recorded.
+    Without a method, a path that is sensitive for any method counts."""
+    return any(pattern.match(path) for pattern in sensitive_body_patterns(method))
+
+
+def recorded_path(request: HttpRequest) -> str:
+    """Path for telemetry and request logs, without detail IDs on updates."""
+    for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS:
+        if request.method in methods and (match := pattern.match(request.path_info)):
+            prefix = request.META.get("SCRIPT_NAME", "").rstrip("/")
+            return f"{prefix}{match['collection']}/:id/"
+    return request.path
 
 
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
@@ -236,7 +308,7 @@ class OTelContextMiddleware:
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=redact_token_path(request.path),
+            http_path=redact_token_path(recorded_path(request)),
             client_ip=self._get_client_ip(request),
         )
 
@@ -276,11 +348,11 @@ class OTelContextMiddleware:
         """Capture request details in span."""
         try:
             # Route/path, with a link token in the path shown as "[token]".
-            path = redact_token_path(request.path)
+            path = redact_token_path(recorded_path(request))
             span.set_attribute("http.route", path)
             # Without the query: it can hold a signed link token (unsubscribe
             # links). The masked parameters are recorded just below.
-            url: str = redact_token_path(request.build_absolute_uri(request.path))
+            url: str = redact_token_path(request.build_absolute_uri(path))
             span.set_attribute("http.url", url)
 
             # Query parameters (masked)
@@ -293,10 +365,11 @@ class OTelContextMiddleware:
             if headers:
                 span.set_attribute("http.request.headers", _safe_json(headers))
 
-            # Request body
+            # Request body; the route-relative path, so a deployment mounted
+            # under a script prefix is matched too.
             if (
                 self.capture_request_body
-                and not is_sensitive_body_path(request.path)
+                and not is_sensitive_body_path(request.path_info, request.method)
                 and request.body
             ):
                 self._capture_request_body(span, request)
@@ -358,11 +431,12 @@ class OTelContextMiddleware:
             self._capture_user_context(span, request)
 
             # Response body; a sensitive path's error can echo its request.
+            # Matched on the route-relative path, as for the request body.
             is_error = response.status_code >= 400
             should_capture = (
                 self.capture_response_body
                 or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path)
+            ) and not is_sensitive_body_path(request.path_info, request.method)
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)
@@ -455,14 +529,8 @@ class OTelContextMiddleware:
 
         return headers
 
-    def _get_client_ip(self, request: HttpRequest) -> str | None:
-        """Get client IP, handling proxies."""
-        if trusted_proxies_configured():
-            return str(resolve_client_ip(request)[0])
-        x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-        if x_forwarded:
-            return x_forwarded.split(",")[0].strip()
-        return request.META.get("HTTP_X_REAL_IP") or request.META.get("REMOTE_ADDR")
+    def _get_client_ip(self, request: HttpRequest) -> str:
+        return str(get_client_ip(request)[0])
 
 
-__all__ = ["OTelContextMiddleware"]
+__all__ = ["OTelContextMiddleware", "recorded_path"]

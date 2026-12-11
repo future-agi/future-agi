@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -57,6 +58,10 @@ func (u *dialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case r.URL.Path == "/v1/embeddings":
+		fmt.Fprint(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.5]}]}`)
+	case r.URL.Path == "/v1/messages/count_tokens":
+		fmt.Fprint(w, `{"input_tokens":1}`)
 	case r.URL.Path == "/v1/chat/completions" && stream:
 		sse(`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{"content":`+string(text)+`}}]}`,
 			`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`,
@@ -158,6 +163,46 @@ func TestInputGuardrailBlocksOnEveryRoute(t *testing.T) {
 					t.Fatalf("clean prompt: status %d, upstream calls %d; want 200 and one: %s", w.Code, up.served(), w.Body.String())
 				}
 			})
+		}
+	}
+}
+
+func TestNativeGenAIRefusesUninspectableToolSchema(t *testing.T) {
+	up := &dialectUpstream{reply: "ok"}
+	upstream := httptest.NewServer(up)
+	defer upstream.Close()
+	org := &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{
+		"keyword-blocklist": {Enabled: true, Action: "block", ConfidenceThreshold: .5},
+	}}
+	srv, _ := runtimePolicyServer(t, upstream.URL, org, map[string]guardrails.Guardrail{
+		"keyword-blocklist": blocklist.New(map[string]interface{}{"words": []interface{}{"fixtureword"}}),
+	})
+	for _, action := range []string{"generateContent", "streamGenerateContent"} {
+		for _, tc := range []struct {
+			text, params string
+			status       int
+		}{
+			{"fixtureword", `{"type":"OBJECT"}`, http.StatusForbidden}, // control: the org rule blocks the text
+			{"fixtureword", `42`, http.StatusBadRequest},               // the parameters are not a schema object
+			// Valid native fields the canonical conversion does not list are
+			// forwarded unchanged, as the body always was.
+			{"hello", `{"type":"OBJECT","properties":{"n":{"type":"INTEGER","format":"int32"}}}`, http.StatusOK},
+			{"hello", `{"type":"OBJECT","properties":{"a":{"type":"STRING"},"b":{"type":"STRING"}},"propertyOrdering":["b","a"]}`, http.StatusOK},
+		} {
+			before := up.served()
+			body := `{"contents":[{"role":"user","parts":[{"text":"` + tc.text + `"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":` + tc.params + `}]}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3.8-flash:"+action, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			wantCalls := 0
+			if tc.status == http.StatusOK {
+				wantCalls = 1
+			}
+			if calls := up.served() - before; w.Code != tc.status || calls != wantCalls {
+				t.Fatalf("%s %s: status %d, upstream calls %d; want %d and %d calls: %s", action, tc.params, w.Code, calls, tc.status, wantCalls, w.Body.String())
+			}
 		}
 	}
 }

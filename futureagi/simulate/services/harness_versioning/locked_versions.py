@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, TypedDict
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import structlog
 from django.db import transaction
@@ -60,6 +60,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     ResolvedPins,
     grades_nothing,
+    has_sub_goal_catalogue,
     resolve_run_pins,
     sub_goal_catalogue,
 )
@@ -171,11 +172,13 @@ def scorable_tasks(
     ones a run can't play: ``blocked`` holds their keys as the suite documents give
     them. Both versions are immutable, so neither is this. Only the keys read leave
     the database."""
-    catalogue = sub_goal_catalogue(
+    raw_sub_goals = (
         HarnessEnvironmentVersion._base_manager.filter(id=environment_version_id)
         .values_list("documents__sub_goals", flat=True)
         .first()
     )
+    catalogue = sub_goal_catalogue(raw_sub_goals)
+    has_catalogue = has_sub_goal_catalogue(raw_sub_goals)
     members = list(
         HarnessSuiteMember.no_workspace_objects.filter(
             suite_version_id=suite_version_id
@@ -193,7 +196,8 @@ def scorable_tasks(
     return [
         Task(scenario_id, key, _category(use_case))
         for scenario_id, key, _, use_case, sub_goals in members
-        if not grades_nothing(sub_goals, catalogue) and scenario_id not in excluded
+        if not grades_nothing(sub_goals, catalogue, has_catalogue=has_catalogue)
+        and scenario_id not in excluded
     ]
 
 
@@ -208,8 +212,9 @@ def _blocked_members(
     keys = {registration_key(key) for _, key, _ in members}
     excluded: set[UUID] = set()
     for scenario_id, key, name in members:
+        by_key = registration_key(key)
         by_name = registration_key(name)
-        if registration_key(key) in blocked or (
+        if (by_key and by_key in blocked) or (
             by_name and by_name in blocked and by_name not in keys
         ):
             excluded.add(scenario_id)
@@ -681,6 +686,34 @@ def _ready_plan(
     )
 
 
+_ADD_SCENARIOS_CAP = 50
+
+
+def _add_scenarios_needed(tasks: list[Task], seed: str) -> int | None:
+    """Smallest number of train-eligible scenarios to add so the real planner yields
+    at least ``MIN_TEST_TASKS`` test tasks, capped at ``_ADD_SCENARIOS_CAP``."""
+    assigned = _assigned(tasks)
+    chosen = _chosen(tasks, assigned)
+    placeholders: list[Task] = []
+    for k in range(1, _ADD_SCENARIOS_CAP + 1):
+        placeholders.append(
+            Task(
+                uuid5(NAMESPACE_URL, f"rl-add-scenarios-placeholder:{k}"),
+                f"__placeholder_{k}",
+                "",
+            )
+        )
+        plan = plan_splits(tasks + placeholders, assigned, seed)
+        if chosen:
+            splits = {**plan.splits, **chosen}
+            test_count = list(splits.values()).count(TaskSplit.TEST)
+        else:
+            test_count = plan.test
+        if test_count >= MIN_TEST_TASKS:
+            return k
+    return None
+
+
 def _plan_lock(
     job: HostedHarnessJob, pair: DefaultPair | None
 ) -> tuple[SplitPlan, ReadyLine | None]:
@@ -746,14 +779,24 @@ def _plan_lock(
             f" with this agent, and a test split needs at least {MIN_TEST_TASKS}, so it"
             " can't be locked.",
             status_code=422,
-            details={"train": plan.train, "test": plan.test},
+            details={
+                "train": plan.train,
+                "test": plan.test,
+                "min_test_tasks": MIN_TEST_TASKS,
+            },
         )
     if plan.test < MIN_TEST_TASKS:
         raise HostedHarnessError(
             "lock_too_few_test",
             f"Add scenarios to lock: a test split needs at least {MIN_TEST_TASKS}.",
             status_code=422,
-            details={"train": plan.train, "test": plan.test},
+            details={
+                "train": plan.train,
+                "test": plan.test,
+                "min_test_tasks": MIN_TEST_TASKS,
+                "runnable": len(tasks),
+                "add_scenarios": _add_scenarios_needed(tasks, str(job.id)),
+            },
         )
     if plan.train == 0:
         raise HostedHarnessError(
@@ -798,6 +841,7 @@ def lock_version(
             # The pair the caller saw, which the checks above proved is the default.
             environment_version_id=environment_version_id,
             suite_version_id=suite_version_id,
+            agent_version_id=locked.agent_version_id,
             label=_next_label(locked, now),
             locked_at=now,
             locked_by=user if getattr(user, "is_authenticated", False) else None,

@@ -56,6 +56,93 @@ def test_body_is_sent_to_the_checked_address(pinned_pool, method):
     assert response.content == b'{"id": 7}'
 
 
+def test_caller_host_header_preserves_the_url_identity_for_tls():
+    with (
+        patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+        patch("tfc.utils.ssrf_guard.urllib3.HTTPSConnectionPool") as pool,
+    ):
+        resolve.return_value = [(socket.AF_INET, 1, 6, "", ("1.1.1.1", 0))]
+        request = pool.return_value.request
+        request.return_value = _upstream(200)
+
+        safe_fetch(
+            "https://service.example.invalid/check",
+            headers={"Host": "route.example.invalid"},
+            follow_redirects=False,
+        )
+
+    assert pool.call_count == 1
+    assert pool.call_args.args == ("1.1.1.1",)
+    assert pool.call_args.kwargs["assert_hostname"] == "service.example.invalid"
+    assert pool.call_args.kwargs["server_hostname"] == "service.example.invalid"
+    assert pool.call_args.kwargs["cert_reqs"] == "CERT_REQUIRED"
+    assert request.call_args.kwargs["headers"] == {"Host": "route.example.invalid"}
+
+
+def test_https_trusts_the_configured_ca_bundle_and_ignores_the_environment_proxy(
+    monkeypatch, tmp_path
+):
+    ssl_bundle = str(tmp_path / "deployment.pem")
+    monkeypatch.setenv("SSL_CERT_FILE", ssl_bundle)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "requests.pem"))
+    monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:3128")
+    monkeypatch.setenv("no_proxy", "other.example.invalid")
+    with (
+        patch("tfc.utils.ssrf_guard._resolve_pinned_ip", return_value="1.1.1.1"),
+        patch.object(urllib3.HTTPSConnectionPool, "request", autospec=True) as send,
+    ):
+        send.return_value = _upstream(200)
+        safe_fetch("https://voice.example.invalid/")
+
+    send.assert_called_once()
+    pool = send.call_args.args[0]
+    assert (pool.host, pool.port) == ("1.1.1.1", 443)
+    assert pool.proxy is None
+    assert pool.ca_certs == ssl_bundle
+    assert pool.cert_reqs == "CERT_REQUIRED"
+
+
+@pytest.mark.parametrize("char", ["\\", "\t", "\r", "\n", "\x00", "\x7f"])
+def test_invalid_url_characters_are_refused_before_lookup(pinned_pool, char):
+    resolve, open_pool = pinned_pool
+
+    with pytest.raises(SsrfBlocked):
+        safe_fetch(f"https://service.example.invalid/a{char}b")
+
+    resolve.assert_not_called()
+    open_pool.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("family", "address", "allowed"),
+    [
+        (socket.AF_INET, "10.0.0.5", True),
+        (socket.AF_INET, "127.0.0.1", False),
+        (socket.AF_INET6, "2002:7f00:1::", False),
+    ],
+)
+def test_private_opt_in_checks_every_https_address(family, address, allowed):
+    with (
+        patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+        patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+    ):
+        resolve.return_value = [
+            (socket.AF_INET, 1, 6, "", ("1.1.1.1", 0)),
+            (family, 1, 6, "", (address, 0)),
+        ]
+        url = "https://service.example.invalid/check"
+        if allowed:
+            open_pool.return_value.request.return_value = _upstream(200)
+            assert safe_fetch(url, allow_private=True).status_code == 200
+            open_pool.assert_called_once()
+        else:
+            with pytest.raises(SsrfBlocked):
+                safe_fetch(url, allow_private=True)
+            open_pool.assert_not_called()
+
+    resolve.assert_called_once()
+
+
 def test_get_without_body_passes_no_body(pinned_pool):
     _, open_pool = pinned_pool
     open_pool.return_value.request.return_value = _upstream(200, b"ok")

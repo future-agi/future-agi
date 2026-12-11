@@ -2,6 +2,7 @@ import litellm
 import logging
 import time
 import json
+from functools import partial
 from pydantic import BaseModel, Field, ValidationError
 from typing import List, Dict, Any, Optional, Callable
 
@@ -17,6 +18,7 @@ from ..types import (
     measured_results,
 )
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
+from simulate.utils.llm import litellm_credential_kwargs
 from .stepper import RandomSearchStepper
 
 # Type for the per-trial callback
@@ -68,8 +70,10 @@ class RandomSearchOptimizer(BaseOptimizer):
         else:
             self.teacher_model_kwargs = teacher_model_kwargs or {}
 
-        # This optimizer passes the key straight to LiteLLM, which takes a string.
-        self.api_key: str | None = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # call maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
         super().__init__()
 
     def optimize(
@@ -87,6 +91,11 @@ class RandomSearchOptimizer(BaseOptimizer):
 
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
+        variation_generator = partial(
+            _generate_variations, api_key_provider=self.api_key_provider
+        )
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
         self._task_description = task_description
@@ -114,7 +123,7 @@ class RandomSearchOptimizer(BaseOptimizer):
             stepper = RandomSearchStepper.from_state(
                 resume_state,
                 config=stepper_config,
-                variation_generator=_generate_variations,
+                variation_generator=variation_generator,
                 task_description=task_description,
             )
         else:
@@ -124,7 +133,7 @@ class RandomSearchOptimizer(BaseOptimizer):
                 teacher_model=self.teacher_model,
                 teacher_model_kwargs=self.teacher_model_kwargs,
                 api_key=self.api_key,
-                variation_generator=_generate_variations,
+                variation_generator=variation_generator,
                 task_description=task_description,
             )
 
@@ -285,13 +294,24 @@ def _generate_variations(
     num_variations: int,
     teacher_model: str,
     teacher_model_kwargs: Dict[str, Any],
-    api_key: Optional[str],
+    api_key: str | dict[str, Any] | None,
     task_description: str = "",
+    api_key_provider: str | None = None,
 ) -> List[str]:
-    """Generate prompt variations using the teacher model."""
+    """Generate prompt variations using the teacher model.
+
+    Saved credentials are mapped by ``api_key_provider``, the provider they
+    were saved for, and pinned to it; credentials that can't be sent are
+    refused before any call.
+    """
     logger.info(
         f"Generating {num_variations} prompt variations with teacher model: {teacher_model}..."
     )
+    credential_kwargs: dict[str, Any] = {"model": teacher_model, "api_key": None}
+    if api_key is not None:
+        credential_kwargs = litellm_credential_kwargs(
+            teacher_model, api_key, api_key_provider
+        )
 
     task_desc_section = (
         f"\nTask Description/Constraints:\n{task_description}\n"
@@ -330,10 +350,8 @@ Original Prompt ({len(initial_prompt)} characters — each variation must be sim
         )
 
         response = litellm.completion(
-            model=teacher_model,
             messages=messages,
-            api_key=api_key,
-            **teacher_kwargs,
+            **{**teacher_kwargs, **credential_kwargs},
             drop_params=True,
         )
         response_content = response.choices[0].message.content

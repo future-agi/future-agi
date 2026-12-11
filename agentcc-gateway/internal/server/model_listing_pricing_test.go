@@ -79,6 +79,38 @@ func TestListModels_ProviderKeyedModelShowsItsEntry(t *testing.T) {
 	checkListedFacts(t, srv, got)
 }
 
+func TestListModels_DeclaredFreeReadRate(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	cfg := config.DefaultConfig()
+	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "openai", Models: []string{"coralbricks/glm-5.3-fast", "no-read-price"}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := 1e-6
+	db := testModelDBPtr()
+	db.Store(modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{"no-read-price": {Pricing: &modeldb.PricingOverride{InputPerToken: &input}}}))
+	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, db, nil, nil)
+	srv.ready.Store(true)
+	var resp struct {
+		Data []struct {
+			ID      string
+			Pricing map[string]json.RawMessage
+		}
+	}
+	getJSON(t, srv, "/v1/models", &resp)
+	got := map[string]string{}
+	for _, m := range resp.Data {
+		if m.Pricing != nil {
+			got[m.ID] = string(m.Pricing["cached_input_per_m_tokens"])
+		}
+	}
+	if missing, listed := got["no-read-price"]; !listed || missing != "" || got["coralbricks/glm-5.3-fast"] != "0" {
+		t.Fatalf("listed cache rates = %v", got)
+	}
+}
+
 func TestGetModel_ProviderKeyedModelShowsItsEntry(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()

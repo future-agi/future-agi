@@ -1,10 +1,49 @@
 # Overlay on docker-compose.distributed.yml (the distributed topology) for the futureagi-e2e stack.
 services:
+  postgres:
+    # Preserves docker-compose.distributed.yml's CDC/connection settings and
+    # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
+    # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
+    command: >
+      postgres
+      -c wal_level=logical
+      -c max_wal_senders=25
+      -c max_replication_slots=25
+      -c max_connections=300
+      -c shared_buffers=256MB
+      -c maintenance_work_mem=128MB
+      -c work_mem=16MB
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
+      -c checkpoint_timeout=1h
+      -c max_wal_size=2GB
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  redis:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   clickhouse:
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
     volumes:
       - ./e2e/stack/clickhouse-metric-log.xml:/etc/clickhouse-server/config.d/e2e-metric-log.xml:ro
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  property-catalog-kafka:
+    healthcheck:
+      start_interval: 1s
   temporal:
     # Temporal opens a pool per internal service. Its default 20/10 pools can
     # exhaust the shared 100-connection test Postgres alongside CDC and the API.
@@ -13,6 +52,19 @@ services:
       SQL_MAX_IDLE_CONNS: "2"
       SQL_VIS_MAX_CONNS: "2"
       SQL_VIS_MAX_IDLE_CONNS: "1"
+    healthcheck:
+      interval: 5s
+      start_interval: 1s
+  peerdb-catalog:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  peerdb-minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   # A live process is not namespace readiness; the one-shot must not race it.
   peerdb-temporal:
     healthcheck:
@@ -28,6 +80,8 @@ services:
           "--address",
           "peerdb-temporal:7233",
         ]
+      interval: 5s
+      start_interval: 1s
   backend:
     # Here the executor is on link-public instead of the base file's executor
     # network; !override keeps each caller's membership exact (managed-mock
@@ -40,6 +94,13 @@ services:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 2s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 1s
+      retries: 3
     restart: "no"
     # Replace the production outbox: the ONLY application mount permitted by
     # managed-mock is this public, read-only status directory (never the worker).
@@ -79,6 +140,7 @@ services:
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: "2026-10-01T00:00:00Z"
       # Environment versions and drafts, as production runs them. Evidence imports and
       # the suite's unsaved changes exist only with versioning on.
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Actors and test conditions, which the actor flows cover.
@@ -97,6 +159,21 @@ services:
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
+      # E2E throughput & latency tuning (production defaults stay unchanged).
+      # postgres-schema-bootstrap already migrated Postgres and depends_on gates
+      # postgres: service_healthy, so backend skips redundant wait_for_db (and
+      # collect_static skips when the image baked /etc/futureagi/static-collected).
+      FAST_STARTUP: "true"
+      GRANIAN_RELOAD: "false"
+      ENABLE_GRPC: "false"
+      GRANIAN_WORKERS: "2"
+      GRANIAN_THREADS: "2"
+      CH_POOL_SIZE: "16"
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   worker:
     # Async code evals use the same isolated executor as the playground.
     networks: !override [default, link-public]
@@ -104,6 +181,7 @@ services:
     # Keep the worker mount-free for the managed-mock attestation as well.
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
@@ -119,9 +197,24 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
       METRICS_ENABLED: "1"
+      # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
+      FALCON_AI_LLM_URL: http://agentcc-gateway:8080
+      FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      TEMPORAL_WORKER_RELOAD: "false"
+    # Stagger Temporal workers behind backend readiness so Granian does not
+    # compete with 4 cold Django worker imports on 4-vCPU runners.
     depends_on:
+      backend:
+        condition: service_healthy
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: &worker-health
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 1s
+      retries: 3
   # Keep explicit queue workers connected too when a profile selects them.
   # Their base YAML anchor is expanded before this overlay is merged.
   worker-default:
@@ -164,13 +257,18 @@ services:
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       # Metric calculation and snapshot activities run on exact_aggregation.
       METRICS_ENABLED: "1"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   worker-trace-ingestion:
     networks: !override [default, link-public]
     environment:
@@ -194,6 +292,7 @@ services:
     restart: "no"
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
@@ -202,6 +301,8 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       TEMPORAL_ALL_QUEUES: "false"
       TEMPORAL_TASK_QUEUE: simulation_runner
@@ -214,8 +315,11 @@ services:
       ALK_DAYTONA_SNAPSHOT: e2e-mock
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
     depends_on:
+      backend:
+        condition: service_healthy
       mock-daytona:
         condition: service_started
+    healthcheck: *worker-health
   mock-daytona:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -232,11 +336,16 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   sql-workbench-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
     entrypoint: ["python", "/app/backend/bootstrap_sql.py"]
@@ -272,13 +381,20 @@ services:
   fi-collector:
     # Collector and consumer must run the same checked-out transport protocol.
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+    environment:
+      FI_BATCH_MAX_AGE: "200ms"
   fi-property-catalog-consumer:
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+  agentcc-gateway:
+    environment:
+      AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
+      AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
   peerdb-init:
     environment:
       # Root compose never passes the flag to peerdb-init, so the setup script
       # attempts the retired tracer_observation_span mirror.
       CH25_DROP_LEGACY_CDC_CHAIN: "true"
+      PEERDB_IDLE_TIMEOUT_SECONDS: "2"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
@@ -312,6 +428,12 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   clickhouse-native-bootstrap:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
@@ -404,6 +526,13 @@ services:
       timeout: 3s
       retries: 30
     restart: "no"
+
+  frontend:
+    # Runtime UI feature flags written to /config.js by docker-entrypoint.sh so
+    # ordinary, Skills and Error Feed E2E legs share one frontend image.
+    environment:
+      VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
 
 networks:
   link-public:

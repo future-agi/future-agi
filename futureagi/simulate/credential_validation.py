@@ -1,0 +1,143 @@
+"""Credential names and values shared by transport and stored-file decoding."""
+
+from collections.abc import Iterable, Mapping
+
+RUNNER_RESERVED_ENVIRONMENT = frozenset(
+    {
+        "DOCKER_HOST",
+        "HARNESS_OBSERVABILITY",
+        "HARNESS_OBSERVABILITY_API_KEY",
+        "HARNESS_OBSERVABILITY_PROJECT",
+        "HARNESS_OBSERVABILITY_SECRET_KEY",
+        "HARNESS_OBSERVABILITY_URL",
+        "HARNESS_PLATFORM_API_KEY",
+        "HARNESS_PLATFORM_SECRET_KEY",
+        "HARNESS_PLATFORM_URL",
+        "HARNESS_PLATFORM_WORKSPACE_ID",
+        "HARNESS_WEBHOOK_HOST",
+        "HARNESS_WEBHOOK_PORT",
+        "HOME",
+        "PATH",
+        "PYTHONPATH",
+    }
+)
+
+PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
+MAX_AGENT_ENV_NAMES = 200
+MAX_ENV_CHOICES = 8
+MAX_CHOICE_NAMES = 20
+
+
+def is_runner_reserved_environment(name: str) -> bool:
+    """True for runner-owned or ALK_* environment names, case-insensitively."""
+    key = str(name).strip().upper()
+    return key in RUNNER_RESERVED_ENVIRONMENT or key.startswith("ALK_")
+
+
+def is_reserved_environment_name(name: object) -> bool:
+    """Whether ``name`` is owned by the runner/platform and must never be asked from users."""
+    if not isinstance(name, str):
+        return False
+    key = name.strip().upper()
+    if not key:
+        return False
+    return is_runner_reserved_environment(key) or key.startswith(
+        PLATFORM_MANAGED_ENVIRONMENT_PREFIXES
+    )
+
+
+def filter_user_environment_names(names: Iterable[object]) -> list[str]:
+    """Keep only non-empty string env names that are not runner-reserved or platform-managed."""
+    return [
+        name
+        for name in names
+        if isinstance(name, str) and name and not is_reserved_environment_name(name)
+    ]
+
+
+def user_agent_env_names(
+    env_names: Iterable[object], required_env_names: Iterable[object]
+) -> tuple[list[str], list[str]]:
+    required = list(dict.fromkeys(filter_user_environment_names(required_env_names)))[
+        :MAX_AGENT_ENV_NAMES
+    ]
+    merged = list(
+        dict.fromkeys([*required, *filter_user_environment_names(env_names)])
+    )[:MAX_AGENT_ENV_NAMES]
+    return merged, required
+
+
+def user_env_choices(
+    choices: Iterable[object], required: Iterable[object] = ()
+) -> list[list[str]]:
+    taken = set(filter_user_environment_names(required))
+    kept: list[list[str]] = []
+    for choice in choices or ():
+        if isinstance(choice, str | bytes) or not isinstance(choice, Iterable):
+            continue
+        names = sorted(set(filter_user_environment_names(choice)) - taken)
+        if len(names) < 2 or len(names) > MAX_CHOICE_NAMES or names in kept:
+            continue
+        kept.append(names)
+        if len(kept) == MAX_ENV_CHOICES:
+            break
+    return kept
+
+
+def usable_env_choices(choices: Iterable[Iterable[str]]) -> list[list[str]]:
+    return user_env_choices(
+        [
+            [name for name in choice if not check_credential_values({name: ""})]
+            for choice in choices
+        ]
+    )
+
+
+def choice_label(names: Iterable[str]) -> str:
+    return " or ".join(names)
+
+
+def check_variable_values(values: Mapping[str, object]) -> list[str]:
+    """What is wrong with a map of variable values, by name; never a value."""
+    if len(values) > 100:
+        return ["at most 100 values may be stored at once"]
+    invalid = [
+        name
+        for name in values
+        if not name
+        or not name.replace("_", "").isalnum()
+        or name[0].isdigit()
+        or is_runner_reserved_environment(name)
+    ]
+    if invalid:
+        return [
+            "invalid or runner-reserved environment names: "
+            f"{', '.join(sorted(invalid))}"
+        ]
+    secret_bytes = sum(
+        len(value.encode("utf-8"))
+        for value in values.values()
+        if isinstance(value, str)
+    )
+    if secret_bytes > 1_048_576:
+        return ["environment values may not exceed 1 MiB"]
+    return []
+
+
+def check_credential_values(values: Mapping[str, object]) -> list[str]:
+    """Credential input problems by name, without exposing any values."""
+    problems = check_variable_values(values)
+    reserved = sorted(
+        name for name in values if str(name).strip().upper().startswith("SIMULATOR_")
+    )
+    if reserved:
+        problems.append(
+            "SIMULATOR_ names are reserved for platform-managed credentials: "
+            f"{', '.join(reserved)}"
+        )
+    not_text = sorted(
+        name for name, value in values.items() if not isinstance(value, str)
+    )
+    if not_text:
+        problems.append(f"values must be strings: {', '.join(not_text)}")
+    return problems

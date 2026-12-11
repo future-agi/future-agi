@@ -8,9 +8,15 @@ export const missingSnapshotMessage = (generation) =>
     ? "This environment was built before uploaded sources were supported, so it has no world snapshot. Build a new environment and add the source there."
     : null;
 
-// The backend's reason this environment can't take sources, or null.
-export const uploadOff = (capabilities) =>
-  capabilities?.upload?.enabled === false ? capabilities.upload.reason : null;
+// The backend's reason this environment can't take sources, or null. A failed
+// build has no world snapshot either, but the backend's reason reads as "too
+// old", so it gets its own.
+export const uploadOff = (capabilities, buildFailed = false) => {
+  if (capabilities?.upload?.enabled !== false) return null;
+  return buildFailed
+    ? "The build didn't finish, so there's no world to add sources to yet. Fix the build and run it again."
+    : capabilities.upload.reason;
+};
 
 // What a PDF ticked "Use as policy" is labelled everywhere it's listed.
 export const POLICY_LABEL = "Policy · graded during design";
@@ -252,6 +258,8 @@ export const SOURCES_COPY = {
   restored: (name) => `Restored ${name}.`,
   readFailed: "Couldn't read these files. Try again in a moment.",
   usePolicy: "Use as policy",
+  pdfPolicyOnly:
+    "Only a PDF can be used as a policy. Other files are read as reference.",
   policyHint:
     "Policy mode proposes supported instructions as rules. Other passages stay as reference.",
   readFiles: "Read files",
@@ -271,4 +279,37 @@ export const SOURCES_COPY = {
     copyFailed: "Couldn't copy the command.",
     unavailable: "Not available yet",
   },
+};
+
+// A Knowledge base file whose content the server can't find: trying again
+// fails the same way, so the way out is another file.
+// The source reviews API names it in `error`, as hosted harness refusals do.
+export const isKbFileMissing = (error) =>
+  [error?.error, error?.code].includes("source_content_unavailable");
+
+// `knowledge` is the picked items ({ selection: { kb_id }, name }); the error's
+// `details` names the file the server couldn't read, when it knows it.
+export const KB_FILE_MISSING_COPY = {
+  message: (knowledge = [], error) => {
+    const { kb_id: kbId, file_name: fileName } = error?.details ?? {};
+    const kbName = knowledge.find(
+      (item) => item.selection?.kb_id === kbId,
+    )?.name;
+    const names = knowledge.map((item) => item.name).filter(Boolean);
+    const from = kbName || names.join(", ") || "the Knowledge base";
+    const what = fileName ? `${fileName} from ${from}` : `a file from ${from}`;
+    return `Couldn't read ${what}. Upload it again in the Knowledge base, or pick another file.`;
+  },
+  chooseAnother: "Choose another",
+  dismiss: "Dismiss",
+};
+
+// One switch for every source in a review, shown next to them (not folded away)
+// because it changes what the agent under test can see.
+export const SOURCE_VISIBILITY_COPY = {
+  title: "Visible to the tested agent",
+  value: (visible) =>
+    visible
+      ? "On for all sources. The agent under test can look up approved facts in them."
+      : "Off for all sources. Only the simulator uses them; the agent under test can't see them.",
 };

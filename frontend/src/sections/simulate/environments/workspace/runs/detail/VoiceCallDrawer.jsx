@@ -96,6 +96,8 @@ export default function VoiceCallDrawer({
   onOpenTrial,
   openingId = null,
   wide = false,
+  runLive = false,
+  runCompletedAt,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
@@ -206,7 +208,14 @@ export default function VoiceCallDrawer({
             traces={callTraces.traces}
             projectId={callTraces.projectId}
             testExecutionId={executionId}
+            callExecutionId={task.id}
+            isCallLive={!attempt && (isTrialLive || runLive)}
+            runCompletedAt={attempt ? undefined : runCompletedAt}
             isError={callTraces.isError}
+            isLoading={callTraces.isLoading}
+            isFetching={callTraces.isFetching}
+            onRetry={callTraces.refetch}
+            onPoll={callTraces.pollRefetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -225,6 +234,8 @@ export default function VoiceCallDrawer({
                   padded={false}
                   loading={trialLogLoading}
                   error={trialLogError}
+                  onRetry={trialLogQuery?.refetch}
+                  retrying={Boolean(trialLogQuery?.isFetching)}
                   onDownload={trialLog ? downloadTrialLog : undefined}
                   onLoadMore={loadMoreTrialLog}
                   loadingMore={trialLogLoadingMore}
@@ -304,8 +315,15 @@ export default function VoiceCallDrawer({
     trialState,
     callTraces.projectId,
     callTraces.isError,
+    callTraces.isLoading,
+    callTraces.isFetching,
+    callTraces.refetch,
+    callTraces.pollRefetch,
     callTraces.traces,
     executionId,
+    isTrialLive,
+    runLive,
+    runCompletedAt,
     onTracePanelMountedChange,
     openStep,
     showLogsTab,
@@ -336,7 +354,8 @@ export default function VoiceCallDrawer({
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       {task.outcomeReason || data?.processing_skipped ? (
-        <Box sx={{ pt: 1.5 }}>
+        // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
+        <Box sx={{ pt: 1.5, contain: "inline-size" }}>
           <OutcomeReason reason={task.outcomeReason} />
           <OutcomeReason
             reason={
@@ -414,4 +433,6 @@ VoiceCallDrawer.propTypes = {
   hasNext: PropTypes.bool,
   traceOpen: PropTypes.bool,
   onTracePanelMountedChange: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };

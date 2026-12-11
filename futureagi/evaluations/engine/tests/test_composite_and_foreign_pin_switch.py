@@ -144,6 +144,7 @@ def _patch_eval_side_effects(monkeypatch, captured_logs, *, return_data="Yes"):
     monkeypatch.setattr(
         "ee.usage.services.metering.check_usage",
         lambda *_a, **_kw: SimpleNamespace(allowed=True),
+        raising=False,
     )
     monkeypatch.setattr(
         "model_hub.services.ground_truth_service.GroundTruthService.inject_context",
@@ -1977,20 +1978,33 @@ def test_composite_soft_deleted_pin_switch_off_keeps_base_behavior(monkeypatch):
     assert captured_logs[0]["config"].get("version_number") == v_del.version_number
 
 
+def _fail_version_reads():
+    from django.db import OperationalError, connection
+
+    table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+    def wrapper(execute, sql, params, many, context):
+        if table in sql:
+            raise OperationalError("synthetic version lookup outage")
+        return execute(sql, params, many, context)
+
+    return connection.execute_wrapper(wrapper)
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("enabled", [0, 1])
+@pytest.mark.parametrize("pinned", [False, True])
 def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_when_on(
-    monkeypatch, enabled
+    monkeypatch, enabled, pinned
 ):
     """Batch dataset rerun logs and continues without a stamp when off, and fails when on."""
-    from django.db import OperationalError
     from structlog.testing import capture_logs
 
     from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.views import develop_dataset as dataset_views
 
-    org, workspace, _user = _make_org_ws_user("rerun-db-err")
+    org, workspace, user = _make_org_ws_user("rerun-db-err")
     dataset = Dataset.objects.create(
         name="rerun-db-err-ds", organization=org, workspace=workspace
     )
@@ -2005,12 +2019,23 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
         model="gpt-4o-mini",
         visible_ui=True,
     )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
     metric = UserEvalMetric.objects.create(
         name="rerun-db-err-metric",
         dataset=dataset,
         organization=org,
         workspace=workspace,
         template=tpl,
+        pinned_version=v1 if pinned else None,
         config={"mapping": {}},
         status=StatusType.RUNNING.value,
     )
@@ -2046,14 +2071,11 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
     monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
     monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
 
-    def _boom_resolve_for_metric(_metric):
-        raise OperationalError("synthetic version lookup outage")
-
-    monkeypatch.setattr(
-        EvalTemplateVersion.objects, "resolve_for_metric", _boom_resolve_for_metric
-    )
-
-    with override_settings(**{SETTING_NAME: enabled}), capture_logs() as records:
+    with (
+        override_settings(**{SETTING_NAME: enabled}),
+        _fail_version_reads(),
+        capture_logs() as records,
+    ):
         dataset_views.run_evaluation_task._original_func(
             {
                 "metric_ids": [str(metric.id)],
@@ -2061,7 +2083,7 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
             }
         )
 
-    if enabled:
+    if enabled or pinned:
         assert submitted_rows == []
         metric.refresh_from_db()
         assert metric.status == StatusType.FAILED.value
@@ -2072,6 +2094,631 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
         assert "version_id" not in runner_args["source_configs"]
         assert "version_number" not in runner_args["source_configs"]
         assert any(
-            r.get("event") == "version_tracking_failed" and r.get("path")
+            r.get("event") == "version_tracking_failed"
+            and r.get("path") == "views.develop_dataset.run_evaluation_task"
             for r in records
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dataset_batch_rerun_keeps_pinned_version_join_when_on(monkeypatch):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views import develop_dataset as dataset_views
+
+    org, workspace, user = _make_org_ws_user("rerun-pin-join")
+    dataset = Dataset.objects.create(
+        name="rerun-pin-join-ds", organization=org, workspace=workspace
+    )
+    tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-pin-join-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="rerun-pin-join-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl,
+        pinned_version=v1,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="rerun-pin-join-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+    submitted_rows = []
+    monkeypatch.setattr(
+        dataset_views,
+        "_run_dataset_evaluation_row",
+        lambda metric_id, row_id, runner_args: submitted_rows.append(
+            (metric_id, row_id, dict(runner_args))
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *a, **k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
+    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
+    version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        dataset_views.run_evaluation_task._original_func(
+            {
+                "metric_ids": [str(metric.id)],
+                "row_ids": [str(row.id)],
+            }
+        )
+
+    assert len(submitted_rows) == 1
+    assert submitted_rows[0][2]["version_number"] == v1.version_number
+    standalone_version_reads = [
+        q["sql"] for q in queries if f"FROM {version_table}" in q["sql"]
+    ]
+    assert standalone_version_reads == []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("pinned", [False, True])
+def test_dataset_batch_rerun_row_execution_under_version_outage_when_off(
+    monkeypatch, pinned
+):
+    """Switch off. Unpinned rows run through an outage and log it once for the
+    metric; rows of a pinned metric fail if the outage starts after setup."""
+    from django.db import OperationalError
+    from django.db.backends.utils import CursorWrapper
+    from structlog.testing import capture_logs
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views import develop_dataset as dataset_views
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    org, workspace, user = _make_org_ws_user("rerun-row-outage")
+    dataset = Dataset.objects.create(
+        name="rerun-row-outage-ds", organization=org, workspace=workspace
+    )
+    tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-row-outage-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="rerun-row-outage-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl,
+        pinned_version=v1 if pinned else None,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="rerun-row-outage-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    rows = [Row.objects.create(dataset=dataset, order=i) for i in range(3)]
+    for row in rows:
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=column,
+            value="",
+            status=CellStatus.RUNNING.value,
+        )
+
+    monkeypatch.setattr(
+        EvaluationRunner,
+        "_process_eval_result",
+        lambda self, r, mappings: ({"reason": "ok"}, CellStatus.PASS.value, "Passed"),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *a, **k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
+    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
+
+    version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+    orig_execute = CursorWrapper.execute
+
+    outage = {"on": not pinned}
+
+    def _failing_execute(self, sql, params=None):
+        if outage["on"] and isinstance(sql, str) and version_table in sql:
+            raise OperationalError("synthetic version lookup outage")
+        return orig_execute(self, sql, params)
+
+    run_row = dataset_views._run_dataset_evaluation_row
+
+    def _run_row_in_outage(*args):
+        outage["on"] = True
+        return run_row(*args)
+
+    # Patch CursorWrapper globally so ThreadPoolExecutor row workers hit the outage too.
+    monkeypatch.setattr(CursorWrapper, "execute", _failing_execute)
+    monkeypatch.setattr(
+        dataset_views, "_run_dataset_evaluation_row", _run_row_in_outage
+    )
+
+    with override_settings(**{SETTING_NAME: 0}), capture_logs() as records:
+        dataset_views.run_evaluation_task._original_func(
+            {
+                "metric_ids": [str(metric.id)],
+                "row_ids": [str(row.id) for row in rows],
+            }
+        )
+
+    metric.refresh_from_db()
+    cells = list(Cell.objects.filter(column=column))
+    lookups_logged = [r for r in records if r.get("event") == "version_tracking_failed"]
+    if pinned:
+        assert metric.status == StatusType.FAILED.value
+        assert {c.status for c in cells} == {CellStatus.ERROR.value}
+    else:
+        assert metric.status == StatusType.COMPLETED.value
+        assert {(c.status, c.value) for c in cells} == {
+            (CellStatus.PASS.value, "Passed")
+        }
+        assert len(lookups_logged) == 1
+
+
+def _make_composite_runner_fixture(
+    prefix: str,
+    *,
+    child_count: int = 1,
+    child_pinned: bool = False,
+    soft_deleted_pin: bool = False,
+    metric_pinned: bool = False,
+    aggregation_enabled: bool = True,
+    aggregation_function: str = "pass_rate",
+    initial_status: str | None = None,
+):
+    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.models.develop_dataset import Cell, Row
+
+    org, workspace, user = _make_org_ws_user(prefix)
+    dataset = Dataset.objects.create(
+        name=f"{prefix}-ds", organization=org, workspace=workspace
+    )
+    input_col = Column.objects.create(
+        name="input",
+        dataset=dataset,
+        source=SourceChoices.OTHERS.value,
+        data_type="text",
+    )
+    dataset.column_order = [str(input_col.id)]
+    dataset.save(update_fields=["column_order"])
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        column=input_col,
+        row=row,
+        value="hello",
+        status=CellStatus.PASS.value,
+    )
+
+    parent = _make_composite_parent(
+        org,
+        workspace,
+        aggregation_enabled=aggregation_enabled,
+        aggregation_function=aggregation_function,
+        pass_threshold=0.5,
+    )
+    parent_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=parent,
+        config_snapshot={"aggregation": aggregation_function},
+        criteria="",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    child_versions = []
+    for idx in range(child_count):
+        child = EvalTemplate.no_workspace_objects.create(
+            name=f"{prefix}-child-{idx}-{uuid.uuid4().hex[:8]}",
+            organization=org,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "score",
+                "required_keys": ["input"],
+                "rule_prompt": "ROW {{input}}",
+                "model": "gpt-4o-mini",
+            },
+            criteria="ROW {{input}}",
+            model="gpt-4o-mini",
+            output_type_normalized="percentage",
+            pass_threshold=0.1,
+            visible_ui=True,
+        )
+        v_pin = EvalTemplateVersion.objects.create_version(
+            eval_template=child,
+            config_snapshot={
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "score",
+                "required_keys": ["input"],
+                "rule_prompt": "PINNED {{input}}",
+                "model": "turing_small",
+            },
+            criteria="PINNED {{input}}",
+            model="turing_small",
+            output_type_normalized="percentage",
+            pass_threshold=0.9,
+            user=user,
+            organization=org,
+            workspace=workspace,
+            make_default=not soft_deleted_pin,
+        )
+        if soft_deleted_pin:
+            EvalTemplateVersion.objects.create_version(
+                eval_template=child,
+                config_snapshot={
+                    "eval_type_id": "CustomPromptEvaluator",
+                    "output": "score",
+                    "required_keys": ["input"],
+                    "rule_prompt": "LIVE DEFAULT {{input}}",
+                    "model": "turing_flash",
+                },
+                criteria="LIVE DEFAULT {{input}}",
+                model="turing_flash",
+                output_type_normalized="percentage",
+                pass_threshold=0.1,
+                user=user,
+                organization=org,
+                workspace=workspace,
+                make_default=True,
+            )
+            EvalTemplateVersion.all_objects.filter(pk=v_pin.pk).update(deleted=True)
+            v_pin.refresh_from_db()
+        CompositeEvalChild.objects.create(
+            parent=parent,
+            child=child,
+            pinned_version=v_pin if child_pinned else None,
+            order=idx,
+            weight=1.0,
+        )
+        child_versions.append(v_pin)
+
+    metric = UserEvalMetric.objects.create(
+        name=f"{prefix}-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        user=user,
+        template=parent,
+        pinned_version=parent_v1 if metric_pinned else None,
+        config={"mapping": {"input": str(input_col.id)}},
+        status=initial_status or StatusType.NOT_STARTED.value,
+    )
+    return SimpleNamespace(
+        org=org,
+        workspace=workspace,
+        user=user,
+        dataset=dataset,
+        row=row,
+        parent=parent,
+        parent_v1=parent_v1,
+        child_versions=child_versions,
+        metric=metric,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("metric_pinned", [False, True])
+def test_composite_runner_unpinned_children_survive_switch_off_version_outage(
+    monkeypatch, metric_pinned
+):
+    from structlog.testing import capture_logs
+
+    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.models.develop_dataset import Cell
+    from model_hub.models.evaluation import (
+        Evaluation,
+    )
+    from model_hub.models.evaluation import (
+        StatusChoices as EvaluationStatusChoices,
+    )
+    from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+    from tfc.middleware.workspace_context import get_current_workspace
+
+    assert get_current_workspace() is None
+    fx = _make_composite_runner_fixture(
+        "comp-outage-unpinned",
+        child_pinned=False,
+        metric_pinned=metric_pinned,
+    )
+    captured_logs = []
+    _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.8)
+
+    with (
+        override_settings(**{SETTING_NAME: 0}),
+        _fail_version_reads(),
+        capture_logs() as records,
+    ):
+        runner = CompositeEvaluationRunner(user_eval_metric_id=fx.metric.id)
+        runner.run_prompt(row_ids=[fx.row.id])
+
+    assert runner.user_eval_metric is not None
+    assert runner.user_eval_metric.status == StatusType.COMPLETED.value
+    fx.metric.refresh_from_db()
+    assert fx.metric.status == StatusType.COMPLETED.value
+
+    eval_col = Column.objects.get(
+        dataset=fx.dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(fx.metric.id),
+        deleted=False,
+    )
+    cell = Cell.objects.get(dataset=fx.dataset, column=eval_col, row=fx.row)
+    assert cell.status == CellStatus.PASS.value
+
+    parent_eval = Evaluation.objects.get(
+        eval_template=fx.parent, parent_evaluation__isnull=True
+    )
+    child_eval = Evaluation.objects.get(parent_evaluation=parent_eval)
+    assert parent_eval.status == EvaluationStatusChoices.COMPLETED
+    assert child_eval.status == EvaluationStatusChoices.COMPLETED
+
+    assert any(
+        r.get("event") == "version_tracking_failed"
+        and r.get("path") == "views.utils.evals.run_eval_func"
+        for r in records
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("soft_deleted_pin", [False, True])
+def test_composite_runner_mid_run_outage_completes_with_cached_child_pin(
+    monkeypatch, soft_deleted_pin
+):
+    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.models.develop_dataset import Cell
+    from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+
+    fx = _make_composite_runner_fixture(
+        "comp-mid-outage-pin",
+        child_pinned=True,
+        soft_deleted_pin=soft_deleted_pin,
+        metric_pinned=True,
+    )
+    child_v1 = fx.child_versions[0]
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.6)
+    seen_runtime_configs = []
+    real_run_eval_func = evals_module.run_eval_func
+
+    def spy_run_eval_func(runtime_config, *args, **kwargs):
+        seen_runtime_configs.append(dict(runtime_config))
+        return real_run_eval_func(runtime_config, *args, **kwargs)
+
+    monkeypatch.setattr(evals_module, "run_eval_func", spy_run_eval_func)
+
+    with override_settings(**{SETTING_NAME: 0}):
+        runner = CompositeEvaluationRunner(user_eval_metric_id=fx.metric.id)
+        with _fail_version_reads():
+            runner.run_prompt(row_ids=[fx.row.id])
+
+    assert runner.user_eval_metric is not None
+    assert runner.user_eval_metric.status == StatusType.COMPLETED.value
+    fx.metric.refresh_from_db()
+    assert fx.metric.status == StatusType.COMPLETED.value
+
+    assert len(created) == 1
+    assert created[0].kwargs["model"] == "turing_small"
+    assert len(seen_runtime_configs) == 1
+    assert seen_runtime_configs[0].get("criteria") == "PINNED {{input}}"
+    assert seen_runtime_configs[0].get("rule_prompt") == "PINNED {{input}}"
+    assert len(captured_logs) == 1
+    assert captured_logs[0]["config"].get("version_id") == str(child_v1.id)
+    assert captured_logs[0]["config"].get("version_number") == child_v1.version_number
+
+    eval_col = Column.objects.get(
+        dataset=fx.dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(fx.metric.id),
+        deleted=False,
+    )
+    cell = Cell.objects.get(dataset=fx.dataset, column=eval_col, row=fx.row)
+    assert cell.status == CellStatus.PASS.value
+    # Score 0.6 < pinned threshold 0.9 -> fails pass_rate (row threshold 0.1 would pass).
+    assert json.loads(cell.value_infos)["aggregate_pass"] is False
+
+
+@pytest.mark.django_db
+def test_composite_runner_error_path_under_outage_marks_error_and_stops_cells(
+    monkeypatch,
+):
+    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.models.develop_dataset import Cell
+    from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+
+    fx = _make_composite_runner_fixture(
+        "comp-err-outage",
+        child_pinned=False,
+        metric_pinned=True,
+        initial_status=StatusType.RUNNING.value,
+    )
+    assert fx.metric.organization_id == fx.dataset.organization_id
+    eval_col = Column.objects.create(
+        name=fx.metric.name,
+        dataset=fx.dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(fx.metric.id),
+        data_type="text",
+    )
+    running_cell = Cell.objects.create(
+        dataset=fx.dataset,
+        column=eval_col,
+        row=fx.row,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+
+    with override_settings(**{SETTING_NAME: 0}):
+        runner = CompositeEvaluationRunner(user_eval_metric_id=fx.metric.id)
+        monkeypatch.setattr(
+            runner,
+            "_get_or_create_column",
+            MagicMock(side_effect=RuntimeError("synthetic composite failure")),
+        )
+        with _fail_version_reads():
+            with pytest.raises(RuntimeError, match="synthetic composite failure"):
+                runner.run_prompt(row_ids=[fx.row.id])
+
+    assert runner.user_eval_metric is not None
+    assert runner.user_eval_metric.status == StatusType.ERROR.value
+    fx.metric.refresh_from_db()
+    assert fx.metric.status == StatusType.ERROR.value
+    running_cell.refresh_from_db()
+    assert running_cell.status == CellStatus.ERROR.value
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "enabled,child_pinned",
+    [(1, False), (1, True), (0, True)],
+)
+def test_composite_runner_load_raises_loudly_on_outage_when_on_or_child_pinned(
+    enabled, child_pinned
+):
+    from django.db import OperationalError
+
+    from model_hub.models.choices import StatusType
+    from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+
+    fx = _make_composite_runner_fixture(
+        "comp-load-outage",
+        child_pinned=child_pinned,
+        metric_pinned=False,
+        initial_status=StatusType.RUNNING.value,
+    )
+
+    with (
+        override_settings(**{SETTING_NAME: enabled}),
+        _fail_version_reads(),
+        pytest.raises(OperationalError),
+    ):
+        CompositeEvaluationRunner(user_eval_metric_id=fx.metric.id)
+
+    fx.metric.refresh_from_db()
+    assert fx.metric.status == StatusType.RUNNING.value
+
+
+@pytest.mark.django_db
+def test_composite_runner_load_query_plan_and_batch_prefetch():
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+
+    version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+    fx_pinned = _make_composite_runner_fixture(
+        "comp-qplan-pinned", child_count=2, child_pinned=True
+    )
+    fx_unpinned = _make_composite_runner_fixture(
+        "comp-qplan-unpinned", child_count=2, child_pinned=False
+    )
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        CaptureQueriesContext(connection) as q_on,
+    ):
+        runner_on = CompositeEvaluationRunner(user_eval_metric_id=fx_pinned.metric.id)
+    assert [q["sql"] for q in q_on if f"FROM {version_table}" in q["sql"]] == []
+    with CaptureQueriesContext(connection) as q_on_access:
+        assert [link.pinned_version_id for link in runner_on.children] == [
+            v.id for v in fx_pinned.child_versions
+        ]
+        _ = [link.pinned_version for link in runner_on.children]
+    assert len(q_on_access) == 0
+
+    with (
+        override_settings(**{SETTING_NAME: 0}),
+        CaptureQueriesContext(connection) as q_off_pinned,
+    ):
+        runner_off_pinned = CompositeEvaluationRunner(
+            user_eval_metric_id=fx_pinned.metric.id
+        )
+    standalone_off_pinned = [
+        q["sql"] for q in q_off_pinned if f"FROM {version_table}" in q["sql"]
+    ]
+    assert len(standalone_off_pinned) == 1
+    assert [
+        q["sql"]
+        for q in q_off_pinned
+        if "JOIN" in q["sql"] and version_table in q["sql"]
+    ] == []
+    with CaptureQueriesContext(connection) as q_off_access:
+        _ = [link.pinned_version for link in runner_off_pinned.children]
+    assert len(q_off_access) == 0
+
+    with (
+        override_settings(**{SETTING_NAME: 0}),
+        CaptureQueriesContext(connection) as q_off_unpinned,
+    ):
+        CompositeEvaluationRunner(user_eval_metric_id=fx_unpinned.metric.id)
+    assert [q["sql"] for q in q_off_unpinned if version_table in q["sql"]] == []

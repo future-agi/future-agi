@@ -6,6 +6,13 @@ import {
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import {
+  SUB_GOAL_SUBJECT_KIND,
+  SUB_GOAL_VERDICT,
+  findMatchingSubGoal,
+  resolveSubGoalVerdict,
+  subGoalKey,
+} from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 
@@ -13,21 +20,55 @@ import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/wo
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 
+function matchingSubGoal(row, name, data, col) {
+  return findMatchingSubGoal(row?.sub_goal_results, [name], {
+    subjectKind:
+      data?.subject_kind ??
+      data?.subjectKind ??
+      col?.subject_kind ??
+      col?.subjectKind ??
+      SUB_GOAL_SUBJECT_KIND.TASK,
+    subject: data?.subject ?? col?.subject ?? null,
+    workerId:
+      data?.worker_id ??
+      data?.workerId ??
+      col?.worker_id ??
+      col?.workerId ??
+      null,
+  });
+}
+
 // One cell from a live `evaluations[]` entry — the array shape the isolated
 // v3 run-results contract sends, where the server has already scored the eval.
-function liveEvalCell(col, data) {
+function liveEvalCell(col, data, row) {
   const stored =
     data.value && typeof data.value === "object"
       ? storedEvalCell(col, data)
       : null;
+  const name = data.name || col.name || col.column_name || col.id;
+  const kind = col.kind ?? "evaluation";
+  const subjectKind =
+    data.subject_kind ??
+    data.subjectKind ??
+    col.subject_kind ??
+    col.subjectKind ??
+    SUB_GOAL_SUBJECT_KIND.TASK;
+  const subject = data.subject ?? col.subject ?? null;
+  const workerId =
+    data.worker_id ?? data.workerId ?? col.worker_id ?? col.workerId ?? null;
+  const matchedGoal =
+    kind === "sub_goal" ? matchingSubGoal(row, name, data, col) : null;
   return {
     id: col.id,
-    kind: col.kind ?? "evaluation",
-    name: data.name || col.name || col.column_name || col.id,
+    kind,
+    name,
+    subjectKind,
+    ...(subject ? { subject } : {}),
+    ...(workerId ? { workerId } : {}),
     score: data.score ?? stored?.score ?? to01(data.value?.score) ?? null,
     passed: data.passed ?? stored?.passed ?? null,
     label: typeof data.value === "string" ? data.value : stored?.label ?? null,
-    reason: data.reason || "",
+    reason: data.reason || matchedGoal?.reason || "",
     // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
     status: String(data.status || "succeeded").toLowerCase(),
@@ -36,6 +77,14 @@ function liveEvalCell(col, data) {
     required: data.required === true,
     // On a scenario row: how many trials passed, failed and were scored.
     trials: data.trials ?? null,
+    ...(matchedGoal
+      ? {
+          verdict: matchedGoal.verdict ?? null,
+          unscoredResult: matchedGoal.result ?? null,
+          evidence: matchedGoal.evidence ?? null,
+          citedTurn: matchedGoal.cited_turn ?? null,
+        }
+      : {}),
   };
 }
 
@@ -82,7 +131,7 @@ function storedEvalCell(col, data) {
 // eval only survives in `eval_metrics`, keyed by config id, so fall to it there.
 function evalResultFor(row, col) {
   const live = row?.evaluations?.find((item) => item.id === col.id);
-  if (live) return liveEvalCell(col, live);
+  if (live) return liveEvalCell(col, live, row);
   const stored = row?.eval_metrics?.[col.id];
   if (stored) return storedEvalCell(col, stored);
   return null;
@@ -138,6 +187,7 @@ export function mapCallRow(row, evalColumns = []) {
       trialIndex: trial.trial_index,
       callId: trial.call_id,
       outcome: trial.outcome,
+      subGoalResults: trial.sub_goal_results ?? [],
     })),
     cause: row?.cause ?? null,
     scenarioDetails: row?.scenario_details ?? null,
@@ -190,7 +240,15 @@ export function taskFromCallDetail(detail) {
   if (!detail) return null;
   const columns = new Map();
   (detail.evaluations ?? []).forEach((evaluation) =>
-    columns.set(evaluation.id, { id: evaluation.id, name: evaluation.name }),
+    columns.set(evaluation.id, {
+      id: evaluation.id,
+      name: evaluation.name,
+      ...(evaluation.subject_kind
+        ? { subject_kind: evaluation.subject_kind }
+        : {}),
+      ...(evaluation.subject ? { subject: evaluation.subject } : {}),
+      ...(evaluation.worker_id ? { worker_id: evaluation.worker_id } : {}),
+    }),
   );
   Object.keys(detail.eval_metrics ?? {}).forEach((id) => {
     if (!columns.has(id)) columns.set(id, { id });
@@ -231,6 +289,9 @@ export function buildTraceColumns(columnOrder = []) {
     defaultOn: true,
     width: 150,
     group: c.kind === "sub_goal" ? "Sub-goal Results" : "Evaluations",
+    ...(c.subject_kind ? { subjectKind: c.subject_kind } : {}),
+    ...(c.subject ? { subject: c.subject } : {}),
+    ...(c.worker_id ? { workerId: c.worker_id } : {}),
   }));
   return [...staticCols, ...evalCols];
 }
@@ -272,7 +333,8 @@ export function mapGroupAggregates(group) {
 
 /**
  * The run header's read. Every calls page carries the same whole-run
- * `execution`, so the table feeds it and the header only fetches without one.
+ * `execution`, so a table whose counts are the whole run's feeds it, and the
+ * header only fetches without one.
  * @param {string} executionId
  */
 export const runSummaryKey = (executionId) => [
@@ -289,6 +351,20 @@ export const runSummaryKey = (executionId) => [
 export function serverCallFilters(filters = {}) {
   const { scenario_result: result, ...rest } = filters;
   return result?.length ? { ...rest, result } : rest;
+}
+
+/**
+ * Whether a calls-list query's counts, its scoring counts included, are the
+ * whole run's: no search, and no filter but the scenario chips, which the
+ * server applies to scenario rows after it counts the calls. No query (no
+ * table yet) narrows nothing. Pure.
+ * @param {?{ search?: string, filters?: Object }} query
+ */
+export function countsWholeRun(query) {
+  const { result: _result, ...narrowing } = serverCallFilters(
+    query?.filters ?? {},
+  );
+  return !query?.search && !Object.keys(narrowing).length;
 }
 
 // The fields a scenario row reads over all of its trials.
@@ -345,7 +421,12 @@ export function scenarioEvaluation(evaluation) {
     score: evaluation.score_mean ?? null,
     passed: judged ? evaluation.failed === 0 : null,
     value: choiceLabel(evaluation.values),
-    reason: "",
+    reason: evaluation.reason || "",
+    ...(evaluation.subject_kind
+      ? { subject_kind: evaluation.subject_kind }
+      : {}),
+    ...(evaluation.subject ? { subject: evaluation.subject } : {}),
+    ...(evaluation.worker_id ? { worker_id: evaluation.worker_id } : {}),
     trials: {
       passed: evaluation.passed ?? 0,
       failed: evaluation.failed ?? 0,
@@ -356,22 +437,55 @@ export function scenarioEvaluation(evaluation) {
 }
 
 // Each sub-goal over the trials: failed if any trial failed it, passed if all
-// that judged it passed.
-function scenarioSubGoals(trialRows) {
-  const byName = new Map();
-  trialRows.forEach((row) =>
+// that judged it passed. With more than one trial, each also carries `trials`:
+// how many met it, failed it and ran it, and which trials failed it.
+export function scenarioSubGoals(trialRows) {
+  const byGoal = new Map();
+  const tally = new Map();
+  trialRows.forEach((row, position) =>
     (row.sub_goal_results ?? []).forEach((goal) => {
-      const seen = byName.get(goal.name);
+      const key = subGoalKey(goal);
+      const count = tally.get(key) ?? {
+        met: 0,
+        failed: 0,
+        total: 0,
+        failedIn: [],
+      };
+      const verdict = resolveSubGoalVerdict({
+        verdict: goal.verdict,
+        passed: goal.passed,
+      });
+      count.total += 1;
+      if (verdict === SUB_GOAL_VERDICT.PASSED) count.met += 1;
+      if (verdict === SUB_GOAL_VERDICT.FAILED) {
+        count.failed += 1;
+        count.failedIn.push(row.trial_index ?? position + 1);
+      }
+      tally.set(key, count);
+      const seen = byGoal.get(key);
       if (!seen) {
-        byName.set(goal.name, { ...goal });
+        byGoal.set(key, { ...goal });
       } else if (goal.passed === false) {
-        seen.passed = false;
-      } else if (seen.passed == null && goal.passed === true) {
-        seen.passed = true;
+        if (seen.passed !== false || (!seen.reason && goal.reason)) {
+          byGoal.set(key, { ...goal, passed: false });
+        }
+      } else if (goal.passed === true) {
+        if (
+          seen.passed == null ||
+          (seen.passed === true && !seen.reason && goal.reason)
+        ) {
+          byGoal.set(key, { ...goal, passed: true });
+        }
+      } else if (seen.passed == null && !seen.reason && goal.reason) {
+        byGoal.set(key, { ...goal });
       }
     }),
   );
-  return [...byName.values()];
+  if (trialRows.length < 2) return [...byGoal.values()];
+  return [...byGoal.entries()].map(([key, goal]) => ({
+    ...goal,
+    trials: tally.get(key),
+  }));
 }
 
 /**
@@ -409,6 +523,9 @@ export function toScenarioRows(data) {
         trial_index: trial.trial_index,
         call_id: trial.call_execution_id,
         outcome: trial.outcome,
+        // The trial's own sub-goals, for the row's trial chips.
+        sub_goal_results:
+          calls.get(trial.call_execution_id)?.sub_goal_results ?? [],
       })),
       cause: scenario.cause ?? null,
       ...scenarioScores(scenario, trials, calls),
@@ -513,14 +630,32 @@ export function useRunCalls(executionId, opts = {}) {
   });
 
   const data = query.data;
-  const { dataUpdatedAt } = query;
+  const { dataUpdatedAt, isPlaceholderData } = query;
   const queryClient = useQueryClient();
+  const wholeRun = countsWholeRun(listOpts);
   useEffect(() => {
-    if (!data?.execution || data.requestedAt == null) return;
+    // A page kept on screen while the next loads answers the query before
+    // this one, whose counts may not be the whole run's.
+    if (isPlaceholderData || !data?.execution || data.requestedAt == null)
+      return;
     const key = runSummaryKey(executionId);
-    const current = queryClient.getQueryData(key)?.requestedAt;
+    const header = queryClient.getQueryData(key);
     // Only a snapshot requested later than the header's replaces it.
-    if (current != null && current >= data.requestedAt) return;
+    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt)
+      return;
+    if (!wholeRun) {
+      // A search or filter counts only the calls it matches, so the header
+      // reads the run itself. It reads again when this page saw what it
+      // hasn't: the run in another state, or calls still scoring.
+      if (
+        header &&
+        (data.execution.status !== header.execution?.status ||
+          (data.summary?.scoring?.pending > 0 &&
+            !(header.summary?.scoring?.pending > 0)))
+      )
+        queryClient.invalidateQueries({ queryKey: key });
+      return;
+    }
     queryClient.setQueryData(
       key,
       {
@@ -533,7 +668,14 @@ export function useRunCalls(executionId, opts = {}) {
       },
       { updatedAt: dataUpdatedAt },
     );
-  }, [data, dataUpdatedAt, executionId, queryClient]);
+  }, [
+    data,
+    dataUpdatedAt,
+    executionId,
+    isPlaceholderData,
+    queryClient,
+    wholeRun,
+  ]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =
     useMemo(() => {
       if (!data) {

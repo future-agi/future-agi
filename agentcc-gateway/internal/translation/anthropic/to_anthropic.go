@@ -387,31 +387,25 @@ func reverseMapFinishReasonForStream(openaiReason string) string {
 }
 
 // responseUsage turns the gateway's usage into Anthropic's. Anthropic counts
-// tokens read from cache apart from input_tokens, so the provider's cached
-// count moves out of the prompt count: input_tokens + cache_read_input_tokens
-// is always the prompt count. A missing, unreadable or negative cached count is
-// zero, and one above the prompt count is cut to it.
+// tokens read from and written to cache apart from input_tokens, so both move
+// out of the prompt count: input_tokens + cache_read_input_tokens +
+// cache_creation_input_tokens is always the prompt count. A missing,
+// unreadable or negative cached count is zero, and a count above what is left
+// of the prompt is cut to it. A zero read count is left out, not stated.
 func responseUsage(u *models.Usage) ResponseUsage {
 	if u == nil {
 		return ResponseUsage{}
 	}
-	usage := ResponseUsage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens}
-	if cached := cachedPromptTokens(u); cached > 0 {
-		usage.InputTokens -= cached
-		usage.CacheReadInputTokens = &cached
+	reads := min(max(0, u.CachedTokens()), max(0, u.PromptTokens))
+	writes := min(max(0, u.CacheCreationInputTokens), max(0, u.PromptTokens-reads))
+	usage := ResponseUsage{
+		InputTokens:              u.PromptTokens - reads - writes,
+		OutputTokens:             u.CompletionTokens,
+		CacheCreationInputTokens: writes,
+		CacheCreation:            u.CacheCreation,
+	}
+	if reads > 0 {
+		usage.CacheReadInputTokens = &reads
 	}
 	return usage
-}
-
-func cachedPromptTokens(u *models.Usage) int {
-	if u.PromptTokensDetails == nil {
-		return 0
-	}
-	var details struct {
-		CachedTokens int `json:"cached_tokens"`
-	}
-	if json.Unmarshal(*u.PromptTokensDetails, &details) != nil || details.CachedTokens <= 0 || u.PromptTokens <= 0 {
-		return 0
-	}
-	return min(details.CachedTokens, u.PromptTokens)
 }

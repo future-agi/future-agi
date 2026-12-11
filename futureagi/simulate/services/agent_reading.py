@@ -4,6 +4,7 @@ from typing import Any
 
 import structlog
 
+from simulate.credential_validation import user_agent_env_names, user_env_choices
 from simulate.serializers.agent_reading import AgentScanSerializer
 from simulate.services.agent_setup import AGENT_MAX_BYTES
 from simulate.services.hosted_harness_gateway import (
@@ -27,6 +28,8 @@ FAILURE_FILE = f"{READING_DIR}/failure.json"
 AGENTS_MAX_BYTES = 1_048_576
 CONTRACT_MAX_BYTES = 5 * 1_048_576
 _READ_TIMEOUT_SECONDS = 30
+MODEL_ERROR = "agent_reading_model_error"
+_GATEWAY_RETRY_STATUSES = frozenset({401, 403, 429})
 
 
 class ReadingResultInvalid(Exception):
@@ -64,7 +67,24 @@ def collect_scan(sandbox) -> AgentScan:
             "agent_scan_invalid", path=AGENTS_FILE, errors=str(serializer.errors)[:2000]
         )
         raise ReadingResultInvalid("reading_file_invalid", AGENTS_FILE)
-    return AgentScan(failure=None, scan=serializer.validated_data)
+    data = dict(serializer.validated_data)
+    cleaned_agents = []
+    for agent in data.get("agents") or ():
+        env_names, required_env_names = user_agent_env_names(
+            agent.get("env_names") or (), agent.get("required_env_names") or ()
+        )
+        cleaned_agents.append(
+            {
+                **agent,
+                "env_names": env_names,
+                "required_env_names": required_env_names,
+                "required_env_choices": user_env_choices(
+                    agent.get("required_env_choices") or (), required_env_names
+                ),
+            }
+        )
+    data["agents"] = cleaned_agents
+    return AgentScan(failure=None, scan=data)
 
 
 def collect_reading(sandbox) -> AgentReading:
@@ -89,7 +109,18 @@ def _failure(sandbox) -> dict[str, Any] | None:
     failure = refusal_failure({"refusal_file": found})
     if failure is None:
         raise ReadingResultInvalid("reading_file_invalid", FAILURE_FILE)
+    if _our_gateway_failed(failure):
+        return {**failure, "retryable": True}
     return failure
+
+
+def _our_gateway_failed(failure: dict[str, Any]) -> bool:
+    if failure.get("code") != MODEL_ERROR:
+        return False
+    status = (failure.get("details") or {}).get("status")
+    if not isinstance(status, int) or isinstance(status, bool):
+        return False
+    return status in _GATEWAY_RETRY_STATUSES or 500 <= status < 600
 
 
 def _download(sandbox, path: str, max_bytes: int) -> bytes:

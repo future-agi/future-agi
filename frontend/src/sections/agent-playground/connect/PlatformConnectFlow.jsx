@@ -24,12 +24,15 @@ import { livekitUrlErrorOf } from "src/sections/simulate/environments/components
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
 import { mapConnectedAgent } from "src/api/agents/connectedAgents";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
+import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
+import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { ACTION_SX } from "./connectStyles";
 import ConnectTracingProjectLine, {
   HostedObservabilityRow,
 } from "./ConnectTracingProjectLine";
 import {
+  PROJECT_KEPT_ON_RECONNECT,
   parseProjectLinkConflict,
   tracingProjectRequestFields,
 } from "../connected/detail/autoTracerCatalog";
@@ -276,7 +279,9 @@ export default function PlatformConnectFlow({
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
       enqueueSnackbar(
         data?.exists
-          ? data.message || "This agent is already connected"
+          ? !isPhone && tracingProject?.mode === "none"
+            ? PROJECT_KEPT_ON_RECONNECT
+            : data.message || "This agent is already connected"
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );
@@ -501,21 +506,31 @@ export default function PlatformConnectFlow({
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
           {hint}
         </Typography>
-        <Button
-          variant="contained"
-          color="primary"
+        <DisabledReason
           disabled={
-            !canConnect ||
-            missing.length > 0 ||
-            save.isPending ||
-            Boolean(projectConflict?.activePoller)
+            !save.isPending &&
+            (!canConnect ||
+              missing.length > 0 ||
+              Boolean(projectConflict?.activePoller))
           }
-          onClick={() => submit(false)}
-          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-          sx={ACTION_SX}
+          reason={!canConnect || missing.length > 0 ? hint : DISABLED_FALLBACK}
         >
-          Connect agent
-        </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            disabled={
+              !canConnect ||
+              missing.length > 0 ||
+              save.isPending ||
+              Boolean(projectConflict?.activePoller)
+            }
+            onClick={() => submit(false)}
+            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+            sx={ACTION_SX}
+          >
+            Connect agent
+          </Button>
+        </DisabledReason>
       </Stack>
     </Box>
   );

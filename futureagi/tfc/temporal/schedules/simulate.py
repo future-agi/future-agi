@@ -5,7 +5,19 @@ Schedules for test execution monitoring and call creation.
 Scenario workflows remain in Temporal (tfc/temporal/simulate/).
 """
 
+from typing import Any
+
 from tfc.temporal.schedules.config import ScheduleConfig
+
+
+def _remote_browser_sweeper_workflow() -> Any:
+    """Lazy import — workflow module pulls in temporalio's sandbox guards."""
+    from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
+        SweepOrphanRemoteBrowserSessionsWorkflow,
+    )
+
+    return SweepOrphanRemoteBrowserSessionsWorkflow
+
 
 # Simulate schedules for test execution
 SIMULATE_SCHEDULES: list[ScheduleConfig] = [
@@ -80,6 +92,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Expire idle outside-trainer sessions and delete the sandboxes of ended ones",
     ),
     ScheduleConfig(
+        schedule_id="advance-rl-test-evaluations",
+        activity_name="advance_rl_test_evaluations",
+        interval_seconds=30,
+        queue="default",
+        description="Dispatch and finish blind test evaluations of trainers' checkpoints",
+    ),
+    ScheduleConfig(
         schedule_id="sweep-stale-design-readings",
         activity_name="sweep_stale_design_readings",
         interval_seconds=300,
@@ -114,5 +133,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=86400,
         queue="default",
         description="Discard environment versions built by Validate that nobody saved within a week",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-orphan-remote-browser-sessions",
+        activity_name="sweep_orphan_remote_browser_sessions",
+        interval_seconds=300,
+        queue="default",
+        description="Close orphaned remote cloud browser sessions for terminal or expired hosted jobs",
+        workflow_class=_remote_browser_sweeper_workflow(),
     ),
 ]

@@ -18,7 +18,7 @@ const clampSx = {
 /*
   A ready environment as the design's card shows it: what it tests, its published
   split and lock status, and the two ways in, Use with my agent and Customize. The card itself opens
-  the environment on its World tab.
+  the environment on its Use with my agent tab.
 */
 export default function ReadyEnvironmentCard({ world, onOpen }) {
   return (
@@ -35,7 +35,7 @@ export default function ReadyEnvironmentCard({ world, onOpen }) {
       }}
     >
       <ButtonBase
-        onClick={() => onOpen(world, "world")}
+        onClick={() => onOpen(world, "start")}
         aria-label={`Open ${world.name}`}
         sx={{
           p: 1.5,
@@ -115,7 +115,7 @@ export default function ReadyEnvironmentCard({ world, onOpen }) {
           onClick={() => onOpen(world, "customize")}
           sx={{ ...BTN_SX, borderColor: "divider" }}
         >
-          Customize
+          {world.benchmarkRelease?.isLocked ? "Copy to edit" : "Customize"}
         </Button>
       </Stack>
     </Box>

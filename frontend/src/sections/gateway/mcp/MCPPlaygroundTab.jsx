@@ -103,6 +103,15 @@ const MCPPlaygroundTab = ({ mcpTools, gatewayId }) => {
     }
   }, [selectedToolObj]);
 
+  if (Array.isArray(mcpTools) && mcpTools.length === 0) {
+    return (
+      <Alert severity="info">
+        No tools available to test. Saving a server does not connect it to the
+        Playground.
+      </Alert>
+    );
+  }
+
   return (
     <Box>
       <Stack spacing={3}>

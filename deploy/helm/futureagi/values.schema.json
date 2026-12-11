@@ -223,7 +223,7 @@
         },
         "recaptcha": {
           "type": "boolean",
-          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail)."
+          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail)."
         },
         "otel": {
           "type": "boolean",
@@ -1592,6 +1592,12 @@
           "type": "string",
           "description": "PriorityClass of every worker pod. Empty: the top-level `priorityClassName`. A `queues` entry can set its own."
         },
+        "metricsPort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Optional port (for example `9091`) exposing Temporal SDK Prometheus `/metrics` [TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS]. `0`: disabled."
+        },
         "allQueues": {
           "type": "object",
           "additionalProperties": false,
@@ -1610,7 +1616,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "[TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner needs the separate simulation-runner image (a `queues` entry with its own image)."
+              "description": "[TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner, simulation_runner_launch and simulation_runner_poll need the separate simulation-runner image (`queues` entries with their own image)."
             },
             "excludeDedicatedQueues": {
               "type": "boolean",
@@ -1819,6 +1825,11 @@
               "preStopSleepSeconds": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "metricsPort": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               },
               "pdb": {
                 "type": "object",

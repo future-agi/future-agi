@@ -22,7 +22,7 @@ const ESTIMATE_COST: HarnessRunCostEstimateApi = {
 };
 
 describe("RunCostSection", () => {
-  it("renders list-rate estimate range, assumptions, workspace max, and covers-K warning", () => {
+  it("omits the cost estimate and renders total calls, workspace max, covers-K warning, and limit note", () => {
     render(
       <RunCostSection
         cost={ESTIMATE_COST}
@@ -32,11 +32,11 @@ describe("RunCostSection", () => {
       />,
     );
 
-    expect(screen.getByTestId("run-cost-estimate")).toHaveTextContent(
-      "≈ 4,416–7,296 credits",
-    );
-    expect(screen.getByTestId("run-cost-assumptions")).toHaveTextContent(
-      /From 3 earlier runs of this environment at list rates/,
+    expect(screen.queryByTestId("run-cost-estimate")).toBeNull();
+    expect(screen.queryByText("Estimated cost")).toBeNull();
+    expect(screen.queryByTestId("run-cost-assumptions")).toBeNull();
+    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent(
+      "240",
     );
     expect(screen.getByTestId("run-cost-max-allowed")).toHaveTextContent(
       "max 5,000",
@@ -49,7 +49,7 @@ describe("RunCostSection", () => {
     );
   });
 
-  it("renders a single figure when low and high match (1 basis run)", () => {
+  it("omits covers-K warning when limit covers the high end", () => {
     render(
       <RunCostSection
         cost={{
@@ -67,13 +67,39 @@ describe("RunCostSection", () => {
       />,
     );
 
-    expect(screen.getByTestId("run-cost-estimate")).toHaveTextContent(
-      "≈ 250 credits",
-    );
+    expect(screen.queryByTestId("run-cost-estimate")).toBeNull();
     expect(screen.queryByTestId("run-cost-covers")).toBeNull();
   });
 
-  it("shows honest unavailable reason for no_history and allows starting without a limit", () => {
+  it("shows the total calls next to the estimate", () => {
+    render(
+      <RunCostSection
+        cost={ESTIMATE_COST}
+        value="5000"
+        onChange={vi.fn()}
+        totalCalls={2000}
+      />,
+    );
+
+    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent(
+      "2,000",
+    );
+  });
+
+  it("leaves the total out when the calls are unknown", () => {
+    render(
+      <RunCostSection
+        cost={ESTIMATE_COST}
+        value="5000"
+        onChange={vi.fn()}
+        totalCalls={null}
+      />,
+    );
+
+    expect(screen.queryByTestId("run-cost-total-calls")).toBeNull();
+  });
+
+  it("allows starting without a limit when reason is no_history and omits estimate", () => {
     const cost: HarnessRunCostEstimateApi = {
       available: false,
       reason: "no_history",
@@ -88,19 +114,15 @@ describe("RunCostSection", () => {
 
     render(<RunCostSection cost={cost} value="" onChange={vi.fn()} />);
 
-    expect(screen.getByTestId("run-cost-estimate")).toHaveTextContent(
-      "Can't estimate",
-    );
-    expect(screen.getByTestId("run-cost-unavailable-reason")).toHaveTextContent(
-      "Can't estimate · no earlier run of this environment",
-    );
+    expect(screen.queryByTestId("run-cost-estimate")).toBeNull();
+    expect(screen.queryByTestId("run-cost-unavailable-reason")).toBeNull();
     expect(validateRunMaxCredits("", cost)).toEqual({
       value: null,
       error: null,
     });
   });
 
-  it("shows honest unavailable reason for no_price, blocks with a limit, and allows without one", () => {
+  it("blocks with a limit for no_price, allows without one, and omits estimate", () => {
     const cost: HarnessRunCostEstimateApi = {
       available: false,
       reason: "no_price",
@@ -117,9 +139,7 @@ describe("RunCostSection", () => {
       <RunCostSection cost={cost} value="1300" onChange={vi.fn()} voice />,
     );
 
-    expect(screen.getByTestId("run-cost-unavailable-reason")).toHaveTextContent(
-      "Can't estimate · no price set for voice simulation",
-    );
+    expect(screen.queryByTestId("run-cost-unavailable-reason")).toBeNull();
     expect(screen.getByTestId("run-cost-error")).toHaveTextContent(
       /No price is set for voice simulation/,
     );

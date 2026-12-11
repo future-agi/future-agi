@@ -100,10 +100,20 @@ def _inject_inputs_sync(
         from agent_playground.models import GraphExecution
         from agent_playground.services.engine import GraphTopology, inject_graph_inputs
 
-        # Mark execution as started
-        GraphExecution.no_workspace_objects.filter(id=UUID(graph_execution_id)).update(
-            started_at=timezone.now()
-        )
+        # Child workflows are started by Temporal, not by the client starter.
+        # If cancellation preceded that start, stop here before executing nodes.
+        live = GraphExecution.no_workspace_objects.filter(id=UUID(graph_execution_id))
+        if not live.update(started_at=timezone.now()):
+            from tfc.temporal.agent_playground.client import cancel_graph_execution
+
+            cancel_graph_execution(graph_execution_id)
+            return {
+                "graph_execution_id": graph_execution_id,
+                "all_valid": False,
+                "injected_count": 0,
+                "status": "FAILED",
+                "error": "Graph execution no longer exists",
+            }
 
         topology = GraphTopology.from_dict(topology_data)
 
@@ -645,16 +655,14 @@ def _setup_module_execution_sync(
     close_old_connections()
 
     try:
-        from agent_playground.models import GraphExecution, NodeExecution
-        from agent_playground.models.choices import (
-            GraphExecutionStatus,
-            NodeExecutionStatus,
-        )
+        from agent_playground.models import NodeExecution
+        from agent_playground.models.choices import NodeExecutionStatus
         from agent_playground.services.engine import (
             GraphTopology,
             collect_node_inputs,
             store_node_inputs,
         )
+        from tfc.temporal.agent_playground.client import _create_graph_execution
 
         # Get parent topology and module node
         parent_topology = GraphTopology.from_dict(topology_data)
@@ -710,11 +718,10 @@ def _setup_module_execution_sync(
                 child_input_payload[port.routing_key] = module_inputs[port.routing_key]
 
         # Create child GraphExecution with remapped input_payload
-        child_graph_execution = GraphExecution.no_workspace_objects.create(
-            graph_version_id=child_graph_version_id,
+        child_execution_id = _create_graph_execution(
+            child_graph_version_id,
+            child_input_payload,
             parent_node_execution=parent_node_execution,
-            status=GraphExecutionStatus.PENDING,
-            input_payload=child_input_payload,
         )
 
         # Store connected input data for observability & input-side validation
@@ -727,12 +734,12 @@ def _setup_module_execution_sync(
 
         activity.logger.info(
             f"Setup module execution: module_node={module_node_id}, "
-            f"child_graph_execution={child_graph_execution.id}, "
+            f"child_graph_execution={child_execution_id}, "
             f"input_keys={list(module_inputs.keys())}"
         )
 
         return {
-            "child_graph_execution_id": str(child_graph_execution.id),
+            "child_graph_execution_id": child_execution_id,
             "child_graph_version_id": str(child_graph_version_id),
             "module_node_id": module_node_id,
             "input_payload": module_inputs,

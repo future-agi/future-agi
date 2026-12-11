@@ -45,7 +45,7 @@ export const INSTALL_FLOWS = {
     urlField: "install_url",
     connected: "GitHub connected successfully.",
     manageText:
-      "Reconnect to change which repositories the GitHub App can read, or disconnect to stop building environments from its private repositories.",
+      "Shared across all workspaces in this organization. Reconnect to change which repositories the GitHub App can read, or disconnect to remove it from this organization.",
   },
 };
 
@@ -53,13 +53,16 @@ export const GITHUB_INSTALL_OUTCOMES = {
   connected: { severity: "success", text: INSTALL_FLOWS.github.connected },
   requested: {
     severity: "info",
-    text: "An owner of the GitHub organization has to approve the install. Connect again once they approve it.",
+    text: "An owner of the GitHub organization has to approve the install. Once they approve it, GitHub connects here on its own. Refresh to see it.",
   },
   already_connected: {
     severity: "warning",
-    text: "This workspace is already connected to another GitHub account. Disconnect it first.",
+    text: "This organization is already connected to another GitHub account. Disconnect it first.",
   },
-  error: { severity: "error", text: "Could not connect GitHub. Please try again." },
+  error: {
+    severity: "error",
+    text: "Could not connect GitHub. Please try again.",
+  },
 };
 
 export const DATADOG_SITES = [
@@ -160,7 +163,8 @@ export const PLATFORMS = [
   {
     id: "github",
     name: "GitHub",
-    description: "Build environments from private repositories",
+    description:
+      "Build environments from private repositories (shared across workspaces)",
     wizardDescription: "Install the GitHub App on your repositories",
     logo: null,
     icon: "eva:github-fill",

@@ -48,14 +48,25 @@ def _rehost_object_key_base(
     url_type: str,
     project_id: Optional[str],
     provider: Optional[str],
+    provider_call_id: str | None = None,
 ) -> str:
-    """Return the deterministic extension-less key for a recording artifact."""
+    """Return the deterministic extension-less key for a recording artifact.
+
+    ``provider_call_id`` is the provider call a simulated run initiated. When
+    given, it prefixes the final segment, so a rerun that reuses the call
+    execution gets its own object; callers that omit it keep their keys. The
+    key always has five segments, with the project second, which is the shape
+    the insights media scope check reads.
+    """
     # Callers in the observability path always provide these values. Keeping a
     # stable fallback makes this helper backwards-compatible for direct users,
     # while still preventing an omitted value from masquerading as Vapi data.
     project_segment = str(project_id) if project_id else "unknown-project"
     provider_segment = str(provider).lower() if provider else "unknown-provider"
-    return f"call-recordings/{project_segment}/{provider_segment}/{call_id}/{url_type}"
+    base = f"call-recordings/{project_segment}/{provider_segment}/{call_id}"
+    if provider_call_id:
+        return f"{base}/{provider_call_id}-{url_type}"
+    return f"{base}/{url_type}"
 
 
 def _rehost_object_key(object_key_base: str, extension: str) -> str:
@@ -118,6 +129,7 @@ async def download_audio_from_url_async(
     api_key: Optional[str] = None,
     call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
+    pinned: bool = False,
 ) -> bytes:
     """
     Async version of download_audio_from_url using httpx.
@@ -129,35 +141,50 @@ async def download_audio_from_url_async(
         audio_url: URL to download audio from
         max_retries: Number of retry attempts
         timeout: Request timeout in seconds
+        pinned: Connect only to a public address, checked as each connection
+            is made and connected to as checked, with no proxy from the
+            environment (``tfc.utils.ssrf_httpx.pinned_async_client``).
 
     Returns:
         bytes: Raw audio data
 
     Raises:
+        HostNotResolved: If the pinned host has no address after all attempts
         httpx.HTTPError: On download failure after retries
         ValueError: If file exceeds size limit
     """
+    from tfc.utils.ssrf_guard import HostNotResolved
+    from tfc.utils.ssrf_httpx import pinned_async_client
     from tracer.utils.vapi_recording import VapiRecordingService
 
-    if VapiRecordingService.is_authenticated_download(
+    authenticated = VapiRecordingService.is_authenticated_download(
         provider, api_key, call_id, artifact_type
-    ):
-        return await VapiRecordingService.download_artifact_async(
-            call_id=call_id,
-            artifact_type=artifact_type,
-            api_key=api_key,
-            timeout_seconds=timeout,
-        )
-
-    if not audio_url:
+    )
+    if not audio_url and not authenticated:
         raise ValueError("audio_url is required for unauthenticated download")
 
     last_error = None
-
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    retry_on = (
+        (HostNotResolved,)
+        if authenticated
+        else (HostNotResolved, httpx.HTTPError, httpx.StreamError)
+    )
+    make_client = pinned_async_client if pinned else httpx.AsyncClient
+    async with make_client(timeout=timeout, follow_redirects=authenticated) as client:
         for attempt in range(max_retries):
             try:
-                # Stream the response to handle large files
+                if authenticated:
+                    return await VapiRecordingService.download_artifact_async(
+                        call_id=call_id,
+                        artifact_type=artifact_type,
+                        api_key=api_key,
+                        client=client,
+                    )
+
+                if not audio_url:
+                    raise ValueError(
+                        "audio_url is required for unauthenticated download"
+                    )
                 async with client.stream("GET", audio_url) as response:
                     response.raise_for_status()
 
@@ -177,7 +204,7 @@ async def download_audio_from_url_async(
                     audio_data = b"".join(chunks)
                     return audio_data
 
-            except (httpx.HTTPError, httpx.StreamError) as e:
+            except retry_on as e:
                 last_error = e
                 logger.warning(
                     "recording_download_failed",
@@ -204,6 +231,7 @@ async def _convert_audio_url_to_s3_async_with_size(
     vapi_call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
+    provider_call_id: str | None = None,
 ) -> tuple[str, int]:
     """Internal worker that does the download + upload and reports size.
 
@@ -229,20 +257,18 @@ async def _convert_audio_url_to_s3_async_with_size(
     if _is_fagi_storage_url(audio_url):
         return audio_url, 0
 
-    object_key_base = _rehost_object_key_base(call_id, url_type, project_id, provider)
+    object_key_base = _rehost_object_key_base(
+        call_id, url_type, project_id, provider, provider_call_id
+    )
     existing = _existing_rehosted_audio(object_key_base)
     if existing:
         return existing
 
     try:
-        # SSRF guard: a recording URL arrives inside a provider's API response,
-        # so validate its host resolves to a public address before we fetch it —
-        # a tampered/unexpected value must not reach an internal or cloud-metadata
-        # endpoint. Reuses the shared ssrf_guard classifier. Skips the
-        # authenticated-provider download (fixed host, no free-form URL) and our
-        # own storage (already returned above). Only the converter is guarded:
-        # the raw download_audio_from_url_async intentionally stays open because
-        # the LiveKit egress path fetches internal storage through it.
+        # Check provider-supplied URLs before downloading. Authenticated downloads
+        # start at a fixed endpoint; both paths check each new connection, including
+        # connections made for redirects. Pinning is opt-in on the raw downloader
+        # because LiveKit egress uses it to fetch from internal storage.
         if audio_url and not vapi_authenticated:
             import asyncio
 
@@ -259,6 +285,7 @@ async def _convert_audio_url_to_s3_async_with_size(
             api_key=api_key,
             call_id=auth_call_id,
             artifact_type=artifact_type,
+            pinned=True,
         )
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
@@ -346,11 +373,13 @@ async def convert_audio_url_to_s3_async_with_size(
     vapi_call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
+    provider_call_id: str | None = None,
 ) -> tuple[str, int]:
     """Like `convert_audio_url_to_s3_async` but also reports uploaded bytes.
 
     Returns (s3_url_or_original_on_failure, artifact_bytes). Existing
     deterministic objects return their stored size for safe billing retries.
+    ``provider_call_id`` adds the run's provider call to the object key.
     """
     return await _convert_audio_url_to_s3_async_with_size(
         call_id,
@@ -361,6 +390,7 @@ async def convert_audio_url_to_s3_async_with_size(
         vapi_call_id=vapi_call_id,
         artifact_type=artifact_type,
         project_id=project_id,
+        provider_call_id=provider_call_id,
     )
 
 

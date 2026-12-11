@@ -1,4 +1,4 @@
-"""test-playground reports whether the gateway blocked or let a guardrail hit through."""
+"""Playground request forwarding and guardrail outcomes at the gateway boundary."""
 
 from unittest.mock import MagicMock, patch
 
@@ -8,11 +8,11 @@ from rest_framework import status
 TRIGGERED = {"x-agentcc-guardrail-triggered": "true"}
 
 
-def _run_playground(auth_client, status_code, headers):
-    client = MagicMock()
-    client.send_chat_completion.return_value = (status_code, {}, headers)
+@pytest.fixture
+def gateway_chat_post():
     with (
-        patch("agentcc.views.gateway.get_gateway_client", return_value=client),
+        patch("agentcc.services.gateway_client.httpx.Client") as http_client,
+        patch("agentcc.services.gateway_client.GatewayClient.revoke_key"),
         patch(
             "agentcc.views.gateway.AgentccGatewayViewSet._ensure_org_config_pushed",
             return_value=True,
@@ -22,14 +22,17 @@ def _run_playground(auth_client, status_code, headers):
             return_value=("playground-key", "sk-test-playground"),
         ),
     ):
-        response = auth_client.post(
-            "/agentcc/gateways/default/test-playground/",
-            {"prompt": "hello", "model": "gpt-4o-mini"},
-            format="json",
-        )
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    result = response.json()["result"]
-    return result["blocked"], result["warned"]
+        post = http_client.return_value.__enter__.return_value.post
+        post.return_value = MagicMock(status_code=200, content=b"", headers={})
+        yield post
+
+
+def _post_prompt(auth_client, prompt):
+    return auth_client.post(
+        "/agentcc/gateways/default/test-playground/",
+        {"prompt": prompt, "model": "gpt-4o-mini"},
+        format="json",
+    )
 
 
 @pytest.mark.integration
@@ -54,6 +57,26 @@ class TestPlaygroundOutcome:
         ],
     )
     def test_reports_blocked_and_warned(
-        self, auth_client, status_code, headers, expected
+        self, auth_client, gateway_chat_post, status_code, headers, expected
     ):
-        assert _run_playground(auth_client, status_code, headers) == expected
+        gateway_chat_post.return_value.status_code = status_code
+        gateway_chat_post.return_value.headers = headers
+        response = _post_prompt(auth_client, "hello")
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        result = response.json()["result"]
+        assert (result["blocked"], result["warned"]) == expected
+
+    @pytest.mark.parametrize("prompt", ["OK\n", "  indented", "hello"])
+    def test_forwards_user_message_verbatim(
+        self, auth_client, gateway_chat_post, prompt
+    ):
+        response = _post_prompt(auth_client, prompt)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        gateway_chat_post.assert_called_once()
+        messages = gateway_chat_post.call_args.kwargs["json"]["messages"]
+        assert messages == [{"role": "user", "content": prompt}]
+
+    def test_rejects_whitespace_without_chat(self, auth_client, gateway_chat_post):
+        response = _post_prompt(auth_client, " \t\n")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        gateway_chat_post.assert_not_called()

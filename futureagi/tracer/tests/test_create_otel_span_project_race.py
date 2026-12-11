@@ -57,7 +57,6 @@ def _send(project, user, payload):
         str(project.organization_id),
         str(user.id),
         str(project.workspace_id),
-        pii_scrubbed=True,
     )
 
 

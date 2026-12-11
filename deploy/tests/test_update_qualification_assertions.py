@@ -4,7 +4,7 @@ These tests execute validators/assertion wiring, not Docker or qualification.
 """
 import ast
 import copy
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import inspect
 import io
 import json
@@ -132,6 +132,70 @@ class QualificationAssertionTests(unittest.TestCase):
             else: driver.corpus['large_volume_reference']['tables'][0]['rows'] -= 1
             with self.subTest(change=change), self.assertRaises(p.RehearsalError):
                 driver.assert_reference_inventory()
+
+    def test_primary_snapshot_remeasures_after_all_fixtures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory/'proof.json').write_text('{}')
+            for change in ('append', 'bytes_only', 'unchanged'):
+                with self.subTest(change=change):
+                    self.check_primary_snapshot(change, directory)
+
+    def test_primary_snapshot_requires_the_measured_reference_scope(self):
+        driver, _ = driver_fixture()
+        driver._primary_sealed = False
+        driver.observe_source = lambda: None
+        driver.measure_reference_table = mock.Mock()
+        with self.assertRaisesRegex(p.RehearsalError, 'pre-start reference scope not measured'):
+            driver.take_snapshot()
+        driver.measure_reference_table.assert_not_called()
+
+    def check_primary_snapshot(self, change, directory):
+        driver, _ = driver_fixture()
+        driver.reference_registry = [dict(database='postgres', table=name) for name in ('first', 'second')]
+        live, reads, events = {}, [], []
+
+        def seed(entry, rows):
+            name = entry['table']
+            live[name] = dict(engine=entry['database'], table='public.' + name, rows=rows, bytes=8 * rows)
+            if name == 'second':
+                if change == 'append':
+                    live['first']['rows'] += 1
+                elif change == 'bytes_only':
+                    live['first']['bytes'] += 8
+
+        def measure(entry):
+            events.append(entry['table'])
+            row = live[entry['table']].copy()
+            reads.append(row)
+            return row
+
+        driver.measure_reference_table = measure
+        driver.sink.reference = p.seed_reference_tables(driver.reference_registry, seed, measure)
+        driver._primary_sealed = False
+        driver.target_version = driver.target['version']
+        driver.observe_source = lambda: events.append('observe')
+        driver.locks = nullcontext
+        driver.store = mock.Mock()
+        driver.store.read_state.return_value.failed_target_latch = None
+        driver.store.reserve_attempt.side_effect = lambda *_: events.append('reserve')
+        driver.ledger.directory = directory
+        driver.capture_snapshot = lambda: (driver._primary_snapshot, driver.corpus['source_snapshot_members'])
+        driver.transfer_roles = lambda *_: nullcontext()
+        expected = ['first', 'second', 'observe', 'first', 'second']
+        with mock.patch.object(q.SnapshotMilestone, 'take_snapshot', side_effect=lambda *_: events.append('backup')), \
+             mock.patch.object(p.VolumeRoleTransfers, 'finish', return_value={}):
+            if change == 'append':
+                with self.assertRaisesRegex(p.RehearsalError, 'reference tables changed before backup'):
+                    driver.take_snapshot()
+                self.assertEqual(events, expected)
+                return
+            driver.take_snapshot()
+            self.assertEqual(events, expected + ['reserve', 'backup'])
+            tables = driver.corpus['large_volume_reference']['tables']
+            self.assertEqual(tables, reads[2:])
+            for saved, fresh in zip(tables, reads[2:]):
+                self.assertIs(saved, fresh)
 
     def test_restore_callbacks_return_none_and_reobserve_source_readiness(self):
         for suite in ('failure_restore', 'interruption_restore'):

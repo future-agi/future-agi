@@ -106,6 +106,9 @@ export const WORKSPACE_COPY = {
   awaitingApprovalLabel: "Awaiting approval",
   awaitingApprovalTooltip:
     "The design is waiting for your approval. Nothing is built until you approve it.",
+  needsInputLabel: "Needs input",
+  needsInputTooltip:
+    "The build paused because required credentials or inputs are missing. Provide them to resume from the paused step.",
   readingLabel: "Reading the agent",
   readingTooltip:
     "Reading the agent to plan its environment. Nothing is built yet.",
@@ -131,7 +134,7 @@ export const WORKSPACE_COPY = {
   run: "Run simulation",
   // Run simulation ▾ (the design): run it here, or open Run from code.
   runHere: "Run here",
-  runHereHint: "Starts now — you watch it here, and it lands in Runs.",
+  runHereHint: "Starts now. You watch it here, and it lands in Runs.",
   runFromCode: "Run from code",
   runFromCodeHint:
     "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
@@ -233,6 +236,8 @@ export const WORKSPACE_COPY = {
     suitePrefix: "scenarios",
     // Labels the agent under test when versioning is off.
     testSubject: "Test subject",
+    noSubject: "None yet",
+    untilAgent: "Versions start once you connect an agent.",
     // The agent has no name on record; the Overview agent card says the same.
     unnamedAgent: "Agent",
     beforeVersioning: "before versioning",
@@ -442,7 +447,9 @@ export const VERSIONS_COPY = {
       tested: "being tested",
       latest: "latest",
       draft: "draft",
+      validating: "validating",
     },
+    unsaved: "unsaved changes",
   },
 };
 
@@ -789,11 +796,24 @@ export const DRAFTS_COPY = {
     "Unsaved changes aren't part of this run. Save them first to include them.",
 };
 
-// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5".
-const runsNamed = (ordinals) =>
-  ordinals.length > 1
-    ? `Runs ${ordinals.slice(0, -1).join(", ")} and ${ordinals.at(-1)}`
-    : `Run ${ordinals[0]}`;
+// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5", or named check runs.
+const runsNamed = (items) => {
+  if (items.every((one) => typeof one === "number")) {
+    return items.length > 1
+      ? `Runs ${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+      : `Run ${items[0]}`;
+  }
+  const names = items.map((one) =>
+    typeof one === "number" ? `Run ${one}` : one,
+  );
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : names[0];
+};
+const lowerFirst = (text) =>
+  text ? `${text[0].toLowerCase()}${text.slice(1)}` : "";
+const runRef = (target) =>
+  typeof target === "number" ? `Run ${target}` : target;
 
 // Comparing 2 to 8 finished runs of the same environment, picked on the Runs
 // tab, scenario by scenario. The first run picked is the baseline.
@@ -816,10 +836,13 @@ export const COMPARE_COPY = {
       .filter(Boolean)
       .join(" × ") || "before versioning",
   run: (ordinal) => `Run ${ordinal}`,
-  removeRun: (ordinal) => `Remove run ${ordinal}`,
+  checkRun: (label) => `Check run ${label}`,
+  removeRun: (name) =>
+    `Remove ${typeof name === "number" ? `run ${name}` : lowerFirst(name)}`,
   removeFromComparison: "Remove from this comparison",
   makeBaseline: "Make baseline",
-  makeRunBaseline: (ordinal) => `Make run ${ordinal} the baseline`,
+  makeRunBaseline: (name) =>
+    `Make ${typeof name === "number" ? `run ${name}` : lowerFirst(name)} the baseline`,
   addRun: "Add run",
   noMoreRuns: "No other finished runs",
   loading: "Comparing runs…",
@@ -846,15 +869,14 @@ export const COMPARE_COPY = {
   envVersion: (label) => `env ${label}`,
   scenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
   notInEveryRun: (n) => `${n} not in every run`,
-  changedVs: (n, ordinal) => `${n} changed vs Run ${ordinal}`,
+  changedVs: (n, target) => `${n} changed vs ${runRef(target)}`,
   numbersFor: "Numbers for",
   baselineTag: "Baseline",
   mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
   // Only "not failed on the baseline" is known: it may not have run there.
   mustPassRegressedTail: (n) =>
     ` ${n === 1 ? "fails" : "fail"} now and didn't fail on the baseline`,
-  mustPassFailsIn: (ordinals) =>
-    `fails in ${ordinals.map((o) => `Run ${o}`).join(", ")}`,
+  mustPassFailsIn: (runs) => `fails in ${runs.map(runRef).join(", ")}`,
   show: "Show",
   hide: "Hide",
   comparingRuns: (n) => `Comparing ${n} runs`,
@@ -873,7 +895,7 @@ export const COMPARE_COPY = {
   exitFull: "Exit full width",
   voice: "Voice",
   chat: "Chat",
-  vsRun: (ordinal) => `vs Run ${ordinal}`,
+  vsRun: (target) => `vs ${runRef(target)}`,
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
   // `better` is null for a run that isn't comparable with the baseline.
@@ -932,6 +954,10 @@ export const agentDiffersTag = (agentLabel, envLabel) => {
     ? `${agent} differs from ${env}`
     : "Agent differs from its environment version";
 };
+export const agentDiffersHint = (agentLabel, envLabel) =>
+  agentLabel && envLabel
+    ? `This run used agent ${agentLabel}. Environment ${envLabel} was built from a different agent version, so compare its results with older runs carefully.`
+    : "This run used a different agent version than the one its environment version was built from, so compare its results with older runs carefully.";
 
 // The review of unsaved changes, before they become a version.
 const SAVE_KIND = {
@@ -1084,7 +1110,16 @@ export const AGENT_MOVE_COPY = {
 
 export const BUILD_STOPPED_COPY = {
   badge: "Build stopped",
+  needsInputBadge: "Needs input",
+  agentCodeBadge: "Issue in your agent code",
+  agentConfigBadge: "Configuration issue",
   sentence: {
+    needsInput:
+      "The build paused because required inputs are missing. Earlier steps are saved.",
+    agentCode:
+      "Your agent code ran into an error during the build. Fix the issue in your code and rebuild.",
+    agentConfig:
+      "Your agent configuration needs to be updated before the build can finish.",
     worldCheck:
       "A tool didn't answer truthfully, so the world wasn't finished.",
     toolUntruthful: (tool) =>
@@ -1098,9 +1133,13 @@ export const BUILD_STOPPED_COPY = {
     canceled: "You stopped the build before it finished.",
   },
   checkConnection: "Check the connection",
+  startOver: "Start over from step 1",
   retry: {
     start: (readsAgent) =>
       readsAgent ? "Try again from the start" : "Try again from the world",
+    world: "Resume from world",
+    scenarios: "Resume from scenarios",
+    validation: "Resume from validation",
     checks: "Try again from the checks",
   },
   retryTip: {
@@ -1108,9 +1147,44 @@ export const BUILD_STOPPED_COPY = {
       readsAgent
         ? "Reads the agent and builds again."
         : "Builds again from your approved design.",
+    world:
+      "The agent contract is kept; resumes directly at world generation.",
+    scenarios:
+      "The agent contract and world are kept; resumes directly at scenario generation.",
+    validation:
+      "Reading, world, and scenarios are kept; resumes directly at validation.",
     checks:
       "The world and scenarios are kept; the build starts again at the release checks.",
   },
+  missingInput: {
+    submitLabel: (stage) => {
+      if (stage === "world") return "Validate & resume from world";
+      if (stage === "scenarios") return "Validate & resume from scenarios";
+      if (stage === "validation") return "Validate & resume from validation";
+      if (stage === "checks") return "Validate & resume from checks";
+      return "Validate & continue build";
+    },
+    submitting: "Validating inputs…",
+    secretHint:
+      "Stored encrypted in a new agent version. Values are never saved in build logs.",
+    uploadFile: "Upload credential file",
+    replaceFile: "Replace file",
+    uploadedFile: (name) => `Uploaded ${name}`,
+    uploadFailed: "Couldn't upload the credential file. Check the file and try again.",
+    validationFailed:
+      "Please fix the highlighted fields before resuming the build.",
+    requestFailed: "Couldn't resume the build. Try again.",
+    resumedToast: (stage, versionNumber) => {
+      const stagePart =
+        stage && stage !== "start"
+          ? `Resuming from ${stage}`
+          : "Continuing build";
+      return versionNumber
+        ? `Inputs validated · Created agent version v${versionNumber} · ${stagePart}.`
+        : `Inputs validated · ${stagePart}.`;
+    },
+  },
+  codeIssueHeading: "Error from your agent",
   logTitle: (step, no, total) => `Build log · ${step} (step ${no} of ${total})`,
   canceledLog: "Stopped by you.",
   showDetails: "Show details",

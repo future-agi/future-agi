@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
   Button,
+  CircularProgress,
   Collapse,
   Link,
   Stack,
@@ -12,8 +14,10 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 import {
+  agentDetailQueryKey,
   isTracingPrAvailable,
   useObserveSetupCode,
   useOpenTracingPr,
@@ -22,6 +26,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import InstructionCodeCopy from "src/sections/project/NewProject/InstructionCodeCopy";
 import InstructionTitle from "src/sections/project/NewProject/InstructionTitle";
 import ObserveInstruments from "src/sections/project/NewProject/ObserveInstuments";
+import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import {
   AUTO_TRACER_LANGUAGES,
   AutoTracerLanguage,
@@ -232,36 +237,132 @@ interface DraftPrResult {
   created?: boolean;
 }
 
+interface PrErrorState {
+  message: string;
+  canInstall: boolean;
+}
+
+const INSTALLABLE_PR_ERROR_CODES = new Set([
+  "tracing_pr_github_no_write_access",
+  "tracing_pr_github_not_connected",
+]);
+
+function isInstallablePrError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as Record<string, unknown>;
+  const response = record.response as Record<string, unknown> | undefined;
+  const status =
+    (typeof record.statusCode === "number" ? record.statusCode : null) ??
+    (typeof response?.status === "number" ? response.status : null);
+  const body =
+    response?.data && typeof response.data === "object"
+      ? (response.data as Record<string, unknown>)
+      : record;
+  const code = body.code ?? record.code;
+  if (typeof code === "string") {
+    if (INSTALLABLE_PR_ERROR_CODES.has(code)) return true;
+    if (code === "viewer_read_only") return false;
+  }
+  return status === 403;
+}
+
 function DraftPullRequestRow({
   agentId,
   projectName,
   disabled,
+  githubWriteAccess = true,
+  githubAppConfigured = false,
 }: {
   agentId: string;
   projectName: string;
   disabled: boolean;
+  githubWriteAccess?: boolean | null;
+  githubAppConfigured?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const openPr = useOpenTracingPr(agentId);
   const [result, setResult] = useState<DraftPrResult | null>(null);
-  const [prError, setPrError] = useState<string | null>(null);
+  const [prError, setPrError] = useState<PrErrorState | null>(null);
+  const installWindow = useGitHubInstallWindow({
+    onFinished: () => {
+      setPrError(null);
+      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) });
+      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+    },
+  });
 
   useEffect(() => {
     setResult(null);
     setPrError(null);
-  }, [agentId, projectName]);
+  }, [agentId, projectName, githubWriteAccess]);
 
   const prUrl = result?.pr_url;
   const safePrUrl = isSafeHttpsUrl(prUrl) ? prUrl : null;
+  const hasWriteAccess = githubWriteAccess !== false;
+  const installBusy =
+    installWindow.status === "waiting" || installWindow.status === "checking";
+  const integrationsPath = githubAppConfigured
+    ? `${paths.dashboard.settings.integrations}?platform=github`
+    : paths.dashboard.settings.integrations;
 
   const handleOpen = () => {
     setPrError(null);
     openPr.mutate(undefined, {
       onSuccess: (data) => setResult((data as DraftPrResult) || null),
       onError: (err) =>
-        setPrError(
-          errorMessage(err, "Couldn't open a draft pull request right now."),
-        ),
+        setPrError({
+          message: errorMessage(
+            err,
+            "Couldn't open a draft pull request right now.",
+          ),
+          canInstall: isInstallablePrError(err),
+        }),
     });
+  };
+
+  const renderInstallCta = (
+    label: string,
+    { variant = "outlined" }: { variant?: "text" | "outlined" } = {},
+  ) => {
+    if (githubAppConfigured) {
+      return (
+        <Button
+          size="small"
+          variant={variant}
+          color="inherit"
+          disabled={disabled || installBusy}
+          onClick={() => installWindow.open()}
+          sx={{ flexShrink: 0 }}
+        >
+          {installBusy ? "Connecting…" : label}
+        </Button>
+      );
+    }
+    if (disabled) {
+      return (
+        <Button
+          size="small"
+          variant={variant}
+          color="inherit"
+          disabled
+          sx={{ flexShrink: 0 }}
+        >
+          Open Integrations
+        </Button>
+      );
+    }
+    return (
+      <Button
+        size="small"
+        variant={variant}
+        color="inherit"
+        component={RouterLink}
+        to={integrationsPath}
+        sx={{ flexShrink: 0 }}
+      >
+        Open Integrations
+      </Button>
+    );
   };
 
   return (
@@ -287,15 +388,21 @@ function DraftPullRequestRow({
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-            Open a draft pull request
+            {hasWriteAccess
+              ? "Open a draft pull request"
+              : "GitHub App needed for a draft PR"}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {safePrUrl
-              ? `Draft PR${result?.pr_number ? ` #${result.pr_number}` : ""} is ready to review and merge for ${projectName}.`
-              : `We open a draft PR that wires the traceAI auto tracer for ${projectName}. You add keys and merge it.`}
+            {!hasWriteAccess
+              ? "This repository is read-only here. Install the Future AGI GitHub App with write access, or use your coding agent or manual steps below."
+              : safePrUrl
+                ? `Draft PR${result?.pr_number ? ` #${result.pr_number}` : ""} is ready to review and merge for ${projectName}.`
+                : `We open a draft PR that wires the traceAI auto tracer for ${projectName}. You add keys and merge it.`}
           </Typography>
         </Box>
-        {safePrUrl ? (
+        {!hasWriteAccess ? (
+          renderInstallCta("Install GitHub App")
+        ) : safePrUrl ? (
           <Button
             size="small"
             variant="outlined"
@@ -324,9 +431,91 @@ function DraftPullRequestRow({
           </Button>
         )}
       </Stack>
+      {installBusy && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ px: 1.5, pb: 1.25 }}
+        >
+          <CircularProgress size={14} />
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {installWindow.status === "checking"
+              ? "Checking GitHub connection…"
+              : "Finish in the GitHub window. This updates automatically."}
+          </Typography>
+          {installWindow.status === "waiting" && (
+            <Link
+              component="button"
+              type="button"
+              underline="always"
+              onClick={() => installWindow.focus()}
+              sx={{ typography: "s3", fontWeight: 500 }}
+            >
+              Show window
+            </Link>
+          )}
+        </Stack>
+      )}
+      {installWindow.status === "blocked" && (
+        <Box sx={{ px: 1.5, pb: 1.25 }}>
+          <Alert
+            severity="warning"
+            onClose={() => installWindow.dismiss()}
+            action={
+              !disabled ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  component={RouterLink}
+                  to={integrationsPath}
+                >
+                  Open Integrations
+                </Button>
+              ) : undefined
+            }
+          >
+            Your browser blocked the GitHub window. Allow pop-ups for this site
+            or continue in Integrations.
+          </Alert>
+        </Box>
+      )}
+      {installWindow.status === "error" && installWindow.error && (
+        <Box sx={{ px: 1.5, pb: 1.25 }}>
+          <Alert
+            severity="error"
+            onClose={() => installWindow.dismiss()}
+            action={
+              !disabled ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  component={RouterLink}
+                  to={integrationsPath}
+                >
+                  Open Integrations
+                </Button>
+              ) : undefined
+            }
+          >
+            {installWindow.error}
+          </Alert>
+        </Box>
+      )}
       {prError && (
         <Box sx={{ px: 1.5, pb: 1.25 }}>
-          <Alert severity="error">{prError}</Alert>
+          <Alert
+            severity="error"
+            action={
+              prError.canInstall
+                ? renderInstallCta("Install / update GitHub App", {
+                    variant: "text",
+                  })
+                : undefined
+            }
+          >
+            {prError.message}
+          </Alert>
         </Box>
       )}
     </Box>
@@ -340,6 +529,9 @@ export interface SendTracesSetupProps {
   source?: string | null;
   provider?: string | null;
   entry?: string | null;
+  instrumentorPackages?: string[];
+  githubWriteAccess?: boolean | null;
+  githubAppConfigured?: boolean;
   canEdit?: boolean;
   hasLinkedProject?: boolean;
 }
@@ -356,16 +548,33 @@ export default function SendTracesSetup({
   source = null,
   provider = null,
   entry = "",
+  instrumentorPackages = [],
+  githubWriteAccess = null,
+  githubAppConfigured = false,
   canEdit = true,
   hasLinkedProject = false,
 }: SendTracesSetupProps) {
   const [autoLang, setAutoLang] = useState<AutoTracerLanguage>(() =>
     defaultAutoTracerLanguage(entry),
   );
+  const [langTouched, setLangTouched] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
   const [promptPreview, setPromptPreview] = useState(false);
   const [codeOpen, setCodeOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sdkUrls = useSdkUrls();
+
+  useEffect(() => {
+    setLangTouched(false);
+    setCodeOpen(false);
+    setPromptPreview(false);
+  }, [agentId]);
+
+  useEffect(() => {
+    if (!langTouched) {
+      setAutoLang(defaultAutoTracerLanguage(entry));
+    }
+  }, [entry, langTouched]);
 
   useEffect(
     () => () => {
@@ -379,8 +588,14 @@ export default function SendTracesSetup({
     language: autoLang,
     project: safeProject,
     entry: entry || "",
+    instrumentorPackages,
+    sdkUrls,
   });
-  const promptText = codingAgentPrompt({ project: safeProject, snippets });
+  const promptText = codingAgentPrompt({
+    project: safeProject,
+    snippets,
+    sdkUrls,
+  });
   const showDraftPr =
     Boolean(agentId) &&
     source === "github" &&
@@ -454,6 +669,8 @@ export default function SendTracesSetup({
           agentId={agentId}
           projectName={safeProject}
           disabled={!canEdit}
+          githubWriteAccess={githubWriteAccess}
+          githubAppConfigured={githubAppConfigured}
         />
       )}
 
@@ -560,7 +777,12 @@ export default function SendTracesSetup({
             exclusive
             size="small"
             value={autoLang}
-            onChange={(_, value) => value && setAutoLang(value)}
+            onChange={(_, value) => {
+              if (value) {
+                setLangTouched(true);
+                setAutoLang(value);
+              }
+            }}
             aria-label="Auto tracer language"
           >
             {AUTO_TRACER_LANGUAGES.map((item) => (

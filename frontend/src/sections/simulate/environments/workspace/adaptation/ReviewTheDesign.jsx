@@ -16,6 +16,8 @@ import {
 import Iconify from "src/components/iconify";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
+import EmptyContent from "src/components/empty-content";
+import { statusColors } from "src/utils/runStatus";
 import StatusBadge from "src/components/status-badge";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { paths } from "src/routes/paths";
@@ -45,6 +47,10 @@ const RECOVERY_ENDINGS = {
   adaptation_revision_requested: "Ready to revise the mapping or agent",
   adaptation_declined: "Adaptation cancelled",
 };
+// Ended because the person cancelled it: a stop, not a failure.
+const CANCEL_ENDINGS = new Set(["adaptation_declined"]);
+const cancelledDesign = (design) =>
+  design?.state === "failed" && CANCEL_ENDINGS.has(design.failure?.code);
 // A case named only by its key reads as words ("a-deleted-policy" → "A deleted policy").
 const readable = (title) =>
   /\s/.test(title) ? title : humanized(title.replace(/-/g, "_"));
@@ -259,14 +265,25 @@ function Design({
             Change mapping or agent
           </Button>
         )}
-      {design.state === "failed" && (
-        <ErrorState
-          title={
-            RECOVERY_ENDINGS[design.failure?.code] || "The adaptation failed"
-          }
-          detail={design.failure?.message}
-          sx={{ mb: 2 }}
+      {cancelledDesign(design) ? (
+        <EmptyContent
+          icon="solar:stop-circle-linear"
+          tone={(theme) => statusColors(theme, "neutral")}
+          title="Adaptation cancelled"
+          description="No environment was made."
+          filled
+          sx={{ flexGrow: 0, height: "auto", py: 3, mb: 2 }}
         />
+      ) : (
+        design.state === "failed" && (
+          <ErrorState
+            title={
+              RECOVERY_ENDINGS[design.failure?.code] || "The adaptation failed"
+            }
+            detail={design.failure?.message}
+            sx={{ mb: 2 }}
+          />
+        )
       )}
       {notMade && (
         <ErrorState
@@ -486,34 +503,15 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
             : "Review the design"}
         </Typography>
         {design &&
-          (design.recovery || RECOVERY_ENDINGS[design.failure?.code] ? (
+          (cancelledDesign(design) ? (
+            <StatusBadge status="cancelled" />
+          ) : design.recovery || RECOVERY_ENDINGS[design.failure?.code] ? (
             <Typography sx={{ typography: "s1" }}>
               {design.recovery ? "Needs your input" : "Stopped at your request"}
             </Typography>
           ) : (
             <StatusBadge status={notMade ? "completed" : design.state} />
           ))}
-        <Stack
-          direction="row"
-          spacing={0.5}
-          alignItems="center"
-          sx={{
-            px: 0.75,
-            py: 0.25,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 0.5,
-          }}
-        >
-          <Iconify
-            icon="solar:copy-linear"
-            width={12}
-            sx={{ color: "text.secondary" }}
-          />
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Runs: Live
-          </Typography>
-        </Stack>
         <Box flex={1} />
         <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.cancel}>
           <Button
@@ -561,7 +559,14 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
               working={chat.working}
               stopping={chat.stopping}
               frozen={chat.frozen}
-              frozenReason={chat.frozenReason}
+              frozenReason={
+                chat.frozen && cancelledDesign(design)
+                  ? "Adaptation cancelled, so chat is closed."
+                  : chat.frozenReason
+              }
+              unavailable={Boolean(
+                chat.unavailable || (chat.frozen && cancelledDesign(design)),
+              )}
               answerWithOptions={chat.answerWithOptions}
               onCollapse={collapse}
               collapseRef={collapseRef}

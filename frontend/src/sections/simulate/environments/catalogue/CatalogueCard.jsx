@@ -3,25 +3,52 @@ import { forwardRef } from "react";
 import { alpha } from "@mui/material/styles";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { BTN_SX, PANEL_SX, T12, T13, focusRing } from "../buildDrawer/drawerStyles";
+import {
+  BTN_SX,
+  PANEL_SX,
+  T12,
+  T13,
+  focusRing,
+} from "../buildDrawer/drawerStyles";
 import InterestAction from "./InterestAction";
-import SupportTag from "./SupportTag";
-import { formatCardMetaLine } from "./catalogueParams";
+import { formatCardMetaLine, labelForFilterValue } from "./catalogueParams";
 
+// The card follows the Build environment drawer's ReadyEnvironmentCard: name and
+// agent type, one line of description, a divider, one meta line, then compact
+// outlined actions on the left.
 const CLAMP_SX = {
   ...T12,
   color: "text.secondary",
-  mt: 0.5,
+  mt: 0.75,
+  minHeight: "1.4em",
   display: "-webkit-box",
-  WebkitLineClamp: 2,
+  WebkitLineClamp: 1,
   WebkitBoxOrient: "vertical",
   overflow: "hidden",
 };
 
+const TYPE_CHIP_SX = {
+  ...T12,
+  color: "text.secondary",
+  bgcolor: "action.hover",
+  px: 0.75,
+  py: 0.25,
+  borderRadius: 0.75,
+  flexShrink: 0,
+  whiteSpace: "nowrap",
+};
+
+const ACTION_BTN_SX = {
+  ...BTN_SX,
+  borderColor: "divider",
+  whiteSpace: "nowrap",
+};
+
 /**
- * Single environment card in the T29 Catalogue.
- * Shows the name, exactly one support tag, optional source/tagline (never fabricated
- * for unread external links), one-line tasks/splits/RL access metadata, and status-honest actions.
+ * Single environment card in the T29 Catalogue, in the drawer's ready-environment
+ * card style. The support status leads the meta line rather than sitting in a
+ * coloured badge; the source line (never fabricated for unread external links)
+ * stays under the name, and actions stay status-honest.
  */
 const CatalogueCard = forwardRef(function CatalogueCard(
   {
@@ -41,12 +68,19 @@ const CatalogueCard = forwardRef(function CatalogueCard(
         .filter(Boolean)
         .join(" · ")
     : "";
+  const typeLabel =
+    entry.agent_type_label ||
+    labelForFilterValue("agent_type", entry.agent_type);
   const metaLine = formatCardMetaLine(entry);
+  const isLockedBenchmark =
+    entry.source_kind === "public_benchmark" ||
+    Boolean(entry.release?.benchmark_release?.is_locked);
 
   return (
     <Box
       ref={ref}
       component="li"
+      aria-label={entry.name}
       data-entry-key={entry.entry_key}
       data-highlighted={highlighted ? "true" : undefined}
       sx={{
@@ -69,6 +103,7 @@ const CatalogueCard = forwardRef(function CatalogueCard(
     >
       <ButtonBase
         onClick={() => onOpen(entry, "world")}
+        aria-label={`Open ${entry.name}`}
         sx={{
           p: 1.5,
           pb: 1.25,
@@ -89,14 +124,21 @@ const CatalogueCard = forwardRef(function CatalogueCard(
           <Typography
             component="span"
             noWrap
-            sx={{ ...T13, display: "block", fontWeight: 600, flex: 1, minWidth: 0 }}
+            sx={{
+              ...T13,
+              display: "block",
+              fontWeight: 600,
+              flex: 1,
+              minWidth: 0,
+            }}
           >
             {entry.name}
           </Typography>
-          <SupportTag
-            status={entry.support_status}
-            label={entry.support_label}
-          />
+          {typeLabel && (
+            <Typography component="span" sx={TYPE_CHIP_SX}>
+              {typeLabel}
+            </Typography>
+          )}
         </Stack>
 
         {sourceSubtitle && (
@@ -109,45 +151,51 @@ const CatalogueCard = forwardRef(function CatalogueCard(
           </Typography>
         )}
 
-        {Boolean(entry.tagline) && (
-          <Typography component="span" sx={CLAMP_SX}>
-            {entry.tagline}
-          </Typography>
-        )}
-
-        {metaLine && (
-          <Typography
-            component="span"
-            noWrap
-            sx={{
-              ...T12,
-              display: "block",
-              color: "text.secondary",
-              mt: 1,
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {metaLine}
-          </Typography>
-        )}
+        <Typography component="span" sx={CLAMP_SX}>
+          {entry.tagline}
+        </Typography>
       </ButtonBase>
+
+      <Box
+        sx={{
+          mx: 1.5,
+          pt: 1.25,
+          pb: 1,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Typography
+          sx={{
+            ...T12,
+            color: "text.secondary",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          <Box component="span" data-support-status={entry.support_status}>
+            {entry.support_label}
+          </Box>
+          {metaLine && (
+            <>
+              {" · "}
+              <Box component="span">{metaLine}</Box>
+            </>
+          )}
+        </Typography>
+      </Box>
 
       <Stack
         direction="row"
-        spacing={1}
-        alignItems="center"
-        flexWrap="wrap"
-        useFlexGap
-        sx={{ px: 1.5, pb: 1.5, pt: 0.25 }}
+        sx={{ px: 1.5, pb: 1.5, flexWrap: "wrap", gap: 0.75 }}
       >
         {entry.can_run ? (
           <>
             <Button
               size="small"
-              variant="contained"
-              color="primary"
+              variant="outlined"
+              color="inherit"
               onClick={() => onOpen(entry, "start")}
-              sx={{ ...BTN_SX, flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap" }}
+              sx={ACTION_BTN_SX}
             >
               Use with my agent
             </Button>
@@ -156,14 +204,9 @@ const CatalogueCard = forwardRef(function CatalogueCard(
               variant="outlined"
               color="inherit"
               onClick={() => onOpen(entry, "customize")}
-              sx={{
-                ...BTN_SX,
-                minWidth: 0,
-                borderColor: "divider",
-                whiteSpace: "nowrap",
-              }}
+              sx={ACTION_BTN_SX}
             >
-              Customize
+              {isLockedBenchmark ? "Copy to edit" : "Customize"}
             </Button>
           </>
         ) : (
@@ -180,12 +223,7 @@ const CatalogueCard = forwardRef(function CatalogueCard(
                 endIcon={
                   <Iconify icon="solar:arrow-right-up-linear" width={13} />
                 }
-                sx={{
-                  ...BTN_SX,
-                  minWidth: 0,
-                  borderColor: "divider",
-                  whiteSpace: "nowrap",
-                }}
+                sx={ACTION_BTN_SX}
               >
                 View on source
               </Button>
@@ -197,7 +235,6 @@ const CatalogueCard = forwardRef(function CatalogueCard(
               canEdit={canEdit}
               isRequesting={isRequesting}
               onRequestInterest={onRequestInterest}
-              sx={{ flex: "1 1 auto", justifyContent: "center" }}
             />
           </>
         )}
@@ -215,6 +252,8 @@ CatalogueCard.propTypes = {
     source_label: PropTypes.string,
     source_host: PropTypes.string,
     source_url: PropTypes.string,
+    agent_type: PropTypes.string,
+    agent_type_label: PropTypes.string,
     support_status: PropTypes.string,
     support_label: PropTypes.string.isRequired,
     can_run: PropTypes.bool,
@@ -226,6 +265,7 @@ CatalogueCard.propTypes = {
     interest_count: PropTypes.number,
     user_requested: PropTypes.bool,
     is_user_added: PropTypes.bool,
+    release: PropTypes.object,
   }).isRequired,
   highlighted: PropTypes.bool,
   canEdit: PropTypes.bool,
