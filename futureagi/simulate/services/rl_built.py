@@ -23,6 +23,7 @@ from typing import Any
 
 import structlog
 from django.core.cache import cache
+from django.db.models import BooleanField, ExpressionWrapper, Q
 from minio.error import S3Error
 
 from simulate.models import HarnessAgentVersionRuntime
@@ -186,18 +187,25 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
     return cua_rl_refusal(lock.environment)
 
 
-def _agent_runtime(job) -> Any | None:
-    """The facts the environment's default agent runs with."""
+def _agent_runtime(job, *, credential_blob: bool = True) -> Any | None:
+    """The facts the environment's default agent runs with. Without ``credential_blob``
+    the row comes without its blob, for a caller that only needs the bundle key."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if not job.agent_version_id:
         return None
-    return effective_runtime(
-        job,
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
-        ).first(),
+    rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=job.agent_version_id
     )
+    if not credential_blob:
+        # Whether a discarded row was a legacy one, without reading its blob.
+        rows = rows.defer("credential_blob").annotate(
+            blobless=ExpressionWrapper(
+                Q(credential_blob__isnull=True) | Q(credential_blob=""),
+                output_field=BooleanField(),
+            )
+        )
+    return effective_runtime(job, rows.first())
 
 
 def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
@@ -299,6 +307,81 @@ def active_bundle_identity(
     digest = row.get("bundle_digest") or bundle
     data = row.get("rl_certify_data")
     return str(digest), (data if isinstance(data, dict) else None)
+
+
+def pair_unserved(
+    job: Any, environment_version: Any, suite_version: Any
+) -> frozenset[str]:
+    """The scenario keys the pair's sealed bundle says a trainer's sandbox cannot serve, as
+    its build listed them (``rl_certify_data``), for the environment's own agent.
+
+    Read before a lock exists, so a lock can split only what will be played. A bundle whose
+    build listed nothing takes what a sandbox of an earlier lock of the same pair and
+    bundle reported instead. Empty for a pair that is not built from an agent, has no READY
+    bundle, or about which neither says anything: such a pair locks as before. No archive
+    is read."""
+    kinds = (
+        getattr(environment_version, "hash_kind", None),
+        getattr(suite_version, "hash_kind", None),
+    )
+    if kinds != (HashKind.TREE_V1, HashKind.TREE_V1):
+        return frozenset()
+    # A lock preview calls this, and it never reads the agent's credential blob.
+    runtime = _agent_runtime(job, credential_blob=False)
+    if runtime is None:
+        return frozenset()
+    from simulate.models.harness_versioning import HarnessAssembledBundle
+
+    key = assembly.bundle_key(runtime, environment_version, suite_version)
+    row = (
+        HarnessAssembledBundle._base_manager.filter(
+            job_id=job.id,
+            assembly_key=key,
+            state=HarnessAssembledBundle.State.READY,
+            deleted=False,
+        )
+        .order_by("-updated_at")
+        .values("bundle_digest", "rl_certify_data")
+        .first()
+    )
+    if row is None:
+        return frozenset()
+    data = row["rl_certify_data"]
+    unserved = data.get("unserved") if isinstance(data, dict) else None
+    if not isinstance(unserved, dict):
+        # A report is about one bundle: a row without a digest has none to match it with.
+        digest = row["bundle_digest"]
+        unserved = (
+            _reported_unserved(job, environment_version, suite_version, digest)
+            if digest
+            else {}
+        )
+    return frozenset(map(str, unserved))
+
+
+def _reported_unserved(
+    job: Any, environment_version: Any, suite_version: Any, digest: str
+) -> dict[str, Any]:
+    """What a sandbox of the newest earlier lock of the pair reported it cannot serve
+    (``remember_unserved``), when that lock ran the bundle ``digest``. ``{}`` without one."""
+    reports = (
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment_id=job.id,
+            environment_version_id=environment_version.id,
+            suite_version_id=suite_version.id,
+            rl_unserved__isnull=False,
+        )
+        .order_by("-locked_at")
+        .values_list("rl_unserved", flat=True)
+    )
+    for stored in reports[:5]:
+        if (
+            isinstance(stored, dict)
+            and stored.get("bundle_digest") == digest
+            and isinstance(stored.get("unserved"), dict)
+        ):
+            return stored["unserved"]
+    return {}
 
 
 def _filter_unserved_to_lock(
