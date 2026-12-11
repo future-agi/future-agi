@@ -422,19 +422,27 @@ def test_the_generated_frontend_files_name_the_run_parameters(path, zod_name):
     zod_block = zod_text[start : zod_text.find("\nexport const ", start + 1)]
 
     contract_text = contract_file.read_text()
-    start = contract_text.index(f'    "{path}": {{')
-    end = contract_text.find('\n    "/', start + 1)
-    contract_block = contract_text[start:end]
+    marker = "export const OPENAPI_CONTRACT = Object.freeze("
+    json_start = contract_text.index(marker) + len(marker)
+    json_end = contract_text.rindex(");")
+    contract = json.loads(contract_text[json_start:json_end])
+    query_parameters = contract["endpoints"][path]["get"]["queryParameters"]
 
     for key in RUN_PARAMETERS:
         assert re.search(
             rf"\b{key}: zod\s*\.string\(\)\s*\.uuid\(\)\s*\.optional\(\)", zod_block
         ), f"{zod_name} does not declare {key} as an optional uuid"
-        assert re.search(
-            rf'\b{key}: {{\s*required: false,\s*schema: {{\s*type: "string",'
-            rf'\s*format: "uuid",',
-            contract_block,
-        ), f"the contract table has no optional uuid {key} for {path}"
+        parameter = query_parameters.get(key)
+        assert parameter is not None, (
+            f"the contract table has no {key} parameter for {path}"
+        )
+        assert parameter["required"] is False, (
+            f"the contract table marks {key} as required for {path}"
+        )
+        schema = parameter["schema"]
+        assert schema.get("type") == "string" and schema.get("format") == "uuid", (
+            f"the contract table has no optional uuid {key} for {path}"
+        )
 
 
 def test_unknown_query_fields_are_still_rejected_or_ignored():
