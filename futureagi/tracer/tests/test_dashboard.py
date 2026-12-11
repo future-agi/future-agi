@@ -6362,25 +6362,28 @@ class TestDashboardQueryBuilder:
         sql, params, _ = DashboardQueryBuilder(config).build_all_queries()[0]
 
         assert "if((e.eval_score >= 1.0" in sql
-        assert "if((ev_bd1.eval_score >= 1.0" in sql
-        assert "if((ev_f0.eval_score >= 1.0" in sql
-        assert "ifNull(ev_f0.eval_matched, 0) = 1" in sql
+        assert sql.count("if((ev_bd1.eval_score >= 1.0") == 2
+        assert "ifNull(ev_bd1.eval_matched, 0) = 1" in sql
         compact_sql = " ".join(sql.split())
-        for alias in ("ev_bd1", "ev_f0"):
-            latest = f"usage_cross_{alias}_latest"
-            # The latest attempt is chosen per visible owner and trace, as in
-            # the main metric, before rows without a recorded project drop out.
-            assert f"ifNull({latest}_visible.matched, 0) = 1" in compact_sql
-            assert (
-                f"LIMIT 1 BY {latest}_visible.owner_project_id, "
-                f"{latest}.eval_trace_id ) WHERE eval_project_id != "
-                "toUUID('00000000-0000-0000-0000-000000000000') ) AS "
-                f"{alias}" in compact_sql
-            )
-            assert (
-                f"ON {alias}.eval_project_id = e.eval_project_id "
-                f"AND {alias}.eval_trace_id = e.eval_trace_id" in sql
-            )
+        latest = "usage_cross_ev_bd1_latest"
+        # Rank by visible owner and bucket, but publish only a recorded stamp.
+        assert (
+            f"ON {latest}_visible.recorded_project_id = {latest}.eval_project_id"
+            in compact_sql
+        )
+        assert f"{latest}_visible.owner_project_id AS owner_project" in sql
+        assert f"tuple({latest}.eval_project_id, {latest}.eval_score," in sql
+        assert sql.count("argMax(result, tuple(completed_at, attempt_id))") == 1
+        assert "GROUP BY owner_project, companion_trace, bucket" in sql
+        assert "selected_result.1 AS eval_project_id" in sql
+        assert (
+            "HAVING selected_result.1 != "
+            "toUUID('00000000-0000-0000-0000-000000000000')" in sql
+        )
+        assert (
+            "ON ev_bd1.eval_project_id = e.eval_project_id "
+            "AND ev_bd1.eval_trace_id = e.eval_trace_id" in compact_sql
+        )
         assert "'Passed', 'Failed'" in sql
         assert params["_evf_0_val"] == ["Passed"]
 
@@ -6481,21 +6484,27 @@ class TestDashboardQueryBuilder:
             latest_state=True,
         )
 
-        assert "dashboard_filter_candidate_identities AS" in sql
-        assert "FROM spans FINAL" not in sql
-        assert ") AS s" in sql
-        assert "HAVING max(dashboard_replay_source._version)" in sql
-        # The legacy usage scan keeps its own LIMIT 1 BY; the spans replay has
-        # none.
-        assert "ORDER BY dashboard_replay_source" not in sql
+        estimate = DashboardQueryBuilderV2.candidate_estimate_statement(sql)
+        assert estimate is not None
+        assert "FROM spans AS s FINAL" in estimate
+        assert "ORDER BY s.start_time, s.id" in estimate
+        assert "LIMIT 1 BY s.project_id, s.trace_id" in estimate
+        assert "FROM usage_apicalllog AS usage_trace_candidate" in estimate
+        assert "dashboard_replay_source" not in sql
         assert "s.project_id IN %(project_ids)s" in sql
         compact_sql = " ".join(sql.split())
+        assert "s.start_time >=" not in compact_sql
+        assert "physical.start_time >=" not in compact_sql
         assert (
-            "(s.project_id, s.trace_id) IN ( SELECT DISTINCT "
+            "WITH eval_targets AS ( SELECT DISTINCT "
             f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id, "
-            "usage_trace_candidate.eval_trace_id FROM usage_apicalllog AS usage_trace_candidate"
-            in compact_sql
+            "usage_trace_candidate.eval_trace_id FROM usage_apicalllog "
+            "AS usage_trace_candidate" in compact_sql
         )
+        assert (
+            "(physical.project_id, physical.trace_id) IN ( "
+            "SELECT eval_project_id, eval_trace_id FROM eval_targets"
+        ) in compact_sql
         assert (
             "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
             in sql
@@ -7137,9 +7146,7 @@ class TestDashboardQueryBuilder:
         assert "trace_dict" not in sql
         assert "e.eval_dataset_id" in sql
 
-    def test_eval_metric_dedups_physical_rows_and_reruns_in_one_bounded_scan(
-        self,
-    ):
+    def test_eval_metric_dedups_versions_and_reruns_in_the_requested_workspace(self):
         """Collapse physical versions, then the latest trace attempt."""
         config = {
             "project_ids": ["proj1"],
@@ -7164,7 +7171,7 @@ class TestDashboardQueryBuilder:
             assert "usage_main_scan.eval_score" in sql
             assert "usage_apicalllog AS e FINAL" not in sql
             assert "ORDER BY usage_main_scan._peerdb_version DESC" in sql
-            assert "LIMIT 1 BY usage_main_scan.id" in sql
+            assert "LIMIT 1 BY organization_id, source_id, created_at, id" in sql
             assert "usage_main_latest._peerdb_is_deleted = 0" in sql
             assert "usage_main_latest.deleted = 0" in sql
             compact_sql = " ".join(sql.split())
@@ -7174,12 +7181,15 @@ class TestDashboardQueryBuilder:
             )
             assert (
                 "ORDER BY usage_main_latest.created_at DESC, usage_main_latest.id DESC "
-                "LIMIT 1 BY visible_trace.owner_project_id, if(" in compact_sql
+                "LIMIT 1 BY toStartOfDay(usage_main_latest.created_at), "
+                "visible_trace.owner_project_id, if(" in compact_sql
             )
             assert "SELECT usage_main_latest.* FROM (" in compact_sql
             assert "concat('row:', toString(usage_main_latest.id))" in sql
             assert "concat('trace:', usage_main_latest.eval_trace_id)" in sql
-            assert "usage_main_scan.workspace_id = toUUID(%(workspace_id)s)" in sql
+            for alias in ("usage_main_witness", "usage_main_latest"):
+                assert f"{alias}.workspace_id = toUUID(%(workspace_id)s)" in sql
+            assert "usage_main_scan.workspace_id =" not in sql
 
     def test_eval_metric_scopes_trace_attached_rows_to_selected_projects(self):
         """Workspace scope alone must not mix sibling-project trace evals.
@@ -7217,7 +7227,8 @@ class TestDashboardQueryBuilder:
             )
             assert "AS bounded_trace_candidates" not in compact_sql
             assert "usage_trace_candidate" not in compact_sql
-            assert compact_sql.count("FROM usage_apicalllog AS") == 1
+            # Workspace witnesses and their versions serve the primary election.
+            assert compact_sql.count("FROM usage_apicalllog AS") == 2
             assert f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id" in sql
             assert (
                 "ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id "
@@ -7233,8 +7244,8 @@ class TestDashboardQueryBuilder:
             assert "IN %(project_ids)s" in compact_sql
             assert params["project_ids"] == [project_id]
             assert (
-                "usage_main_latest.eval_trace_id = '' OR ifNull(visible_trace.matched, 0) = 1"
-                in sql
+                "usage_main_latest.eval_trace_id = '' OR "
+                "ifNull(visible_trace.matched, 0) = 1" in compact_sql
             )
             assert compact_sql.count("FROM traces AS trace_project_scan") == 1
 
@@ -15251,10 +15262,14 @@ class TestXSSPayloadNonExecutable:
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("metric_type", ["system_metric", "eval_metric"])
 def test_dashboard_refresh_schedules_exact_snapshot_without_inline_rollup(
     auth_client,
     observe_project,
+    metric_type,
 ):
+    name = "latency" if metric_type == "system_metric" else str(uuid.uuid4())
+
     def _snapshot(_kind, _identity, *, refresh, pending_payload, **_kwargs):
         return pending_payload if refresh else None
 
@@ -15280,9 +15295,9 @@ def test_dashboard_refresh_schedules_exact_snapshot_without_inline_rollup(
                 "time_range": {"preset": "7D"},
                 "metrics": [
                     {
-                        "id": "latency",
-                        "name": "latency",
-                        "type": "system_metric",
+                        "id": name,
+                        "name": name,
+                        "type": metric_type,
                         "aggregation": "avg",
                     }
                 ],
@@ -15305,6 +15320,10 @@ def test_dashboard_refresh_schedules_exact_snapshot_without_inline_rollup(
     assert refresh.kwargs["refresh"] is True
     assert refresh.kwargs.get("schedule_on_miss", True) is True
     assert result == refresh.kwargs["pending_payload"]
+    if metric_type == "eval_metric":
+        assert refresh.args[1]["eval_snapshot_semantics"] == "latest-per-bucket-v2"
+    else:
+        assert "eval_snapshot_semantics" not in refresh.args[1]
 
 
 @pytest.mark.django_db

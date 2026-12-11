@@ -31,6 +31,7 @@ from tfc.utils.api_serializers import (
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tracer.constants.dashboard import eval_snapshot_semantics
 from tracer.db_routing import DATABASE_FOR_DASHBOARD_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.dashboard import Dashboard, DashboardWidget
@@ -1661,10 +1662,33 @@ def _validate_dashboard_rollup_result(result, expected_columns):
     return rows
 
 
+def _read_dashboard_snapshot(
+    query_config, cache_identity, *, namespace, refresh, schedule_on_miss=True
+):
+    expected = cache_identity.get("eval_snapshot_semantics")
+
+    def accepts_version(payload):
+        return (
+            isinstance(payload, dict)
+            and payload.get("eval_snapshot_semantics") == expected
+        )
+
+    return read_or_schedule_exact_snapshot(
+        namespace,
+        cache_identity,
+        refresh=refresh,
+        pending_payload=_pending_dashboard_payload(query_config),
+        schedule_on_miss=schedule_on_miss,
+        accept_snapshot=accepts_version if expected is not None else None,
+    )
+
+
 def _decorate_dashboard_exact_payload(payload):
     """Copy a completed cached payload without rewriting its provenance."""
 
-    return deepcopy(payload)
+    public_payload = deepcopy(payload)
+    public_payload.pop("eval_snapshot_semantics", None)
+    return public_payload
 
 
 def _dashboard_snapshot_is_renderable(payload):
@@ -1988,11 +2012,11 @@ def _read_public_dashboard_query(
         deadline = ReadDeadline.start(_DASHBOARD_INTERACTIVE_TIMEOUT_MS)
     if not try_rollup:
         try:
-            snapshot = read_or_schedule_exact_snapshot(
-                namespace,
+            snapshot = _read_dashboard_snapshot(
+                query_config,
                 cache_identity,
+                namespace=namespace,
                 refresh=bool(refresh),
-                pending_payload=_pending_dashboard_payload(query_config),
             )
         except Exception:
             logger.exception("dashboard_exact_snapshot_schedule_failed")
@@ -2024,11 +2048,11 @@ def _read_public_dashboard_query(
             error_code="read_budget_exceeded",
         )
     try:
-        snapshot = read_or_schedule_exact_snapshot(
-            namespace,
+        snapshot = _read_dashboard_snapshot(
+            query_config,
             cache_identity,
+            namespace=namespace,
             refresh=bool(refresh),
-            pending_payload=_pending_dashboard_payload(query_config),
         )
     except Exception:
         logger.exception("dashboard_exact_snapshot_schedule_failed")
@@ -6518,6 +6542,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "physical-latest-complete-series-v3"
             )
 
+        semantics = eval_snapshot_semantics(query_config)
+        if semantics is not None:
+            cache_identity["eval_snapshot_semantics"] = semantics
+
         namespace = "dashboard-query"
         if any(
             "group" in item["canonical_filter"]
@@ -6560,11 +6588,11 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # polling reuse a completed heavy result or observe one in-flight
             # worker instead of repeating the same 30-second foreground scan.
             try:
-                cached = read_or_schedule_exact_snapshot(
-                    namespace,
+                cached = _read_dashboard_snapshot(
+                    query_config,
                     cache_identity,
+                    namespace=namespace,
                     refresh=False,
-                    pending_payload=_pending_dashboard_payload(query_config),
                     schedule_on_miss=False,
                 )
             except Exception:
