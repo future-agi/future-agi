@@ -28,9 +28,11 @@ RESERVED_KEY_MESSAGE = "Skill file-read evidence keys cannot be requested."
 
 
 def reserved(key: Any) -> bool:
-    return isinstance(key, str) and (
-        key == "fi.skill.files_read" or key.startswith(PREFIX)
-    )
+    if not isinstance(key, str):
+        return False
+    # COPY drops NUL characters from jsonb keys: match a key as it is stored.
+    key = key.replace("\x00", "")
+    return key == "fi.skill.files_read" or key.startswith(PREFIX)
 
 
 # The exact keys that hold the evidence namespace as a nested value: a stored
@@ -43,8 +45,11 @@ def reserved_value_key(key: Any) -> bool:
 
     The evidence keys themselves, and the two container keys that hold them as
     a nested object. Reads of values by key name refuse all of these; lists and
-    searches of key names are unaffected."""
-    return reserved(key) or (isinstance(key, str) and key in CONTAINER_KEYS)
+    searches of key names are unaffected. A key is matched as it is stored, with
+    NUL characters removed."""
+    return reserved(key) or (
+        isinstance(key, str) and key.replace("\x00", "") in CONTAINER_KEYS
+    )
 
 
 def reserved_keys(keys: Iterable[Any]) -> tuple[str, ...]:
@@ -65,7 +70,8 @@ def _without_file_evidence(attributes, prefix=""):
     from what it reads as, so no earlier copy of a value stays."""
     result = attributes
     for key, value in attributes.items():
-        path = f"{prefix}{key}"
+        # As stored: a container key split by NUL characters is still one.
+        path = f"{prefix}{key}".replace("\x00", "")
         if path in CONTAINER_KEYS and isinstance(value, str):
             decoded, repeated = _read_flagged(value)
             cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None

@@ -47,7 +47,10 @@ const (
 )
 
 // IsFileReadKey identifies the span-only, ordinal/count file evidence namespace.
+// NUL characters are removed first: the Postgres copy drops them from jsonb
+// keys, so a key split by them is stored inside the namespace.
 func IsFileReadKey(key string) bool {
+	key = strings.ReplaceAll(key, "\x00", "")
 	return key == "fi.skill.files_read" || strings.HasPrefix(key, "fi.skill.files_read.")
 }
 
