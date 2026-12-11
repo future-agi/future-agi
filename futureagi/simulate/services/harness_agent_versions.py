@@ -640,8 +640,12 @@ def apply_agent_version(
         agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
+    from simulate.services.harness_credentials import infer_credential_purpose
+
     agent["secret_refs"] = {
-        name: agent_version_secret_ref(name)
+        name: agent_version_secret_ref(
+            name, purpose=infer_credential_purpose(name, payload)
+        )
         for name in version_credential_names(runtime)
     }
     payload["agent"] = runtime_connection(runtime, agent)
@@ -5317,6 +5321,10 @@ def _bind_source_agent(
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),
         queue_check=False,
+        # Made by an environment build rather than connected on its own: its first
+        # version passes on the build's credential check without running the
+        # standalone reading workflow, so it must not wait on found_check.
+        found_checked=True,
     )
     if connected.created:
         if check.required_variable_names is None:

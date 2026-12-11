@@ -30,6 +30,9 @@ export const stages = [
   "queued",
   "acquiring_source",
   "understanding_agent",
+  "capturing_site",
+  "classifying_site",
+  "compiling_replay",
   "generating_environment",
   "building_environment",
   "generating_data",
@@ -52,6 +55,9 @@ export const stages = [
 // scenarios, and grouping it under environment sends the working tab backwards mid-run.
 const EVENT_STAGE_GROUPS = {
   understand: ["understanding_agent"],
+  capturing_site: ["capturing_site"],
+  classifying_site: ["classifying_site"],
+  compiling_replay: ["compiling_replay"],
   environment: [
     "generating_environment",
     "building_environment",
@@ -197,6 +203,9 @@ export const stageState = (status, index, events = []) => {
 // really "Running scenarios" and "Grading results".
 const STAGE_LABELS = {
   acquiring_source: "Preparing source",
+  capturing_site: "Capturing website",
+  classifying_site: "Classifying capture",
+  compiling_replay: "Compiling offline replay",
   running: "Running scenarios",
   grading: "Grading results",
 };

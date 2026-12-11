@@ -521,6 +521,13 @@ def create_selected_harness_run(
             "environment authoring must complete before simulations can run",
             status_code=409,
         )
+    if environment.run_test is not None and environment.run_test.deleted:
+        # Its results are hidden with it, so a new Run would never be readable.
+        raise HostedHarnessError(
+            "environment_not_ready",
+            "the environment's run test was deleted",
+            status_code=409,
+        )
     metadata = dict((environment.payload or {}).get("metadata") or {})
     # A composition's snapshot is its immutable releases rather than an authoring archive.
     snapshot = metadata.get("authoring_object_key") or metadata.get(

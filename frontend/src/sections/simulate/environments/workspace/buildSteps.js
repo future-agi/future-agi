@@ -4,6 +4,7 @@ import {
   designProgress,
   stages,
 } from "src/pages/dashboard/harness/harnessShared";
+import { CAPTURE_FAILURE_COPY } from "../buildEnvironment/buildPipeline.constants";
 import { AWAITING_USER_INPUT_STAGE } from "../myEnvironments.constants";
 import { BUILD_STOPPED_COPY } from "./workspace.constants";
 import { isConnectOnly, worldTableCount } from "./world/world.constants";
@@ -164,14 +165,28 @@ const BEFORE_FIRST_STEP = new Set([
   "acquiring_source",
 ]);
 
-const STAGE_ALIAS = { finalizing: "uploading_artifacts" };
+const STAGE_ALIAS = {
+  finalizing: "uploading_artifacts",
+  capturing_site: "understanding_agent",
+  classifying_site: "understanding_agent",
+  compiling_replay: "generating_environment",
+};
+
+const CAPTURE_STAGE_LABELS = {
+  capturing_site: "Capturing website",
+  classifying_site: "Classifying capture",
+  compiling_replay: "Compiling offline replay",
+};
 
 export function stepOfStage(stage, { readsAgent = true } = {}) {
   const named = STAGE_ALIAS[stage] || stage;
-  const step = BEFORE_FIRST_STEP.has(named)
+  const base = BEFORE_FIRST_STEP.has(named)
     ? BUILD_STEPS[0]
     : BUILD_STEPS.find((one) => one.stage === named) || null;
-  return step && !readsAgent && step.no < 2 ? BUILD_STEPS[1] : step;
+  const step = base && !readsAgent && base.no < 2 ? BUILD_STEPS[1] : base;
+  if (!step) return null;
+  const captureLabel = CAPTURE_STAGE_LABELS[stage];
+  return captureLabel ? { ...step, stage, label: captureLabel } : step;
 }
 
 export const phaseOfStep = (step) =>
@@ -486,6 +501,9 @@ export function stopSentence(status, step) {
     );
   }
   const failure = status?.failure;
+  if (failure?.code && CAPTURE_FAILURE_COPY[failure.code]) {
+    return CAPTURE_FAILURE_COPY[failure.code].detail;
+  }
   if (
     failure?.stage === "understanding_agent" &&
     failure.person_message &&
