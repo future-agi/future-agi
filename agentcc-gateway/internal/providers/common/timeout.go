@@ -30,6 +30,11 @@ func TimedOut(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || timedOut(err)
 }
 
+// ReadTimedOut reports whether an error alone indicates a timeout.
+func ReadTimedOut(err error) bool {
+	return timedOut(err)
+}
+
 // timedOut asks the error alone, which is all there is to ask once a response
 // has started: a body or a stream that stalls fails on a deadline the error
 // carries, and the request context may still be live.
