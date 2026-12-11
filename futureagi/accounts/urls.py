@@ -38,6 +38,7 @@ from accounts.views.rbac_views import (
 from accounts.views.signup import (
     accept_invitation_mail,
     activate_account,
+    change_password,
     delete_users,
     get_user_profile_details,
     initiate_password_reset,
@@ -111,6 +112,11 @@ signup_urls = [
         "password-reset-confirm/<uidb64>/<token>/",
         reset_password_confirm,
         name="reset-password-confirm",
+    ),
+    path(
+        "change-password/",
+        change_password,
+        name="change-password",
     ),
     path(
         "resend-invitation-emails/",

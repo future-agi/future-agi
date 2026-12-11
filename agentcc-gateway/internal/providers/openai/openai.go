@@ -1106,15 +1106,72 @@ func (p *Provider) Close() error {
 	return nil
 }
 
+type providerErrorEnvelope struct {
+	Error struct {
+		Message string          `json:"message"`
+		Type    string          `json:"type"`
+		Param   *string         `json:"param"`
+		Code    json.RawMessage `json:"code"`
+	} `json:"error"`
+}
+
+func parseErrorCode(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err == nil {
+		return s
+	}
+	// OpenAI-compatible gateways such as OpenRouter return numeric codes
+	// (e.g. {"error":{"message":"Model ... is banned","code":403}}).
+	var num json.Number
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&num); err == nil {
+		return num.String()
+	}
+	return ""
+}
+
+func defaultProviderErrorType(status int) string {
+	switch {
+	case status == http.StatusUnauthorized:
+		return models.ErrTypeAuthentication
+	case status == http.StatusForbidden:
+		return models.ErrTypePermission
+	case status == http.StatusNotFound:
+		return models.ErrTypeNotFound
+	case status == http.StatusTooManyRequests:
+		return models.ErrTypeRateLimit
+	case status >= 400 && status < 500:
+		return models.ErrTypeInvalidRequest
+	default:
+		return models.ErrTypeUpstream
+	}
+}
+
 func parseProviderError(status int, body []byte) *models.APIError {
-	// Try to parse as OpenAI error format.
-	var errResp models.ErrorResponse
+	// Try to parse as OpenAI/OpenRouter error format, allowing either string
+	// or numeric error.code so model-level 403 refusals preserve their HTTP
+	// status and message instead of falling back to 502 upstream_error.
+	var errResp providerErrorEnvelope
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		errType := errResp.Error.Type
+		if errType == "" {
+			errType = defaultProviderErrorType(status)
+		}
+		code := parseErrorCode(errResp.Error.Code)
+		if code == "" && status == http.StatusForbidden {
+			code = "permission_denied"
+		}
 		return &models.APIError{
 			Status:  mapProviderStatus(status),
-			Type:    errResp.Error.Type,
-			Code:    errResp.Error.Code,
+			Type:    errType,
+			Code:    code,
 			Message: errResp.Error.Message,
+			Param:   errResp.Error.Param,
 		}
 	}
 

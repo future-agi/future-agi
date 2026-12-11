@@ -512,6 +512,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/change-password/": {
+      post: {
+        operationId: "accounts_change-password_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ChangePasswordRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ChangePasswordResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/clients/": {
       get: {
         operationId: "accounts_clients_list",
@@ -76254,6 +76294,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ChangePasswordRequest: {
+      required: ["current_password", "new_password", "repeat_password"],
+      type: "object",
+      properties: {
+        current_password: {
+          title: "Current password",
+          type: "string",
+          minLength: 1,
+        },
+        new_password: {
+          title: "New password",
+          type: "string",
+          minLength: 1,
+        },
+        repeat_password: {
+          title: "Repeat password",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ChangePasswordResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ChangePasswordResult",
+        },
+      },
+    },
     ChatSDKCodeResponse: {
       required: ["result"],
       type: "object",
@@ -133470,6 +133544,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error message",
           type: "string",
           "x-nullable": true,
+        },
+      },
+    },
+    ChangePasswordResult: {
+      required: ["message"],
+      type: "object",
+      properties: {
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        access: {
+          title: "Access",
+          type: "string",
+          minLength: 1,
+        },
+        refresh: {
+          title: "Refresh",
+          type: "string",
+          minLength: 1,
         },
       },
     },

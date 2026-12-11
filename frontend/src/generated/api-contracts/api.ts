@@ -317,6 +317,8 @@ import type {
   CapabilitiesResponseApi,
   CellErrorLocalizerResponseApi,
   CellUpdateApi,
+  ChangePasswordRequestApi,
+  ChangePasswordResponseApi,
   ChatSDKCodeResponseApi,
   ChatSendMessageResponseApi,
   CheckoutSessionRequestApi,
@@ -3559,6 +3561,97 @@ export const accountsAwsMarketplaceVerifyTokenCreate = async (
         ...options?.headers,
       },
       body: formUrlEncoded,
+    },
+  );
+};
+
+export type accountsChangePasswordCreateResponse200 = {
+  data: ChangePasswordResponseApi;
+  status: 200;
+};
+
+export type accountsChangePasswordCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsChangePasswordCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsChangePasswordCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsChangePasswordCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsChangePasswordCreateResponse429 = {
+  data: AccountsErrorResponseApi;
+  status: 429;
+};
+
+export type accountsChangePasswordCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsChangePasswordCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type accountsChangePasswordCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type accountsChangePasswordCreateResponseSuccess =
+  accountsChangePasswordCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsChangePasswordCreateResponseError = (
+  | accountsChangePasswordCreateResponse400
+  | accountsChangePasswordCreateResponse401
+  | accountsChangePasswordCreateResponse403
+  | accountsChangePasswordCreateResponse404
+  | accountsChangePasswordCreateResponse429
+  | accountsChangePasswordCreateResponse500
+  | accountsChangePasswordCreateResponse503
+  | accountsChangePasswordCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsChangePasswordCreateResponse =
+  | accountsChangePasswordCreateResponseSuccess
+  | accountsChangePasswordCreateResponseError;
+
+export const getAccountsChangePasswordCreateUrl = () => {
+  return `/accounts/change-password/`;
+};
+
+/**
+ * Change the signed-in user's password after verifying their current password.
+ */
+export const accountsChangePasswordCreate = async (
+  changePasswordRequestApi: ChangePasswordRequestApi,
+  options?: RequestInit,
+): Promise<accountsChangePasswordCreateResponse> => {
+  return apiMutator<accountsChangePasswordCreateResponse>(
+    getAccountsChangePasswordCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(changePasswordRequestApi),
     },
   );
 };
