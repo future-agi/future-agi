@@ -8,6 +8,7 @@ import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
@@ -298,6 +299,20 @@ def _normalized_artifact_content_type(
     return supplied
 
 
+def _signal_terminal_best_effort(job_id: str, attempt_id: str) -> None:
+    from simulate.temporal.client import signal_hosted_harness_terminal
+
+    try:
+        signal_hosted_harness_terminal(job_id, attempt_id=attempt_id)
+    except Exception:  # noqa: BLE001 - wake signal is fail-open; fallback poll reconciles DB
+        logger.warning(
+            "hosted harness terminal wake signal failed job=%s attempt=%s",
+            job_id,
+            attempt_id,
+            exc_info=True,
+        )
+
+
 def ingest_event_batch(
     attempt: HostedHarnessAttempt, events: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -320,6 +335,7 @@ def ingest_event_batch(
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
+        was_terminal = attempt.terminal_event_received
         for event in events:
             rejection = _validate_event(attempt, event)
             if rejection:
@@ -341,6 +357,15 @@ def ingest_event_batch(
                 "updated_at",
             ]
         )
+        if not was_terminal and attempt.terminal_event_received:
+            transaction.on_commit(
+                partial(
+                    _signal_terminal_best_effort,
+                    str(attempt.job_id),
+                    str(attempt.id),
+                ),
+                robust=True,
+            )
         return {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -774,6 +799,14 @@ def ingest_manifest(
         job.state = HostedHarnessJob.State.CLEANING_UP
         job.current_stage = "cleaning_up"
         job.save(update_fields=["state", "current_stage", "updated_at"])
+        transaction.on_commit(
+            partial(
+                _signal_terminal_best_effort,
+                str(attempt.job_id),
+                str(attempt.id),
+            ),
+            robust=True,
+        )
         return manifest, True
 
 
