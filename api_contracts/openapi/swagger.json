@@ -118737,1202 +118737,6 @@
         }
     },
     "definitions": {
-        "ActivityActorOut": {
-            "required": [
-                "id",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                }
-            },
-            "x-nullable": true
-        },
-        "ActivityOut": {
-            "required": [
-                "id",
-                "action",
-                "at",
-                "actor",
-                "system",
-                "changed",
-                "changes",
-                "metadata"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "action": {
-                    "title": "Action",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "at": {
-                    "title": "At",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "actor": {
-                    "$ref": "#/definitions/ActivityActorOut"
-                },
-                "system": {
-                    "title": "System",
-                    "description": "No person did it (the dispatcher, a health rule, offboarding).",
-                    "type": "boolean"
-                },
-                "changed": {
-                    "description": "The names of the fields that changed.",
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "changes": {
-                    "title": "Changes",
-                    "description": "Before and after per field; only for those who see the endpoint's URL, else null.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
-                },
-                "metadata": {
-                    "title": "Metadata",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                }
-            }
-        },
-        "ActivityPageOut": {
-            "required": [
-                "results",
-                "next_cursor"
-            ],
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/ActivityOut"
-                    }
-                },
-                "next_cursor": {
-                    "title": "Next cursor",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "BulkRedeliverOut": {
-            "required": [
-                "count",
-                "queued",
-                "expired",
-                "dry_run"
-            ],
-            "type": "object",
-            "properties": {
-                "count": {
-                    "title": "Count",
-                    "type": "integer"
-                },
-                "queued": {
-                    "title": "Queued",
-                    "type": "integer"
-                },
-                "expired": {
-                    "title": "Expired",
-                    "type": "integer"
-                },
-                "dry_run": {
-                    "title": "Dry run",
-                    "type": "boolean"
-                }
-            }
-        },
-        "BulkRedeliverRequest": {
-            "required": [
-                "endpoint",
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "endpoint": {
-                    "title": "Endpoint",
-                    "type": "string",
-                    "maxLength": 40,
-                    "minLength": 1
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "failed",
-                        "succeeded",
-                        "skipped"
-                    ]
-                },
-                "event_type": {
-                    "title": "Event type",
-                    "type": "string",
-                    "enum": [
-                        "prompt.version.created",
-                        "prompt.label.changed",
-                        "deployment.run.completed",
-                        "deployment.run.failed"
-                    ]
-                },
-                "subject": {
-                    "title": "Subject",
-                    "type": "string",
-                    "maxLength": 200,
-                    "minLength": 1
-                },
-                "since": {
-                    "title": "Since",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "until": {
-                    "title": "Until",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "seq_from": {
-                    "title": "Seq from",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "seq_to": {
-                    "title": "Seq to",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "dry_run": {
-                    "title": "Dry run",
-                    "type": "boolean",
-                    "default": false
-                }
-            }
-        },
-        "CreateWarningOut": {
-            "required": [
-                "code",
-                "message"
-            ],
-            "type": "object",
-            "properties": {
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "enum": [
-                        "webhook_url_unencrypted",
-                        "WEBHOOK_URL_QUERY_SECRET"
-                    ]
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "params": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "DeliveryDetailOut": {
-            "required": [
-                "id",
-                "event_id",
-                "event_type",
-                "subject",
-                "endpoint_id",
-                "seq",
-                "status",
-                "attempts_count",
-                "is_test",
-                "last_attempt",
-                "request_headers",
-                "attempts"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "event_id": {
-                    "title": "Event id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "event_type": {
-                    "title": "Event type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "subject": {
-                    "title": "Subject",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "endpoint_id": {
-                    "title": "Endpoint id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "seq": {
-                    "title": "Seq",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "attempts_count": {
-                    "title": "Attempts count",
-                    "type": "integer"
-                },
-                "is_test": {
-                    "title": "Is test",
-                    "type": "boolean"
-                },
-                "last_attempt": {
-                    "title": "Last attempt",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
-                },
-                "body": {
-                    "title": "Body",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "request_headers": {
-                    "title": "Request headers",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                },
-                "attempts": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
-                        }
-                    }
-                }
-            }
-        },
-        "DeliveryOut": {
-            "required": [
-                "id",
-                "event_id",
-                "event_type",
-                "subject",
-                "endpoint_id",
-                "seq",
-                "status",
-                "attempts_count",
-                "is_test",
-                "last_attempt"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "event_id": {
-                    "title": "Event id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "event_type": {
-                    "title": "Event type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "subject": {
-                    "title": "Subject",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "endpoint_id": {
-                    "title": "Endpoint id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "seq": {
-                    "title": "Seq",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "attempts_count": {
-                    "title": "Attempts count",
-                    "type": "integer"
-                },
-                "is_test": {
-                    "title": "Is test",
-                    "type": "boolean"
-                },
-                "last_attempt": {
-                    "title": "Last attempt",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
-                },
-                "body": {
-                    "title": "Body",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "DeliveryPageOut": {
-            "required": [
-                "results",
-                "next_cursor"
-            ],
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/DeliveryOut"
-                    }
-                },
-                "next_cursor": {
-                    "title": "Next cursor",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "EgressOut": {
-            "required": [
-                "hosted",
-                "regions"
-            ],
-            "type": "object",
-            "properties": {
-                "hosted": {
-                    "title": "Hosted",
-                    "type": "boolean"
-                },
-                "regions": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
-                        }
-                    }
-                }
-            }
-        },
-        "EndpointCreateRequest": {
-            "required": [
-                "name",
-                "url",
-                "subscriptions"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 200,
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string",
-                    "maxLength": 2000
-                },
-                "url": {
-                    "title": "Url",
-                    "type": "string",
-                    "maxLength": 4096,
-                    "minLength": 1
-                },
-                "kind": {
-                    "title": "Kind",
-                    "type": "string",
-                    "enum": [
-                        "http"
-                    ]
-                },
-                "workspace_id": {
-                    "title": "Workspace id",
-                    "description": "Absent: the current workspace. Null: org-wide (org admins).",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "subscriptions": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/SubscriptionInput"
-                    }
-                },
-                "headers": {
-                    "title": "Headers",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "payload_mode": {
-                    "title": "Payload mode",
-                    "type": "string",
-                    "enum": [
-                        "thin",
-                        "full"
-                    ]
-                },
-                "include_people_names": {
-                    "title": "Include people names",
-                    "type": "boolean"
-                },
-                "accepts_run_targeting": {
-                    "title": "Accepts run targeting",
-                    "type": "boolean"
-                },
-                "timeout_ms": {
-                    "title": "Timeout ms",
-                    "type": "integer",
-                    "maximum": 30000,
-                    "minimum": 5000
-                },
-                "rate_limit_per_s": {
-                    "title": "Rate limit per s",
-                    "type": "integer",
-                    "maximum": 100,
-                    "minimum": 1
-                },
-                "max_in_flight": {
-                    "title": "Max in flight",
-                    "type": "integer",
-                    "maximum": 16,
-                    "minimum": 1
-                },
-                "max_age_s": {
-                    "title": "Max age s",
-                    "type": "integer",
-                    "maximum": 259200,
-                    "minimum": 3600
-                },
-                "secret": {
-                    "title": "Secret",
-                    "type": "string",
-                    "maxLength": 200,
-                    "minLength": 1
-                }
-            }
-        },
-        "EndpointCreatedOut": {
-            "required": [
-                "endpoint",
-                "secret",
-                "warnings"
-            ],
-            "type": "object",
-            "properties": {
-                "endpoint": {
-                    "$ref": "#/definitions/EndpointOut"
-                },
-                "secret": {
-                    "title": "Secret",
-                    "description": "whsec_…, shown once",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "warnings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/CreateWarningOut"
-                    }
-                }
-            }
-        },
-        "EndpointListOut": {
-            "required": [
-                "results"
-            ],
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/EndpointOut"
-                    }
-                }
-            }
-        },
-        "EndpointOut": {
-            "required": [
-                "id",
-                "kind",
-                "name",
-                "description",
-                "workspace_id",
-                "org_wide",
-                "url_host",
-                "url_scheme",
-                "url",
-                "header_names",
-                "subscriptions",
-                "status",
-                "disabled_reason",
-                "disabled_at",
-                "payload_mode",
-                "include_people_names",
-                "accepts_run_targeting",
-                "api_version",
-                "timeout_ms",
-                "rate_limit_per_s",
-                "max_in_flight",
-                "max_age_s",
-                "owner_id",
-                "created_at",
-                "updated_at",
-                "can_manage",
-                "health"
-            ],
-            "type": "object",
-            "properties": {
-                "warnings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/EndpointWarningOut"
-                    }
-                },
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "kind": {
-                    "title": "Kind",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string"
-                },
-                "workspace_id": {
-                    "title": "Workspace id",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "org_wide": {
-                    "title": "Org wide",
-                    "type": "boolean"
-                },
-                "url_host": {
-                    "title": "Url host",
-                    "type": "string"
-                },
-                "url_scheme": {
-                    "title": "Url scheme",
-                    "type": "string",
-                    "enum": [
-                        "http",
-                        "https"
-                    ],
-                    "x-nullable": true
-                },
-                "url": {
-                    "title": "Url",
-                    "description": "Query values masked; admins only",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "header_names": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "x-nullable": true
-                },
-                "subscriptions": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/SubscriptionOut"
-                    }
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "disabled_reason": {
-                    "title": "Disabled reason",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "disabled_at": {
-                    "title": "Disabled at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "payload_mode": {
-                    "title": "Payload mode",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "include_people_names": {
-                    "title": "Include people names",
-                    "type": "boolean"
-                },
-                "accepts_run_targeting": {
-                    "title": "Accepts run targeting",
-                    "type": "boolean"
-                },
-                "api_version": {
-                    "title": "Api version",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "timeout_ms": {
-                    "title": "Timeout ms",
-                    "type": "integer"
-                },
-                "rate_limit_per_s": {
-                    "title": "Rate limit per s",
-                    "type": "integer"
-                },
-                "max_in_flight": {
-                    "title": "Max in flight",
-                    "type": "integer"
-                },
-                "max_age_s": {
-                    "title": "Max age s",
-                    "type": "integer"
-                },
-                "owner_id": {
-                    "title": "Owner id",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "updated_at": {
-                    "title": "Updated at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "can_manage": {
-                    "title": "Can manage",
-                    "type": "boolean"
-                },
-                "health": {
-                    "title": "Health",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
-                },
-                "secrets": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
-                        }
-                    },
-                    "x-nullable": true
-                },
-                "backlog": {
-                    "title": "Backlog",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                }
-            }
-        },
-        "EndpointUpdateRequest": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 200,
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string",
-                    "maxLength": 2000
-                },
-                "url": {
-                    "title": "Url",
-                    "type": "string",
-                    "maxLength": 4096,
-                    "minLength": 1
-                },
-                "subscriptions": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/SubscriptionInput"
-                    }
-                },
-                "headers": {
-                    "title": "Headers",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    },
-                    "x-nullable": true
-                },
-                "payload_mode": {
-                    "title": "Payload mode",
-                    "type": "string",
-                    "enum": [
-                        "thin",
-                        "full"
-                    ]
-                },
-                "include_people_names": {
-                    "title": "Include people names",
-                    "type": "boolean"
-                },
-                "accepts_run_targeting": {
-                    "title": "Accepts run targeting",
-                    "type": "boolean"
-                },
-                "timeout_ms": {
-                    "title": "Timeout ms",
-                    "type": "integer",
-                    "maximum": 30000,
-                    "minimum": 5000
-                },
-                "rate_limit_per_s": {
-                    "title": "Rate limit per s",
-                    "type": "integer",
-                    "maximum": 100,
-                    "minimum": 1
-                },
-                "max_in_flight": {
-                    "title": "Max in flight",
-                    "type": "integer",
-                    "maximum": 16,
-                    "minimum": 1
-                },
-                "max_age_s": {
-                    "title": "Max age s",
-                    "type": "integer",
-                    "maximum": 259200,
-                    "minimum": 3600
-                }
-            }
-        },
-        "EndpointWarningOut": {
-            "required": [
-                "code",
-                "message"
-            ],
-            "type": "object",
-            "properties": {
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "enum": [
-                        "webhook_url_unencrypted"
-                    ]
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "EventOut": {
-            "required": [
-                "id",
-                "type",
-                "api_version",
-                "timestamp",
-                "workspace_id",
-                "subject",
-                "data",
-                "delivery_count"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "api_version": {
-                    "title": "Api version",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "timestamp": {
-                    "title": "Timestamp",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "workspace_id": {
-                    "title": "Workspace id",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "subject": {
-                    "title": "Subject",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "data": {
-                    "title": "Data",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                },
-                "delivery_count": {
-                    "title": "Delivery count",
-                    "type": "integer"
-                }
-            }
-        },
-        "EventPageOut": {
-            "required": [
-                "results",
-                "next_cursor"
-            ],
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/EventOut"
-                    }
-                },
-                "next_cursor": {
-                    "title": "Next cursor",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "EventTypeOut": {
-            "required": [
-                "type",
-                "group",
-                "description",
-                "filters",
-                "schema"
-            ],
-            "type": "object",
-            "properties": {
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "group": {
-                    "title": "Group",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "filters": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "schema": {
-                    "title": "Schema",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                }
-            }
-        },
-        "EventTypesOut": {
-            "required": [
-                "results",
-                "groups",
-                "shared_schemas"
-            ],
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/EventTypeOut"
-                    }
-                },
-                "groups": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "shared_schemas": {
-                    "title": "Shared schemas",
-                    "description": "The schemas the per-type schemas refer to by $id (the envelope, deployment.run)",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                }
-            }
-        },
-        "PolicyOut": {
-            "required": [
-                "url_policy",
-                "scope",
-                "workspace_id",
-                "allowed_hosts",
-                "members_can_manage",
-                "effective"
-            ],
-            "type": "object",
-            "properties": {
-                "url_policy": {
-                    "$ref": "#/definitions/UrlPolicyOut"
-                },
-                "scope": {
-                    "title": "Scope",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "workspace_id": {
-                    "title": "Workspace id",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "allowed_hosts": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "members_can_manage": {
-                    "title": "Members can manage",
-                    "type": "boolean"
-                },
-                "effective": {
-                    "title": "Effective",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                },
-                "blocked_endpoint_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "downgraded_endpoint_ids": {
-                    "description": "Full-mode endpoints moved to thin because full_payload_allowed is off.",
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "PolicyRequest": {
-            "type": "object",
-            "properties": {
-                "allowed_hosts": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 260,
-                        "minLength": 1
-                    }
-                },
-                "members_can_manage": {
-                    "title": "Members can manage",
-                    "type": "boolean"
-                },
-                "full_payload_allowed": {
-                    "title": "Full payload allowed",
-                    "type": "boolean"
-                },
-                "max_endpoints_per_workspace": {
-                    "title": "Max endpoints per workspace",
-                    "type": "integer",
-                    "maximum": 200,
-                    "minimum": 1
-                },
-                "log_retention_days": {
-                    "title": "Log retention days",
-                    "type": "integer",
-                    "maximum": 365,
-                    "minimum": 7
-                }
-            }
-        },
-        "PreviewOut": {
-            "required": [
-                "method",
-                "headers",
-                "body",
-                "body_bytes"
-            ],
-            "type": "object",
-            "properties": {
-                "method": {
-                    "title": "Method",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "headers": {
-                    "type": "array",
-                    "items": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "minLength": 1
-                        }
-                    }
-                },
-                "body": {
-                    "title": "Body",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "body_bytes": {
-                    "title": "Body bytes",
-                    "type": "integer"
-                }
-            }
-        },
-        "PreviewRequest": {
-            "required": [
-                "event_type"
-            ],
-            "type": "object",
-            "properties": {
-                "event_type": {
-                    "title": "Event type",
-                    "type": "string",
-                    "maxLength": 100,
-                    "minLength": 1
-                },
-                "payload_mode": {
-                    "title": "Payload mode",
-                    "type": "string",
-                    "enum": [
-                        "thin",
-                        "full"
-                    ]
-                },
-                "include_people_names": {
-                    "title": "Include people names",
-                    "type": "boolean"
-                },
-                "headers": {
-                    "title": "Headers",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
         "RecoveryCodesRemainingResponse": {
             "required": [
                 "remaining"
@@ -120143,264 +118947,6 @@
                 }
             }
         },
-        "RedeliverOut": {
-            "required": [
-                "delivery_id",
-                "queued",
-                "attempt"
-            ],
-            "type": "object",
-            "properties": {
-                "delivery_id": {
-                    "title": "Delivery id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "queued": {
-                    "title": "Queued",
-                    "type": "boolean"
-                },
-                "attempt": {
-                    "title": "Attempt",
-                    "type": "integer"
-                }
-            }
-        },
-        "ResumeOut": {
-            "required": [
-                "mode",
-                "sent",
-                "skipped",
-                "past_max_age",
-                "backlog_capped"
-            ],
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "title": "Mode",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "sent": {
-                    "title": "Sent",
-                    "type": "integer"
-                },
-                "skipped": {
-                    "title": "Skipped",
-                    "type": "integer"
-                },
-                "past_max_age": {
-                    "title": "Past max age",
-                    "type": "integer"
-                },
-                "backlog_capped": {
-                    "title": "Backlog capped",
-                    "type": "integer"
-                }
-            }
-        },
-        "ResumeRequest": {
-            "required": [
-                "mode"
-            ],
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "title": "Mode",
-                    "type": "string",
-                    "enum": [
-                        "send",
-                        "skip"
-                    ]
-                }
-            }
-        },
-        "RevokeOut": {
-            "required": [
-                "revoked_tails"
-            ],
-            "type": "object",
-            "properties": {
-                "revoked_tails": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "RotateOut": {
-            "required": [
-                "secret",
-                "id",
-                "tail",
-                "previous",
-                "revoked_tails"
-            ],
-            "type": "object",
-            "properties": {
-                "secret": {
-                    "title": "Secret",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "tail": {
-                    "title": "Tail",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "previous": {
-                    "title": "Previous",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
-                },
-                "revoked_tails": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "RotateRequest": {
-            "type": "object",
-            "properties": {
-                "overlap_seconds": {
-                    "title": "Overlap seconds",
-                    "type": "integer",
-                    "maximum": 604800,
-                    "minimum": 0
-                },
-                "secret": {
-                    "title": "Secret",
-                    "type": "string",
-                    "maxLength": 200,
-                    "minLength": 1
-                }
-            }
-        },
-        "SubscriptionInput": {
-            "required": [
-                "event_type"
-            ],
-            "type": "object",
-            "properties": {
-                "event_type": {
-                    "title": "Event type",
-                    "description": "A catalog type or prompt.* / deployment.run.*",
-                    "type": "string",
-                    "maxLength": 100,
-                    "minLength": 1
-                },
-                "filters": {
-                    "title": "Filters",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "default": {}
-                }
-            }
-        },
-        "SubscriptionOut": {
-            "required": [
-                "event_type",
-                "filters"
-            ],
-            "type": "object",
-            "properties": {
-                "event_type": {
-                    "title": "Event type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "filters": {
-                    "title": "Filters",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                }
-            }
-        },
-        "TestOut": {
-            "required": [
-                "event_id",
-                "delivery_id"
-            ],
-            "type": "object",
-            "properties": {
-                "event_id": {
-                    "title": "Event id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "delivery_id": {
-                    "title": "Delivery id",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "status_code": {
-                    "title": "Status code",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "outcome": {
-                    "title": "Outcome",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "latency_ms": {
-                    "title": "Latency ms",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "response_excerpt": {
-                    "title": "Response excerpt",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "TestRequest": {
-            "required": [
-                "event_type"
-            ],
-            "type": "object",
-            "properties": {
-                "event_type": {
-                    "title": "Event type",
-                    "type": "string",
-                    "maxLength": 100,
-                    "minLength": 1
-                }
-            }
-        },
-        "ToggleRequest": {
-            "type": "object",
-            "properties": {
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "maxLength": 500
-                }
-            }
-        },
         "TwoFactorStatus": {
             "required": [
                 "two_factor_enabled",
@@ -120608,23 +119154,6 @@
                     "title": "Challenge token",
                     "type": "string",
                     "format": "uuid"
-                }
-            }
-        },
-        "UrlPolicyOut": {
-            "required": [
-                "http_allowed",
-                "private_addresses_blocked"
-            ],
-            "type": "object",
-            "properties": {
-                "http_allowed": {
-                    "title": "Http allowed",
-                    "type": "boolean"
-                },
-                "private_addresses_blocked": {
-                    "title": "Private addresses blocked",
-                    "type": "boolean"
                 }
             }
         },
@@ -122083,300 +120612,6 @@
                 }
             }
         },
-        "WebhookActivityPageResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/ActivityPageOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookBulkRedeliverResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/BulkRedeliverOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookDeliveryDetailResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/DeliveryDetailOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookDeliveryPageResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/DeliveryPageOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookEgressResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/EgressOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookEndpointCreatedResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/EndpointCreatedOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookEndpointDeletedResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "title": "Result",
-                    "description": "{deleted: true, cancelled_deliveries}",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookEndpointListResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/EndpointListOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookEndpointResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/EndpointOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookEventPageResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/EventPageOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookEventTypesResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/EventTypesOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookPolicyResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/PolicyOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookPreviewResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/PreviewOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookRedeliverResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/RedeliverOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookResumeResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/ResumeOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookRevokePreviousResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/RevokeOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookRotateSecretResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/RotateOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
-        "WebhookTestResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "result": {
-                    "$ref": "#/definitions/TestOut"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                }
-            }
-        },
         "WorkspaceAccessInput": {
             "description": "List of {\"workspace_id\": \"<uuid>\", \"level\": <int>}.",
             "required": [
@@ -123131,23 +121366,6 @@
                 "display_name": {
                     "title": "Display name",
                     "type": "string"
-                }
-            }
-        },
-        "WorkspacePolicyRequest": {
-            "type": "object",
-            "properties": {
-                "allowed_hosts": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 260,
-                        "minLength": 1
-                    }
-                },
-                "members_can_manage": {
-                    "title": "Members can manage",
-                    "type": "boolean"
                 }
             }
         },
@@ -282694,6 +280912,1788 @@
                         "oss",
                         "enterprise"
                     ]
+                }
+            }
+        },
+        "DeliveryOut": {
+            "required": [
+                "id",
+                "event_id",
+                "event_type",
+                "subject",
+                "endpoint_id",
+                "seq",
+                "status",
+                "attempts_count",
+                "is_test",
+                "last_attempt"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "event_type": {
+                    "title": "Event type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "endpoint_id": {
+                    "title": "Endpoint id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "seq": {
+                    "title": "Seq",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "attempts_count": {
+                    "title": "Attempts count",
+                    "type": "integer"
+                },
+                "is_test": {
+                    "title": "Is test",
+                    "type": "boolean"
+                },
+                "last_attempt": {
+                    "title": "Last attempt",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "body": {
+                    "title": "Body",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DeliveryPageOut": {
+            "required": [
+                "results",
+                "next_cursor"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DeliveryOut"
+                    }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "WebhookDeliveryPageResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DeliveryPageOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "BulkRedeliverRequest": {
+            "required": [
+                "endpoint",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "endpoint": {
+                    "title": "Endpoint",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "failed",
+                        "succeeded",
+                        "skipped"
+                    ]
+                },
+                "event_type": {
+                    "title": "Event type",
+                    "type": "string",
+                    "enum": [
+                        "prompt.version.created",
+                        "prompt.label.changed",
+                        "deployment.run.completed",
+                        "deployment.run.failed"
+                    ]
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "since": {
+                    "title": "Since",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "until": {
+                    "title": "Until",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "seq_from": {
+                    "title": "Seq from",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "seq_to": {
+                    "title": "Seq to",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "BulkRedeliverOut": {
+            "required": [
+                "count",
+                "queued",
+                "expired",
+                "dry_run"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "queued": {
+                    "title": "Queued",
+                    "type": "integer"
+                },
+                "expired": {
+                    "title": "Expired",
+                    "type": "integer"
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean"
+                }
+            }
+        },
+        "WebhookBulkRedeliverResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/BulkRedeliverOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "DeliveryDetailOut": {
+            "required": [
+                "id",
+                "event_id",
+                "event_type",
+                "subject",
+                "endpoint_id",
+                "seq",
+                "status",
+                "attempts_count",
+                "is_test",
+                "last_attempt",
+                "request_headers",
+                "attempts"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "event_type": {
+                    "title": "Event type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "endpoint_id": {
+                    "title": "Endpoint id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "seq": {
+                    "title": "Seq",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "attempts_count": {
+                    "title": "Attempts count",
+                    "type": "integer"
+                },
+                "is_test": {
+                    "title": "Is test",
+                    "type": "boolean"
+                },
+                "last_attempt": {
+                    "title": "Last attempt",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "body": {
+                    "title": "Body",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "request_headers": {
+                    "title": "Request headers",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "attempts": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                }
+            }
+        },
+        "WebhookDeliveryDetailResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DeliveryDetailOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "RedeliverOut": {
+            "required": [
+                "delivery_id",
+                "queued",
+                "attempt"
+            ],
+            "type": "object",
+            "properties": {
+                "delivery_id": {
+                    "title": "Delivery id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "queued": {
+                    "title": "Queued",
+                    "type": "boolean"
+                },
+                "attempt": {
+                    "title": "Attempt",
+                    "type": "integer"
+                }
+            }
+        },
+        "WebhookRedeliverResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/RedeliverOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "EgressOut": {
+            "required": [
+                "hosted",
+                "regions"
+            ],
+            "type": "object",
+            "properties": {
+                "hosted": {
+                    "title": "Hosted",
+                    "type": "boolean"
+                },
+                "regions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                }
+            }
+        },
+        "WebhookEgressResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/EgressOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "EndpointWarningOut": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "enum": [
+                        "webhook_url_unencrypted"
+                    ]
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SubscriptionOut": {
+            "required": [
+                "event_type",
+                "filters"
+            ],
+            "type": "object",
+            "properties": {
+                "event_type": {
+                    "title": "Event type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "EndpointOut": {
+            "required": [
+                "id",
+                "kind",
+                "name",
+                "description",
+                "workspace_id",
+                "org_wide",
+                "url_host",
+                "url_scheme",
+                "url",
+                "header_names",
+                "subscriptions",
+                "status",
+                "disabled_reason",
+                "disabled_at",
+                "payload_mode",
+                "include_people_names",
+                "accepts_run_targeting",
+                "api_version",
+                "timeout_ms",
+                "rate_limit_per_s",
+                "max_in_flight",
+                "max_age_s",
+                "owner_id",
+                "created_at",
+                "updated_at",
+                "can_manage",
+                "health"
+            ],
+            "type": "object",
+            "properties": {
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EndpointWarningOut"
+                    }
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "org_wide": {
+                    "title": "Org wide",
+                    "type": "boolean"
+                },
+                "url_host": {
+                    "title": "Url host",
+                    "type": "string"
+                },
+                "url_scheme": {
+                    "title": "Url scheme",
+                    "type": "string",
+                    "enum": [
+                        "http",
+                        "https"
+                    ],
+                    "x-nullable": true
+                },
+                "url": {
+                    "title": "Url",
+                    "description": "Query values masked; admins only",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "header_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "subscriptions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SubscriptionOut"
+                    }
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "disabled_reason": {
+                    "title": "Disabled reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "disabled_at": {
+                    "title": "Disabled at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "payload_mode": {
+                    "title": "Payload mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "include_people_names": {
+                    "title": "Include people names",
+                    "type": "boolean"
+                },
+                "accepts_run_targeting": {
+                    "title": "Accepts run targeting",
+                    "type": "boolean"
+                },
+                "api_version": {
+                    "title": "Api version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "timeout_ms": {
+                    "title": "Timeout ms",
+                    "type": "integer"
+                },
+                "rate_limit_per_s": {
+                    "title": "Rate limit per s",
+                    "type": "integer"
+                },
+                "max_in_flight": {
+                    "title": "Max in flight",
+                    "type": "integer"
+                },
+                "max_age_s": {
+                    "title": "Max age s",
+                    "type": "integer"
+                },
+                "owner_id": {
+                    "title": "Owner id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "type": "boolean"
+                },
+                "health": {
+                    "title": "Health",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "backlog": {
+                    "title": "Backlog",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "EndpointListOut": {
+            "required": [
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EndpointOut"
+                    }
+                }
+            }
+        },
+        "WebhookEndpointListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/EndpointListOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "SubscriptionInput": {
+            "required": [
+                "event_type"
+            ],
+            "type": "object",
+            "properties": {
+                "event_type": {
+                    "title": "Event type",
+                    "description": "A catalog type or prompt.* / deployment.run.*",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "EndpointCreateRequest": {
+            "required": [
+                "name",
+                "url",
+                "subscriptions"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "http"
+                    ]
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "description": "Absent: the current workspace. Null: org-wide (org admins).",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "subscriptions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SubscriptionInput"
+                    }
+                },
+                "headers": {
+                    "title": "Headers",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "payload_mode": {
+                    "title": "Payload mode",
+                    "type": "string",
+                    "enum": [
+                        "thin",
+                        "full"
+                    ]
+                },
+                "include_people_names": {
+                    "title": "Include people names",
+                    "type": "boolean"
+                },
+                "accepts_run_targeting": {
+                    "title": "Accepts run targeting",
+                    "type": "boolean"
+                },
+                "timeout_ms": {
+                    "title": "Timeout ms",
+                    "type": "integer",
+                    "maximum": 30000,
+                    "minimum": 5000
+                },
+                "rate_limit_per_s": {
+                    "title": "Rate limit per s",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "max_in_flight": {
+                    "title": "Max in flight",
+                    "type": "integer",
+                    "maximum": 16,
+                    "minimum": 1
+                },
+                "max_age_s": {
+                    "title": "Max age s",
+                    "type": "integer",
+                    "maximum": 259200,
+                    "minimum": 3600
+                },
+                "secret": {
+                    "title": "Secret",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                }
+            }
+        },
+        "CreateWarningOut": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "enum": [
+                        "webhook_url_unencrypted",
+                        "WEBHOOK_URL_QUERY_SECRET"
+                    ]
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "params": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "EndpointCreatedOut": {
+            "required": [
+                "endpoint",
+                "secret",
+                "warnings"
+            ],
+            "type": "object",
+            "properties": {
+                "endpoint": {
+                    "$ref": "#/definitions/EndpointOut"
+                },
+                "secret": {
+                    "title": "Secret",
+                    "description": "whsec_…, shown once",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CreateWarningOut"
+                    }
+                }
+            }
+        },
+        "WebhookEndpointCreatedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/EndpointCreatedOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "WebhookEndpointResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/EndpointOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "EndpointUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "subscriptions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SubscriptionInput"
+                    }
+                },
+                "headers": {
+                    "title": "Headers",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "x-nullable": true
+                },
+                "payload_mode": {
+                    "title": "Payload mode",
+                    "type": "string",
+                    "enum": [
+                        "thin",
+                        "full"
+                    ]
+                },
+                "include_people_names": {
+                    "title": "Include people names",
+                    "type": "boolean"
+                },
+                "accepts_run_targeting": {
+                    "title": "Accepts run targeting",
+                    "type": "boolean"
+                },
+                "timeout_ms": {
+                    "title": "Timeout ms",
+                    "type": "integer",
+                    "maximum": 30000,
+                    "minimum": 5000
+                },
+                "rate_limit_per_s": {
+                    "title": "Rate limit per s",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "max_in_flight": {
+                    "title": "Max in flight",
+                    "type": "integer",
+                    "maximum": 16,
+                    "minimum": 1
+                },
+                "max_age_s": {
+                    "title": "Max age s",
+                    "type": "integer",
+                    "maximum": 259200,
+                    "minimum": 3600
+                }
+            }
+        },
+        "WebhookEndpointDeletedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "title": "Result",
+                    "description": "{deleted: true, cancelled_deliveries}",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "ActivityActorOut": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ActivityOut": {
+            "required": [
+                "id",
+                "action",
+                "at",
+                "actor",
+                "system",
+                "changed",
+                "changes",
+                "metadata"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "actor": {
+                    "$ref": "#/definitions/ActivityActorOut"
+                },
+                "system": {
+                    "title": "System",
+                    "description": "No person did it (the dispatcher, a health rule, offboarding).",
+                    "type": "boolean"
+                },
+                "changed": {
+                    "description": "The names of the fields that changed.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "changes": {
+                    "title": "Changes",
+                    "description": "Before and after per field; only for those who see the endpoint's URL, else null.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "ActivityPageOut": {
+            "required": [
+                "results",
+                "next_cursor"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ActivityOut"
+                    }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "WebhookActivityPageResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/ActivityPageOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "ToggleRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "maxLength": 500
+                }
+            }
+        },
+        "ResumeRequest": {
+            "required": [
+                "mode"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "send",
+                        "skip"
+                    ]
+                }
+            }
+        },
+        "ResumeOut": {
+            "required": [
+                "mode",
+                "sent",
+                "skipped",
+                "past_max_age",
+                "backlog_capped"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "sent": {
+                    "title": "Sent",
+                    "type": "integer"
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "type": "integer"
+                },
+                "past_max_age": {
+                    "title": "Past max age",
+                    "type": "integer"
+                },
+                "backlog_capped": {
+                    "title": "Backlog capped",
+                    "type": "integer"
+                }
+            }
+        },
+        "WebhookResumeResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/ResumeOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "RevokeOut": {
+            "required": [
+                "revoked_tails"
+            ],
+            "type": "object",
+            "properties": {
+                "revoked_tails": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "WebhookRevokePreviousResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/RevokeOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "RotateRequest": {
+            "type": "object",
+            "properties": {
+                "overlap_seconds": {
+                    "title": "Overlap seconds",
+                    "type": "integer",
+                    "maximum": 604800,
+                    "minimum": 0
+                },
+                "secret": {
+                    "title": "Secret",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                }
+            }
+        },
+        "RotateOut": {
+            "required": [
+                "secret",
+                "id",
+                "tail",
+                "previous",
+                "revoked_tails"
+            ],
+            "type": "object",
+            "properties": {
+                "secret": {
+                    "title": "Secret",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tail": {
+                    "title": "Tail",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "revoked_tails": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "WebhookRotateSecretResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/RotateOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "TestRequest": {
+            "required": [
+                "event_type"
+            ],
+            "type": "object",
+            "properties": {
+                "event_type": {
+                    "title": "Event type",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                }
+            }
+        },
+        "TestOut": {
+            "required": [
+                "event_id",
+                "delivery_id"
+            ],
+            "type": "object",
+            "properties": {
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "delivery_id": {
+                    "title": "Delivery id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status_code": {
+                    "title": "Status code",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "response_excerpt": {
+                    "title": "Response excerpt",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "WebhookTestResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/TestOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "EventTypeOut": {
+            "required": [
+                "type",
+                "group",
+                "description",
+                "filters",
+                "schema"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "group": {
+                    "title": "Group",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "schema": {
+                    "title": "Schema",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "EventTypesOut": {
+            "required": [
+                "results",
+                "groups",
+                "shared_schemas"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EventTypeOut"
+                    }
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "shared_schemas": {
+                    "title": "Shared schemas",
+                    "description": "The schemas the per-type schemas refer to by $id (the envelope, deployment.run)",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "WebhookEventTypesResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/EventTypesOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "EventOut": {
+            "required": [
+                "id",
+                "type",
+                "api_version",
+                "timestamp",
+                "workspace_id",
+                "subject",
+                "data",
+                "delivery_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_version": {
+                    "title": "Api version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "timestamp": {
+                    "title": "Timestamp",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "data": {
+                    "title": "Data",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "delivery_count": {
+                    "title": "Delivery count",
+                    "type": "integer"
+                }
+            }
+        },
+        "EventPageOut": {
+            "required": [
+                "results",
+                "next_cursor"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EventOut"
+                    }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "WebhookEventPageResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/EventPageOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "UrlPolicyOut": {
+            "required": [
+                "http_allowed",
+                "private_addresses_blocked"
+            ],
+            "type": "object",
+            "properties": {
+                "http_allowed": {
+                    "title": "Http allowed",
+                    "type": "boolean"
+                },
+                "private_addresses_blocked": {
+                    "title": "Private addresses blocked",
+                    "type": "boolean"
+                }
+            }
+        },
+        "PolicyOut": {
+            "required": [
+                "url_policy",
+                "scope",
+                "workspace_id",
+                "allowed_hosts",
+                "members_can_manage",
+                "effective"
+            ],
+            "type": "object",
+            "properties": {
+                "url_policy": {
+                    "$ref": "#/definitions/UrlPolicyOut"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "allowed_hosts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "members_can_manage": {
+                    "title": "Members can manage",
+                    "type": "boolean"
+                },
+                "effective": {
+                    "title": "Effective",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "blocked_endpoint_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "downgraded_endpoint_ids": {
+                    "description": "Full-mode endpoints moved to thin because full_payload_allowed is off.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "WebhookPolicyResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/PolicyOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "PolicyRequest": {
+            "type": "object",
+            "properties": {
+                "allowed_hosts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 260,
+                        "minLength": 1
+                    }
+                },
+                "members_can_manage": {
+                    "title": "Members can manage",
+                    "type": "boolean"
+                },
+                "full_payload_allowed": {
+                    "title": "Full payload allowed",
+                    "type": "boolean"
+                },
+                "max_endpoints_per_workspace": {
+                    "title": "Max endpoints per workspace",
+                    "type": "integer",
+                    "maximum": 200,
+                    "minimum": 1
+                },
+                "log_retention_days": {
+                    "title": "Log retention days",
+                    "type": "integer",
+                    "maximum": 365,
+                    "minimum": 7
+                }
+            }
+        },
+        "WorkspacePolicyRequest": {
+            "type": "object",
+            "properties": {
+                "allowed_hosts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 260,
+                        "minLength": 1
+                    }
+                },
+                "members_can_manage": {
+                    "title": "Members can manage",
+                    "type": "boolean"
+                }
+            }
+        },
+        "PreviewRequest": {
+            "required": [
+                "event_type"
+            ],
+            "type": "object",
+            "properties": {
+                "event_type": {
+                    "title": "Event type",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "payload_mode": {
+                    "title": "Payload mode",
+                    "type": "string",
+                    "enum": [
+                        "thin",
+                        "full"
+                    ]
+                },
+                "include_people_names": {
+                    "title": "Include people names",
+                    "type": "boolean"
+                },
+                "headers": {
+                    "title": "Headers",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "PreviewOut": {
+            "required": [
+                "method",
+                "headers",
+                "body",
+                "body_bytes"
+            ],
+            "type": "object",
+            "properties": {
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "body": {
+                    "title": "Body",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "body_bytes": {
+                    "title": "Body bytes",
+                    "type": "integer"
+                }
+            }
+        },
+        "WebhookPreviewResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/PreviewOut"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
                 }
             }
         },
