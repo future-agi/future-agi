@@ -59,6 +59,19 @@ func TestToolsAndToolChoiceAreRefusedBeforeAnyUpstreamCall(t *testing.T) {
 	}
 }
 
+// A tool_choice of JSON null is an absent one, as elsewhere in the gateway, so
+// it does not stop an ordinary Pegasus request.
+func TestNullToolChoiceIsNotATool(t *testing.T) {
+	_, err := translateAnalyzeRequest(func() *models.ChatCompletionRequest {
+		req := videoRequest(t)
+		req.ToolChoice = json.RawMessage(`null`)
+		return req
+	}())
+	if err != nil {
+		t.Errorf("a request with tool_choice null was refused: %v", err)
+	}
+}
+
 // A redirect would carry the x-api-key header to the host the upstream names,
 // so the provider does not follow one.
 func TestRedirectsAreNotFollowed(t *testing.T) {

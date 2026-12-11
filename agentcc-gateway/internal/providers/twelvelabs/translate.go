@@ -43,7 +43,9 @@ func translateAnalyzeRequest(req *models.ChatCompletionRequest) (*analyzeRequest
 	// Pegasus cannot call tools. A request that declares tools or a
 	// tool_choice is refused before any upstream work, as the other providers
 	// refuse tool settings they cannot carry, rather than answered without them.
-	if len(req.Tools) > 0 || len(req.ToolChoice) > 0 {
+	// A tool_choice of JSON null is an absent one, as elsewhere in the gateway.
+	toolChoice := strings.TrimSpace(string(req.ToolChoice))
+	if len(req.Tools) > 0 || (toolChoice != "" && toolChoice != "null") {
 		return nil, models.ErrToolRefusal("unsupported_tool_policy", msgToolsUnsupported)
 	}
 
