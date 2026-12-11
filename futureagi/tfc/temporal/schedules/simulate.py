@@ -94,9 +94,9 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
         schedule_id="reconcile-sandbox-slots",
         activity_name="reconcile_sandbox_slots",
-        interval_seconds=60,
+        interval_seconds=30,
         queue="default",
-        description="Expire stale sandbox leases, release reconciled slots, and redispatch deferred design readings",
+        description="Expire stale sandbox leases, evaluate queue alerts, release reconciled/dead slots, and redispatch deferred design readings",
     ),
     ScheduleConfig(
         schedule_id="advance-rl-test-evaluations",

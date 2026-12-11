@@ -11689,3 +11689,492 @@ def test_launch_non_429_unverified_sandbox_id_deletes_orphan_before_release(
     assert deleted_refs == ["sbx-orphan-1"]
     slot = SandboxSlot.no_workspace_objects.get(id=dec.slot_id)
     assert slot.state == SandboxSlot.State.RELEASED
+
+
+@pytest.mark.django_db
+def test_launch_upfront_refresh_and_abort_event_distinguish_live_defer_vs_canceled_stop(
+    organization, settings, monkeypatch
+):
+    import threading
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+    from simulate.services.hosted_harness import LaunchStopped
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    sandbox_admission.clear_provider_cooldown()
+
+    # 1. Live non-stopped job whose ACQUIRING lease expired before launch() entry
+    #    must defer via SandboxCapacityDeferred (NOT non-retryable LaunchStopped).
+    live_job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-live-expired-defer"
+    )
+    dec1 = sandbox_admission.try_acquire_hosted_job_slot(str(live_job.id))
+    assert dec1.admitted and dec1.slot_id is not None
+    SandboxSlot.no_workspace_objects.filter(id=dec1.slot_id).update(
+        state=SandboxSlot.State.RELEASED,
+        release_reason="lease_expired",
+        released_at=timezone.now(),
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        pytest.raises(SandboxCapacityDeferred),
+    ):
+        gateway.launch(
+            live_job,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec1.slot_id,
+            supports_capacity_deferral=True,
+        )
+    live_job.refresh_from_db()
+    assert live_job.state not in (
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    )
+
+    # 2. Mid-launch abort_event set during client.create() on a LIVE job deletes
+    #    the newly created sandbox, creates 0 ACTIVE slots / 0 attempts, and defers.
+    abort_live = threading.Event()
+    live_job2, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-abort-mid-create-live"
+    )
+    dec2 = sandbox_admission.try_acquire_hosted_job_slot(str(live_job2.id))
+    assert dec2.admitted and dec2.slot_id is not None
+    deleted_live: list[str] = []
+    client2 = _Daytona()
+
+    def create_then_abort(_spec, *, timeout):
+        del timeout
+        abort_live.set()
+        return SimpleNamespace(id="sbx-aborted-live")
+
+    client2.create = create_then_abort
+    client2.get = lambda ref, **_kw: SimpleNamespace(id=ref)
+    client2.delete = (
+        lambda sb, **_kw: deleted_live.append(getattr(sb, "id", str(sb))) or True
+    )
+    gateway2 = object.__new__(HostedHarnessGateway)
+    gateway2.client = client2
+    gateway2.snapshot = "alk-hosted-v1"
+    gateway2.snapshot_digest = "sha256:" + "b" * 64
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        pytest.raises(SandboxCapacityDeferred),
+    ):
+        gateway2.launch(
+            live_job2,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec2.slot_id,
+            supports_capacity_deferral=True,
+            abort_event=abort_live,
+        )
+    assert deleted_live == ["sbx-aborted-live"]
+    assert not SandboxSlot.no_workspace_objects.filter(
+        provider_ref="sbx-aborted-live", state=SandboxSlot.State.ACTIVE
+    ).exists()
+    assert not HostedHarnessAttempt.no_workspace_objects.filter(job=live_job2).exists()
+
+    # 3. Same mid-launch abort_event on a CANCELED job deletes sandbox & raises LaunchStopped.
+    abort_canceled = threading.Event()
+    canceled_job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-abort-mid-create-canceled"
+    )
+    dec3 = sandbox_admission.try_acquire_hosted_job_slot(str(canceled_job.id))
+    assert dec3.admitted and dec3.slot_id is not None
+    deleted_canceled: list[str] = []
+    client3 = _Daytona()
+
+    def create_while_canceled(_spec, *, timeout):
+        del timeout
+        HostedHarnessJob.no_workspace_objects.filter(id=canceled_job.id).update(
+            cancel_requested_at=timezone.now()
+        )
+        abort_canceled.set()
+        return SimpleNamespace(id="sbx-aborted-canceled")
+
+    client3.create = create_while_canceled
+    client3.get = lambda ref, **_kw: SimpleNamespace(id=ref)
+    client3.delete = (
+        lambda sb, **_kw: deleted_canceled.append(getattr(sb, "id", str(sb))) or True
+    )
+    gateway3 = object.__new__(HostedHarnessGateway)
+    gateway3.client = client3
+    gateway3.snapshot = "alk-hosted-v1"
+    gateway3.snapshot_digest = "sha256:" + "b" * 64
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        pytest.raises(LaunchStopped),
+    ):
+        gateway3.launch(
+            canceled_job,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec3.slot_id,
+            supports_capacity_deferral=True,
+            abort_event=abort_canceled,
+        )
+    assert deleted_canceled == ["sbx-aborted-canceled"]
+    assert not SandboxSlot.no_workspace_objects.filter(
+        provider_ref="sbx-aborted-canceled", state=SandboxSlot.State.ACTIVE
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_launch_certify_wait_releases_slot_and_fenced_defer_protects_retry_claim(
+    organization, settings, monkeypatch
+):
+    import threading
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+    from simulate.services.harness_versioning import assembly as bundle_cache
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-certify-fencing"
+    )
+    sandbox_admission.clear_provider_cooldown()
+
+    # 1. CertifyWaitRequired releases ACQUIRING slot (reason='certify_wait')
+    #    WITHOUT calling release_certify_claim_best_effort(job).
+    dec1 = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+    assert dec1.admitted and dec1.slot_id is not None
+    released_claims: list[str] = []
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    with (
+        patch.object(
+            bundle_cache,
+            "peek_certify_wait",
+            return_value=bundle_cache.CertifyWaitRequired(
+                bundle_id="bundle-1", leader_job_id="leader-1", wait_seconds=7.0
+            ),
+        ),
+        patch.object(
+            bundle_cache,
+            "release_certify_claim_best_effort",
+            side_effect=lambda j: released_claims.append(str(j.id)),
+        ),
+        pytest.raises(bundle_cache.CertifyWaitRequired),
+    ):
+        gateway.launch(
+            job,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec1.slot_id,
+            supports_capacity_deferral=True,
+        )
+    slot1 = SandboxSlot.no_workspace_objects.get(id=dec1.slot_id)
+    assert slot1.state == SandboxSlot.State.RELEASED
+    assert slot1.release_reason == "certify_wait"
+    assert released_claims == []
+
+    # 2. Aborted / superseded worker (slot released as pre_attempt_retry) raising
+    #    SandboxCapacityDeferred must NOT strip Retry #2's active certify claim.
+    dec2 = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+    assert dec2.admitted and dec2.slot_id is not None
+    SandboxSlot.no_workspace_objects.filter(id=dec2.slot_id).update(
+        state=SandboxSlot.State.RELEASED,
+        release_reason="pre_attempt_retry",
+        released_at=timezone.now(),
+    )
+    abort_stale = threading.Event()
+    abort_stale.set()
+    with (
+        patch.object(
+            bundle_cache,
+            "release_certify_claim_best_effort",
+            side_effect=lambda j: released_claims.append(str(j.id)),
+        ),
+        pytest.raises(SandboxCapacityDeferred),
+    ):
+        gateway.launch(
+            job,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec2.slot_id,
+            supports_capacity_deferral=True,
+            abort_event=abort_stale,
+        )
+    assert released_claims == []
+
+
+@pytest.mark.django_db
+def test_stale_worker_create_errors_never_clobber_active_retry_slot_or_job(
+    organization, settings, monkeypatch
+):
+    import threading
+
+    from simulate.models import HostedHarnessAttempt, SandboxSlot
+    from simulate.services import sandbox_admission
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxProviderError,
+    )
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    sandbox_admission.clear_provider_cooldown()
+    released_semaphores: list[str] = []
+    monkeypatch.setattr(
+        f"{_GATEWAY}._release_remote_browser_semaphore_best_effort",
+        lambda j: released_semaphores.append(str(getattr(j, "id", j))),
+    )
+
+    # 1. Stale Worker #1 raising SandboxCapacityError (with and without unverified id)
+    #    must NOT demote Worker #2's live ACQUIRING slot_2 or revert job.state.
+    for case_idx, unverified_id in enumerate((None, "sbx-stale-429")):
+        job, _ = create_hosted_job(
+            organization, payload, idempotency_key=f"stale-worker-429-{case_idx}"
+        )
+        dec1 = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+        assert dec1.admitted and dec1.slot_id is not None
+        abort_w1 = threading.Event()
+        deleted_refs: list[str] = []
+        slot2_holder: dict[str, str] = {}
+
+        def _make_create(
+            _dec1_id=dec1.slot_id,
+            _job_id=str(job.id),
+            _abort=abort_w1,
+            _unverified=unverified_id,
+            _holder=slot2_holder,
+        ):
+            def _create(_spec, *, timeout):
+                del timeout
+                SandboxSlot.no_workspace_objects.filter(id=_dec1_id).update(
+                    state=SandboxSlot.State.RELEASED,
+                    release_reason="pre_attempt_retry",
+                    released_at=timezone.now(),
+                )
+                dec2 = sandbox_admission.try_acquire_hosted_job_slot(_job_id)
+                assert dec2.admitted and dec2.slot_id is not None
+                _holder["slot_id"] = dec2.slot_id
+                _abort.set()
+                raise SandboxCapacityError(
+                    "429 busy",
+                    retry_after_seconds=5.0,
+                    unverified_sandbox_id=_unverified,
+                )
+
+            return _create
+
+        client = _Daytona()
+        client.create = _make_create()
+        client.get = lambda ref, **_kw: SimpleNamespace(id=ref)
+        client.delete = (
+            lambda sb, _refs=deleted_refs, **_kw: _refs.append(getattr(sb, "id", str(sb)))
+            or True
+        )
+        gateway = object.__new__(HostedHarnessGateway)
+        gateway.client = client
+        gateway.snapshot = "alk-hosted-v1"
+        gateway.snapshot_digest = "sha256:" + "b" * 64
+        with (
+            patch(
+                "simulate.services.harness_capacity.configured_capacity",
+                return_value=selected_capacity,
+            ),
+            pytest.raises(SandboxCapacityDeferred),
+        ):
+            gateway.launch(
+                job,
+                endpoint_base_url="https://platform.example.com",
+                slot_id=dec1.slot_id,
+                supports_capacity_deferral=True,
+                abort_event=abort_w1,
+            )
+
+        slot2 = SandboxSlot.no_workspace_objects.get(id=slot2_holder["slot_id"])
+        assert slot2.state == SandboxSlot.State.ACQUIRING
+        job.refresh_from_db()
+        assert job.state != HostedHarnessJob.State.WAITING_FOR_CAPACITY
+        if unverified_id:
+            assert deleted_refs == [unverified_id]
+            assert not SandboxSlot.no_workspace_objects.filter(
+                provider_ref=unverified_id, state=SandboxSlot.State.ACTIVE
+            ).exists()
+        assert released_semaphores == []
+        sandbox_admission.release_slot(slot2.id, reason="test_cleanup")
+
+    # 2. Stale Worker #1 raising non-429 SandboxProviderError must NOT register
+    #    a FAILED attempt or mutate Worker #2's live job/slot.
+    job_err, _ = create_hosted_job(
+        organization, payload, idempotency_key="stale-worker-provider-err"
+    )
+    dec1_err = sandbox_admission.try_acquire_hosted_job_slot(str(job_err.id))
+    assert dec1_err.admitted and dec1_err.slot_id is not None
+    abort_err = threading.Event()
+    slot2_err_holder: dict[str, str] = {}
+
+    def _create_provider_err(_spec, *, timeout):
+        del timeout
+        SandboxSlot.no_workspace_objects.filter(id=dec1_err.slot_id).update(
+            state=SandboxSlot.State.RELEASED,
+            release_reason="pre_attempt_retry",
+            released_at=timezone.now(),
+        )
+        dec2_err = sandbox_admission.try_acquire_hosted_job_slot(str(job_err.id))
+        assert dec2_err.admitted and dec2_err.slot_id is not None
+        slot2_err_holder["slot_id"] = dec2_err.slot_id
+        abort_err.set()
+        raise SandboxProviderError("transient provider timeout")
+
+    client_err = _Daytona()
+    client_err.create = _create_provider_err
+    gateway_err = object.__new__(HostedHarnessGateway)
+    gateway_err.client = client_err
+    gateway_err.snapshot = "alk-hosted-v1"
+    gateway_err.snapshot_digest = "sha256:" + "b" * 64
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        pytest.raises(SandboxCapacityDeferred),
+    ):
+        gateway_err.launch(
+            job_err,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec1_err.slot_id,
+            supports_capacity_deferral=True,
+            abort_event=abort_err,
+        )
+
+    slot2_err = SandboxSlot.no_workspace_objects.get(id=slot2_err_holder["slot_id"])
+    assert slot2_err.state == SandboxSlot.State.ACQUIRING
+    assert HostedHarnessAttempt.no_workspace_objects.filter(job=job_err).count() == 0
+    job_err.refresh_from_db()
+    assert job_err.state not in (
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.RETRY_WAIT,
+    )
+    assert released_semaphores == []
+
+
+@pytest.mark.django_db
+def test_checkpoint3_delete_failure_keeps_live_sandbox_tracked_as_active(
+    organization, settings, monkeypatch
+):
+    import threading
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    sandbox_admission.clear_provider_cooldown()
+
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="checkpoint3-delete-fail"
+    )
+    dec = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+    assert dec.admitted and dec.slot_id is not None
+    abort_event = threading.Event()
+
+    def _create_then_abort(_spec, *, timeout):
+        del timeout
+        abort_event.set()
+        return SimpleNamespace(id="sbx-ckpt3-still-alive")
+
+    client = _Daytona()
+    client.create = _create_then_abort
+    client.get = lambda ref, **_kw: SimpleNamespace(id=ref)
+    client.delete = lambda _sb, **_kw: False
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        pytest.raises(SandboxCapacityDeferred),
+    ):
+        gateway.launch(
+            job,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec.slot_id,
+            supports_capacity_deferral=True,
+            abort_event=abort_event,
+        )
+
+    slot = SandboxSlot.no_workspace_objects.get(id=dec.slot_id)
+    assert slot.state == SandboxSlot.State.ACTIVE
+    assert slot.provider_ref == "sbx-ckpt3-still-alive"

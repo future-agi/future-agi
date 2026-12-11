@@ -14,6 +14,8 @@ interface CapacityQueue {
   state: string;
   position: number | null;
   reason: string | null;
+  max_wait_seconds: number;
+  wait_exceeded: boolean;
 }
 
 interface CallsPage {
@@ -95,8 +97,12 @@ test(
       );
       expect(first.execution.capacity_queue?.state).toBe('waiting_for_capacity');
       expect(first.execution.capacity_queue?.position).toBe(1);
+      expect(first.execution.capacity_queue?.max_wait_seconds).toBeGreaterThan(0);
+      expect(first.execution.capacity_queue?.wait_exceeded).toBe(false);
       expect(second.execution.capacity_queue?.state).toBe('waiting_for_capacity');
       expect(second.execution.capacity_queue?.position).toBe(2);
+      expect(second.execution.capacity_queue?.max_wait_seconds).toBeGreaterThan(0);
+      expect(second.execution.capacity_queue?.wait_exceeded).toBe(false);
 
       const listing = await actor.api.get<ExecutionsPage>(
         `/simulate/run-tests/${seed.runTestId}/executions/`,

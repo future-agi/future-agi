@@ -1696,6 +1696,18 @@ if HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS < HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS:
     raise ImproperlyConfigured(
         "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS must be >= HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS"
     )
+HOSTED_SANDBOX_MAX_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_WAIT_SECONDS", 900
+)
+HOSTED_SANDBOX_ALERT_QUEUE_LENGTH = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", 20
+)
+HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", 600
+)
+HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS", 900
+)
 # Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
 # organization's own environment. policy_only on a ready release is never gated.
 RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)

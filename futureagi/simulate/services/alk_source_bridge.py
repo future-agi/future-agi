@@ -94,12 +94,14 @@ def execute_source_request(payload: dict) -> dict:
         SandboxNotFoundError,
     )
     from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
         acquire_platform_slot,
         activate_slot,
         refresh_acquiring_lease,
         release_slot,
         release_slot_by_provider_ref,
         set_provider_cooldown,
+        slot_lease_heartbeat,
     )
 
     sandbox = None
@@ -121,7 +123,7 @@ def execute_source_request(payload: dict) -> dict:
                 SandboxSlot.Kind.SOURCE_HELPER,
                 owner_id,
                 organization_id=None,
-                lease_seconds=client.create_timeout_seconds + 60,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
                 caller_enqueued_at=loop_started_at,
             )
             if slot is None:
@@ -134,11 +136,12 @@ def execute_source_request(payload: dict) -> dict:
                     )
                 time.sleep(random.uniform(2.0, 5.0))
                 continue
-            refresh_acquiring_lease(
-                slot.id, ttl_seconds=client.create_timeout_seconds + 60
-            )
+            refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
             try:
-                sandbox = client.create(spec, timeout=client.create_timeout_seconds)
+                with slot_lease_heartbeat(
+                    slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+                ):
+                    sandbox = client.create(spec, timeout=client.create_timeout_seconds)
                 break
             except SandboxCapacityError as exc:
                 retry_after = float(exc.retry_after_seconds or 5.0)
@@ -183,41 +186,42 @@ def execute_source_request(payload: dict) -> dict:
             kind=SandboxSlot.Kind.SOURCE_HELPER,
             owner_id=owner_id,
         )
-        sandbox.fs.upload_file(request, "/work/source-request.json")
-        overlay = _alk_source_overlay()
-        command = ""
-        env = None
-        if overlay is not None:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            command = (
-                "mkdir -p /work/alk-src && "
-                "tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
+        with slot_lease_heartbeat(slot.id, acquiring=False):
+            sandbox.fs.upload_file(request, "/work/source-request.json")
+            overlay = _alk_source_overlay()
+            command = ""
+            env = None
+            if overlay is not None:
+                sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+                command = (
+                    "mkdir -p /work/alk-src && "
+                    "tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
+                )
+                env = {"PYTHONPATH": "/work/alk-src"}
+            run = sandbox.process.exec(
+                command + "python -m fi.alk.studio.environment_sources "
+                "/work/source-request.json > /work/source-response.json",
+                env=env,
+                timeout=240,
             )
-            env = {"PYTHONPATH": "/work/alk-src"}
-        run = sandbox.process.exec(
-            command + "python -m fi.alk.studio.environment_sources "
-            "/work/source-request.json > /work/source-response.json",
-            env=env,
-            timeout=240,
-        )
-        # The exit code is read first: a processor that died writes no answer.
-        if run.exit_code not in {0, 1}:
-            _log_processor_failure(run, "the processor exited with an error")
-            raise ValueError("source processor exited with an error")
-        body = sandbox.fs.download_file("/work/source-response.json", 30)
-        if not body or not body.strip():
-            _log_processor_failure(run, "the processor wrote no response")
-            raise ValueError("empty response")
-        if len(body) > MAX_RESPONSE_BYTES:
-            raise ValueError("response too large")
-        try:
-            response = json.loads(body)
-        except ValueError:
-            _log_processor_failure(run, "the processor wrote an unreadable response")
-            raise
-        if not isinstance(response, dict):
-            raise ValueError("invalid response")
-        return _validated_response(response, operation)
+            # The exit code is read first: a processor that died writes no answer.
+            if run.exit_code not in {0, 1}:
+                _log_processor_failure(run, "the processor exited with an error")
+                raise ValueError("source processor exited with an error")
+            body = sandbox.fs.download_file("/work/source-response.json", 30)
+            if not body or not body.strip():
+                _log_processor_failure(run, "the processor wrote no response")
+                raise ValueError("empty response")
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise ValueError("response too large")
+            try:
+                response = json.loads(body)
+            except ValueError:
+                _log_processor_failure(run, "the processor wrote an unreadable response")
+                raise
+            if not isinstance(response, dict):
+                raise ValueError("invalid response")
+            return _validated_response(response, operation)
     except HostedHarnessError:
         raise
     except Exception as exc:

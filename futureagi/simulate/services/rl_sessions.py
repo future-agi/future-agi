@@ -1105,6 +1105,12 @@ def touch_session(session: RlSession) -> RlSession:
         )
     )
     if refreshed and _lock_is_active(session):
+        if session.provider_ref:
+            from simulate.services.sandbox_admission import (
+                touch_active_slot_heartbeat_by_provider_ref,
+            )
+
+            touch_active_slot_heartbeat_by_provider_ref(str(session.provider_ref))
         return session
     if refreshed:
         # Unlocked or deleted since it opened: the episode can no longer be compared, so it
@@ -1621,6 +1627,7 @@ def ensure_booting(session: RlSession) -> bool:
     within the organization's plan and its cap on sandboxes held at once."""
     from simulate.models import SandboxSlot
     from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
         acquire_platform_slot,
         pre_resolve_waiting_org_limits,
         release_slot,
@@ -1645,7 +1652,7 @@ def ensure_booting(session: RlSession) -> bool:
                 SandboxSlot.Kind.RL_SESSION,
                 str(session.id),
                 organization_id=session.organization_id,
-                lease_seconds=BOOT_SECONDS,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
                 caller_enqueued_at=session.created_at,
                 pre_resolved_org_limits=org_limits,
             )
@@ -2287,146 +2294,173 @@ def _boot(
 
     if session.state != RlSession.State.STARTING or session.provider_ref:
         return  # Ended meanwhile, or a replayed boot: one sandbox per session.
-    playable = Playable.of_session(session)
-    name = playable.name
-    staged = _staged_archives(playable)
-    # Resolved before a sandbox exists, so a secret that cannot be read starts none.
-    built_lock = playable.built_lock
-    boot_bundle_digest = (
-        rl_built.active_bundle_identity(built_lock)[0]
-        if built_lock is not None
-        else None
-    )
-    secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
-    token = session.bearer()
-    simulator_env = _platform_simulator_material()
-    # A ready environment has no job of the organization's: no customer egress of its own.
-    from simulate.services.hosted_harness import authored_contract_data
-
-    env_payload = playable.lock.environment.payload if playable.lock is not None else {}
-    env_contract = (
-        authored_contract_data(playable.lock.environment)
-        if playable.lock is not None
-        else {}
-    )
-    allowed_domains = _resolved_egress_domains(
-        env_payload,
-        {},
-        simulator_env,
-        browser_sites=browser_sites_at_pin(env_payload),
-    )
-    _validate_resolved_egress_domains(
-        allowed_domains, max_domains=provider.max_egress_domains
-    )
-    surface_kind = detect_surface_kind(
-        env_payload, contract=env_contract, is_payload=True
-    )
-    surface_meta = effective_surface_metadata(env_payload)
-    surface_summary = (
-        surface_summary_from_metadata(surface_meta, contract=env_contract)
-        if surface_kind is not None
-        else None
-    )
     import random
 
     from simulate.models import SandboxSlot
     from simulate.services.hosted_sandbox import SandboxCapacityError
     from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
         acquire_platform_slot,
         activate_slot,
         refresh_acquiring_lease,
         release_slot,
         set_provider_cooldown,
+        slot_lease_heartbeat,
     )
 
-    spec = SandboxLaunchSpec(
-        # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
-        cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
-        memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
-        disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
-        ttl_seconds=MAX_SESSION_SECONDS,
-        os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
-        labels={
-            "futureagi.rl_session": str(session.id),
-            **_surface_launch_labels(env_payload, contract=env_contract),
-        },
-        allowed_domains=tuple(sorted(allowed_domains)),
-        unrestricted_egress=bool(
-            getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
-        ),
-    )
-    boot_deadline = time.monotonic() + BOOT_SECONDS
-    rate_limit_attempt = 0
-    sandbox = None
-    slot = None
-    while True:
-        slot = SandboxSlot.no_workspace_objects.filter(
-            kind=SandboxSlot.Kind.RL_SESSION,
-            owner_id=str(session.id),
-            state=SandboxSlot.State.ACQUIRING,
-        ).first()
-        if slot is None:
-            slot = acquire_platform_slot(
-                SandboxSlot.Kind.RL_SESSION,
-                str(session.id),
-                organization_id=session.organization_id,
-                lease_seconds=provider.create_timeout_seconds + 60,
-                caller_enqueued_at=session.created_at,
-            )
-            if slot is None:
-                if time.monotonic() + 15 >= boot_deadline:
-                    raise _BootTimedOut("sandbox capacity unavailable during RL boot")
-                time.sleep(random.uniform(3.0, 8.0))
-                continue
-        refresh_acquiring_lease(
-            slot.id, ttl_seconds=provider.create_timeout_seconds + 60
-        )
-        try:
-            sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
-            break
-        except SandboxCapacityError as exc:
-            retry_after = float(exc.retry_after_seconds or 5.0)
-            if exc.unverified_sandbox_id:
-                activate_slot(
-                    slot.id,
-                    provider_ref=exc.unverified_sandbox_id,
-                    ttl_seconds=MAX_SESSION_SECONDS,
-                    kind=SandboxSlot.Kind.RL_SESSION,
-                    owner_id=str(session.id),
-                    organization_id=session.organization_id,
-                )
-            else:
-                release_slot(slot.id, reason="rate_limited")
-            set_provider_cooldown(retry_after)
-            rate_limit_attempt += 1
-            floor = max(min(5.0 * (2 ** min(rate_limit_attempt - 1, 3)), 60.0), retry_after)
-            delay = random.uniform(floor * 0.5, floor)
-            if time.monotonic() + delay >= boot_deadline:
-                raise _BootTimedOut("provider rate limited during RL boot") from exc
-            time.sleep(delay)
-            continue
-        except Exception as exc:
-            unverified_id = getattr(exc, "unverified_sandbox_id", None)
-            if unverified_id:
-                activate_slot(
-                    slot.id,
-                    provider_ref=unverified_id,
-                    ttl_seconds=MAX_SESSION_SECONDS,
-                    kind=SandboxSlot.Kind.RL_SESSION,
-                    owner_id=str(session.id),
-                    organization_id=session.organization_id,
-                )
-            else:
-                release_slot(slot.id, reason="create_failed")
-            raise
-    activate_slot(
-        slot.id,
-        provider_ref=str(sandbox.id),
-        ttl_seconds=MAX_SESSION_SECONDS,
+    existing_slot = SandboxSlot.no_workspace_objects.filter(
         kind=SandboxSlot.Kind.RL_SESSION,
         owner_id=str(session.id),
-        organization_id=session.organization_id,
-    )
+        state=SandboxSlot.State.ACQUIRING,
+    ).first()
+    if existing_slot is not None:
+        refresh_acquiring_lease(existing_slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+    slot_ref: dict[str, Any] = {
+        "id": existing_slot.id if existing_slot is not None else None
+    }
+    with slot_lease_heartbeat(
+        lambda: slot_ref["id"],
+        acquiring=True,
+        lease_seconds=ACQUIRING_LEASE_SECONDS,
+    ):
+        playable = Playable.of_session(session)
+        name = playable.name
+        staged = _staged_archives(playable)
+        # Resolved before a sandbox exists, so a secret that cannot be read starts none.
+        built_lock = playable.built_lock
+        boot_bundle_digest = (
+            rl_built.active_bundle_identity(built_lock)[0]
+            if built_lock is not None
+            else None
+        )
+        secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
+        token = session.bearer()
+        simulator_env = _platform_simulator_material()
+        # A ready environment has no job of the organization's: no customer egress of its own.
+        from simulate.services.hosted_harness import authored_contract_data
+
+        env_payload = (
+            playable.lock.environment.payload if playable.lock is not None else {}
+        )
+        env_contract = (
+            authored_contract_data(playable.lock.environment)
+            if playable.lock is not None
+            else {}
+        )
+        allowed_domains = _resolved_egress_domains(
+            env_payload,
+            {},
+            simulator_env,
+            browser_sites=browser_sites_at_pin(env_payload),
+        )
+        _validate_resolved_egress_domains(
+            allowed_domains, max_domains=provider.max_egress_domains
+        )
+        surface_kind = detect_surface_kind(
+            env_payload, contract=env_contract, is_payload=True
+        )
+        surface_meta = effective_surface_metadata(env_payload)
+        surface_summary = (
+            surface_summary_from_metadata(surface_meta, contract=env_contract)
+            if surface_kind is not None
+            else None
+        )
+
+        spec = SandboxLaunchSpec(
+            # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
+            cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
+            memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
+            disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
+            ttl_seconds=MAX_SESSION_SECONDS,
+            os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
+            labels={
+                "futureagi.rl_session": str(session.id),
+                **_surface_launch_labels(env_payload, contract=env_contract),
+            },
+            allowed_domains=tuple(sorted(allowed_domains)),
+            unrestricted_egress=bool(
+                getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+            ),
+        )
+        boot_deadline = time.monotonic() + BOOT_SECONDS
+        rate_limit_attempt = 0
+        sandbox = None
+        slot = None
+        while True:
+            slot = SandboxSlot.no_workspace_objects.filter(
+                kind=SandboxSlot.Kind.RL_SESSION,
+                owner_id=str(session.id),
+                state=SandboxSlot.State.ACQUIRING,
+            ).first()
+            if slot is None:
+                slot = acquire_platform_slot(
+                    SandboxSlot.Kind.RL_SESSION,
+                    str(session.id),
+                    organization_id=session.organization_id,
+                    lease_seconds=ACQUIRING_LEASE_SECONDS,
+                    caller_enqueued_at=session.created_at,
+                )
+                if slot is None:
+                    slot_ref["id"] = None
+                    if time.monotonic() + 15 >= boot_deadline:
+                        raise _BootTimedOut(
+                            "sandbox capacity unavailable during RL boot"
+                        )
+                    time.sleep(random.uniform(3.0, 8.0))
+                    continue
+            slot_ref["id"] = slot.id
+            refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+            try:
+                sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+                break
+            except SandboxCapacityError as exc:
+                retry_after = float(exc.retry_after_seconds or 5.0)
+                if exc.unverified_sandbox_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=exc.unverified_sandbox_id,
+                        ttl_seconds=MAX_SESSION_SECONDS,
+                        kind=SandboxSlot.Kind.RL_SESSION,
+                        owner_id=str(session.id),
+                        organization_id=session.organization_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="rate_limited")
+                slot_ref["id"] = None
+                set_provider_cooldown(retry_after)
+                rate_limit_attempt += 1
+                floor = max(
+                    min(5.0 * (2 ** min(rate_limit_attempt - 1, 3)), 60.0), retry_after
+                )
+                delay = random.uniform(floor * 0.5, floor)
+                if time.monotonic() + delay >= boot_deadline:
+                    raise _BootTimedOut("provider rate limited during RL boot") from exc
+                time.sleep(delay)
+                continue
+            except Exception as exc:
+                unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                if unverified_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=unverified_id,
+                        ttl_seconds=MAX_SESSION_SECONDS,
+                        kind=SandboxSlot.Kind.RL_SESSION,
+                        owner_id=str(session.id),
+                        organization_id=session.organization_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="create_failed")
+                slot_ref["id"] = None
+                raise
+        activate_slot(
+            slot.id,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=MAX_SESSION_SECONDS,
+            kind=SandboxSlot.Kind.RL_SESSION,
+            owner_id=str(session.id),
+            organization_id=session.organization_id,
+        )
+        slot_ref["id"] = None
     # Recorded at once, so a crash from here on still leaves the sweep a sandbox to delete.
     RlSession.no_workspace_objects.filter(id=session.id).update(
         provider_ref=str(sandbox.id)

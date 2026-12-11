@@ -940,3 +940,135 @@ async def test_workflow_cert_wait_rolls_over_via_continue_as_new(
     assert acts.launch_calls == 6
     assert acts.poll_calls == 1
     assert len(set(run_ids)) > 1
+
+
+@workflow.defn(name="HostedHarnessGatewayWorkflow")
+class _PreHeartbeatAdmissionGatewayWorkflow:
+    """Matches Commit 1 admission history before the launch-heartbeat patch was added."""
+
+    @workflow.run
+    async def run(
+        self, input: HostedHarnessGatewayInput
+    ) -> HostedHarnessGatewayOutput:
+        from dataclasses import replace
+        from datetime import timedelta
+
+        from temporalio.common import RetryPolicy
+
+        assert workflow.patched("hosted-harness-sandbox-admission-v1")
+        acquired = await workflow.execute_activity(
+            "acquire_hosted_harness_slot",
+            HostedHarnessSlotAcquireInput(job_id=input.job_id),
+            task_queue=QUEUE_RUNNER,
+            start_to_close_timeout=timedelta(minutes=1),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+            result_type=HostedHarnessSlotAcquireOutput,
+        )
+        launched = await workflow.execute_activity(
+            "launch_hosted_harness_job",
+            replace(
+                input,
+                supports_capacity_deferral=True,
+                slot_id=acquired.slot_id,
+            ),
+            task_queue=QUEUE_RUNNER,
+            start_to_close_timeout=timedelta(minutes=45),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+            result_type=HostedHarnessLaunchOutput,
+        )
+        outcome = await workflow.execute_activity(
+            "poll_hosted_harness_attempt",
+            HostedHarnessAttemptInput(attempt_id=launched.attempt_id),
+            task_queue=QUEUE_RUNNER,
+            start_to_close_timeout=timedelta(minutes=5),
+            retry_policy=RetryPolicy(
+                maximum_attempts=3,
+                initial_interval=timedelta(seconds=1),
+                maximum_interval=timedelta(seconds=15),
+            ),
+            result_type=HostedHarnessPollOutput,
+        )
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state=outcome.state)
+
+
+@pytest.mark.asyncio
+async def test_launch_activity_sets_90s_heartbeat_and_replays_pre_heartbeat_admission_history(
+    temporal_test_server_options,
+):
+    pre_acts = AdmissionScenarioActivities()
+    acts = AdmissionScenarioActivities()
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_PreHeartbeatAdmissionGatewayWorkflow],
+            activities=pre_acts.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            pre_handle = await env.client.start_workflow(
+                _PreHeartbeatAdmissionGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-pre-hb-admission",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                ),
+                id=f"hosted-pre-hb-admission-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            pre_result = await asyncio.wait_for(pre_handle.result(), timeout=30)
+            pre_hb_history = await pre_handle.fetch_history()
+
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=acts.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                HostedHarnessGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-launch-hb",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                ),
+                id=f"hosted-launch-hb-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            result = await asyncio.wait_for(handle.result(), timeout=30)
+            history = await handle.fetch_history()
+
+    assert pre_result.state == "completed"
+    pre_launch_scheduled = [
+        event.activity_task_scheduled_event_attributes
+        for event in pre_hb_history.events
+        if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == "launch_hosted_harness_job"
+    ]
+    assert len(pre_launch_scheduled) == 1
+    assert pre_launch_scheduled[0].heartbeat_timeout.seconds == 0
+
+    assert result.state == "completed"
+    launch_scheduled = [
+        event.activity_task_scheduled_event_attributes
+        for event in history.events
+        if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == "launch_hosted_harness_job"
+    ]
+    assert len(launch_scheduled) == 1
+    assert launch_scheduled[0].heartbeat_timeout.seconds == 90
+
+    replayer = Replayer(
+        workflows=[HostedHarnessGatewayWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+    await replayer.replay_workflow(pre_hb_history)
+    await replayer.replay_workflow(history)

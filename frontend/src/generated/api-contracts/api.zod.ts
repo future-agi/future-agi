@@ -78666,6 +78666,8 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
               "provider_rate_limited",
             ]),
             queued_at: zod.string().datetime({ offset: true }),
+            max_wait_seconds: zod.number().min(1),
+            wait_exceeded: zod.boolean(),
           })
           .optional(),
         scenarios_total: zod.number().optional(),
@@ -96189,6 +96191,8 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
           "provider_rate_limited",
         ]),
         queued_at: zod.string().datetime({ offset: true }),
+        max_wait_seconds: zod.number().min(1),
+        wait_exceeded: zod.boolean(),
       })
       .optional(),
     updated_at: zod.string().min(1),
@@ -97803,6 +97807,8 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
           "provider_rate_limited",
         ]),
         queued_at: zod.string().datetime({ offset: true }),
+        max_wait_seconds: zod.number().min(1),
+        wait_exceeded: zod.boolean(),
       })
       .optional(),
     updated_at: zod.string().min(1),
@@ -98235,6 +98241,8 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           "provider_rate_limited",
         ]),
         queued_at: zod.string().datetime({ offset: true }),
+        max_wait_seconds: zod.number().min(1),
+        wait_exceeded: zod.boolean(),
       })
       .optional(),
     updated_at: zod.string().min(1),
@@ -109905,6 +109913,8 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
               "provider_rate_limited",
             ]),
             queued_at: zod.string().datetime({ offset: true }),
+            max_wait_seconds: zod.number().min(1),
+            wait_exceeded: zod.boolean(),
           })
           .optional(),
         run_number: zod
@@ -116638,6 +116648,8 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           "provider_rate_limited",
         ]),
         queued_at: zod.string().datetime({ offset: true }),
+        max_wait_seconds: zod.number().min(1),
+        wait_exceeded: zod.boolean(),
       })
       .optional(),
     scenarios_total: zod.number().optional(),

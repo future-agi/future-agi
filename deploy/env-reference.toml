@@ -611,6 +611,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Minimum (`position <= 5`) and maximum (`position > 5`) poll intervals in seconds while a hosted job waits for sandbox capacity. Both must be positive integers with `max >= min`, matching across all admitting pods."
 
     [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_MAX_WAIT_SECONDS"]
+    default = "`900`"
+    setups = ["S", "D", "H"]
+    text = "Maximum expected wait in seconds before a queued hosted run displays a plain-English long-wait notice (`capacity_queue.wait_exceeded = true`) and emits a deduplicated ops alert while staying queued unless canceled by the user. Must be a positive integer and match across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS"]
+    default = "`20`, `600`, `900`"
+    setups = ["S", "D", "H"]
+    text = "Thresholds and repeat cooldown (seconds) for deduplicated hosted sandbox queue-depth and oldest-wait ops alerts. Default `HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS` (`600`) intentionally precedes `HOSTED_SANDBOX_MAX_WAIT_SECONDS` (`900`) by 5 minutes for early ops warning; all three are independently tunable positive integers."
+
+    [[part.section.row]]
     keys = ["DAYTONA_API_KEY"]
     default = "empty"
     setups = ["S", "D", "H"]

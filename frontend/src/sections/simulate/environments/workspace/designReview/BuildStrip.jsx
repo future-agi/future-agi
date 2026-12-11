@@ -54,8 +54,10 @@ export default function BuildStrip({
   }, [waitingForCapacity]);
   if (waitingForCapacity) {
     const label = waitingCapacityLabel("waiting_for_capacity", capacityQueue);
-    const tail =
-      capacityQueue?.reason === "org_capacity"
+    const waitExceeded = capacityQueue?.wait_exceeded === true;
+    const tail = waitExceeded
+      ? "Waiting longer than expected — still in line, or stop to cancel"
+      : capacityQueue?.reason === "org_capacity"
         ? "Starts automatically when a slot frees up"
         : "Starts automatically when a sandbox frees up";
     return (
@@ -91,7 +93,11 @@ export default function BuildStrip({
               {name ? `${name} · ${label}` : label}
             </Typography>
             <Typography
-              sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
+              sx={{
+                typography: "s3",
+                color: waitExceeded ? "warning.dark" : "text.tertiary",
+                flexShrink: 0,
+              }}
             >
               {tail}
             </Typography>
@@ -272,6 +278,8 @@ BuildStrip.propTypes = {
     state: PropTypes.string,
     position: PropTypes.number,
     reason: PropTypes.string,
+    max_wait_seconds: PropTypes.number,
+    wait_exceeded: PropTypes.bool,
   }),
   onOpenLogs: PropTypes.func,
 };

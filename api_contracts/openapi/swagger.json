@@ -201924,7 +201924,9 @@
                 "state",
                 "position",
                 "reason",
-                "queued_at"
+                "queued_at",
+                "max_wait_seconds",
+                "wait_exceeded"
             ],
             "type": "object",
             "properties": {
@@ -201953,6 +201955,15 @@
                     "title": "Queued at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "max_wait_seconds": {
+                    "title": "Max wait seconds",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "wait_exceeded": {
+                    "title": "Wait exceeded",
+                    "type": "boolean"
                 }
             },
             "x-nullable": true

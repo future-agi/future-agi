@@ -75,12 +75,14 @@ def author_additions(owner, files, pin, cases):
         SandboxNotFoundError,
     )
     from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
         acquire_platform_slot,
         activate_slot,
         refresh_acquiring_lease,
         release_slot,
         release_slot_by_provider_ref,
         set_provider_cooldown,
+        slot_lease_heartbeat,
     )
 
     owner_id = str(uuid.uuid4())
@@ -92,7 +94,7 @@ def author_additions(owner, files, pin, cases):
             SandboxSlot.Kind.SOURCE_HELPER,
             owner_id,
             organization_id=getattr(owner, "organization_id", None),
-            lease_seconds=provider.create_timeout_seconds + 60,
+            lease_seconds=ACQUIRING_LEASE_SECONDS,
             caller_enqueued_at=loop_started_at,
         )
         if slot is None:
@@ -105,11 +107,12 @@ def author_additions(owner, files, pin, cases):
                 )
             time.sleep(random.uniform(2.0, 5.0))
             continue
-        refresh_acquiring_lease(
-            slot.id, ttl_seconds=provider.create_timeout_seconds + 60
-        )
+        refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
         try:
-            sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+            with slot_lease_heartbeat(
+                slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+            ):
+                sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
             break
         except SandboxCapacityError as exc:
             retry_after = float(exc.retry_after_seconds or 5.0)
@@ -158,45 +161,48 @@ def author_additions(owner, files, pin, cases):
         organization_id=getattr(owner, "organization_id", None),
     )
     try:
-        sandbox.fs.upload_file(archives.pack_archive(files), "/work/current-suite.tgz")
-        sandbox.fs.upload_file(
-            json.dumps(
-                {
-                    "pin": pin,
-                    "evidence": {
-                        "documents": [],
-                        "records": [],
-                        "cases": [
-                            {k: v for k, v in case.items() if k != "proof_digest"}
-                            for case in cases
-                        ],
-                    },
-                }
-            ).encode(),
-            "/work/approved-cases.json",
-        )
-        overlay = gateway._alk_source_overlay()
-        prepare = ""
-        if overlay:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            prepare = "mkdir -p /work/alk-src && tar xzf /work/alk-src.tar.gz -C /work/alk-src && export PYTHONPATH=/work/alk-src && "
-        result = sandbox.process.exec(
-            prepare
-            + "mkdir -p /work/current /work/additions && tar xzf /work/current-suite.tgz -C /work/current && "
-            "python -m fi.alk.harness.reviewed_append /work/current /work/approved-cases.json /work/additions && "
-            "tar czf /work/additions.tgz -C /work/additions .",
-            env=env,
-            timeout=ttl - 15,
-        )
-        if result.exit_code:
-            raise HostedHarnessError(
-                "source_writer_failed",
-                "The ALK scenario writer could not prove the additions.",
-                status_code=422,
+        with slot_lease_heartbeat(slot.id, acquiring=False):
+            sandbox.fs.upload_file(
+                archives.pack_archive(files), "/work/current-suite.tgz"
             )
-        return archives.read_archive(
-            sandbox.fs.download_file("/work/additions.tgz", 300)
-        )
+            sandbox.fs.upload_file(
+                json.dumps(
+                    {
+                        "pin": pin,
+                        "evidence": {
+                            "documents": [],
+                            "records": [],
+                            "cases": [
+                                {k: v for k, v in case.items() if k != "proof_digest"}
+                                for case in cases
+                            ],
+                        },
+                    }
+                ).encode(),
+                "/work/approved-cases.json",
+            )
+            overlay = gateway._alk_source_overlay()
+            prepare = ""
+            if overlay:
+                sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+                prepare = "mkdir -p /work/alk-src && tar xzf /work/alk-src.tar.gz -C /work/alk-src && export PYTHONPATH=/work/alk-src && "
+            result = sandbox.process.exec(
+                prepare
+                + "mkdir -p /work/current /work/additions && tar xzf /work/current-suite.tgz -C /work/current && "
+                "python -m fi.alk.harness.reviewed_append /work/current /work/approved-cases.json /work/additions && "
+                "tar czf /work/additions.tgz -C /work/additions .",
+                env=env,
+                timeout=ttl - 15,
+            )
+            if result.exit_code:
+                raise HostedHarnessError(
+                    "source_writer_failed",
+                    "The ALK scenario writer could not prove the additions.",
+                    status_code=422,
+                )
+            return archives.read_archive(
+                sandbox.fs.download_file("/work/additions.tgz", 300)
+            )
     finally:
         # A provider cleanup outage must preserve both a downloaded result and
         # any original writer exception. The sandbox also has a bounded TTL.

@@ -27,6 +27,7 @@ from simulate.temporal.types.hosted_harness_gateway import (
 _MAX_POLL_TURNS = 2_000
 _MAX_WAIT_TURNS = 500
 _SANDBOX_ADMISSION_PATCH = "hosted-harness-sandbox-admission-v1"
+_ADMISSION_LAUNCH_HEARTBEAT_PATCH = "hosted-harness-admission-launch-heartbeat-v1"
 _ACQUIRE_NON_RETRYABLE = [
     "OrgSandboxLimitDisabled",
     "HostedHarnessNonRetryableError",
@@ -186,6 +187,11 @@ class HostedHarnessGatewayWorkflow:
                             )
 
                         try:
+                            launch_heartbeat_timeout = (
+                                timedelta(seconds=90)
+                                if workflow.patched(_ADMISSION_LAUNCH_HEARTBEAT_PATCH)
+                                else None
+                            )
                             launched = await workflow.execute_activity(
                                 "launch_hosted_harness_job",
                                 replace(
@@ -195,6 +201,7 @@ class HostedHarnessGatewayWorkflow:
                                 ),
                                 task_queue=QUEUE_RUNNER,
                                 start_to_close_timeout=timedelta(minutes=45),
+                                heartbeat_timeout=launch_heartbeat_timeout,
                                 retry_policy=RetryPolicy(maximum_attempts=1),
                                 result_type=HostedHarnessLaunchOutput,
                             )

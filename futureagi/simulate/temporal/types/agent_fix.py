@@ -73,6 +73,8 @@ class AgentFixLaunch:
     observation: Observation
     # The engine process in its sandbox, when one was started.
     command_id: str = ""
+    # True when waiting on shared platform sandbox capacity rather than Epoch-internal caps.
+    capacity_wait: bool = False
 
 
 @dataclass(frozen=True)

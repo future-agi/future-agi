@@ -1832,6 +1832,8 @@ class CapacityQueueSerializer(serializers.Serializer):
         choices=("platform_capacity", "org_capacity", "provider_rate_limited"),
     )
     queued_at = serializers.DateTimeField()
+    max_wait_seconds = serializers.IntegerField(min_value=1)
+    wait_exceeded = serializers.BooleanField()
 
 
 class HarnessJobStatusSerializer(serializers.Serializer):

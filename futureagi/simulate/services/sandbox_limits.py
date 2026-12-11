@@ -118,6 +118,24 @@ def wait_poll_bounds() -> tuple[int, int]:
     return lo, hi
 
 
+def max_wait_seconds() -> int:
+    return max(1, int(getattr(settings, "HOSTED_SANDBOX_MAX_WAIT_SECONDS", 900)))
+
+
+def alert_queue_length_threshold() -> int:
+    return max(1, int(getattr(settings, "HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", 20)))
+
+
+def alert_oldest_wait_seconds_threshold() -> int:
+    return max(
+        1, int(getattr(settings, "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", 600))
+    )
+
+
+def alert_cooldown_seconds() -> int:
+    return max(1, int(getattr(settings, "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS", 900)))
+
+
 def _conservative_floor() -> int:
     plans = max_jobs_by_plan()
     positive = [v for v in plans.values() if v > 0]

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import threading
+import time
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -9,7 +12,7 @@ from uuid import UUID
 
 import structlog
 from django.core.cache import cache
-from django.db import connection, transaction
+from django.db import close_old_connections, connection, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -17,6 +20,7 @@ from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
 from simulate.services.sandbox_limits import (
     default_org_hosted_job_limit,
     effective_platform_limit,
+    max_wait_seconds,
     pre_resolve_org_limits,
     wait_poll_bounds,
 )
@@ -25,6 +29,15 @@ logger = structlog.get_logger(__name__)
 
 _ADMISSION_LOCK_KEY = "simulate.sandbox_admission"
 WAIT_STALENESS_SECONDS = 300
+ACQUIRING_LEASE_SECONDS = 75
+SLOT_HEARTBEAT_INTERVAL_SECONDS = 25
+DEAD_ACTIVE_STALE_SECONDS = 85
+DEAD_IDLE_SESSION_PROBE_SECONDS = 300
+ORPHAN_ACTIVE_GRACE_SECONDS = 60
+_WORKER_HEARTBEAT_MIN_WRITE_SECONDS = 25
+_RECONCILE_PROVIDER_MAX_PROBES = 10
+_RECONCILE_PROVIDER_DEADLINE_SECONDS = 15.0
+_RECONCILE_PROVIDER_MAX_CONSECUTIVE_ERRORS = 2
 _PROVIDER_COOLDOWN_KEY = "sandbox:provider_cooldown_until"
 _PROVIDER_COOLDOWN_MAX_SECONDS = 10.0
 _LEASE_MARGIN_SECONDS = 60
@@ -35,6 +48,18 @@ CAPACITY_WAIT_FROM_RETRY = "retry_wait"
 
 _LIVE_SLOT_STATES = (SandboxSlot.State.ACQUIRING, SandboxSlot.State.ACTIVE)
 _PENDING_SLOT_STATES = (SandboxSlot.State.WAITING, SandboxSlot.State.ACQUIRING)
+_WORKER_BOUND_KINDS = (
+    SandboxSlot.Kind.AGENT_READING,
+    SandboxSlot.Kind.SOURCE_HELPER,
+)
+_POLLED_REMOTE_KINDS = (
+    SandboxSlot.Kind.HOSTED_JOB,
+    SandboxSlot.Kind.AGENT_FIX,
+)
+_IDLE_REMOTE_KINDS = (
+    SandboxSlot.Kind.CHAT,
+    SandboxSlot.Kind.RL_SESSION,
+)
 
 
 class SandboxCapacityDeferred(Exception):
@@ -139,15 +164,10 @@ def pre_resolve_waiting_org_limits(
     *, extra_org_id: UUID | str | None = None
 ) -> dict[UUID, int]:
     """Read waiting org IDs and resolve their plan limits before taking the advisory lock."""
-    cutoff = timezone.now() - timedelta(seconds=WAIT_STALENESS_SECONDS)
     waiting_org_ids = list(
         SandboxSlot.no_workspace_objects.filter(
             kind=SandboxSlot.Kind.HOSTED_JOB,
             state=SandboxSlot.State.WAITING,
-        )
-        .filter(
-            Q(wait_heartbeat_at__gte=cutoff)
-            | Q(wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff)
         )
         .values_list("organization_id", flat=True)
         .distinct()
@@ -158,17 +178,12 @@ def pre_resolve_waiting_org_limits(
 
 
 def _active_waiting_hosted_slots(now: datetime) -> list[SandboxSlot]:
-    cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
+    del now
     return list(
         SandboxSlot.no_workspace_objects.filter(
             kind=SandboxSlot.Kind.HOSTED_JOB,
             state=SandboxSlot.State.WAITING,
-        )
-        .filter(
-            Q(wait_heartbeat_at__gte=cutoff)
-            | Q(wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff)
-        )
-        .order_by("enqueued_at", "id")
+        ).order_by("enqueued_at", "id")
     )
 
 
@@ -262,7 +277,7 @@ def _job_is_fix_check_run(job: HostedHarnessJob) -> bool:
 def try_acquire_hosted_job_slot(
     job_id: UUID | str,
     *,
-    create_timeout_seconds: int = 300,
+    create_timeout_seconds: int = ACQUIRING_LEASE_SECONDS,
 ) -> HostedSlotDecision:
     from simulate.services.hosted_harness import (
         TERMINAL_JOB_STATES,
@@ -323,7 +338,7 @@ def try_acquire_hosted_job_slot(
         ):
             existing_pending.acquired_at = now
             existing_pending.lease_expires_at = now + timedelta(
-                seconds=create_timeout_seconds + _LEASE_MARGIN_SECONDS
+                seconds=min(int(create_timeout_seconds), ACQUIRING_LEASE_SECONDS)
             )
             existing_pending.save(
                 update_fields=["acquired_at", "lease_expires_at", "updated_at"]
@@ -403,7 +418,7 @@ def try_acquire_hosted_job_slot(
             and owner_key in ready_top_owners
         ):
             lease_exp = now + timedelta(
-                seconds=create_timeout_seconds + _LEASE_MARGIN_SECONDS
+                seconds=min(int(create_timeout_seconds), ACQUIRING_LEASE_SECONDS)
             )
             if existing_pending is not None:
                 existing_pending.state = SandboxSlot.State.ACQUIRING
@@ -540,7 +555,7 @@ def acquire_platform_slot(
     owner_id: str,
     *,
     organization_id: UUID | None = None,
-    lease_seconds: int = 360,
+    lease_seconds: int = ACQUIRING_LEASE_SECONDS,
     max_kind_concurrent: int | None = None,
     caller_enqueued_at: datetime | None = None,
     pre_resolved_org_limits: dict[UUID, int] | None = None,
@@ -673,7 +688,9 @@ def acquire_platform_slot(
         )
 
 
-def refresh_acquiring_lease(slot_id: UUID | str | None, *, ttl_seconds: int) -> bool:
+def refresh_acquiring_lease(
+    slot_id: UUID | str | None, *, ttl_seconds: int = ACQUIRING_LEASE_SECONDS
+) -> bool:
     if not slot_id:
         return False
     now = timezone.now()
@@ -685,6 +702,113 @@ def refresh_acquiring_lease(slot_id: UUID | str | None, *, ttl_seconds: int) -> 
         updated_at=now,
     )
     return updated > 0
+
+
+def touch_active_slot_heartbeat(slot_id: UUID | str | None) -> bool:
+    if not slot_id:
+        return False
+    now = timezone.now()
+    updated = SandboxSlot.no_workspace_objects.filter(
+        id=slot_id,
+        state=SandboxSlot.State.ACTIVE,
+    ).update(
+        worker_heartbeat_at=now,
+        updated_at=now,
+    )
+    return updated > 0
+
+
+def touch_active_slot_heartbeat_by_provider_ref(
+    provider_ref: str | None,
+    *,
+    min_interval_seconds: int = _WORKER_HEARTBEAT_MIN_WRITE_SECONDS,
+) -> int:
+    if not provider_ref:
+        return 0
+    now = timezone.now()
+    qs = SandboxSlot.no_workspace_objects.filter(
+        provider_ref=provider_ref,
+        state=SandboxSlot.State.ACTIVE,
+    )
+    if min_interval_seconds > 0:
+        cutoff = now - timedelta(seconds=min_interval_seconds)
+        qs = qs.filter(
+            Q(worker_heartbeat_at__isnull=True) | Q(worker_heartbeat_at__lte=cutoff)
+        )
+    return qs.update(worker_heartbeat_at=now, updated_at=now)
+
+
+@contextmanager
+def slot_lease_heartbeat(
+    slot_id_or_getter: UUID | str | None | Callable[[], UUID | str | None],
+    *,
+    acquiring: bool = True,
+    lease_seconds: int = ACQUIRING_LEASE_SECONDS,
+    interval_seconds: float = SLOT_HEARTBEAT_INTERVAL_SECONDS,
+    on_lost: Callable[[], None] | None = None,
+) -> Iterator[None]:
+    """Renew an acquiring lease or active worker heartbeat on a background daemon thread."""
+    getter: Callable[[], UUID | str | None] = (
+        slot_id_or_getter
+        if callable(slot_id_or_getter)
+        else (lambda: slot_id_or_getter)
+    )
+    stop_event = threading.Event()
+
+    def _run() -> None:
+        try:
+            while not stop_event.wait(interval_seconds):
+                current_id = getter()
+                if not current_id:
+                    continue
+                try:
+                    close_old_connections()
+                    if acquiring:
+                        alive = refresh_acquiring_lease(
+                            current_id, ttl_seconds=lease_seconds
+                        )
+                        if not alive:
+                            if on_lost is not None:
+                                on_lost()
+                            return
+                    else:
+                        touch_active_slot_heartbeat(current_id)
+                except Exception:
+                    logger.warning(
+                        "sandbox_slot_heartbeat_tick_failed",
+                        slot_id=str(current_id),
+                        acquiring=acquiring,
+                        exc_info=True,
+                    )
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(
+        target=_run,
+        name="sandbox-slot-heartbeat",
+        daemon=True,
+    )
+    thread.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        thread.join(timeout=2.0)
+
+
+def get_slot_wait_metadata(
+    slot_id: UUID | str | None,
+) -> tuple[datetime | None, datetime | None]:
+    if not slot_id:
+        return None, None
+    row = (
+        SandboxSlot._base_manager.filter(id=slot_id)
+        .values("enqueued_at", "max_wait_alerted_at")
+        .first()
+    )
+    if row is None:
+        return None, None
+    return row["enqueued_at"], row["max_wait_alerted_at"]
 
 
 def activate_slot(
@@ -708,6 +832,8 @@ def activate_slot(
         ).update(
             state=SandboxSlot.State.ACTIVE,
             provider_ref=provider_ref,
+            acquired_at=now,
+            worker_heartbeat_at=now,
             lease_expires_at=lease_exp,
             updated_at=now,
         )
@@ -717,16 +843,35 @@ def activate_slot(
     # If a slow create() outlived the ACQUIRING lease, keep the live sandbox counted.
     if SandboxSlot.no_workspace_objects.filter(
         provider_ref=provider_ref, state=SandboxSlot.State.ACTIVE
-    ).update(lease_expires_at=lease_exp, updated_at=now):
+    ).update(worker_heartbeat_at=now, lease_expires_at=lease_exp, updated_at=now):
         return True
 
-    if (kind is None or owner_id is None) and slot_id:
+    if slot_id:
         prior = (
             SandboxSlot._base_manager.filter(id=slot_id)
-            .values("kind", "owner_id", "organization_id", "is_fix_check_run")
+            .values(
+                "state",
+                "release_reason",
+                "kind",
+                "owner_id",
+                "organization_id",
+                "is_fix_check_run",
+            )
             .first()
         )
         if prior is not None:
+            # Never revive a slot explicitly released for cancellation, retry, or failure.
+            if (
+                prior["state"] == SandboxSlot.State.RELEASED
+                and prior["release_reason"] != "lease_expired"
+            ):
+                logger.warning(
+                    "sandbox_slot_activate_refused_released",
+                    slot_id=str(slot_id),
+                    release_reason=prior["release_reason"],
+                    provider_ref=provider_ref,
+                )
+                return False
             kind = kind or prior["kind"]
             owner_id = owner_id or prior["owner_id"]
             organization_id = (
@@ -760,6 +905,7 @@ def activate_slot(
         state=SandboxSlot.State.ACTIVE,
         enqueued_at=now,
         acquired_at=now,
+        worker_heartbeat_at=now,
         lease_expires_at=lease_exp,
     )
     return True
@@ -773,6 +919,7 @@ def renew_slot_lease(provider_ref: str | None, ttl_seconds: int) -> int:
         provider_ref=provider_ref,
         state=SandboxSlot.State.ACTIVE,
     ).update(
+        worker_heartbeat_at=now,
         lease_expires_at=now
         + timedelta(seconds=int(ttl_seconds) + _LEASE_MARGIN_SECONDS),
         updated_at=now,
@@ -784,6 +931,8 @@ def defer_slot_for_rate_limit(
     *,
     job: HostedHarnessJob | None = None,
     retry_after_seconds: float = 5.0,
+    preserve_enqueued_at: datetime | None = None,
+    preserve_max_wait_alerted_at: datetime | None = None,
 ) -> None:
     from simulate.services.hosted_harness import TERMINAL_JOB_STATES
 
@@ -836,20 +985,59 @@ def defer_slot_for_rate_limit(
                 lease_expires_at=None,
                 updated_at=now,
             )
+        if not updated and slot_id:
+            prior = (
+                SandboxSlot._base_manager.filter(id=slot_id)
+                .values("state", "release_reason")
+                .first()
+            )
+            if (
+                prior is not None
+                and prior["state"] == SandboxSlot.State.RELEASED
+                and prior["release_reason"] != "lease_expired"
+            ):
+                logger.warning(
+                    "sandbox_slot_defer_refused_released",
+                    slot_id=str(slot_id),
+                    release_reason=prior["release_reason"],
+                )
+                return
+            if (
+                locked is not None
+                and SandboxSlot.no_workspace_objects.filter(
+                    kind=SandboxSlot.Kind.HOSTED_JOB,
+                    owner_id=str(locked.id),
+                    state=SandboxSlot.State.ACQUIRING,
+                )
+                .exclude(id=slot_id)
+                .exists()
+            ):
+                logger.warning(
+                    "sandbox_slot_defer_refused_superseded",
+                    slot_id=str(slot_id),
+                    owner_id=str(locked.id),
+                )
+                return
         if not updated and locked is not None:
+            shared_fields = {
+                "organization_id": locked.organization_id,
+                "is_fix_check_run": _job_is_fix_check_run(locked),
+                "state": SandboxSlot.State.WAITING,
+                "wait_reason": SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                "wait_heartbeat_at": now,
+                "retry_after_at": now + timedelta(seconds=delay),
+                "acquired_at": None,
+                "lease_expires_at": None,
+            }
             SandboxSlot.no_workspace_objects.update_or_create(
                 kind=SandboxSlot.Kind.HOSTED_JOB,
                 owner_id=str(locked.id),
                 state__in=_PENDING_SLOT_STATES,
-                defaults={
-                    "organization_id": locked.organization_id,
-                    "is_fix_check_run": _job_is_fix_check_run(locked),
-                    "state": SandboxSlot.State.WAITING,
-                    "wait_reason": SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
-                    "wait_heartbeat_at": now,
-                    "retry_after_at": now + timedelta(seconds=delay),
-                    "acquired_at": None,
-                    "lease_expires_at": None,
+                defaults=shared_fields,
+                create_defaults={
+                    **shared_fields,
+                    "enqueued_at": preserve_enqueued_at or now,
+                    "max_wait_alerted_at": preserve_max_wait_alerted_at,
                 },
             )
         if (
@@ -1079,19 +1267,65 @@ def batch_capacity_queue_summaries(
         candidates, org_active_counts, org_limits
     )
 
+    max_wait_s = max_wait_seconds()
     out: dict[str, dict[str, Any]] = {}
     for owner_id, row in target_rows.items():
         reason = row.wait_reason or SandboxSlot.WaitReason.PLATFORM_CAPACITY
         pos = _scoped_position(
             owner_id, row.organization_id, reason, eligible_queue, org_queues
         )
+        waited_s = max(0.0, (now - row.enqueued_at).total_seconds())
         out[owner_id] = {
             "state": HostedHarnessJob.State.WAITING_FOR_CAPACITY,
             "position": pos,
             "reason": reason,
             "queued_at": row.enqueued_at.isoformat(),
+            "max_wait_seconds": max_wait_s,
+            "wait_exceeded": waited_s >= max_wait_s,
         }
     return out
+
+
+def _reconcile_provider() -> Any | None:
+    from simulate.services.hosted_sandbox import (
+        SandboxProviderConfigurationError,
+        SandboxProviderUnavailableError,
+        get_sandbox_provider,
+    )
+
+    try:
+        return get_sandbox_provider()
+    except (SandboxProviderConfigurationError, SandboxProviderUnavailableError):
+        return None
+    except Exception:
+        logger.warning("sandbox_reconcile_provider_init_failed", exc_info=True)
+        return None
+
+
+def delete_provider_sandbox_confirm_gone(client: Any, provider_ref: str) -> bool:
+    """Fail-closed provider deletion matching hosted_harness_gateway._delete_and_record."""
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+
+    try:
+        sandbox = client.get(provider_ref, request_timeout=10)
+    except SandboxNotFoundError:
+        return True
+    except SandboxCapacityError:
+        raise
+
+    absent = client.delete(sandbox, timeout=15, wait=True)
+    if absent:
+        return True
+    try:
+        client.get(provider_ref, request_timeout=10)
+    except SandboxNotFoundError:
+        return True
+    except SandboxCapacityError:
+        raise
+    return False
 
 
 def get_capacity_queue_summary(job: HostedHarnessJob | None) -> dict[str, Any] | None:
@@ -1116,6 +1350,11 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         stored_review,
     )
     from simulate.services.hosted_harness import TERMINAL_JOB_STATES
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_alerts import evaluate_waiting_queue_alerts
     from simulate.tasks.harness_agent_versions import (
         DESIGN_READING_DEADLINE_SECONDS,
         schedule_design_reading,
@@ -1127,16 +1366,24 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         "reconciled_active": 0,
         "reconciled_acquiring": 0,
         "reconciled_waiting": 0,
+        "reaped_dead_workers": 0,
+        "reaped_dead_owners": 0,
+        "reconciled_dead_sandboxes": 0,
+        "alerts_max_wait": 0,
+        "alerts_queue_length": 0,
+        "alerts_oldest_wait": 0,
         "redispatched_design_readings": 0,
         "pruned": 0,
     }
 
+    # Phase 1 (DB only): Expire stale ACQUIRING and provider-TTL-expired ACTIVE leases.
     counts["expired"] = _expire_stale_leases(now)
 
-    # 1. Reconcile ACTIVE slots whose owning sandbox is confirmed deleted.
+    # Phase 2 (DB only): Release slots confirmed deleted or owned by terminal/canceled jobs.
     active_slots = list(
         SandboxSlot.no_workspace_objects.filter(state=SandboxSlot.State.ACTIVE)
     )
+    remaining_active: list[SandboxSlot] = []
     for slot in active_slots:
         confirmed = False
         if slot.kind == SandboxSlot.Kind.HOSTED_JOB and slot.provider_ref:
@@ -1169,15 +1416,18 @@ def reconcile_sandbox_slots() -> dict[str, int]:
             counts["reconciled_active"] += release_slot(
                 slot.id, reason="reconciled_deleted"
             )
+        else:
+            remaining_active.append(slot)
 
-    # 2. Reconcile unactivated ACQUIRING slots for terminal/deleted jobs or RL sessions.
     acquiring_slots = list(
         SandboxSlot.no_workspace_objects.filter(
             state=SandboxSlot.State.ACQUIRING,
             provider_ref="",
         )
     )
+    live_acquiring_count = 0
     for slot in acquiring_slots:
+        released = 0
         if slot.kind == SandboxSlot.Kind.HOSTED_JOB:
             job = (
                 HostedHarnessJob._base_manager.filter(id=slot.owner_id)
@@ -1190,9 +1440,7 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                 or job["state"] in TERMINAL_JOB_STATES
                 or job["terminal_at"] is not None
             ):
-                counts["reconciled_acquiring"] += release_slot(
-                    slot.id, reason="reconciled_terminal"
-                )
+                released = release_slot(slot.id, reason="reconciled_terminal")
         elif slot.kind == SandboxSlot.Kind.RL_SESSION:
             session = (
                 RlSession._base_manager.filter(id=slot.owner_id)
@@ -1212,16 +1460,17 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                     and not session["provider_ref"]
                 )
             ):
-                counts["reconciled_acquiring"] += release_slot(
-                    slot.id, reason="reconciled_terminal"
-                )
+                released = release_slot(slot.id, reason="reconciled_terminal")
+        counts["reconciled_acquiring"] += released
+        if not released:
+            live_acquiring_count += 1
 
-    # 3. Reconcile WAITING slots for canceled/deleted hosted jobs and stale/closed chats.
     waiting_slots = list(
         SandboxSlot.no_workspace_objects.filter(state=SandboxSlot.State.WAITING)
     )
     stale_cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
     design_env_ids: set[str] = set()
+    live_waiting_hosted: list[SandboxSlot] = []
     for slot in waiting_slots:
         if slot.kind == SandboxSlot.Kind.HOSTED_JOB:
             job = (
@@ -1236,6 +1485,8 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                 or job["cancel_requested_at"] is not None
             ):
                 counts["reconciled_waiting"] += release_slot(slot.id, reason="canceled")
+            else:
+                live_waiting_hosted.append(slot)
         elif slot.kind == SandboxSlot.Kind.CHAT:
             hb = slot.wait_heartbeat_at or slot.enqueued_at
             closed = not HostedHarnessConversation.no_workspace_objects.filter(
@@ -1258,10 +1509,230 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                 (slot.retry_after_at is not None and slot.retry_after_at <= now)
                 or (now - hb) >= timedelta(seconds=60)
             ):
-                # Re-dispatch only cleanly deferred activities ready to retry or silent ones.
                 design_env_ids.add(parts[1])
 
-    # 4. Re-dispatch deferred design readings whose prior workflow ended cleanly.
+    # Phase 3 (DB + single bounded Slack summary, BEFORE any provider RPCs):
+    # Evaluate deduplicated wait-time and queue-depth alerts even during provider outages.
+    alert_counts = evaluate_waiting_queue_alerts(
+        live_waiting_hosted,
+        now=now,
+        active_slots=len(remaining_active),
+        acquiring_slots=live_acquiring_count,
+        platform_limit=effective_platform_limit(),
+    )
+    counts.update(alert_counts)
+
+    # Phase 4 (Priority-ordered bounded provider passes):
+    # Pass 1 (dead worker-bound & dead/orphaned owners) -> Pass 2a (HOSTED_JOB/AGENT_FIX)
+    # -> Pass 2b (idle CHAT/RL_SESSION >= 300s).
+    stale_active_cutoff = now - timedelta(seconds=DEAD_ACTIVE_STALE_SECONDS)
+    idle_probe_cutoff = now - timedelta(seconds=DEAD_IDLE_SESSION_PROBE_SECONDS)
+    orphan_cutoff = now - timedelta(seconds=ORPHAN_ACTIVE_GRACE_SECONDS)
+
+    def _hb_key(slot: SandboxSlot) -> tuple[datetime, UUID]:
+        return (
+            slot.worker_heartbeat_at or slot.acquired_at or slot.enqueued_at,
+            slot.id,
+        )
+
+    pass1_reap: list[tuple[SandboxSlot, str, str]] = []
+    pass2a_probe: list[SandboxSlot] = []
+    pass2b_probe: list[SandboxSlot] = []
+
+    for slot in sorted(remaining_active, key=_hb_key):
+        if not slot.provider_ref:
+            continue
+        hb = slot.worker_heartbeat_at or slot.acquired_at or slot.enqueued_at
+        if slot.kind in _WORKER_BOUND_KINDS:
+            if hb <= stale_active_cutoff:
+                pass1_reap.append((slot, "dead_worker_reaped", "reaped_dead_workers"))
+            continue
+
+        if slot.kind == SandboxSlot.Kind.HOSTED_JOB:
+            has_attempt = HostedHarnessAttempt.no_workspace_objects.filter(
+                provider_ref=slot.provider_ref
+            ).exists()
+            if (
+                not has_attempt
+                and slot.acquired_at is not None
+                and slot.acquired_at <= orphan_cutoff
+                and hb <= orphan_cutoff
+            ):
+                pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
+                continue
+            job = (
+                HostedHarnessJob._base_manager.filter(id=slot.owner_id)
+                .values("deleted", "state", "terminal_at")
+                .first()
+            )
+            if job is None or job["deleted"]:
+                pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
+                continue
+            if (
+                job["state"] in TERMINAL_JOB_STATES
+                and job["terminal_at"] is not None
+                and job["terminal_at"] <= orphan_cutoff
+                and hb <= stale_active_cutoff
+            ):
+                pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
+                continue
+            if hb <= stale_active_cutoff:
+                pass2a_probe.append(slot)
+            continue
+
+        if slot.kind == SandboxSlot.Kind.AGENT_FIX:
+            fix_run = (
+                AgentFixRun._base_manager.filter(id=slot.owner_id)
+                .values("deleted", "state")
+                .first()
+            )
+            if (
+                fix_run is None
+                or fix_run["deleted"]
+                or fix_run["state"]
+                in (
+                    AgentFixRun.State.COMPLETED,
+                    AgentFixRun.State.FAILED,
+                    AgentFixRun.State.STOPPED,
+                )
+            ):
+                if hb <= stale_active_cutoff:
+                    pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
+                continue
+            if hb <= stale_active_cutoff:
+                pass2a_probe.append(slot)
+            continue
+
+        if slot.kind == SandboxSlot.Kind.RL_SESSION:
+            rl_session = (
+                RlSession._base_manager.filter(id=slot.owner_id)
+                .values("deleted", "state", "sandbox_deleted_at")
+                .first()
+            )
+            if (
+                rl_session is None
+                or rl_session["deleted"]
+                or (
+                    rl_session["state"]
+                    in (
+                        RlSession.State.FAILED,
+                        RlSession.State.CLOSED,
+                        RlSession.State.EXPIRED,
+                    )
+                    and rl_session["sandbox_deleted_at"] is None
+                )
+            ):
+                if hb <= stale_active_cutoff:
+                    pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
+                continue
+            if hb <= idle_probe_cutoff:
+                pass2b_probe.append(slot)
+            continue
+
+        if slot.kind == SandboxSlot.Kind.CHAT:
+            conv = (
+                HostedHarnessConversation._base_manager.filter(id=slot.owner_id)
+                .values("deleted", "state")
+                .first()
+            )
+            if (
+                conv is None
+                or conv["deleted"]
+                or conv["state"] == HostedHarnessConversation.State.RETIRED
+            ):
+                if hb <= stale_active_cutoff:
+                    pass1_reap.append((slot, "dead_owner_reaped", "reaped_dead_owners"))
+                continue
+            if hb <= idle_probe_cutoff:
+                pass2b_probe.append(slot)
+
+    if pass1_reap or pass2a_probe or pass2b_probe:
+        provider = _reconcile_provider()
+        if provider is not None:
+            probes_used = 0
+            consecutive_errors = 0
+            deadline = time.monotonic() + _RECONCILE_PROVIDER_DEADLINE_SECONDS
+            aborted = False
+
+            for slot, release_reason, count_key in pass1_reap:
+                if (
+                    aborted
+                    or probes_used >= _RECONCILE_PROVIDER_MAX_PROBES
+                    or time.monotonic() >= deadline
+                ):
+                    break
+                probes_used += 1
+                try:
+                    absent = delete_provider_sandbox_confirm_gone(
+                        provider, slot.provider_ref
+                    )
+                    consecutive_errors = 0
+                except SandboxCapacityError:
+                    aborted = True
+                    break
+                except Exception:
+                    consecutive_errors += 1
+                    logger.warning(
+                        "sandbox_reconcile_reap_failed",
+                        slot_id=str(slot.id),
+                        kind=slot.kind,
+                        provider_ref=slot.provider_ref,
+                        exc_info=True,
+                    )
+                    if consecutive_errors >= _RECONCILE_PROVIDER_MAX_CONSECUTIVE_ERRORS:
+                        aborted = True
+                    continue
+                if absent:
+                    counts[count_key] += release_slot(slot.id, reason=release_reason)
+                    if (
+                        slot.kind == SandboxSlot.Kind.HOSTED_JOB
+                        and release_reason == "dead_owner_reaped"
+                    ):
+                        HostedHarnessAttempt.no_workspace_objects.filter(
+                            provider_ref=slot.provider_ref,
+                            cleanup_verified_at__isnull=True,
+                        ).update(cleanup_verified_at=now, updated_at=now)
+
+            for slot in (*pass2a_probe, *pass2b_probe):
+                if (
+                    aborted
+                    or probes_used >= _RECONCILE_PROVIDER_MAX_PROBES
+                    or time.monotonic() >= deadline
+                ):
+                    break
+                probes_used += 1
+                try:
+                    provider.get(slot.provider_ref, request_timeout=10)
+                    consecutive_errors = 0
+                except SandboxNotFoundError:
+                    consecutive_errors = 0
+                    counts["reconciled_dead_sandboxes"] += release_slot(
+                        slot.id, reason="dead_sandbox_reconciled"
+                    )
+                except SandboxCapacityError:
+                    aborted = True
+                    break
+                except Exception:
+                    consecutive_errors += 1
+                    logger.warning(
+                        "sandbox_reconcile_probe_failed",
+                        slot_id=str(slot.id),
+                        kind=slot.kind,
+                        provider_ref=slot.provider_ref,
+                        exc_info=True,
+                    )
+                    if consecutive_errors >= _RECONCILE_PROVIDER_MAX_CONSECUTIVE_ERRORS:
+                        aborted = True
+                else:
+                    touch_active_slot_heartbeat(slot.id)
+                    logger.info(
+                        "sandbox_slot_probe_still_alive",
+                        slot_id=str(slot.id),
+                        kind=slot.kind,
+                        provider_ref=slot.provider_ref,
+                    )
+
+    # Phase 5: Re-dispatch deferred design readings whose prior workflow ended cleanly.
     hard_cap = timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS * 4)
     for env_id in design_env_ids:
         job = HostedHarnessJob.no_workspace_objects.filter(
@@ -1287,7 +1758,7 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                 "reconcile_design_reading_redispatch_failed", environment_id=env_id
             )
 
-    # 5. Hard-delete old RELEASED rows in bounded batches.
+    # Phase 6: Hard-delete old RELEASED rows in bounded batches.
     prune_cutoff = now - timedelta(days=_PRUNE_AGE_DAYS)
     old_ids = list(
         SandboxSlot._base_manager.filter(

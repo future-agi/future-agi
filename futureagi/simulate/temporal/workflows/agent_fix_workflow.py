@@ -51,6 +51,8 @@ _QUEUE_FALLBACK_PAUSE = timedelta(minutes=10)
 _VARIATIONS_PATCH = "agent-fix-variations"
 # Fixes started before admission signaling replay with the legacy 1-minute pause.
 _ADMISSION_SIGNAL_PATCH = "agent-fix-admission-signal"
+# Fixes waiting on shared sandbox capacity poll faster than the 10-minute signal fallback.
+_SANDBOX_CAPACITY_PAUSE_PATCH = "agent-fix-sandbox-capacity-pause-v1"
 
 
 @workflow.defn
@@ -161,7 +163,12 @@ class AgentFixWorkflow:
                 await self._close(input, "failed", "fix_sandbox_failed", _cause(exc))
                 return Observation.ENDED
             if launch.observation == Observation.WAITING:
-                await self._wait_for_slot()
+                if launch.capacity_wait and workflow.patched(
+                    _SANDBOX_CAPACITY_PAUSE_PATCH
+                ):
+                    await self._wait(_WATCH_PAUSE)
+                else:
+                    await self._wait_for_slot()
                 continue
             if launch.observation != Observation.RUNNING:
                 return launch.observation

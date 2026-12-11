@@ -44,4 +44,29 @@ describe("BuildStrip", () => {
     expect(screen.queryByText(/Step 1 of/)).toBeNull();
     expect(screen.queryByText(/so far/)).toBeNull();
   });
+
+  it("shows plain-English long-wait copy when capacity wait_exceeded is true", () => {
+    render(
+      <BuildStrip
+        name="support"
+        step={stepOfStage("waiting_for_capacity", { readsAgent: false })}
+        startedAt={null}
+        capacityQueue={{
+          state: "waiting_for_capacity",
+          position: 4,
+          reason: "platform_capacity",
+          max_wait_seconds: 900,
+          wait_exceeded: true,
+        }}
+        onOpenLogs={() => {}}
+      />,
+    );
+    expect(
+      screen.getByText(/Waiting for capacity · 4th in line/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Waiting longer than expected/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Logs" })).toBeInTheDocument();
+  });
 });

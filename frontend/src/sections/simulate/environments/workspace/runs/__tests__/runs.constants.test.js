@@ -4,6 +4,7 @@ import {
   STATUS_META,
   LIVE_STATUSES,
   formatQueuePosition,
+  formatWaitDuration,
   runStateFor,
 } from "../runs.constants";
 
@@ -133,4 +134,27 @@ describe("formatQueuePosition", () => {
   ])("formats %i as %s", (pos, expected) => {
     expect(formatQueuePosition(pos)).toBe(expected);
   });
+});
+
+describe("formatWaitDuration", () => {
+  it.each([
+    [1, "1 second"],
+    [45, "45 seconds"],
+    [60, "1 minute"],
+    [900, "15 minutes"],
+    [3599, "1 hour"],
+    [3600, "1 hour"],
+    [5400, "1 hour 30 minutes"],
+    [7199, "2 hours"],
+    [7200, "2 hours"],
+  ])("formats %i seconds as %s", (seconds, expected) => {
+    expect(formatWaitDuration(seconds)).toBe(expected);
+  });
+
+  it.each([null, undefined, Number.NaN, 0, -5, "bad"])(
+    "returns null for invalid duration %p",
+    (raw) => {
+      expect(formatWaitDuration(raw)).toBeNull();
+    },
+  );
 });

@@ -30305,6 +30305,9 @@ export interface CapacityQueueApi {
   position: number;
   reason: CapacityQueueApiReason;
   queued_at: string;
+  /** @minimum 1 */
+  max_wait_seconds: number;
+  wait_exceeded: boolean;
 }
 
 export type HarnessJobStatusApiCancelConfirmedBy =

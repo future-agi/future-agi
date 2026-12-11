@@ -56,8 +56,10 @@ class SandboxSlot(BaseModel):
     )
     enqueued_at = models.DateTimeField(default=timezone.now)
     wait_heartbeat_at = models.DateTimeField(null=True, blank=True)
+    max_wait_alerted_at = models.DateTimeField(null=True, blank=True)
     retry_after_at = models.DateTimeField(null=True, blank=True)
     acquired_at = models.DateTimeField(null=True, blank=True)
+    worker_heartbeat_at = models.DateTimeField(null=True, blank=True)
     lease_expires_at = models.DateTimeField(null=True, blank=True)
     released_at = models.DateTimeField(null=True, blank=True)
     release_reason = models.CharField(

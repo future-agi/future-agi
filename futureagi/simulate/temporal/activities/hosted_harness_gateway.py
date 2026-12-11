@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import threading
+
 from django.db import DatabaseError
 from django.utils import timezone
 from temporalio import activity
@@ -106,11 +110,15 @@ async def recover_or_release_hosted_harness_launch(
     without prematurely failing the job."""
     from django.db import transaction
 
-    from simulate.models import HostedHarnessJob
+    from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
     from simulate.services.hosted_harness import TERMINAL_JOB_STATES
-    from simulate.services.sandbox_admission import release_slot
+    from simulate.services.sandbox_admission import (
+        _reconcile_provider,
+        delete_provider_sandbox_confirm_gone,
+        release_slot,
+    )
 
-    def _recover() -> HostedHarnessLaunchRecoveryOutput:
+    def _inspect() -> tuple[HostedHarnessLaunchRecoveryOutput, str | None, str | None]:
         with transaction.atomic():
             job = (
                 HostedHarnessJob._base_manager.select_for_update()
@@ -118,22 +126,72 @@ async def recover_or_release_hosted_harness_launch(
                 .first()
             )
             if job is None or job.deleted:
-                release_slot(input.slot_id, reason="canceled")
-                return HostedHarnessLaunchRecoveryOutput(
-                    state=HostedHarnessJob.State.CANCELED
-                )
-            if job.state in TERMINAL_JOB_STATES:
-                release_slot(input.slot_id, reason="terminal")
-                return HostedHarnessLaunchRecoveryOutput(state=job.state)
-            attempt = job.attempts.order_by("-attempt_number").first()
-            if attempt and attempt.provider_ref and attempt.cleanup_verified_at is None:
-                return HostedHarnessLaunchRecoveryOutput(
-                    state=job.state, attempt_id=str(attempt.id)
-                )
-            release_slot(input.slot_id, reason="pre_attempt_retry")
-            return HostedHarnessLaunchRecoveryOutput(state=job.state)
+                target_state = HostedHarnessJob.State.CANCELED
+                release_reason = "canceled"
+            elif job.state in TERMINAL_JOB_STATES:
+                target_state = job.state
+                release_reason = "terminal"
+            else:
+                attempt = job.attempts.order_by("-attempt_number").first()
+                if (
+                    attempt
+                    and attempt.provider_ref
+                    and attempt.cleanup_verified_at is None
+                ):
+                    return (
+                        HostedHarnessLaunchRecoveryOutput(
+                            state=job.state, attempt_id=str(attempt.id)
+                        ),
+                        None,
+                        None,
+                    )
+                target_state = job.state
+                release_reason = "pre_attempt_retry"
 
-    return await _run_db(_recover)
+            if input.slot_id:
+                slot = (
+                    SandboxSlot._base_manager.filter(id=input.slot_id)
+                    .values("state", "provider_ref")
+                    .first()
+                )
+                if (
+                    slot is not None
+                    and slot["state"] == SandboxSlot.State.ACTIVE
+                    and slot["provider_ref"]
+                    and not HostedHarnessAttempt.no_workspace_objects.filter(
+                        provider_ref=slot["provider_ref"]
+                    ).exists()
+                ):
+                    return (
+                        HostedHarnessLaunchRecoveryOutput(state=target_state),
+                        str(slot["provider_ref"]),
+                        release_reason,
+                    )
+
+            release_slot(input.slot_id, reason=release_reason)
+            return HostedHarnessLaunchRecoveryOutput(state=target_state), None, None
+
+    def _cleanup_orphan(provider_ref: str, release_reason: str) -> None:
+        provider = _reconcile_provider()
+        if provider is None:
+            return
+        try:
+            gone = delete_provider_sandbox_confirm_gone(provider, provider_ref)
+        except Exception:
+            activity.logger.warning(
+                "hosted harness orphan sandbox delete failed; slot_id=%s provider_ref=%s",
+                input.slot_id,
+                provider_ref,
+                exc_info=True,
+            )
+            return
+        if gone:
+            release_slot(input.slot_id, reason=release_reason)
+
+    outcome, orphan_ref, release_reason = await _run_db(_inspect)
+    if orphan_ref and release_reason:
+        await _run_db(_cleanup_orphan, orphan_ref, release_reason)
+    return outcome
 
 
 @activity.defn(name="launch_hosted_harness_job")
@@ -145,9 +203,12 @@ async def launch_hosted_harness_job(
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
     from simulate.services.sandbox_admission import (
+        SLOT_HEARTBEAT_INTERVAL_SECONDS,
         SandboxCapacityDeferred,
         release_slot,
     )
+
+    abort_event = threading.Event()
 
     def _launch() -> HostedHarnessLaunchOutput:
         job = (
@@ -174,6 +235,7 @@ async def launch_hosted_harness_job(
                 endpoint_base_url=input.endpoint_base_url,
                 slot_id=input.slot_id,
                 supports_capacity_deferral=input.supports_capacity_deferral,
+                abort_event=abort_event,
             )
         except SandboxCapacityDeferred as deferred:
             return HostedHarnessLaunchOutput(
@@ -183,6 +245,15 @@ async def launch_hosted_harness_job(
             )
         return HostedHarnessLaunchOutput(attempt_id=str(attempt.id))
 
+    async def _heartbeat_loop() -> None:
+        if not activity.in_activity():
+            return
+        activity.heartbeat("launching")
+        while True:
+            await asyncio.sleep(SLOT_HEARTBEAT_INTERVAL_SECONDS)
+            activity.heartbeat("launching")
+
+    heartbeat_task = asyncio.create_task(_heartbeat_loop())
     try:
         return await _run_db(_launch)
     except CertifyWaitRequired as wait:
@@ -204,6 +275,11 @@ async def launch_hosted_harness_job(
             type=exc.code,
             non_retryable=not exc.retryable,
         ) from exc
+    finally:
+        abort_event.set()
+        heartbeat_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat_task
 
 
 def _refusal_domain(code: str) -> str:

@@ -237,6 +237,7 @@ def _sandbox(
         SandboxNotFoundError,
     )
     from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
         AgentReadingCapacityDeferred,
         SandboxCapacityDeferred,
         acquire_platform_slot,
@@ -246,6 +247,7 @@ def _sandbox(
         release_slot_by_provider_ref,
         release_waiting_slots_by_prefix,
         set_provider_cooldown,
+        slot_lease_heartbeat,
         upsert_waiting_slot,
     )
 
@@ -270,7 +272,7 @@ def _sandbox(
             SandboxSlot.Kind.AGENT_READING,
             owner_id,
             organization_id=None,
-            lease_seconds=provider.create_timeout_seconds + 60,
+            lease_seconds=ACQUIRING_LEASE_SECONDS,
             caller_enqueued_at=loop_started_at,
         )
         if slot is None:
@@ -303,11 +305,12 @@ def _sandbox(
                 f"design:{environment_id}:",
                 reason="admitted",
             )
-        refresh_acquiring_lease(
-            slot.id, ttl_seconds=provider.create_timeout_seconds + 60
-        )
+        refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
         try:
-            sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+            with slot_lease_heartbeat(
+                slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+            ):
+                sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
             break
         except SandboxCapacityError as exc:
             retry_after = float(exc.retry_after_seconds or 5.0)
@@ -372,48 +375,49 @@ def _sandbox(
         owner_id=owner_id,
     )
     try:
-        sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
-        sandbox.fs.upload_file(
-            json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
-            "/work/job.json",
-        )
-        sandbox.fs.upload_file(b"{}", SECRETS_PATH)
-        sandbox.fs.upload_file(
-            json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
-            SIMULATOR_SECRETS_PATH,
-        )
-        for path, body in (files or {}).items():
-            sandbox.fs.upload_file(body, path)
-        overlay = _alk_source_overlay()
-        if overlay is not None:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            env = {**env, "PYTHONPATH": "/work/alk-src"}
-        prepared = sandbox.process.exec(
-            (
-                "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
-                " && rm /work/alk-src.tar.gz && "
-                if overlay is not None
-                else ""
+        with slot_lease_heartbeat(slot.id, acquiring=False):
+            sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
+            sandbox.fs.upload_file(
+                json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
+                "/work/job.json",
             )
-            + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
-            "chown -R svc-control:svc-control /work/source && "
-            "chmod -R a-w /work/source && "
-            f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
-            timeout=_PREPARE_TIMEOUT,
-        )
-        if prepared.exit_code:
-            logger.warning(
-                "reading_source_prepare_failed",
-                exit_code=prepared.exit_code,
-                output_tail=str(prepared.result or "")[-500:],
+            sandbox.fs.upload_file(b"{}", SECRETS_PATH)
+            sandbox.fs.upload_file(
+                json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
+                SIMULATOR_SECRETS_PATH,
             )
-            raise HostedHarnessError(
-                "reading_source_prepare_failed",
-                "The source couldn't be prepared for reading. Try again.",
-                status_code=502,
-                retryable=True,
+            for path, body in (files or {}).items():
+                sandbox.fs.upload_file(body, path)
+            overlay = _alk_source_overlay()
+            if overlay is not None:
+                sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+                env = {**env, "PYTHONPATH": "/work/alk-src"}
+            prepared = sandbox.process.exec(
+                (
+                    "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
+                    " && rm /work/alk-src.tar.gz && "
+                    if overlay is not None
+                    else ""
+                )
+                + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
+                "chown -R svc-control:svc-control /work/source && "
+                "chmod -R a-w /work/source && "
+                f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
+                timeout=_PREPARE_TIMEOUT,
             )
-        yield sandbox, env, timeout
+            if prepared.exit_code:
+                logger.warning(
+                    "reading_source_prepare_failed",
+                    exit_code=prepared.exit_code,
+                    output_tail=str(prepared.result or "")[-500:],
+                )
+                raise HostedHarnessError(
+                    "reading_source_prepare_failed",
+                    "The source couldn't be prepared for reading. Try again.",
+                    status_code=502,
+                    retryable=True,
+                )
+            yield sandbox, env, timeout
     finally:
         absent = False
         try:

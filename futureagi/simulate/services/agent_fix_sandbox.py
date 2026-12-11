@@ -58,6 +58,7 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.services.sandbox_admission import (
+    ACQUIRING_LEASE_SECONDS,
     acquire_platform_slot,
     activate_slot,
     pre_resolve_waiting_org_limits,
@@ -67,6 +68,7 @@ from simulate.services.sandbox_admission import (
     release_slot_by_provider_ref,
     renew_slot_lease,
     set_provider_cooldown,
+    slot_lease_heartbeat,
 )
 from simulate.services.sandbox_limits import effective_platform_limit
 from simulate.temporal.client import signal_agent_fix_admitted
@@ -211,7 +213,7 @@ def launch(fix_run_id: str, *, segment: int | None = None) -> AgentFixLaunch:
         SandboxSlot.Kind.AGENT_FIX,
         str(fix_run.id),
         organization_id=fix_run.organization_id,
-        lease_seconds=provider.create_timeout_seconds + 60,
+        lease_seconds=ACQUIRING_LEASE_SECONDS,
         max_kind_concurrent=_agent_fix_platform_cap(),
         caller_enqueued_at=wait_started or fix_run.created_at,
         pre_resolved_org_limits=org_limits,
@@ -223,13 +225,14 @@ def launch(fix_run_id: str, *, segment: int | None = None) -> AgentFixLaunch:
             prior_started_at=prior_started_at,
             prior_segment_started_at=prior_segment_started_at,
         )
-        return AgentFixLaunch(observation=Observation.WAITING)
+        return AgentFixLaunch(observation=Observation.WAITING, capacity_wait=True)
     try:
         _clear_capacity_wait_marker(fix_run.id)
-        refresh_acquiring_lease(
-            slot.id, ttl_seconds=provider.create_timeout_seconds + 60
-        )
-        sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+        refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+        with slot_lease_heartbeat(
+            slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+        ):
+            sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
     except SandboxCapacityError as exc:
         if exc.unverified_sandbox_id:
             activate_slot(
@@ -249,7 +252,7 @@ def launch(fix_run_id: str, *, segment: int | None = None) -> AgentFixLaunch:
             prior_started_at=prior_started_at,
             prior_segment_started_at=prior_segment_started_at,
         )
-        return AgentFixLaunch(observation=Observation.WAITING)
+        return AgentFixLaunch(observation=Observation.WAITING, capacity_wait=True)
     except Exception as exc:
         unverified_id = getattr(exc, "unverified_sandbox_id", None)
         if unverified_id:
@@ -993,7 +996,7 @@ def _claim(
                 ]
             )
     if stop_if_budget_exhausted(fix_run, expected_segment=segment):
-        return Observation.ENDED
+        return Observation.ENDED, False
     attempts = settings.AGENT_FIX_MAX_SANDBOX_ATTEMPTS
     segment_base = int((fix_run.engine_notes or {}).get("sandbox_attempt_base") or 0)
     segment_attempts = max(0, int(fix_run.sandbox_attempt or 0) - segment_base)

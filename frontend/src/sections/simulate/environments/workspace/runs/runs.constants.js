@@ -59,6 +59,32 @@ export const formatQueuePosition = (position) => {
   return `${n}${suffix} in line`;
 };
 
+export const formatWaitDuration = (seconds) => {
+  if (
+    seconds === null ||
+    seconds === undefined ||
+    typeof seconds === "boolean"
+  ) {
+    return null;
+  }
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const rounded = Math.round(n);
+  if (rounded < 60) {
+    return `${rounded} ${rounded === 1 ? "second" : "seconds"}`;
+  }
+  const totalMins = Math.round(rounded / 60);
+  if (totalMins < 60) {
+    return `${totalMins} ${totalMins === 1 ? "minute" : "minutes"}`;
+  }
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (mins > 0) {
+    return `${hours} ${hours === 1 ? "hour" : "hours"} ${mins} ${mins === 1 ? "minute" : "minutes"}`;
+  }
+  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+};
+
 export const waitingCapacityLabel = (status, capacityQueue) => {
   if (status !== "waiting_for_capacity") return undefined;
   const pos = formatQueuePosition(capacityQueue?.position);
