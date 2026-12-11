@@ -7008,10 +7008,16 @@ class HostedHarnessGateway:
                     )
                 response = result
             except HostedHarnessError as exc:
-                response = {
-                    "error": {"code": exc.code, "message": exc.message},
+                error_payload: dict[str, Any] = {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "status_code": exc.status_code,
+                    "retryable": exc.retryable,
                 }
-            except Exception as exc:  # noqa: BLE001 - return a bounded typed response to guest
+                if exc.details:
+                    error_payload["details"] = exc.details
+                response = {"error": error_payload}
+            except Exception:  # noqa: BLE001 - return a bounded error to guest
                 logger.exception(
                     "offline hosted control failed attempt=%s request=%s",
                     attempt.id,
@@ -7020,7 +7026,9 @@ class HostedHarnessGateway:
                 response = {
                     "error": {
                         "code": "offline_control_failed",
-                        "message": str(exc)[:1000],
+                        "message": "platform error",
+                        "status_code": 500,
+                        "retryable": True,
                     }
                 }
             sandbox.fs.upload_file(
