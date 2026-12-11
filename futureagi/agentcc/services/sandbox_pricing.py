@@ -167,12 +167,18 @@ def hosted_sandbox_pricing_payload() -> dict[str, Any]:
         "currency": "USD",
         "rates": {
             "cpu_usd_per_vcpu_hour": str(HOSTED_SANDBOX_RATES.cpu_usd_per_vcpu_hour),
-            "cpu_usd_per_vcpu_second": str(HOSTED_SANDBOX_RATES.cpu_usd_per_vcpu_second),
+            "cpu_usd_per_vcpu_second": str(
+                HOSTED_SANDBOX_RATES.cpu_usd_per_vcpu_second
+            ),
             "ram_usd_per_gib_hour": str(HOSTED_SANDBOX_RATES.ram_usd_per_gib_hour),
             "ram_usd_per_gib_second": str(HOSTED_SANDBOX_RATES.ram_usd_per_gib_second),
             "egress_usd_per_gb": str(HOSTED_SANDBOX_RATES.egress_usd_per_gb),
-            "egress_free_gb_per_month": str(HOSTED_SANDBOX_RATES.egress_free_gb_per_month),
-            "storage_usd_per_gb_month": str(HOSTED_SANDBOX_RATES.storage_usd_per_gb_month),
+            "egress_free_gb_per_month": str(
+                HOSTED_SANDBOX_RATES.egress_free_gb_per_month
+            ),
+            "storage_usd_per_gb_month": str(
+                HOSTED_SANDBOX_RATES.storage_usd_per_gb_month
+            ),
             "storage_free_gb": str(HOSTED_SANDBOX_RATES.storage_free_gb),
             "reference_container_hour_usd": str(
                 HOSTED_SANDBOX_RATES.reference_container_hour_usd

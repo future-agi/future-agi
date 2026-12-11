@@ -147,7 +147,7 @@ class _AllowEntry:
         if self.network is not None:
             return ip.version == self.network.version and ip in self.network
         if self.ip is not None:
-            return ip == self.ip
+            return bool(ip == self.ip)
         return self.host == host
 
 
@@ -219,7 +219,7 @@ def fetch(
         )
         location = response.headers.get("Location")
         if not (allow_redirects and response.status in _REDIRECTS and location):
-            return response
+            return response  # type: ignore[no-any-return]
         if hop == MAX_REDIRECTS:
             raise EgressRefused("redirect")
         current = urljoin(current, location)
@@ -296,7 +296,7 @@ def _resolve_checked(host: str, port: int, allow):
         except (socket.gaierror, UnicodeError):
             raise EgressRefused("unresolvable") from None
         addresses = sorted(
-            {ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos},
+            {ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos},
             key=lambda a: (a.version, int(a)),
         )
     if not addresses:

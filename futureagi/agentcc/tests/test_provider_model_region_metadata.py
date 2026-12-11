@@ -33,11 +33,15 @@ AWS_CREDENTIALS = {
 def test_region_metadata_preserves_manual_bedrock_arn(region_field, with_credentials):
     credentials = dict(AWS_CREDENTIALS) if with_credentials else {}
     credentials[region_field] = REGION
-    echoes = [
-        echo
-        for value in AWS_CREDENTIALS.values()
-        for echo in (value, base64.b64encode(value.encode()).decode())
-    ] if with_credentials else []
+    echoes = (
+        [
+            echo
+            for value in AWS_CREDENTIALS.values()
+            for echo in (value, base64.b64encode(value.encode()).decode())
+        ]
+        if with_credentials
+        else []
+    )
     result = filter_provider_model_ids(
         [PROFILE_ARN, *echoes, PROFILE_ARN],
         (credentials, {}, []),

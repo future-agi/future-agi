@@ -26,12 +26,10 @@ logger = structlog.get_logger(__name__)
 # stands for "no usable report" so that answer is cached too.
 REPORT_CACHE_KEY = "agentcc:gateway_delegated_report:v1"
 REPORT_CACHE_SECONDS = 30
-_NO_REPORT = {}
+_NO_REPORT: dict[str, object] = {}
 _REPORT_FIELDS = ("playground", "batch", "cluster")
 
-BATCH_SINGLE_REPLICA_MESSAGE = (
-    "Batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version."
-)
+BATCH_SINGLE_REPLICA_MESSAGE = "Batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version."
 
 
 def delegated_enabled(*, batch=False):
@@ -110,9 +108,7 @@ def gateway_delegated_report(client=None):
         # GatewayClientError, ValueError, transport/TLS errors alike. Only the
         # type is logged: upstream text stays out of the logs.
         report = None
-        logger.warning(
-            "gateway_delegated_report_failed", error_type=type(exc).__name__
-        )
+        logger.warning("gateway_delegated_report_failed", error_type=type(exc).__name__)
     try:
         cache.set(
             REPORT_CACHE_KEY,

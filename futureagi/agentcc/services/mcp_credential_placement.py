@@ -377,7 +377,7 @@ def _url_problem(url, parts):
     in_path = VAR.findall(path)
     if len(RAW_VAR.findall(unquote(path))) != len(in_path):
         return "url", "spells a {variable} with escapes inside its name"
-    variables = {}
+    variables: dict[str, object] = {}
     for part in parts:
         if part.where == "url_variable":
             variables.setdefault(part.name, part)
@@ -820,7 +820,10 @@ def authorization_basic_password(secret, catalog_ref, catalog):
     declaration the gateway would refuse. Never raises."""
     if not authorization_prefix(secret, catalog_ref, catalog) == BASIC_PREFIX:
         return ""
-    app, provider, _ = CATALOG_REF.fullmatch(catalog_ref).groups()
+    match = CATALOG_REF.fullmatch(catalog_ref)
+    if match is None:
+        return ""
+    app, provider, _ = match.groups()
     for d in catalog.credential_parts(app, provider)[1]:
         if d.secret and d.where == "header" and d.name.lower() == "authorization":
             if d.scheme == SCHEME_BASIC and not _basic_declaration_problem(d):

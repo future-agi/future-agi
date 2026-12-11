@@ -77,7 +77,7 @@ def with_activity(queryset: QuerySet) -> QuerySet:
     at query time.
     """
     cutoff = timezone.now() - timedelta(seconds=idle_timeout_seconds())
-    return queryset.annotate(
+    return queryset.annotate(  # type: ignore[no-any-return]
         first_request_at=_session_request_time("started_at"),
         last_request_at=_session_request_time("-started_at"),
     ).annotate(

@@ -171,7 +171,7 @@ def parse(raw):
 
 
 _cache_lock = threading.Lock()
-_cache = None  # ((path, mtime_ns, size, ino), CatalogParts | None)
+_cache: tuple[tuple[str, int, int, int], CatalogParts | None] | None = None
 
 
 def load(path):

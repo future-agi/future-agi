@@ -142,7 +142,12 @@ def test_payload_and_gateway_catalog_parity():
 
     repo_root = Path(__file__).resolve().parents[3]
     catalog_card_path = (
-        repo_root / "agentcc-gateway" / "catalog" / "tools" / "sandboxes" / "futureagi.json"
+        repo_root
+        / "agentcc-gateway"
+        / "catalog"
+        / "tools"
+        / "sandboxes"
+        / "futureagi.json"
     )
     card = json.loads(catalog_card_path.read_text(encoding="utf-8"))
     assert card.get("owner_price_pending", False) is False

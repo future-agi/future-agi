@@ -111,7 +111,7 @@ def _write(value, out):
 
 def canonical_arguments_json(value):
     """The canonical JSON text of decoded arguments (see the module doc)."""
-    out = []
+    out: list[str] = []
     _write(value, out)
     return _SURROGATE.sub("\ufffd", "".join(out))
 

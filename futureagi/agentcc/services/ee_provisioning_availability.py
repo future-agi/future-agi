@@ -52,9 +52,9 @@ class ProvisioningAvailabilityMixin:
                 ),
                 status=503,
             )
-        return super().handle_exception(exc)
+        return super().handle_exception(exc)  # type: ignore[misc]
 
     def initial(self, request, *args, **kwargs):
         # Refuse before authentication, tenant lookup, validation or replay recovery.
         require_provisioning()
-        return super().initial(request, *args, **kwargs)
+        return super().initial(request, *args, **kwargs)  # type: ignore[misc]

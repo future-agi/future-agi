@@ -212,7 +212,7 @@ def encrypt_for_storage(
     context: StorageContext, normalized_value: HeaderMap | str
 ) -> bytes:
     """Encrypt explicit normalized input, including empty; no defaults or coercion."""
-    return _encrypt(context, normalized_value, False)
+    return _encrypt(context, normalized_value, False)  # type: ignore[no-any-return]
 
 
 @_closed
@@ -223,13 +223,13 @@ def decrypt_for_delivery(
     value, preserved = _decrypt(context, storage_version, ciphertext)
     if preserved:
         raise _Refusal(ErrorCode.NEEDS_REENTRY)
-    return value
+    return value  # type: ignore[no-any-return]
 
 
 @_closed
 def preserve_for_migration(context: StorageContext, original: JSONValue) -> bytes:
     """Migration-only opaque preservation, never normalization or stringification."""
-    return _encrypt(context, original, True)
+    return _encrypt(context, original, True)  # type: ignore[no-any-return]
 
 
 @_closed
@@ -240,7 +240,7 @@ def recover_for_migration(
     value, preserved = _decrypt(context, storage_version, ciphertext)
     if not preserved:
         raise _Refusal(ErrorCode.NOT_PRESERVED)
-    return value
+    return value  # type: ignore[no-any-return]
 
 
 @_closed

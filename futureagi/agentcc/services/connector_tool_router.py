@@ -36,7 +36,9 @@ def _load_unreachable_hosts_module():
         return mod
     except Exception:
         mod_path = Path(__file__).resolve().parent / "unreachable_hosts.py"
-        spec = importlib.util.spec_from_file_location("_agentcc_unreachable_hosts", mod_path)
+        spec = importlib.util.spec_from_file_location(
+            "_agentcc_unreachable_hosts", mod_path
+        )
         if spec is None or spec.loader is None:
             raise
         mod = importlib.util.module_from_spec(spec)
@@ -88,7 +90,9 @@ def _load_catalog_honesty_stats(
         app_id = provider.get("app")
         if not isinstance(app_id, str):
             continue
-        lifecycle_status = str(((provider.get("lifecycle") or {}).get("status")) or "active")
+        lifecycle_status = str(
+            ((provider.get("lifecycle") or {}).get("status")) or "active"
+        )
         auth_kind = str(((provider.get("auth") or {}).get("kind")) or "")
         if (
             provider.get("kind") == "rest"
@@ -137,12 +141,40 @@ def _connector_endpoint_status(
     if _UNREACHABLE.is_demo_or_placeholder_host(host):
         return "placeholder_or_demo"
     return "reachable"
+
+
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS = frozenset(
     {
-        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
-        "in", "into", "is", "it", "of", "on", "or", "that", "the", "this",
-        "to", "via", "with", "my", "our", "your", "please", "can", "you",
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "in",
+        "into",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "this",
+        "to",
+        "via",
+        "with",
+        "my",
+        "our",
+        "your",
+        "please",
+        "can",
+        "you",
     }
 )
 _FIELD_WEIGHTS = {
@@ -218,7 +250,9 @@ class ConnectorToolRouter:
             else _load_catalog_honesty_stats()
         )
         app_tiers: dict[str, str] = honesty.get("app_tiers") or {}
-        app_has_host_selector: set[str] = set(honesty.get("app_has_host_selector") or ())
+        app_has_host_selector: set[str] = set(
+            honesty.get("app_has_host_selector") or ()
+        )
         rest_served_apps: set[str] = set(honesty.get("rest_served_apps") or ())
 
         self.catalog_listed_connector_count: int = int(
@@ -228,16 +262,16 @@ class ConnectorToolRouter:
         self.verified_connector_count: int = int(
             honesty.get("verified_connector_count") or 0
         )
-        self.catalog_inline_tool_count: int = int(
-            honesty.get("inline_tool_count") or 0
-        )
+        self.catalog_inline_tool_count: int = int(honesty.get("inline_tool_count") or 0)
 
         self.connectors_by_slug: dict[str, dict[str, Any]] = {}
         self.endpoint_status_by_slug: dict[str, str] = {}
         self.tools: list[IndexedTool] = []
         self.tools_by_full_name: dict[str, IndexedTool] = {}
         self.vertical_counts: dict[str, int] = dict(payload.get("verticalCounts") or {})
-        self.auth_scheme_counts: dict[str, int] = dict(payload.get("authSchemeCounts") or {})
+        self.auth_scheme_counts: dict[str, int] = dict(
+            payload.get("authSchemeCounts") or {}
+        )
 
         # Inverted index: term -> list[(doc_idx, weighted_tf)]
         postings: dict[str, list[tuple[int, float]]] = defaultdict(list)
@@ -271,7 +305,7 @@ class ConnectorToolRouter:
             ):
                 # Fail closed if the catalog bundle could not be parsed, and never
                 # offer fabricated REST tools for vendor_mcp-only or unserved REST apps (OME-1433).
-                indexed_tools = []
+                indexed_tools: list[dict[str, Any]] = []
                 adapter_kind = "mcp-remote"
                 rest_runtime_served = False
                 unserved_rest_connectors += 1
@@ -280,7 +314,9 @@ class ConnectorToolRouter:
                 rest_runtime_served = bool(raw_tools)
 
             # Never emit fabricated "tier1_verified" when catalog.json tier is unverified.
-            honest_security_tier = quality_tier if not verified else conn["securityTier"]
+            honest_security_tier = (
+                quality_tier if not verified else conn["securityTier"]
+            )
             self.connectors_by_slug[slug] = {
                 **conn,
                 "adapterKind": adapter_kind,
@@ -349,7 +385,9 @@ class ConnectorToolRouter:
                     tf_map[tok] += _FIELD_WEIGHTS["description"]
                 props = (t["inputSchema"] or {}).get("properties") or {}
                 for pname, pspec in props.items():
-                    pdesc = pspec.get("description", "") if isinstance(pspec, dict) else ""
+                    pdesc = (
+                        pspec.get("description", "") if isinstance(pspec, dict) else ""
+                    )
                     for tok in _tokenize(f"{pname.replace('_', ' ')} {pdesc}"):
                         tf_map[tok] += _FIELD_WEIGHTS["params"]
 
@@ -364,7 +402,9 @@ class ConnectorToolRouter:
         self.reachable_tool_count: int = reachable_tools
         self.total_catalog_tokens: int = total_tokens
         self._doc_lengths: list[float] = doc_lengths
-        self._avg_dl: float = (sum(doc_lengths) / len(doc_lengths)) if doc_lengths else 1.0
+        self._avg_dl: float = (
+            (sum(doc_lengths) / len(doc_lengths)) if doc_lengths else 1.0
+        )
         self._doc_norm: list[float] = [
             _BM25_K1 * (1.0 - _BM25_B + _BM25_B * (dl / self._avg_dl))
             for dl in doc_lengths
@@ -372,7 +412,9 @@ class ConnectorToolRouter:
         self._slug_lower: list[str] = [t.connector_slug.lower() for t in self.tools]
         self._slug_spaced: list[str] = [s.replace("-", " ") for s in self._slug_lower]
         self._name_lower: list[str] = [t.connector_name.lower() for t in self.tools]
-        self._tool_spaced: list[str] = [t.tool_name.replace("_", " ").lower() for t in self.tools]
+        self._tool_spaced: list[str] = [
+            t.tool_name.replace("_", " ").lower() for t in self.tools
+        ]
         n_docs = len(self.tools)
         self._idf: dict[str, float] = {}
         self._postings: dict[str, list[tuple[int, float]]] = {}
@@ -413,13 +455,17 @@ class ConnectorToolRouter:
                 if plist:
                     idf_k = self._idf[qtok] * k1_plus_1
                     for doc_idx, tf in plist:
-                        scores[doc_idx] = scores.get(doc_idx, 0.0) + idf_k * (tf / (tf + doc_norm[doc_idx]))
+                        scores[doc_idx] = scores.get(doc_idx, 0.0) + idf_k * (
+                            tf / (tf + doc_norm[doc_idx])
+                        )
                 elif len(qtok) >= 4:
                     for term, term_plist in self._postings.items():
                         if term.startswith(qtok):
                             idf_k = self._idf[term] * 0.75 * k1_plus_1
                             for doc_idx, tf in term_plist:
-                                scores[doc_idx] = scores.get(doc_idx, 0.0) + idf_k * (tf / (tf + doc_norm[doc_idx]))
+                                scores[doc_idx] = scores.get(doc_idx, 0.0) + idf_k * (
+                                    tf / (tf + doc_norm[doc_idx])
+                                )
         else:
             q_token_set = set()
 
@@ -437,9 +483,14 @@ class ConnectorToolRouter:
                 continue
             if vertical and tool.vertical != vertical:
                 continue
-            if allowed_connectors is not None and tool.connector_slug not in allowed_connectors:
+            if (
+                allowed_connectors is not None
+                and tool.connector_slug not in allowed_connectors
+            ):
                 continue
-            if denied_tools and (tool.full_name in denied_tools or tool.tool_name in denied_tools):
+            if denied_tools and (
+                tool.full_name in denied_tools or tool.tool_name in denied_tools
+            ):
                 continue
             if read_only_only and not tool.read_only:
                 continue

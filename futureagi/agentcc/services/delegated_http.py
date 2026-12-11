@@ -17,7 +17,7 @@ import httpx
 class Exchange:
     def __init__(self, url, raw, headers, deadline):
         self.url, self.raw, self.headers, self.deadline = url, raw, headers, deadline
-        self.messages = queue.Queue(maxsize=2)
+        self.messages: queue.Queue = queue.Queue(maxsize=2)
         self.stopped = threading.Event()
         self.loop = None
         self.task = None

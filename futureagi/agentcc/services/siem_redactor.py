@@ -102,7 +102,7 @@ def from_privacy(privacy):
         return REDACT_ALL
     if mode != PATTERNS:
         return OrgRedactor(mode)
-    compiled = []
+    compiled: list[object] = []
     for entries in _values(privacy, *_PATTERN_KEYS):
         if entries is None:
             continue

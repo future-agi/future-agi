@@ -238,7 +238,8 @@ class OpenRouterProvisioningClient:
         if not response.content:
             return {}
         try:
-            return response.json()
+            payload = response.json()
+            return payload if isinstance(payload, dict) else {}
         except ValueError:
             raise ProvisioningError(
                 f"{label} returned a body that is not JSON"

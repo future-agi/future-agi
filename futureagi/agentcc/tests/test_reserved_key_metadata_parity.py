@@ -60,4 +60,3 @@ def test_privileged_account_pool_metadata_keys_are_reserved():
     assert cleaned == {"env": "prod", "org_id": "org-1"}
     assert "is_admin" not in cleaned
     assert "internal_service" not in cleaned
-

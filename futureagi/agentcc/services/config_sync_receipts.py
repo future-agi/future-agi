@@ -2,8 +2,11 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 
-_current_warnings = ContextVar("config_sync_warnings", default=None)
+_current_warnings: ContextVar[list[Any] | None] = ContextVar(
+    "config_sync_warnings", default=None
+)
 
 
 @contextmanager
@@ -14,7 +17,7 @@ def collect_sync_warnings():
     claim confirmation before its outer transaction has actually committed.
     Context-local scope keeps unrelated requests and rollback paths separate.
     """
-    warnings = []
+    warnings: list[Any] = []
     token = _current_warnings.set(warnings)
     try:
         yield warnings

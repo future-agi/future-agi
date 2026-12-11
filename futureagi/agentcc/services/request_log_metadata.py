@@ -110,9 +110,9 @@ def legacy_billing(metadata):
         if percent is not None:
             columns["cost_markup"] = parse_usd(base * percent / 100)
     if metadata.get("auto_decision"):
-        columns["auto_routed"] = True
+        columns["auto_routed"] = True  # type: ignore[assignment]
     if metadata.get("usage_estimated") == "true":
-        columns["usage_estimated"] = True
+        columns["usage_estimated"] = True  # type: ignore[assignment]
     return columns
 
 

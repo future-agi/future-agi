@@ -83,7 +83,7 @@ def get_ledger_status(org_id, *, fresh=False, require_autocommit=False):
 
 
 def caps_enabled(config):
-    budgets = BudgetsConfig._normalize_input_aliases(
+    budgets = BudgetsConfig._normalize_input_aliases(  # type: ignore[operator]
         config.budgets or {} if config is not None else {}
     )
     return isinstance(budgets, dict) and budgets.get("admission_caps_enabled") is True
