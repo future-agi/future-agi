@@ -57,6 +57,7 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
+from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
@@ -343,7 +344,15 @@ def resolve_shared_issue_trace(request, token, trace_id):
         # handler answers 503 (Retry-After when retrying can help), as for
         # _resolve_resource, never the 404 "not found".
         raise
-    except Exception:
+    except Exception as exc:
+        cause = exc.__cause__
+        if isinstance(exc, TraceDetailReadUnavailable) and isinstance(
+            cause, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
+        ):
+            # The trace detail read raises this from a trajectory read it
+            # could not finish (its items not yet visible, the read state
+            # unknown): answer as for that error, never "not found".
+            raise cause from None
         logger.exception(
             "shared_issue_trace_failed", link_id=str(link.id), trace_id=trace_id
         )
