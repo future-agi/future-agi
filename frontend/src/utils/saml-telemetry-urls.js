@@ -126,7 +126,7 @@ const hasCallbackMarker = (value) => {
       const namespace = raw.indexOf("/saml2_auth/");
       if (
         namespace >= 0 &&
-        /[?&](?:c|code|state)=/i.test(raw.slice(namespace))
+        /[?&](?:c|code|state|token)=/i.test(raw.slice(namespace))
       ) {
         return true;
       }
@@ -570,6 +570,30 @@ export function scrubSamlSpan(span) {
   };
 }
 
+const isPlainObject = (value) => {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+// An event's extra data, which can name the page (such as a slow lazy import
+// reporting location.pathname): every string in it, in plain objects and
+// arrays down to MAX_DEPTH levels, cleaned as a URL field or error text is.
+// Other values are kept as they are.
+function extraStrings(value, depth) {
+  if (typeof value === "string") return scrubProtocolUrl(value);
+  if (!value || typeof value !== "object" || depth >= MAX_DEPTH) return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => extraStrings(item, depth + 1));
+  }
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      extraStrings(item, depth + 1),
+    ]),
+  );
+}
+
 export function scrubSamlTelemetryEvent(event) {
   if (!event || typeof event !== "object") return event;
   // rrweb Meta frames bypass beforeAddRecordingEvent. Drop the whole segment
@@ -602,6 +626,7 @@ export function scrubSamlTelemetryEvent(event) {
   return {
     ...event,
     ...(event.request ? { request: requestUrls(event.request) } : {}),
+    ...(event.extra ? { extra: extraStrings(event.extra, 0) } : {}),
     ...(typeof event.message === "string"
       ? { message: scrubProtocolUrl(event.message) }
       : {}),

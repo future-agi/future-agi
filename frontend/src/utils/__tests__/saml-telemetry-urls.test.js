@@ -1262,6 +1262,35 @@ describe("one-time values and personal text in error-report URLs", () => {
     ]);
   });
 
+  it("cleans every string in an event's extra data", () => {
+    // A slow lazy import reports location.pathname in extra.path.
+    const event = {
+      message: "Lazy import still pending after 10000ms",
+      extra: {
+        path: `/shared/${code}`,
+        nested: { list: [`/auth/jwt/verify/${uid}/${code}`, 3] },
+        count: 2,
+      },
+    };
+    const original = JSON.stringify(event);
+    expect(scrubSamlTelemetryEvent(event)).toEqual({
+      message: "Lazy import still pending after 10000ms",
+      extra: {
+        path: "/shared/:token",
+        nested: { list: ["/auth/jwt/verify/:uid/:token", 3] },
+        count: 2,
+      },
+    });
+    expect(JSON.stringify(event)).toBe(original);
+  });
+
+  it.each([
+    `Cannot navigate to https://[broken/saml2_auth/acs/?token=${code}`,
+    `https://[broken/saml2_auth/acs/?token=${code}`,
+  ])("replaces an unparseable callback URL with a token: %s", (value) => {
+    expect(scrubProtocolUrl(value)).toBe(FILTERED);
+  });
+
   it("reads long inputs in one pass", () => {
     // Error text, which has no length limit (a whole URL field over 32768
     // characters is replaced before these steps).

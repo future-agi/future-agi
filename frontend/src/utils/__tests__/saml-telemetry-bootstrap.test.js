@@ -196,6 +196,29 @@ describe("Sentry callback URL configuration", () => {
     expect(transaction.spans[0].data.transaction).toBe("/shared/:token");
   });
 
+  it.each([
+    ["/shared/example", "/shared/:token"],
+    [
+      "/auth/jwt/invitation/accept/id/example",
+      "/auth/jwt/invitation/accept/:uid/:token",
+    ],
+  ])(
+    "leaves the page code out of a slow import's extra.path %s",
+    (path, clean) => {
+      // The shape lazyWithRetry.js reports for a slow chunk.
+      const event = {
+        message: "Lazy import still pending after 10000ms",
+        level: "warning",
+        tags: { source: "lazyWithRetry" },
+        extra: { path },
+      };
+      expect(sentryOptions().beforeSend(event)).toEqual({
+        ...event,
+        extra: { path: clean },
+      });
+    },
+  );
+
   it("leaves Replay registration to the post-paint effect", () => {
     expect(
       sentryOptions().integrations.find(
