@@ -214,9 +214,15 @@ class BaseTool(ABC):
     #   findings) or its only side effect is part of reading (opening a
     #   draft). Never set it on a tool that touches users, members, roles,
     #   keys, memory, alerts, integrations or anything outside the workspace.
+    # held_when_set: for a tool in that tier, the argument names that make a
+    #   call do more than that (configure_dataset_evaluation's run starts an
+    #   evaluation run). A call that sets any of them to a value other than
+    #   None or False is held like any other change after stored content was
+    #   read (ee.falcon_ai.tool_guard.changes_data).
     is_read_only: bool = False
     returns_stored_content: bool = True
     allowed_after_stored_content: bool = False
+    held_when_set: tuple[str, ...] = ()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

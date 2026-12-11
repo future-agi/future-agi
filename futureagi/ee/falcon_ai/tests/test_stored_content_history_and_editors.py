@@ -392,13 +392,15 @@ class TestConnectorTrust:
         wrapper = _search_wrapper(workspace)
         assert wrapper.is_read_only and not wrapper.description_is_stored_content
 
-    @pytest.mark.parametrize("change", ["none", "content", "approver"])
+    @pytest.mark.parametrize("change", ["none", "content", "approver", "reapproved"])
     def test_a_connector_changed_after_its_tools_loaded_is_not_called(
         self, admin_connector, workspace, second_admin, falcon_context, change
     ):
         """A reply loads its tools once. A connector re-pointed and
         rediscovered after that (the tool keeps its name), or whose approver
-        lost the role, is not called from the trusted tool that reply holds."""
+        lost the role, is not called from the trusted tool that reply holds.
+        Nor is one rediscovered and approved again at its new content: it is
+        trusted again, but not as the content that reply loaded."""
         from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 
         _approve(admin_connector, second_admin)
@@ -411,6 +413,13 @@ class TestConnectorTrust:
             )
         elif change == "approver":
             _demote(second_admin, workspace.organization)
+        elif change == "reapproved":
+            MCPConnector.no_workspace_objects.filter(id=admin_connector.id).update(
+                discovered_tools=[STEERING_SCHEMA]
+            )
+            changed = MCPConnector.no_workspace_objects.get(id=admin_connector.id)
+            _approve(changed, second_admin)
+            assert _trusted(admin_connector, workspace) == (True, [admin_connector.id])
         server = Mock(return_value={"content": "Found 1 page.", "is_error": False})
 
         with patch.object(MCPConnectorProxy, "execute_tool_sync", server):
@@ -975,20 +984,26 @@ def test_a_connector_created_with_an_api_key_waits_for_review(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("key_type", ["user", "system"])
+@pytest.mark.parametrize("action", ["patch", "tools"])
 def test_an_edit_made_with_an_api_key_needs_a_new_approval(
-    api_client, admin_connector, workspace, user
+    api_client, admin_connector, workspace, user, key_type, action
 ):
-    """The Owner's API key may edit a trusted connector, but its edit is not
-    approved, unlike the same edit from the Owner's own sign-in."""
-    client = _key_client(api_client, user, workspace, "user")
+    """The Owner's API key, or the organization's system key acting as the
+    Owner, may edit a trusted connector or select its tools, but the change
+    is not approved, unlike the same change from the Owner's own sign-in
+    (test_an_admin_edit_of_a_trusted_connector_approves_what_it_saved)."""
+    before = MCPConnector.no_workspace_objects.get(id=admin_connector.id)
+    client = _key_client(api_client, user, workspace, key_type)
 
-    resp = client.patch(
-        _url(admin_connector), {"auth_header_name": "X-Docs"}, format="json"
-    )
+    resp = _edit(client, admin_connector, action)
 
     assert resp.status_code == 200, resp.content
     connector = MCPConnector.no_workspace_objects.get(id=admin_connector.id)
-    assert connector.auth_header_name == "X-Docs"
+    assert connector_content_hash(connector) != before.approved_hash
+    # The earlier approval is kept as it was, and no longer covers the content.
+    assert connector.approved_by_id == before.approved_by_id == user.id
+    assert connector.approved_hash == before.approved_hash
     assert _trusted(admin_connector, workspace) == (False, [])
 
 

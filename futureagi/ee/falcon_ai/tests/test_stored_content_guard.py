@@ -183,6 +183,10 @@ class TestOnlyOfferedToolsRun:
     async def test_registered_tool_outside_the_turn_list_is_not_run(
         self, falcon_context, conversation, unlisted_tool
     ):
+        """With a caller's tool list, a registered tool not on it is answered
+        as not enabled for the run. The chat path, where a registered tool
+        outside the mode's list is not looked up in the registry either, is
+        pinned by test_admin_tool_is_not_run_from_tracing_mode."""
         agent = AgentLoop(falcon_context, conversation)
         lister = _RecordLister()
         seen = []
@@ -194,8 +198,7 @@ class TestOnlyOfferedToolsRun:
 
         assert unlisted_tool.calls == 0
         [message] = _tool_messages(seen[1])
-        assert "is not available in this conversation" in message["content"]
-        assert "was not run" in message["content"]
+        assert f"Tool '{UNLISTED}' is not enabled for this run." in message["content"]
         [event] = _results(callback)
         assert (event["tool_name"], event["status"]) == (UNLISTED, "error")
 
@@ -609,6 +612,72 @@ def test_generated_tiers_name_catalog_tools():
     assert template.returns_stored_content
 
 
+def test_held_arguments_name_real_arguments_of_tier_tools():
+    from ai_tools.generated import HELD_WHEN_SET, IN_WORKSPACE_WRITES
+
+    assert HELD_WHEN_SET == {"configure_dataset_evaluation": ("run",)}
+    for name, arguments in HELD_WHEN_SET.items():
+        assert name in IN_WORKSPACE_WRITES, name
+        tool = tool_registry.get(name)
+        assert tool is not None, name
+        assert tool.held_when_set == arguments, name
+        properties = tool.input_schema.get("properties", {})
+        assert set(arguments) <= set(properties), name
+    # No other registered tool names held arguments.
+    named = {
+        t.name
+        for t in tool_registry.list_all()
+        if getattr(t, "held_when_set", ()) and not _is_test_double(t)
+    }
+    assert named == set(HELD_WHEN_SET)
+
+
+@pytest.mark.parametrize(
+    ("args", "held"),
+    [
+        ({"run": True}, True),
+        ({"run": "true"}, True),
+        ({"run": "false"}, True),
+        ({"run": 1}, True),
+        ({"run": 0}, True),
+        ({"run": ""}, True),
+        (["run"], True),
+        ("run=true", True),
+        (None, True),
+        ({}, False),
+        ({"run": False}, False),
+        ({"run": None}, False),
+        ({"dataset_id": "d", "name": "helpful", "config": {}}, False),
+    ],
+    ids=[
+        "true",
+        "string_true",
+        "string_false",
+        "one",
+        "zero",
+        "empty_string",
+        "list",
+        "string",
+        "none",
+        "empty",
+        "false",
+        "null",
+        "setup_only",
+    ],
+)
+def test_evaluation_setup_that_starts_the_run_changes_data(args, held):
+    """Setup alone stays in the tier allowed after a stored read; a call that
+    sets run (to anything but False or null) starts the evaluation run and is
+    held. Arguments that cannot be read as an object are held too."""
+    from ee.falcon_ai.tool_guard import changes_data
+
+    tool = tool_registry.get("configure_dataset_evaluation")
+    assert tool is not None
+    assert tool.allowed_after_stored_content and not tool.is_read_only
+
+    assert changes_data(tool, args) is held
+
+
 def test_connector_tools_are_stored_content_and_change_data_unless_marked():
     from ee.falcon_ai.mcp_tools import MCPToolWrapper
     from ee.falcon_ai.tool_guard import (
@@ -699,6 +768,53 @@ class TestSkillFlowWithRealTools:
         assert read.call_count == 1
         revoke.assert_not_called()
         assert "was not run" in _tool_messages(seen[2])[-1]["content"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("run", "held"), [(True, True), (False, False)], ids=["run", "setup_only"]
+    )
+    async def test_span_read_then_evaluation_setup_runs_only_without_the_run(
+        self, falcon_context, conversation, monkeypatch, run, held
+    ):
+        """After a stored read, attaching an evaluation still runs, but the
+        same call with run=true (which starts the evaluation run) is held and
+        never reaches the API."""
+        reader, read = self._stub(monkeypatch, "read_trace_span", SPAN_TEXT)
+        setup = tool_registry.get("configure_dataset_evaluation")
+        assert setup is not None
+        executor = Mock()
+        executor.execute_sync.return_value = {"id": "eval-1"}
+        monkeypatch.setattr(setup, "_executor", executor)
+        monkeypatch.setattr(
+            "ai_tools.generated._ensure_urlconf_loaded_once", lambda: None
+        )
+        agent = AgentLoop(falcon_context, conversation)
+        seen = []
+        args = {
+            "dataset_id": "d",
+            "name": "helpful",
+            "template_id": "t",
+            "config": {"mapping": {}},
+            "run": run,
+        }
+
+        await _run(
+            agent,
+            seen,
+            [("read_trace_span", {"trace_id": "t", "span_id": "s"})],
+            [("configure_dataset_evaluation", args)],
+            tools=[reader, setup],
+        )
+
+        assert read.call_count == 1
+        answer = _tool_messages(seen[2])[-1]["content"]
+        if held:
+            executor.execute_sync.assert_not_called()
+            assert "Tool 'configure_dataset_evaluation' was not run" in answer
+        else:
+            [call] = executor.execute_sync.call_args_list
+            assert call.args[1]["run"] is False
+            assert "was not run" not in answer
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("name", CATALOG_STORED_READERS)

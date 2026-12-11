@@ -138,6 +138,7 @@ def _run_turn(
     on_frame=None,
     tokens=(0, 0),
     partial=PARTIAL,
+    stored_content_in_message=False,
 ):
     """Run one turn through the consumer, ``agent_run`` standing in for the
     agent loop's ``run``.
@@ -146,8 +147,9 @@ def _run_turn(
     the event loop. ``on_frame``, when given, is awaited with each frame as it
     is delivered. ``tokens`` are the input and output tokens the run has used
     and ``partial`` the text it has written, which a stopped run bills and
-    saves. Returns the frame types delivered and the stream statuses
-    recorded.
+    saves. ``stored_content_in_message``: the user's message brought a file
+    or a fetched page in, as the chat handler passes it. Returns the frame
+    types delivered and the stream statuses recorded.
     """
 
     async def deliver(frame, **kwargs):
@@ -158,7 +160,12 @@ def _run_turn(
 
     async def run():
         await consumer._start_agent_run(
-            consumer._run_agent(str(conversation.id), "synthetic question", "general")
+            consumer._run_agent(
+                str(conversation.id),
+                "synthetic question",
+                "general",
+                stored_content_in_message=stored_content_in_message,
+            )
         )
         if after_run is not None:
             await after_run()
@@ -1184,6 +1191,60 @@ def test_stop_saves_the_compaction_summary_with_the_partial_answer(
         assert (conversation.context_summary, conversation.total_tokens) == original
     assert consumer._access_refused() is False
     consumer.close.assert_not_called()
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["stored_content", "clean"])
+def test_stopped_turn_saves_whether_it_carried_stored_content(
+    stored, organization, workspace
+):
+    """A partial answer saved on Stop records the turn's stored content as a
+    finished answer does, so later turns that replay it, and a summary built
+    from it, count it. Here the user's message brought content in."""
+    from ee.falcon_ai.llm_client import FalconLLMClient
+
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    consumer._emit_chat_usage = MagicMock()
+    conversation = _conversation(member, organization, workspace)
+    stops = []
+
+    text = {"delta": {"content": PARTIAL}, "finish_reason": None}
+    call = {"index": 0, "id": "call_1", "function": {"name": "synthetic_tool"}}
+    step = {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+
+    async def stream(client, messages, tools=None, **kwargs):
+        # Text first, then a step: the agent keeps the text as its partial
+        # answer before the step starts.
+        yield {"choices": [text]}
+        yield {"choices": [step]}
+
+    async def user_stops_after_the_text(frame):
+        if frame["type"] != "tool_call_start":
+            return
+        stops.append(asyncio.ensure_future(consumer._handle_stop()))
+        await asyncio.Event().wait()
+
+    async def stop_was_answered():
+        await stops[0]
+
+    with patch.object(FalconLLMClient, "stream_with_retry", stream):
+        sent, statuses = _run_turn(
+            consumer,
+            conversation,
+            None,
+            on_frame=user_stops_after_the_text,
+            after_run=stop_was_answered,
+            stored_content_in_message=stored,
+        )
+
+    assert sent.index("text_delta") < sent.index("tool_call_start")
+    assert "stopped" in sent
+    assert statuses[-1] == "cancelled"
+    [saved] = Message.no_workspace_objects.filter(
+        conversation=conversation, role="assistant"
+    )
+    assert saved.content == PARTIAL
+    assert saved.stored_content is stored
 
 
 @pytest.mark.parametrize("gateway_only", [True, False])

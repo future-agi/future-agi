@@ -84,14 +84,16 @@ READS_WITH_SIDE_EFFECTS = frozenset(
 # serving, and nothing is marked openWorldHint (calls models or services
 # outside the platform): run_dataset_evals, create_experiment and
 # create_optimization_run are held like other writes. GeneratedAPITool also
-# refuses the tier to any openWorldHint tool, whatever this list says.
+# refuses the tier to any openWorldHint tool, whatever this list says. A call
+# that sets one of the tool's HELD_WHEN_SET arguments is held all the same.
 IN_WORKSPACE_WRITES = frozenset(
     {
         # build-dataset
         "create_dataset",
         "create_dataset_column",
         "add_dataset_rows",
-        # run-evaluations (setup only; running them is held)
+        # run-evaluations: setup may still run; setup with run set is held
+        # like running them (HELD_WHEN_SET)
         "configure_dataset_evaluation",
         # annotations
         "submit_annotation",
@@ -104,6 +106,17 @@ IN_WORKSPACE_WRITES = frozenset(
         "update_dashboard_widget",
     }
 )
+
+# Tools in IN_WORKSPACE_WRITES that do more than in-workspace setup when one
+# of these arguments is set. configure_dataset_evaluation with run set also
+# starts the evaluation run, which calls models, so after stored content was
+# read that call is held like run_dataset_evals. The tool keeps the tier for
+# calls that leave every listed argument out, None or False; any other value,
+# "false", 0 and "" included, holds the call (ee.falcon_ai.tool_guard.
+# changes_data).
+HELD_WHEN_SET: dict[str, tuple[str, ...]] = {
+    "configure_dataset_evaluation": ("run",),
+}
 
 
 class GeneratedAPITool(BaseTool):
@@ -131,6 +144,8 @@ class GeneratedAPITool(BaseTool):
             generated.name in READS_WITH_SIDE_EFFECTS
             or generated.name in IN_WORKSPACE_WRITES
         )
+        # Arguments that make one call of a tool in that tier hold anyway.
+        self.held_when_set = HELD_WHEN_SET.get(generated.name, ())
 
     @property
     def input_schema(self) -> dict:

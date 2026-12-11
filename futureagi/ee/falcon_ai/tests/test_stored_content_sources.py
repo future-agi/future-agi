@@ -5,6 +5,7 @@ in each case content from stored records is treated as data:
 
 - attached files and fetched web pages reach the model wrapped as data, and a
   turn that carries them holds tools that change data from its first batch;
+  the saved user message records that it brought them in;
 - a connector whose current content no Admin or Owner approved: its
   readOnlyHint is ignored and, with the review gate on, a turn that offers
   its tools starts with the hold on (with the gate off a chat does not offer
@@ -234,6 +235,45 @@ class TestAttachedAndFetchedContent:
         assert len(seen) >= 2, "the agent loop did not run"
         run.assert_called_once()
         assert "STORED RECORD CONTENT" not in _user_text(seen[0])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["fetched_page", "attachment", "plain"])
+    async def test_saved_user_message_records_what_it_brought_in(
+        self, falcon_context, conversation, role_change, kind
+    ):
+        """The user's message is saved as bringing stored content when a page
+        was fetched for it or a file attached, so later turns that replay it,
+        and a summary built from it, count it. A plain message is not."""
+        from asgiref.sync import sync_to_async
+
+        from ee.falcon_ai.models import Message
+
+        tool, _ = role_change
+        consumer = _consumer(falcon_context, conversation)
+        # The consumer's own save, so the saved row is what is checked.
+        del consumer._save_user_message
+        consumer._load_file_contents = AsyncMock(
+            return_value={"text": _forged(ATTACHED_FILES), "images": []}
+        )
+        page_url = "https://pages.example.test/notes"
+        fetched = kind == "fetched_page"
+
+        await _chat(
+            consumer,
+            conversation,
+            f"Read {page_url}.",
+            tools=[tool],
+            seen=[],
+            attach=kind == "attachment",
+            urls=[page_url] if fetched else [],
+            page=_forged(FETCHED_PAGES) if fetched else "",
+        )
+
+        saved = await sync_to_async(Message.no_workspace_objects.get)(
+            conversation=conversation, role="user"
+        )
+        assert saved.content == f"Read {page_url}."
+        assert saved.stored_content is (kind != "plain")
 
 
 # ---------------------------------------------------------------------------

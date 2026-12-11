@@ -734,12 +734,14 @@ class AgentLoop:
                     }
                 )
             # Tools that change data wait for a new message once stored content
-            # has been read in this turn (see ee.falcon_ai.tool_guard).
+            # has been read in this turn (see ee.falcon_ai.tool_guard). The
+            # call's arguments count: an evaluation setup that also starts the
+            # run is held, setup alone is not.
             held_back = [
                 bool(
                     exec_info["tool"]
                     and stored_content_before_batch
-                    and changes_data(exec_info["tool"])
+                    and changes_data(exec_info["tool"], exec_info["args"])
                 )
                 for exec_info in tool_executions
             ]

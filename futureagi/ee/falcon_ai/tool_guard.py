@@ -13,7 +13,9 @@ end users of the customer's own application. These rules follow:
 2. Once such a result has entered the conversation in a turn, tools that
    change data are not run for the rest of that turn, apart from tools that
    only create or update data inside the caller's own workspace (marked
-   ``allowed_after_stored_content``). There is no in-chat
+   ``allowed_after_stored_content``). A call to such a tool that sets one of
+   its ``held_when_set`` arguments (an evaluation setup that also starts the
+   run) is held like any other change. There is no in-chat
    approval step yet, so the model is told to describe the change and ask the
    user to send the request again in a new message; the next turn starts
    without stored content and the tool runs as usual, unless something in
@@ -53,8 +55,9 @@ end users of the customer's own application. These rules follow:
    turns is recorded as such and, while the review gate is on, holds tools
    in every later turn (``summary_read_stored_content``).
 
-Tools declare themselves through ``is_read_only``, ``returns_stored_content``
-and ``allowed_after_stored_content`` (see ``ai_tools.base.BaseTool``).
+Tools declare themselves through ``is_read_only``, ``returns_stored_content``,
+``allowed_after_stored_content`` and ``held_when_set`` (see
+``ai_tools.base.BaseTool``).
 """
 
 from __future__ import annotations
@@ -175,11 +178,30 @@ def summary_read_stored_content(conversation: Any) -> bool:
     return isinstance(recorded, str) and recorded == text_sha256(summary)
 
 
-def changes_data(tool: Any) -> bool:
-    """True for a tool that may not run after stored content was read in a turn."""
+def changes_data(tool: Any, args: Any = None) -> bool:
+    """True for a call that may not run after stored content was read in a turn.
+
+    ``args`` are the call's arguments. A read-only tool never counts. A tool
+    not marked ``allowed_after_stored_content`` always counts. A tool marked
+    so counts only for a call that sets one of its ``held_when_set``
+    arguments: present with any value other than None or False ("false", 0
+    and "" count as set). Arguments that are not an object cannot be checked,
+    so for such a tool they count too.
+    """
     if getattr(tool, "is_read_only", False):
         return False
-    return not getattr(tool, "allowed_after_stored_content", False)
+    if not getattr(tool, "allowed_after_stored_content", False):
+        return True
+    held_when_set = tuple(getattr(tool, "held_when_set", ()) or ())
+    if not held_when_set:
+        return False
+    if not isinstance(args, dict):
+        return True
+    for name in held_when_set:
+        value = args.get(name)
+        if value is not None and value is not False:
+            return True
+    return False
 
 
 # Sources that are not tools: content the user's message brings into the turn.
