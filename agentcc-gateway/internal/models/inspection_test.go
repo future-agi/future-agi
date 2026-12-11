@@ -177,6 +177,28 @@ func TestInspectionContextAndPoolDoNotCarryEvidence(t *testing.T) {
 	}
 }
 
+func TestInspectionGuardrailSnapshotRoundTrip(t *testing.T) {
+	var absent *InspectionState
+	absent.SetGuardrailSnapshot("ignored")
+	if absent.GuardrailSnapshot() != nil {
+		t.Fatal("nil inspection state retained a snapshot")
+	}
+
+	first := supportedInspection()
+	second := supportedInspection()
+	if first.GuardrailSnapshot() != nil {
+		t.Fatal("fresh inspection state started with a snapshot")
+	}
+	sentinel := &struct{ rev uint64 }{rev: 7}
+	first.SetGuardrailSnapshot(sentinel)
+	if first.GuardrailSnapshot() != sentinel {
+		t.Fatal("inspection state did not retain its pinned guardrail snapshot")
+	}
+	if second.GuardrailSnapshot() != nil {
+		t.Fatal("separate inspection state inherited another request's snapshot")
+	}
+}
+
 type terminalErrorRecorder struct {
 	*httptest.ResponseRecorder
 	calls int

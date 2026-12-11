@@ -225,6 +225,11 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 				models.WriteError(w, err)
 				return
 			}
+			// Keep the pinned guardrail snapshot on state across preflight's
+			// rc.Release() so the main request judges against the same revision.
+			if rc.GuardrailSnapshot != nil {
+				state.SetGuardrailSnapshot(rc.GuardrailSnapshot)
+			}
 			rc.Release()
 		}
 

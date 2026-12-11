@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -45,12 +46,37 @@ type orgSnapshot struct {
 	checks     map[string]Guardrail // enabled org checks by name; nil value = no implementation
 }
 
-// requestSnapshots is what a request holds in GuardrailSnapshot: the snapshot
-// it took for each org it read, on first use. Most requests read one org; a
-// stored read can also read its principal's.
+// requestSnapshots is what a request holds in GuardrailSnapshot (and pins on
+// InspectionState across HTTP preflight and handler contexts): the snapshot it
+// took for each org it read, on first use. Most requests read one org; a stored
+// read can also read its principal's.
 type requestSnapshots struct {
+	mu    sync.Mutex
 	owner *GuardrailPlugin
 	snaps []*orgSnapshot
+}
+
+func (r *requestSnapshots) get(orgID string) *orgSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.snaps {
+		if s.orgID == orgID {
+			return s
+		}
+	}
+	return nil
+}
+
+func (r *requestSnapshots) put(snap *orgSnapshot) *orgSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.snaps {
+		if s.orgID == snap.orgID {
+			return s
+		}
+	}
+	r.snaps = append(r.snaps, snap)
+	return snap
 }
 
 // How long a snapshot older than its org's config can keep serving.
@@ -264,11 +290,15 @@ func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string
 		return nil
 	}
 	held, _ := rc.GuardrailSnapshot.(*requestSnapshots)
+	if held == nil || held.owner != p {
+		if fromState, ok := rc.Inspection.GuardrailSnapshot().(*requestSnapshots); ok && fromState.owner == p {
+			held = fromState
+			rc.GuardrailSnapshot = held
+		}
+	}
 	if held != nil && held.owner == p {
-		for _, s := range held.snaps {
-			if s.orgID == orgID {
-				return s
-			}
+		if s := held.get(orgID); s != nil {
+			return s
 		}
 	} else {
 		held = &requestSnapshots{owner: p}
@@ -293,8 +323,9 @@ func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string
 			snap = built
 		}
 	}
-	held.snaps = append(held.snaps, snap)
+	snap = held.put(snap)
 	rc.GuardrailSnapshot = held
+	rc.Inspection.SetGuardrailSnapshot(held)
 	return snap
 }
 

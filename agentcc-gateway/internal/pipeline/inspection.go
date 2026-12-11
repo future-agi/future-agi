@@ -29,6 +29,11 @@ func attachInspection(ctx context.Context, rc *models.RequestContext) {
 		// particular, the pooled EndpointType default is not shape evidence.
 		rc.Inspection = models.NewInspectionState(models.InspectionContract{})
 	}
+	if rc.GuardrailSnapshot == nil {
+		if snap := rc.Inspection.GuardrailSnapshot(); snap != nil {
+			rc.GuardrailSnapshot = snap
+		}
+	}
 }
 
 // AdmitSelectedOperation checks the declared operation after authentication and
