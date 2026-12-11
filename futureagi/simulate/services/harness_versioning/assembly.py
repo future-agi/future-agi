@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, TypeGuard
 
 import structlog
 from django.conf import settings
@@ -482,6 +482,82 @@ def _seal(read: Any, seeded: bool, sha256: str) -> Seal | None:
     )
 
 
+_MAX_RL_SERVE_BYTES = 1024 * 1024
+
+
+def valid_published_tools(published_tools: Any) -> TypeGuard[dict[str, Any]]:
+    """Whether ``published_tools`` has the expected dict shape and valid tool entries."""
+    return (
+        isinstance(published_tools, dict)
+        and isinstance(published_tools.get("speech_tool"), str)
+        and isinstance(published_tools.get("tools"), list)
+        and all(
+            isinstance(tool, dict)
+            and isinstance(tool.get("name"), str)
+            and bool(tool["name"])
+            and isinstance(tool.get("description"), str)
+            and isinstance(tool.get("input_schema"), dict)
+            for tool in published_tools["tools"]
+        )
+    )
+
+
+def _sealed_rl_data(
+    sealed: Mapping[str, bytes],
+    *,
+    expected_bundle_digest: str | None = None,
+) -> dict[str, Any] | None:
+    """Parse and validate ``rl-serve.json`` from sealed bytes already in memory.
+
+    Rejects (> 1 MiB, invalid JSON, unsupported version, digest mismatch, or unexpected
+    shape) with a warning log and ``None`` so malformed or stale data falls back to the
+    lazy Redis path rather than breaking builds/locks.
+    """
+    raw = sealed.get("rl-serve.json")
+    if raw is None:
+        return None
+    if len(raw) > _MAX_RL_SERVE_BYTES:
+        logger.warning("rl_serve_rejected", reason="too_large", size=len(raw))
+        return None
+    try:
+        data = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        logger.warning("rl_serve_rejected", reason="invalid_json")
+        return None
+    if not isinstance(data, dict):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    version = data.get("version")
+    if isinstance(version, bool) or version != 1:
+        logger.warning("rl_serve_rejected", reason="invalid_version")
+        return None
+    if expected_bundle_digest is not None:
+        stamped_digest = data.get("bundle_digest")
+        if (
+            not isinstance(stamped_digest, str)
+            or stamped_digest != expected_bundle_digest
+        ):
+            logger.warning("rl_serve_rejected", reason="bundle_digest_mismatch")
+            return None
+    unserved = data.get("unserved")
+    published_tools = data.get("published_tools")
+    if not (
+        isinstance(unserved, dict)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in unserved.items())
+        and valid_published_tools(published_tools)
+    ):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    return {
+        **({"bundle_digest": expected_bundle_digest} if expected_bundle_digest else {}),
+        "unserved": dict(unserved),
+        "published_tools": {
+            "tools": [dict(tool) for tool in published_tools["tools"]],
+            "speech_tool": published_tools["speech_tool"],
+        },
+    }
+
+
 def seed_ready_bundle(
     model: Any,
     *,
@@ -529,6 +605,7 @@ def seed_ready_bundle(
         "size": size,
         "certificate": certificate,
         "certification_files": certification_files(sealed, object_key),
+        "rl_certify_data": _sealed_rl_data(sealed, expected_bundle_digest=digest),
         "warnings": [],
         "error": None,
     }
@@ -2133,6 +2210,7 @@ def fill_bundle(
                 bundle_digest=digest,
                 certificate={**certificate, **({"recast": recast} if recast else {})},
                 certification_files=certification_files(sealed, object_key),
+                rl_certify_data=_sealed_rl_data(sealed, expected_bundle_digest=digest),
                 warnings=certify_warnings(sandbox),
                 built_by_attempt_id=attempt.id,
                 error=None,
