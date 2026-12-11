@@ -82,7 +82,6 @@ from tracer.utils.skill_files_read import (  # noqa: E402
     stored_file_attributes,
 )
 
-
 # ─── Logging ──────────────────────────────────────────────────────────────────
 log = structlog.get_logger("backfill")
 
