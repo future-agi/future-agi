@@ -24,7 +24,9 @@ const backoffDelay = (attempt) =>
  * testId and invokes `onUpdate` whenever a `simulation_update` message
  * arrives.  Auto-reconnects on close with exponential back-off.
  *
- * The access token travels in the subprotocol offer, never in the URL.
+ * The access token travels in the subprotocol offer, never in the URL. The
+ * socket offers this tab's own token from the auth context; after the server
+ * rejects it, the token the REST client stored.
  *
  * Usage:
  *   useSimulationSocket(testId, () => refreshGrid());
@@ -40,6 +42,11 @@ export const useSimulationSocket = (testId, onUpdate) => {
   const mountedRef = useRef(true);
   const connectRef = useRef(null);
   const contextTokenRef = useRef(null);
+  // Whether the server rejected this tab's context token. The REST client
+  // refreshes the token in storage only, so later attempts offer the stored
+  // token; the tab's account entry in the offer lets the server refuse it
+  // (4001) when another tab stored another account's token.
+  const contextTokenRejectedRef = useRef(false);
   const authFailuresRef = useRef(0);
   // Every socket gets an id. A token refresh acts only for the socket whose
   // rejection started it, and only while no newer socket has been opened.
@@ -92,13 +99,15 @@ export const useSimulationSocket = (testId, onUpdate) => {
   );
 
   const connect = useCallback(() => {
-    // The auth context decides whether there is a session. The stored token
-    // is the one the REST client keeps current, so the socket sends that one.
+    // The auth context decides whether there is a session, and its token is
+    // this tab's own: the socket offers it, not the token shared by every tab
+    // in storage, until the server rejects it.
     const contextToken = user?.accessToken;
     if (!contextToken || !testId) return;
     if (contextTokenRef.current !== contextToken) {
       // A new sign-in starts with a full budget of token rejections.
       authFailuresRef.current = 0;
+      contextTokenRejectedRef.current = false;
       contextTokenRef.current = contextToken;
     }
 
@@ -115,7 +124,9 @@ export const useSimulationSocket = (testId, onUpdate) => {
       return;
     }
 
-    const token = getCurrentAccessToken(contextToken);
+    const token = contextTokenRejectedRef.current
+      ? getCurrentAccessToken(contextToken)
+      : contextToken;
     const ws = openAuthenticatedSocket("/ws/simulation-updates/", token, {
       test_id: testId,
     });
@@ -168,6 +179,9 @@ export const useSimulationSocket = (testId, onUpdate) => {
       }
 
       if (event.code === AUTH_REJECTED_CLOSE_CODE) {
+        if (token === contextTokenRef.current) {
+          contextTokenRejectedRef.current = true;
+        }
         authFailuresRef.current += 1;
         if (authFailuresRef.current >= MAX_AUTH_FAILURES) {
           logger.warn("Simulation WebSocket token rejected; not reconnecting");

@@ -264,9 +264,12 @@ export function normalizeConfigurationForLoad(configuration) {
  * because the REST client refreshes storage only. Without any token the
  * socket opens without an offer and the server closes it with 4003.
  *
- * The offer is the protocol name and the bearer token, built by
- * `authProtocols`. The caller's `onClose` turns an auth-fail close into a
- * message via `authFailMessage`.
+ * The offer is the protocol name, the bearer token and the account this tab
+ * shows, built by `authProtocols`. When the stored token belongs to another
+ * account (another tab signed in to it), the server closes with 4001 and
+ * reason "account_switched" instead of running anything as that account. The
+ * caller's `onClose` turns an auth-fail close into a message via
+ * `authFailMessage`.
  */
 export function runPromptOverSocket({
   url,

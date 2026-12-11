@@ -9,8 +9,10 @@ which covers changes made without a notification (bulk updates, other
 processes).
 
 The same notification makes each socket recheck the access token it was opened
-with (see ``SamlSocketGuard``), so ``revalidate_user_sockets`` closes the
-sockets of a session that ended, for example at logout or a password reset.
+with (see ``SamlSocketGuard``), whichever organization it names, so
+``revalidate_user_sockets`` closes the sockets of a session that ended, for
+example at logout or a password reset, and a removal from one organization
+closes the user's sockets in the others once their tokens are retired.
 ``PromptStreamConsumer`` joins the per-user group for that check only.
 """
 
@@ -52,10 +54,13 @@ def user_socket_group(user_id) -> str:
 def close_sockets_for_membership(user_id, organization_id=None) -> None:
     """After commit, close the user's open sockets that lost their organization.
 
-    ``organization_id`` limits the check to sockets bound to that organization;
-    ``None`` asks every socket of the user to revalidate. Each socket re-reads
-    the membership before closing, so a call for a membership that is still
-    active changes nothing. Never raises into the caller.
+    ``organization_id`` limits the membership check to sockets bound to that
+    organization; ``None`` asks every socket of the user to revalidate. Every
+    socket of the user rechecks its access token either way: ending a
+    membership also retires the user's access tokens, and sockets bound to
+    other organizations may hold them. Each socket re-reads the membership and
+    the token before closing, so a call for a membership that is still active
+    changes nothing. Never raises into the caller.
     """
 
     if user_id is None:
@@ -72,8 +77,10 @@ def close_sockets_for_membership(user_id, organization_id=None) -> None:
 def revalidate_user_sockets(user_id) -> None:
     """After commit, ask every open socket of the user to recheck its sign-in.
 
-    A socket whose access token is no longer active closes; the others stay
-    open. Never raises into the caller.
+    A socket whose access token is inactive closes; the others stay open.
+    Logout, password reset, ``clear_user_redis_cache`` and the token
+    management commands call this after the write that retires the tokens.
+    Never raises into the caller.
     """
 
     close_sockets_for_membership(user_id)

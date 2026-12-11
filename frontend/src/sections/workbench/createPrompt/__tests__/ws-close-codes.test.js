@@ -219,11 +219,15 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
       localStorage.setItem("accessToken", "token-b");
     });
 
-    it("offers only the protocol and the stored token, never the tab's account", () => {
+    it("offers the tab's account with the token, so the server can refuse another account's token", () => {
       openRun(undefined);
 
       expect(sockets).toHaveLength(1);
-      expect(sockets[0].protocols).toEqual(["fi.auth.v1", "bearer.token-b"]);
+      expect(sockets[0].protocols).toEqual([
+        "fi.auth.v1",
+        "bearer.token-b",
+        "uid.user-a",
+      ]);
       const url = new URL(sockets[0].url);
       expect(url.searchParams.has("uid")).toBe(false);
       expect(sockets[0].url).not.toContain("user-a");

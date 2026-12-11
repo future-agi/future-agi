@@ -28,6 +28,7 @@ vi.mock("src/utils/logger", () => ({
 }));
 
 import logger from "src/utils/logger";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { useSimulationSocket } from "../use-simulation-socket";
 
 class FakeWebSocket {
@@ -138,6 +139,7 @@ describe("useSimulationSocket", () => {
     globalThis.WebSocket = FakeWebSocket;
     FakeWebSocket.instances = [];
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("rememberMe", "true");
     localStorage.setItem("refreshToken", "refresh-1");
     localStorage.setItem("accessToken", "token-1");
@@ -148,6 +150,7 @@ describe("useSimulationSocket", () => {
     globalThis.WebSocket = originalWebSocket;
     vi.useRealTimers();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("offers the token in the subprotocol, never in the URL, and passes the test id", () => {
@@ -179,19 +182,53 @@ describe("useSimulationSocket", () => {
     expect(sockets()).toHaveLength(0);
   });
 
-  it("reconnects with the token the REST client stored since the last attempt", async () => {
+  it("offers the tab's context token and account even when the stored token differs", async () => {
+    // Another tab signed in to another account and stored its token; this
+    // tab shows account u1.
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
+    localStorage.setItem("accessToken", "token-of-another-account");
     signIn("context-token");
     renderSocket("test-1");
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-1"]);
 
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.context-token",
+      "uid.u1",
+    ]);
+
+    // A drop that is not a rejection reconnects with the same token.
     lastSocket().closeWith(1006);
-    // The REST client refreshed the token while the socket was down.
-    localStorage.setItem("accessToken", "token-2");
     await advance(1000);
+    expect(sockets()).toHaveLength(2);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.context-token",
+      "uid.u1",
+    ]);
+  });
+
+  it("after the server rejects the context token, reconnects with the token the REST client stored", async () => {
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
+    signIn("context-token");
+    renderSocket("test-1");
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.context-token",
+      "uid.u1",
+    ]);
+
+    // The REST client already stored a refreshed token, so no request runs.
+    await act(async () => lastSocket().acceptThenReject());
+    await expectReconnectAfter(1000);
 
     expect(mocks.get).not.toHaveBeenCalled();
-    expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    // The account entry lets the server refuse the stored token if it
+    // belongs to another account than this tab shows.
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-1",
+      "uid.u1",
+    ]);
   });
 
   it("backs off exponentially up to a 30 s cap", async () => {

@@ -152,11 +152,14 @@ def test_falcon_socket_rechecks_membership_after_the_default_interval(
     asyncio.run(run())
 
 
-def test_falcon_socket_for_a_remaining_membership_is_not_closed_for_membership(
-    falcon_environment,
+def test_removal_closes_the_falcon_socket_in_another_organization_at_once(
+    falcon_environment, settings
 ):
     from sockets.tests.test_membership_revalidation import add_membership
 
+    # No client frame is sent after the removal and pushes reuse the last
+    # check for the whole test, so only the removal's notice can close it.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
     org, owner, workspace, _ = create_organization()
     elsewhere, _, elsewhere_workspace, _ = create_organization()
     member = create_member(org, workspace)
@@ -167,15 +170,9 @@ def test_falcon_socket_for_a_remaining_membership_is_not_closed_for_membership(
         try:
             agent_run = await start_agent_run(remaining, falcon_environment)
             await sync_to_async(remove_member)(owner, member)
-            # The membership that ended is in another organization.
-            assert await remaining.receive_nothing(timeout=0.5)
-            assert not agent_run.done()
-            # Removal also retires every access token of the user, as for
-            # HTTP requests, so the next frame closes the socket as signed out
-            # rather than as a membership change. Production does the same on
-            # the next inbound frame, or on pushes once
-            # SOCKET_TOKEN_REVALIDATE_SECONDS has passed since the last check.
-            await remaining.send_json_to({"type": "ping"})
+            # Removal retires every access token of the user, as for HTTP
+            # requests. The socket bound to the organization the user stays
+            # in closes as signed out, not for membership, and its run stops.
             events = await outputs(remaining)
             assert (frames(events), closed(events)) == ([], [4003])
             await wait_until_done(agent_run)
@@ -184,6 +181,46 @@ def test_falcon_socket_for_a_remaining_membership_is_not_closed_for_membership(
             for task in falcon_environment:
                 task.cancel()
             await remaining.disconnect()
+
+    asyncio.run(run())
+
+
+def test_falcon_notice_naming_another_organization_closes_on_a_retired_token(
+    falcon_environment, settings
+):
+    from accounts.models.auth_token import AuthToken
+    from sockets.tests.test_membership_revalidation import (
+        add_membership,
+        notify_membership_changed,
+    )
+
+    # No client frame is sent after the tokens are retired and pushes reuse
+    # the last check for the whole test, so only the notice can close it.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
+    left, _, left_workspace, _ = create_organization()
+    stays, _, stays_workspace, _ = create_organization()
+    member = create_member(left, left_workspace)
+    add_membership(member, stays, stays_workspace)
+
+    def retire_tokens():
+        AuthToken.objects.filter(user=member, is_active=True).update(is_active=False)
+
+    async def run():
+        socket = await open_falcon_socket(member, stays_workspace)
+        try:
+            agent_run = await start_agent_run(socket, falcon_environment)
+            await sync_to_async(retire_tokens)()
+            # The notice names the organization the user left, not this
+            # socket's; leaving it retired the user's tokens.
+            await notify_membership_changed(member, left)
+            events = await outputs(socket)
+            assert (frames(events), closed(events)) == ([], [4003])
+            await wait_until_done(agent_run)
+            assert agent_run.cancelled()
+        finally:
+            for task in falcon_environment:
+                task.cancel()
+            await socket.disconnect()
 
     asyncio.run(run())
 

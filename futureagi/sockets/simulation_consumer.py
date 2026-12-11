@@ -137,19 +137,25 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         return bool(await has_global_workspace_access(self.user, self.organization_id))
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships has changed.
+
+        The access token is rechecked for every notification, whichever
+        organization it names: ending a membership in one organization retires
+        the user's access tokens, which sockets bound to other organizations
+        may hold.
+        """
 
         organization_id = event.get("organization_id")
-        if organization_id is not None and organization_id != self.organization_id:
-            return
         self._guard.expire()
-        if not await self._membership.ensure_member(force=True):
-            if self._membership.closed:
-                await self._stop_subscriber()
-            return
+        # Membership first for this socket's organization: a removal that
+        # retired the user's tokens still closes as a membership change.
+        if organization_id in (None, self.organization_id):
+            if not await self._membership.ensure_member(force=True):
+                if self._membership.closed:
+                    await self._stop_subscriber()
+                return
         # The notification may also mean the sign-in ended (logout, password
-        # reset). Checked after membership: a removal that retired the user's
-        # tokens still closes as a membership change.
+        # reset, or a removal from another organization).
         if not await self._guard.ensure_token_live():
             await self._stop_subscriber()
 

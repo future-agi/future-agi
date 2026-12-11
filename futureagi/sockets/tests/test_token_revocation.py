@@ -7,6 +7,7 @@ and direct token retirement use the ORM.
 """
 
 import asyncio
+import io
 import types
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -15,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 from asgiref.sync import sync_to_async
+from django.core.management import call_command
 from django.db import OperationalError
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -35,12 +37,14 @@ from sockets.simulation_consumer import SimulationUpdateConsumer
 from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     APPLICATION,
     WebsocketCommunicator,
+    add_membership,
     api_client,
     broadcast,
     closed,
     create_member,
     create_organization,
     frames,
+    notify_membership_changed,
     open_direct_socket,
     outputs,
     process_channel_layer,
@@ -55,6 +59,9 @@ TOKEN_CLOSE_CODE = 4003
 # The token could not be checked; clients reconnect with backoff.
 OUTAGE_CLOSE_CODE = 1011
 SAML_CLOSE_CODE = 4001
+# The token belongs to another account than the browser tab shows; clients do
+# not reconnect after it.
+ACCOUNT_SWITCHED_CLOSE_CODE = 4001
 CONNECT = "/ws/connect/"
 SIMULATION = "/ws/simulation-updates/"
 PROMPT_STREAM = "/ws/prompt-stream/"
@@ -225,6 +232,172 @@ def test_idle_prompt_stream_closes_when_its_session_ends():
             await sync_to_async(retire_tokens_and_notify)(member)
             events = await outputs(socket, settle=0.5)
             assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+        finally:
+            await socket.disconnect()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("path", [CONNECT, SIMULATION], ids=["connect", "simulation"])
+def test_notice_naming_another_organization_closes_a_socket_on_a_retired_token(
+    settings, path
+):
+    # No client frame is sent and pushes reuse the connect-time check for the
+    # whole test, so only the notice can close the socket.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
+    left, _, left_workspace, _ = create_organization()
+    stays, _, stays_workspace, _ = create_organization()
+    member = create_member(left, left_workspace)
+    add_membership(member, stays, stays_workspace)
+
+    async def run():
+        token = await sync_to_async(access_token)(member)
+        if path == CONNECT:
+            socket = await open_connect_socket(token, stays)
+        else:
+            socket = await open_with_token(
+                token, SIMULATION, f"test_id={uuid4()}&organization_id={stays.pk}"
+            )
+        try:
+            await sync_to_async(retire_tokens)(member)
+            # The notice names the organization the user left, not this
+            # socket's; leaving it retired the user's tokens.
+            await notify_membership_changed(member, left)
+            events = await outputs(socket, settle=0.5)
+            assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+        finally:
+            await socket.disconnect()
+
+    with patch.object(SimulationUpdateConsumer, "_subscribe_redis", AsyncMock()):
+        asyncio.run(run())
+
+
+async def open_connect_and_prompt_sockets(member, org, workspace):
+    return [
+        await open_connect_socket(await sync_to_async(access_token)(member), org),
+        await open_with_token(
+            await sync_to_async(access_token)(member),
+            PROMPT_STREAM,
+            f"workspace_id={workspace.pk}",
+        ),
+    ]
+
+
+def test_clearing_a_users_sessions_closes_their_open_sockets(settings):
+    # No client frame is sent and pushes reuse the connect-time check for the
+    # whole test, so only the notice can close the sockets.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+
+    def clear_sessions():
+        from accounts.views.workspace_management import clear_user_redis_cache
+
+        assert clear_user_redis_cache(member.pk)
+
+    async def run():
+        sockets = await open_connect_and_prompt_sockets(member, org, workspace)
+        try:
+            # Workspace removal, reactivation and account deletion retire the
+            # user's tokens through this function.
+            await sync_to_async(clear_sessions)()
+            for socket in sockets:
+                events = await outputs(socket, settle=0.5)
+                assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+        finally:
+            await disconnect(*sockets)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("command", ["reset_password", "revoke_unscoped_tokens"])
+def test_token_command_closes_the_sockets_of_the_tokens_it_retires(settings, command):
+    # No client frame is sent and pushes reuse the connect-time check for the
+    # whole test, so only the notice can close the sockets.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+
+    def run_command():
+        if command == "reset_password":
+            options = {"email": member.email, "password": NEW_PASSWORD}
+        else:
+            # Covers every access token issued so far.
+            created_before = timezone.now() + timedelta(seconds=1)
+            options = {"created_before": created_before.isoformat()}
+        call_command(command, stdout=io.StringIO(), **options)
+
+    async def run():
+        sockets = await open_connect_and_prompt_sockets(member, org, workspace)
+        try:
+            await sync_to_async(run_command)()
+            for socket in sockets:
+                events = await outputs(socket, settle=0.5)
+                assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+        finally:
+            await disconnect(*sockets)
+
+    asyncio.run(run())
+
+
+def tab_account(user) -> str:
+    """The third offer: the account the browser tab shows."""
+
+    return "uid." + quote(str(user.pk), safe="")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [CONNECT, PROMPT_STREAM, SIMULATION],
+    ids=["connect", "prompt", "simulation"],
+)
+def test_token_of_another_account_than_the_tab_shows_closes_with_4001(path):
+    org, owner, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    query = {
+        CONNECT: f"organization_id={org.pk}",
+        PROMPT_STREAM: f"workspace_id={workspace.pk}",
+        SIMULATION: f"test_id={uuid4()}&organization_id={org.pk}",
+    }[path]
+
+    async def run():
+        # The stored token is the member's; the tab shows the owner's account.
+        token = await sync_to_async(access_token)(member)
+        socket = WebsocketCommunicator(
+            APPLICATION,
+            f"{path}?{query}",
+            subprotocols=[*offer(token), tab_account(owner)],
+        )
+        # Accepted with the protocol selected, so the browser sees the code.
+        assert await socket.connect(timeout=10) == (True, AUTH_PROTOCOL)
+        try:
+            assert await socket.receive_output(timeout=10) == {
+                "type": "websocket.close",
+                "code": ACCOUNT_SWITCHED_CLOSE_CODE,
+                "reason": "account_switched",
+            }
+        finally:
+            await socket.disconnect()
+
+    with patch.object(SimulationUpdateConsumer, "_subscribe_redis", AsyncMock()):
+        asyncio.run(run())
+
+
+def test_token_of_the_account_the_tab_shows_is_admitted():
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+
+    async def run():
+        token = await sync_to_async(access_token)(member)
+        socket = WebsocketCommunicator(
+            APPLICATION,
+            f"{CONNECT}?organization_id={org.pk}",
+            subprotocols=[*offer(token), tab_account(member)],
+        )
+        assert await socket.connect(timeout=10) == (True, AUTH_PROTOCOL)
+        try:
+            await socket.send_json_to({"type": "ping"})
+            assert await socket.receive_json_from(timeout=10) == {"type": "pong"}
         finally:
             await socket.disconnect()
 
