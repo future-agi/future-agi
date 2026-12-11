@@ -4589,7 +4589,7 @@ def calculate_log_loss(output, expected, **kwargs):
     loss = -sum(
         yt * math.log(max(min(yp, 1 - eps), eps))
         + (1 - yt) * math.log(max(min(1 - yp, 1 - eps), eps))
-        for yt, yp in zip(y_true, y_pred)
+        for yt, yp in zip(y_true, y_pred, strict=True)
     ) / len(y_true)
     score = 1.0 / (1.0 + loss)
     return {"result": score, "reason": f"Log Loss={loss:.4f}, score={score:.4f}"}

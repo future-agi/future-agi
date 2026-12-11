@@ -55,7 +55,7 @@ jobs:
           PROFILE: tuned
           UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
           UV_PYTHON: "3.12.3"
-          SERVICES: test-db test-redis
+          SERVICES: test-db test-redis test-clickhouse
           INCLUDE_TORCH: "false"
         run: |
           date +%s > "$RUNNER_TEMP/backend-setup-start"
@@ -63,6 +63,8 @@ jobs:
 
       - name: Run SDK eval quickstart contract and run_eval regression tests
         working-directory: futureagi
+        env:
+          CH_HTTP_PORT: "18123"
         run: |
           uv run pytest --create-db -q \
             sdk/tests/test_sdk_eval_quickstart_contract.py \
