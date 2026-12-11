@@ -1,6 +1,7 @@
 """File evidence keeps bounded integers, never names or emitter strings."""
 
 import json
+import time
 import uuid
 from contextlib import ExitStack
 from dataclasses import replace
@@ -373,9 +374,113 @@ def test_bulk_checks_write_text_naming_the_namespace_again():
     attributes = json.dumps({"fi.skill.files_read.path": PATHS[0]})
     events = '[{"name": "read", "attributes": ' + attributes + ', "attributes": {}}]'
     assert events_as_sent(events) == '[{"name": "read", "attributes": {}}]'
-    # Text that only mentions the namespace keeps what it reads as.
-    mention = '{"note":"files_read"}'
-    assert nonspan_attributes_as_sent(mention) == json.dumps(json.loads(mention))
+    # Text that only mentions the namespace is kept as sent.
+    quoted = json.dumps(json.dumps({"n": "files_read"}))
+    for mention in ('{"note":"files_read"}', quoted):
+        assert nonspan_attributes_as_sent(mention) is mention
+        assert file_attributes_as_sent(mention) is mention
+    # Text that repeats a key without any evidence keeps what it reads as.
+    assert nonspan_attributes_as_sent('{"a": 1, "a": 2}') == '{"a": 2}'
+
+
+# A key written with a JSON escape: the text never holds the literal mark.
+ESCAPED_KEY = "files\\u005fread"
+ESCAPED_NESTED = (
+    '{"fi": {"skill": {"' + ESCAPED_KEY + '": {"path": "' + PATHS[0] + '"}}}'
+)
+ESCAPED_DOTTED = '{"fi.skill.' + ESCAPED_KEY + '.path": "' + PATHS[0] + '"}'
+
+
+def test_bulk_checks_write_text_with_an_escaped_key_and_a_repeated_key_again():
+    hidden = ESCAPED_NESTED + ', "fi": 1}'
+    assert "files_read" not in hidden
+    assert file_attributes_as_sent(hidden) == '{"fi": 1}'
+    assert nonspan_attributes_as_sent(hidden) == '{"fi": 1}'
+    assert events_as_sent([{"attributes": hidden}]) == [{"attributes": '{"fi": 1}'}]
+    head = '[{"name": "read", "attributes": '
+    events = head + ESCAPED_DOTTED + ', "attributes": {}}]'
+    assert events_as_sent(events) == '[{"name": "read", "attributes": {}}]'
+    nested = json.dumps([{"name": "read", "attributes": hidden}])
+    cleaned = [{"name": "read", "attributes": '{"fi": 1}'}]
+    assert events_as_sent(nested) == json.dumps(cleaned)
+    legacy = {"eval_attributes": hidden}
+    assert file_attributes_as_sent(legacy) == {"eval_attributes": '{"fi": 1}'}
+
+
+def _encoded_again(segment):
+    """*segment* as it is written one more layer of JSON text down."""
+    return json.dumps(segment)[1:-1]
+
+
+# The mark's first letter escaped by a layer whose own "u", or whose own
+# backslash, is escaped by the layer above; then encoded up to twice more.
+ESCAPED_ESCAPES = [
+    segment
+    for first in ("\\\\\\u00750066iles_read", "\\u005cu0066iles_read")
+    for segment in (first, _encoded_again(first), _encoded_again(_encoded_again(first)))
+]
+
+
+def _dotted_with(segment):
+    return '{"fi.skill.' + segment + '.path": "' + PATHS[0] + '"}'
+
+
+# Text that does not read as its container and names the namespace with a
+# JSON escape: cut short, or encoded more times than the checks decode.
+ESCAPED_UNREAD = [
+    ESCAPED_NESTED[:-3],
+    ESCAPED_DOTTED[:-2],
+    json.dumps(json.dumps(ESCAPED_DOTTED)),
+    json.dumps(json.dumps(json.dumps(ESCAPED_DOTTED))),
+    "[" + ESCAPED_DOTTED,
+    *(_dotted_with(segment)[:-2] for segment in ESCAPED_ESCAPES),
+    *(json.dumps(json.dumps(_dotted_with(segment))) for segment in ESCAPED_ESCAPES),
+]
+
+
+@pytest.mark.parametrize("value", ESCAPED_UNREAD)
+def test_bulk_checks_store_unread_text_with_an_escaped_key_empty(value):
+    assert file_attributes_as_sent(value) == {}
+    assert nonspan_attributes_as_sent(value) == {}
+    assert file_attributes_as_sent({"eval_attributes": value}) == {
+        "eval_attributes": {}
+    }
+    assert events_as_sent(value) == []
+    events = [{"name": "read", "attributes": value}]
+    assert events_as_sent(events) == [{"name": "read", "attributes": {}}]
+    assert events_as_sent('[{"name": "read", "attributes": ' + value) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '{"kept": "val\\u0041',
+        '{"kept": "files\\u005fre',
+        json.dumps(json.dumps('{"kept": "fi\\u005fle')),
+        '{"kept": "C:\\\\dir\\\\file',
+        '{"kept": "ends with a backslash\\',
+    ],
+)
+def test_unread_text_without_the_mark_is_kept_whatever_its_escapes(value):
+    assert nonspan_attributes_as_sent(value) is value
+    assert file_attributes_as_sent(value) is value
+    assert events_as_sent(value) is value
+
+
+def test_a_long_backslash_run_is_checked_in_bounded_time():
+    """Each pass over unread text is linear, and the passes are bounded: text
+    still holding escapes after them, or too long to resolve, is stored empty."""
+    run = "\\" * 200_000
+    values = [
+        '{"kept": "' + run + "x",
+        '{"kept": "' + run + "u",
+        '{"kept": "\\n' + "x" * (1 << 20),
+    ]
+    started = time.perf_counter()
+    for value in values:
+        assert nonspan_attributes_as_sent(value) == {}
+        assert events_as_sent(value) == []
+    assert time.perf_counter() - started < 10
 
 
 def test_bulk_checks_keep_text_as_text_when_evidence_goes():

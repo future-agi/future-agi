@@ -1743,6 +1743,125 @@ def test_unreadable_text_naming_file_evidence_is_stored_empty(
     assert span.span_events == kept
 
 
+# The reserved key written with a JSON escape, so no text below holds the mark.
+ESCAPED_DOTTED_KEY = '"fi.skill.files\\u005fread.path"'
+ESCAPED_REPEATED = (
+    '{"fi": {"skill": {"files\\u005fread": {"path": "' + FILE_PATH + '"}}}, "fi": 1}'
+)
+ESCAPED_CUT_SHORT = "{" + ESCAPED_DOTTED_KEY + ': "' + FILE_PATH
+ESCAPED_OVER_ENCODED = json.dumps(
+    json.dumps("{" + ESCAPED_DOTTED_KEY + ': "' + FILE_PATH + '"}')
+)
+# The mark's first letter escaped two layers down, with that escape's own "u"
+# escaped by the layer above it.
+ESCAPED_ESCAPE_KEY = '"fi.skill.\\\\\\u00750066iles_read.path"'
+ESCAPED_ESCAPE_CUT_SHORT = "{" + ESCAPED_ESCAPE_KEY + ': "' + FILE_PATH
+ESCAPED_ESCAPE_OVER_ENCODED = json.dumps(
+    json.dumps("{" + ESCAPED_ESCAPE_KEY + ': "' + FILE_PATH + '"}')
+)
+EVENT_HEAD = '[{"name": "read", "attributes": '
+
+
+@pytest.mark.parametrize(
+    "attributes,events,kept_attributes,kept_events",
+    [
+        (
+            ESCAPED_REPEATED,
+            [{"name": "read", "attributes": ESCAPED_REPEATED}],
+            '{"fi": 1}',
+            [{"name": "read", "attributes": '{"fi": 1}'}],
+        ),
+        (ESCAPED_CUT_SHORT, EVENT_HEAD + ESCAPED_CUT_SHORT, {}, []),
+        (
+            ESCAPED_CUT_SHORT,
+            [{"name": "read", "attributes": ESCAPED_CUT_SHORT}],
+            {},
+            [{"name": "read", "attributes": {}}],
+        ),
+        (
+            ESCAPED_OVER_ENCODED,
+            [{"name": "read", "attributes": ESCAPED_OVER_ENCODED}],
+            {},
+            [{"name": "read", "attributes": {}}],
+        ),
+        (ESCAPED_OVER_ENCODED, ESCAPED_OVER_ENCODED, {}, []),
+        (ESCAPED_ESCAPE_CUT_SHORT, EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT, {}, []),
+        (
+            ESCAPED_ESCAPE_OVER_ENCODED,
+            [{"name": "read", "attributes": ESCAPED_ESCAPE_OVER_ENCODED}],
+            {},
+            [{"name": "read", "attributes": {}}],
+        ),
+    ],
+)
+def test_an_escaped_file_evidence_key_is_not_stored_when_not_redacting(
+    auth_client, project, trace, attributes, events, kept_attributes, kept_events
+):
+    """A reserved key written with a JSON escape is found as the plain key is:
+    repeated-key copies are written out, and text that does not read as its
+    container is stored empty. The project keeps everything else as sent."""
+    _redaction(project, False)
+    sent = {
+        **_span(project, trace, "bulk-pii-escaped"),
+        "span_attributes": attributes,
+        "span_events": events,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-escaped")
+    assert span.span_attributes == kept_attributes
+    assert span.span_events == kept_events
+    assert FILE_PATH not in _stored_text(span)
+
+
+def test_a_doubly_escaped_file_evidence_key_is_not_stored_when_redacting(
+    auth_client, project, trace
+):
+    """Text that does not read as its container is checked before the scrub,
+    so a project that redacts stores it empty as one that does not."""
+    _redaction(project, True)
+    sent = {
+        **_span(project, trace, "bulk-pii-escaped-escape"),
+        "span_attributes": ESCAPED_ESCAPE_CUT_SHORT,
+        "span_events": EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-escaped-escape")
+    assert span.span_attributes == {}
+    assert span.span_events == []
+    assert FILE_PATH not in _stored_text(span)
+
+
+def test_a_text_eval_attributes_in_span_attributes_is_cleaned_then_redacted(
+    auth_client, project, trace
+):
+    """File evidence goes from text held in a dict's eval_attributes, and a
+    value under a content key inside that text is redacted."""
+    _redaction(project, True)
+    inner = json.dumps({"input.value": f"to {EMAIL}", **FILE_EVIDENCE})
+    sent = {
+        **_span(project, trace, "bulk-pii-eval-text"),
+        "span_attributes": {"llm.model_name": "gpt-4o", "eval_attributes": inner},
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-eval-text")
+    stored = _stored_text(span)
+    assert FILE_PATH not in stored
+    assert EMAIL not in stored
+    assert span.span_attributes["llm.model_name"] == "gpt-4o"
+    assert json.loads(span.span_attributes["eval_attributes"]) == {
+        "input.value": f"to {EMAIL_TOKEN}"
+    }
+
+
 def _keyed_events(value, extra):
     """One event with *value* as a key of the event and of its attributes."""
     return [{"name": "read", value: "key", "attributes": {value: "key", **extra}}]
@@ -1802,6 +1921,55 @@ def test_rest_span_unreadable_events_naming_file_evidence_are_stored_empty(
 
     assert response.status_code == 201, response.content
     assert _stored("rest-cut-short-events").span_events == []
+
+
+@pytest.mark.parametrize(
+    "events,kept",
+    [
+        (
+            [{"name": "read", "attributes": ESCAPED_REPEATED}],
+            [{"name": "read", "attributes": '{"fi": 1}'}],
+        ),
+        (EVENT_HEAD + ESCAPED_CUT_SHORT, []),
+        (
+            [{"name": "read", "attributes": ESCAPED_CUT_SHORT}],
+            [{"name": "read", "attributes": {}}],
+        ),
+        (
+            [{"name": "read", "attributes": ESCAPED_OVER_ENCODED}],
+            [{"name": "read", "attributes": {}}],
+        ),
+        (ESCAPED_OVER_ENCODED, []),
+        (EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT, []),
+        (
+            [{"name": "read", "attributes": ESCAPED_ESCAPE_CUT_SHORT}],
+            [{"name": "read", "attributes": {}}],
+        ),
+        (ESCAPED_ESCAPE_OVER_ENCODED, []),
+    ],
+)
+def test_rest_span_events_with_an_escaped_file_evidence_key_are_not_stored(
+    trace_write_client, project, trace, events, kept
+):
+    """The single-span create checks events as bulk does: a reserved key written
+    with a JSON escape is found in repeated-key, cut-short and over-encoded
+    text, on a project that keeps everything else as sent."""
+    _redaction(project, False)
+    sent = {
+        "id": "rest-escaped-events",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": events,
+    }
+
+    response = trace_write_client.post("/tracer/observation-span/", sent, format="json")
+
+    assert response.status_code == 201, response.content
+    span = _stored("rest-escaped-events")
+    assert span.span_events == kept
+    assert FILE_PATH not in _stored_text(span)
 
 
 # A content key nested in an attribute's value, with this many dicts on the way;
