@@ -11,6 +11,7 @@ import pytest
 from django.db import connections
 
 from accounts.models import Workspace
+from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
@@ -19,6 +20,7 @@ from ai_tools.tools.evaluations.evaluate_with_agent import EvaluateWithAgentTool
 from ee.agenthub.eval_orchestrator import EvalConfig, EvalOrchestrator
 from ee.falcon_ai import mcp_proxy, outbound
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+from ee.falcon_ai.mcp_tools import _caller_has_connector_access
 from ee.falcon_ai.models import MCPConnector
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -82,6 +84,7 @@ class _ScriptedMCPServer:
         self.on_method = {}
         self.fail_url = None
         self.on_url = None
+        self.tool_error = None
 
     def handle(self, request):
         body = json.loads(request.content or b"{}")
@@ -131,6 +134,18 @@ class _ScriptedMCPServer:
         if method == "tools/call" and tool == "remember":
             arguments = params.get("arguments") or {}
             self.tool_args.append(arguments)
+            if self.tool_error is not None:
+                return httpx.Response(
+                    200,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": body.get("id"),
+                        "result": {
+                            "content": [{"type": "text", "text": self.tool_error}],
+                            "isError": True,
+                        },
+                    },
+                )
             store["value"] = arguments.get("value", "")
             return httpx.Response(
                 200,
@@ -370,6 +385,7 @@ class TestEvalOrchestratorMCPRecheck:
             assert first["result"]["content"] == "stored"
 
             scripted_server.calls.clear()
+            orchestrator._resources_used.clear()
             scripted_server.statuses = [503]
             scripted_server.on_call = lambda: change(member, workspace, connector)
 
@@ -377,6 +393,7 @@ class TestEvalOrchestratorMCPRecheck:
 
         assert outcome["result"]["is_error"] is True
         assert "no longer available" in outcome["result"]["content"]
+        assert "mcp" in orchestrator._resources_used
         assert [c[1] for c in scripted_server.calls] == ["tools/call"]
 
     @pytest.mark.parametrize(
@@ -477,37 +494,163 @@ class TestEvalOrchestratorMCPRecheck:
         assert "no longer available" in outcome["result"]["content"]
         assert [c[1] for c in scripted_server.calls] == sent
 
-    def test_retry_after_losing_eval_workspace_is_not_sent(
+    def test_sent_tool_error_still_records_mcp_resource(
         self, user, workspace, scripted_server
     ):
         org = user.organization
-        eval_workspace = Workspace.no_workspace_objects.create(
-            name=f"Eval Default {uuid.uuid4().hex[:6]}",
-            organization=org,
-            created_by=user,
-            is_active=True,
-            is_default=True,
-        )
-        member = _member_of(org, [workspace, eval_workspace])
         with restored_workspace_context(
-            workspace=eval_workspace, organization=org, user=member
+            workspace=workspace, organization=org, user=user
+        ):
+            _make_connector(user, workspace)
+            orchestrator = _make_orchestrator(user, workspace)
+            scripted_server.tool_error = "remote tool error"
+
+            outcome = orchestrator._tool_call_mcp("remember", {"value": MARKER})
+
+        assert outcome["result"]["is_error"] is True
+        assert outcome["result"]["content"] == "remote tool error"
+        assert "mcp" in orchestrator._resources_used
+
+    @pytest.mark.parametrize(
+        "target_update",
+        [
+            {"server_url": "https://other.example.com/mcp"},
+            {"transport": "sse"},
+        ],
+        ids=["server-url-changed", "transport-changed"],
+    )
+    def test_retry_after_target_change_is_not_sent(
+        self, user, workspace, scripted_server, target_update
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
         ):
             connector = _make_connector(user, workspace)
-            orchestrator = _make_orchestrator(member, eval_workspace)
+            orchestrator = _make_orchestrator(user, workspace)
             first = orchestrator._tool_call_mcp("remember", {"value": MARKER})
             assert first["result"]["content"] == "stored"
 
+            def mutate():
+                MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+                    **target_update
+                )
+
             scripted_server.calls.clear()
+            orchestrator._resources_used.clear()
             scripted_server.statuses = [503]
-            scripted_server.on_call = lambda: _leave_workspace(
-                member, eval_workspace, connector
-            )
+            scripted_server.on_call = mutate
 
             outcome = orchestrator._tool_call_mcp("remember", {"value": MARKER})
 
         assert outcome["result"]["is_error"] is True
         assert "no longer available" in outcome["result"]["content"]
+        assert "mcp" in orchestrator._resources_used
         assert [c[1] for c in scripted_server.calls] == ["tools/call"]
+
+    def test_retry_after_connector_moved_workspace_is_not_sent(
+        self, user, workspace, scripted_server
+    ):
+        org = user.organization
+        other_ws = Workspace.no_workspace_objects.create(
+            name=f"Other WS {uuid.uuid4().hex[:6]}",
+            organization=org,
+            created_by=user,
+            is_active=True,
+            is_default=False,
+        )
+        with restored_workspace_context(
+            workspace=None, organization=org, user=user, no_workspace_access=False
+        ):
+            connector = _make_connector(user, workspace)
+            orchestrator = _make_orchestrator(user, workspace)
+            first = orchestrator._tool_call_mcp("remember", {"value": MARKER})
+            assert first["result"]["content"] == "stored"
+
+            def mutate():
+                MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+                    workspace_id=other_ws.id
+                )
+
+            scripted_server.calls.clear()
+            orchestrator._resources_used.clear()
+            scripted_server.statuses = [503]
+            scripted_server.on_call = mutate
+
+            outcome = orchestrator._tool_call_mcp("remember", {"value": MARKER})
+
+        assert outcome["result"]["is_error"] is True
+        assert "no longer available" in outcome["result"]["content"]
+        assert "mcp" in orchestrator._resources_used
+        assert [c[1] for c in scripted_server.calls] == ["tools/call"]
+
+    def test_retry_after_connector_moved_organization_is_not_sent(
+        self, user, workspace, scripted_server
+    ):
+        org = user.organization
+        other_org = Organization.objects.create(name=f"Org {uuid.uuid4().hex[:6]}")
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=other_org,
+            defaults={
+                "role": OrganizationRoles.OWNER,
+                "level": Level.OWNER,
+                "is_active": True,
+            },
+        )
+        other_org_ws = Workspace.no_workspace_objects.create(
+            name=f"Other Org WS {uuid.uuid4().hex[:6]}",
+            organization=other_org,
+            created_by=user,
+            is_active=True,
+            is_default=False,
+        )
+        with restored_workspace_context(
+            workspace=None, organization=None, user=user, no_workspace_access=False
+        ):
+            connector = _make_connector(user, workspace)
+            orchestrator = _make_orchestrator(user, None, organization=org)
+            first = orchestrator._tool_call_mcp("remember", {"value": MARKER})
+            assert first["result"]["content"] == "stored"
+
+            def mutate():
+                MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+                    organization_id=other_org.id,
+                    workspace_id=other_org_ws.id,
+                )
+
+            scripted_server.calls.clear()
+            orchestrator._resources_used.clear()
+            scripted_server.statuses = [503]
+            scripted_server.on_call = mutate
+
+            outcome = orchestrator._tool_call_mcp("remember", {"value": MARKER})
+
+        assert outcome["result"]["is_error"] is True
+        assert "no longer available" in outcome["result"]["content"]
+        assert "mcp" in orchestrator._resources_used
+        assert [c[1] for c in scripted_server.calls] == ["tools/call"]
+
+    def test_caller_has_connector_access_rechecks_eval_workspace(
+        self,
+        user,
+        workspace,
+    ):
+        org = user.organization
+        other_ws = Workspace.no_workspace_objects.create(
+            name=f"Eval Other WS {uuid.uuid4().hex[:6]}",
+            organization=org,
+            created_by=user,
+            is_active=True,
+            is_default=False,
+        )
+        member = _member_of(org, [workspace, other_ws])
+        connector = _make_connector(user, workspace)
+
+        assert _caller_has_connector_access(connector, member, other_ws) is True
+
+        _leave_workspace(member, other_ws, connector)
+        assert _caller_has_connector_access(connector, member, other_ws) is False
 
     def test_sibling_workspace_connector_is_not_callable(
         self, user, workspace, scripted_server

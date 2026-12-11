@@ -1184,21 +1184,24 @@ class EvalOrchestrator:
             connector_id = connector.id
             connector_org_id = connector.organization_id
             expected_target = (connector.server_url, connector.transport)
+            sent = False
 
             def before_send() -> None:
+                nonlocal sent
                 self._check_mcp_attempt(
                     connector_id,
                     connector_org_id,
                     tool_name,
                     expected_target,
                 )
+                sent = True
 
             proxy = MCPConnectorProxy()
             result = proxy.execute_tool_sync(
                 connector, tool_name, params, before_send=before_send
             )
 
-            if not result.get("is_error") and "mcp" not in self._resources_used:
+            if sent and "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:
