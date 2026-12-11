@@ -66,7 +66,6 @@ from tfc.utils.api_errors import (
 from tfc.utils.base_viewset import NO_WORKSPACE_ACCESS
 from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing callers)
     _PRIVATE_IPV4_NETWORKS,
-    _parse_client_ip,
     get_client_ip,
 )
 from tfc.utils.error_codes import get_error_message

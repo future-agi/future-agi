@@ -1,4 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type EpochSocketEvent,
+  useEpochSocket,
+} from "src/hooks/useEpochSocket";
 
 import type {
   AgentFixAttemptVerdictApi,
@@ -14,7 +19,12 @@ import {
 } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
 
-import { FIX_LIVE_STATES, FIX_POLL_MS, OUR_FAILURES } from "./fixRuns";
+import {
+  FIX_LIVE_STATES,
+  FIX_POLL_DISCONNECTED_MS,
+  FIX_POLL_FALLBACK_MS,
+  OUR_FAILURES,
+} from "./fixRuns";
 
 // An Epoch as the attempt reads take it: its list read and its detail read both fit.
 type AttemptFix = Pick<AgentFixRunApi, "id" | "state" | "request">;
@@ -125,18 +135,43 @@ export function useAttemptVerdict(
   fix: AttemptFix | null | undefined,
   { enabled }: { enabled: boolean },
 ): AttemptVerdictRead {
+  const queryClient = useQueryClient();
   const fixId = fix?.id;
+  const isEnabled = enabled && isOutsideAttempt(fix);
+  const [socketWanted, setSocketWanted] = useState(false);
+
+  const { connected } = useEpochSocket({
+    enabled: Boolean(fixId && isEnabled && socketWanted),
+    onEvent: (msg: EpochSocketEvent) => {
+      if (!fixId) return;
+      if (
+        msg.type === "reconnected" ||
+        (msg.type === "epoch_update" &&
+          String(msg.data.fix_run_id) === String(fixId))
+      ) {
+        queryClient.invalidateQueries({ queryKey: attemptVerdictKey(fixId) });
+      }
+    },
+  });
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: attemptVerdictKey(fixId),
     // Only enabled with an id (an outside attempt is a stored Epoch).
     queryFn: () => getAttemptVerdict(fixId as string),
-    enabled: enabled && isOutsideAttempt(fix),
+    enabled: isEnabled,
     refetchInterval: (query) =>
       FIX_LIVE_STATES.has(query.state.data?.state ?? fix?.state ?? "")
-        ? FIX_POLL_MS
+        ? connected
+          ? FIX_POLL_FALLBACK_MS
+          : FIX_POLL_DISCONNECTED_MS
         : false,
     meta: { errorHandled: true },
   });
+  const liveVerdict =
+    isEnabled && FIX_LIVE_STATES.has(data?.state ?? fix?.state ?? "");
+  useEffect(() => {
+    setSocketWanted(liveVerdict);
+  }, [liveVerdict]);
   return { verdict: data, isLoading, error, refetch };
 }
 

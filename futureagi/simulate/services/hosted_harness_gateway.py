@@ -4090,7 +4090,12 @@ def _with_package_install_egress(
 # Launch failures of the bundle cache and of the agent's package install egress, recorded
 # against the environment-validation stage.
 _BUNDLE_CACHE_FAILURES = frozenset(
-    {"bundle_cache_miss_egress", "assembly_unavailable", "agent_install_egress"}
+    {
+        "bundle_cache_miss_egress",
+        "assembly_unavailable",
+        "agent_install_egress",
+        "authoring_runtime_validation_failed",
+    }
 )
 
 
@@ -4098,13 +4103,15 @@ def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | 
     """The run's assembly plan, or the typed failure its launch records.
 
     A run pinned to the environment's default pair falls back to today's path when it
-    cannot be assembled; any other pin has no such path. A storage outage is raised, so
-    the launch is retried.
+    cannot be assembled; any other pin has no such path. A storage outage or active
+    sibling certification wait is raised so launch retries or defers without a sandbox.
     """
     from simulate.services.harness_versioning import assembly as bundle_cache
 
     try:
         return bundle_cache.prepare_launch(job), None
+    except bundle_cache.CertifyWaitRequired:
+        raise
     except Exception as exc:
         if bundle_cache.is_transient(exc):
             raise
@@ -4115,7 +4122,7 @@ def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | 
                 exc_info=True,
             )
             return None, None
-        if isinstance(exc, HostedHarnessError) and exc.code == "assembly_unavailable":
+        if isinstance(exc, HostedHarnessError) and exc.code in _BUNDLE_CACHE_FAILURES:
             logger.warning("could not assemble run=%s: %s", job.id, exc.message)
             return None, exc
         logger.exception("could not assemble run=%s", job.id)
@@ -4636,6 +4643,19 @@ class HostedHarnessGateway:
         self, job: HostedHarnessJob, *, endpoint_base_url: str
     ) -> HostedHarnessAttempt:
         from simulate.services.harness_versioning import assembly as bundle_cache
+
+        try:
+            return self._launch(job, endpoint_base_url=endpoint_base_url)
+        except bundle_cache.CertifyWaitRequired:
+            raise
+        except Exception:
+            bundle_cache.release_certify_claim_best_effort(job)
+            raise
+
+    def _launch(
+        self, job: HostedHarnessJob, *, endpoint_base_url: str
+    ) -> HostedHarnessAttempt:
+        from simulate.services.harness_versioning import assembly as bundle_cache
         from simulate.services.harness_versioning.validation import (
             certify_only,
             check_deadline,
@@ -4678,12 +4698,27 @@ class HostedHarnessGateway:
             # Certified meanwhile, by a run or another validation: nothing to launch.
             return self._complete_without_sandbox(job, endpoint_base_url)
         reviewed = reviewed_builds.launch_material(job)
+        if not provided_bundle and not reviewed:
+            certify_wait = bundle_cache.peek_certify_wait(job)
+            if certify_wait is not None:
+                raise certify_wait
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (
             (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
         )
+        if (
+            validation
+            and not provided_bundle
+            and not only_reading
+            and assembly_error is None
+            and assembled is not None
+            and assembled.hit
+            and bundle_cache.assembled_bundle_ready(job)
+        ):
+            # Certified while waiting or racing: complete without starting a sandbox.
+            return self._complete_without_sandbox(job, endpoint_base_url)
         if (
             validation
             and not provided_bundle
@@ -5149,7 +5184,12 @@ class HostedHarnessGateway:
             )
             if not self._record_created_sandbox(attempt, sandbox):
                 # A Stop landed (or the job settled) while the sandbox was created.
+                bundle_cache.release_certify_claim_best_effort(job)
                 return self._end_stopped_launch(attempt, sandbox)
+            if certify and not provided_bundle:
+                # Refresh the certification lease after sandbox creation so a slow create
+                # cannot let the claim expire before uploads and the first poll complete.
+                bundle_cache.renew_certify_claim(job)
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -5641,12 +5681,16 @@ class HostedHarnessGateway:
                 _ask_harness_to_design(job, attempt, endpoint_base_url)
             elif customization is not None:
                 _ask_harness_to_customize(job, attempt, endpoint_base_url)
+            if certify and not provided_bundle:
+                bundle_cache.renew_certify_claim(job)
             return attempt
         except LaunchStopped:
             # A Stop landed (or the job settled) during the uploads, before the guest
             # started: the launch ends as one stopped during creation does.
+            bundle_cache.release_certify_claim_best_effort(job)
             return self._end_stopped_launch(attempt, sandbox)
         except Exception as exc:
+            bundle_cache.release_certify_claim_best_effort(job)
             provider_status_code = getattr(exc, "status_code", None)
             provider_reason = None
             provider_message = str(exc).lower()
@@ -6944,13 +6988,15 @@ class HostedHarnessGateway:
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
-        if (
-            bundle_cache.wants_fill(job, attempt.attempt_number)
-            and isinstance(bundle, dict)
-            and _json("/work/runtime-validation.json") is not None
-        ):
-            bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
-            job.refresh_from_db(fields=["payload"])
+        if bundle_cache.wants_fill(job, attempt.attempt_number):
+            if (
+                isinstance(bundle, dict)
+                and _json("/work/runtime-validation.json") is not None
+            ):
+                bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
+                job.refresh_from_db(fields=["payload"])
+            else:
+                bundle_cache.renew_certify_claim(job)
         authoring_complete = (
             isinstance(bundle, dict)
             and isinstance(scenarios, list)
@@ -7407,8 +7453,10 @@ class HostedHarnessGateway:
             record_confirmation,
             stop_pending,
         )
+        from simulate.services.harness_versioning import assembly as bundle_cache
 
         job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+        bundle_cache.release_certify_claim_best_effort(job)
         if not hang_up_failed:
             confirm_cancel(job)
         elif stop_pending(job):
@@ -8748,6 +8796,8 @@ class HostedHarnessGateway:
         retry_pending: bool = False,
         after_provider_cleanup: Callable[[], Any] | None = None,
     ) -> HostedHarnessJob:
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
         try:
             sandbox = self.client.get(
                 str(attempt.provider_ref),
@@ -8785,6 +8835,11 @@ class HostedHarnessGateway:
                 "deleted_at": timezone.now().isoformat(),
             },
         )
+        if (
+            attempt.state != HostedHarnessAttempt.State.SUPERSEDED
+            and attempt.attempt_number >= job.current_attempt_number
+        ):
+            bundle_cache.release_certify_claim_best_effort(job)
         self._cleanup_conversation_runtime(job)
         return job
 

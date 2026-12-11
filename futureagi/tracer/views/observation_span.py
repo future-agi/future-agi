@@ -2018,8 +2018,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         return self._gm.bad_request("cost must be a finite number")
                     if not math.isfinite(reported_cost):
                         return self._gm.bad_request("cost must be a finite number")
-                    observation_span["cost"] = reported_cost
-                    continue
+                    # A negative amount is dropped, as on the OTLP path, and the
+                    # estimate below is used instead.
+                    if reported_cost >= 0:
+                        observation_span["cost"] = reported_cost
+                        continue
 
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0

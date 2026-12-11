@@ -4,6 +4,7 @@ test_agent_fix_sandbox.py."""
 
 import asyncio
 import uuid
+from datetime import timedelta
 
 import pytest
 from temporalio import activity, workflow
@@ -445,3 +446,161 @@ async def test_a_fix_started_before_its_first_step_existed_replays_unchanged(
     assert (await replay(AgentFixWorkflow)).replay_failure is None
     # Without the guard, the same history would not replay.
     assert (await replay(_Unguarded)).replay_failure is not None
+
+
+@pytest.mark.asyncio
+async def test_admit_signal_wakes_waiting_drive_workflow_without_fallback_wait(
+    temporal_test_server_options,
+):
+    activities = FakeActivities(
+        launches=[AgentFixLaunch(observation=Observation.WAITING), _started()],
+        watches=[Observation.ENDED],
+    )
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[AgentFixWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                AgentFixWorkflow.run,
+                AgentFixInput(fix_run_id="fix-1"),
+                id=f"agent-fix-test-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            while activities.launch_calls < 1:
+                await asyncio.sleep(0.01)
+            await handle.signal(AgentFixWorkflow.admit)
+            result = await handle.result()
+
+    assert result.observation == Observation.ENDED
+    assert activities.launch_calls == 2
+    assert activities.watched == ["engine-1"]
+
+
+@pytest.mark.asyncio
+async def test_admit_signal_wakes_waiting_variations_workflow(
+    temporal_test_server_options,
+):
+    activities = FakeActivities(
+        launches=[_started()],
+        watches=[Observation.ENDED],
+        variations=[VariationsStep.WAITING, VariationsStep.DONE],
+    )
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[AgentFixWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                AgentFixWorkflow.run,
+                AgentFixInput(fix_run_id="fix-1"),
+                id=f"agent-fix-test-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            while activities.variation_looks < 1:
+                await asyncio.sleep(0.01)
+            await handle.signal(AgentFixWorkflow.admit)
+            result = await handle.result()
+
+    assert result.observation == Observation.ENDED
+    assert activities.variation_looks == 2
+    assert activities.launch_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_admit_signal_arriving_before_wait_consumes_flag_immediately(
+    temporal_test_server_options,
+):
+    class SlowWaitLaunchActivities(FakeActivities):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.in_launch = asyncio.Event()
+            self.release_launch = asyncio.Event()
+
+        @activity.defn(name="launch_agent_fix_sandbox")
+        async def launch(self, _input: AgentFixInput) -> AgentFixLaunch:
+            if self.launch_calls == 0:
+                self.in_launch.set()
+                await self.release_launch.wait()
+            return await super().launch(_input)
+
+    activities = SlowWaitLaunchActivities(
+        launches=[AgentFixLaunch(observation=Observation.WAITING), _started()],
+        watches=[Observation.ENDED],
+    )
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[AgentFixWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                AgentFixWorkflow.run,
+                AgentFixInput(fix_run_id="fix-1"),
+                id=f"agent-fix-test-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            await activities.in_launch.wait()
+            await handle.signal(AgentFixWorkflow.admit)
+            activities.release_launch.set()
+            result = await handle.result()
+
+    assert result.observation == Observation.ENDED
+    assert activities.launch_calls == 2
+
+
+@workflow.defn(name="AgentFixWorkflow")
+class _BeforeAdmissionSignal(AgentFixWorkflow):
+    @workflow.run
+    async def run(self, input: AgentFixInput) -> AgentFixOutput:
+        return await super().run(input)
+
+    async def _wait_for_slot(self) -> None:
+        await self._wait(timedelta(minutes=1))
+
+
+@pytest.mark.asyncio
+async def test_pre_admission_signal_waiting_history_replays_cleanly(
+    temporal_test_server_options,
+):
+    activities = FakeActivities(
+        launches=[AgentFixLaunch(observation=Observation.WAITING), _started()],
+        watches=[Observation.ENDED],
+    )
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_BeforeAdmissionSignal],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                _BeforeAdmissionSignal.run,
+                AgentFixInput(fix_run_id="fix-1"),
+                id=f"agent-fix-test-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            await handle.result()
+        history = await handle.fetch_history()
+
+    result = await Replayer(
+        workflows=[AgentFixWorkflow], workflow_runner=UnsandboxedWorkflowRunner()
+    ).replay_workflow(history, raise_on_replay_failure=False)
+    assert result.replay_failure is None
