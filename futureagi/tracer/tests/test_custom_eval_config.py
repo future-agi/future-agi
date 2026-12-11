@@ -699,3 +699,30 @@ class TestEvalTagIngestMappingValues:
                 self._tag(json.dumps({"input": {"path": "input"}}), eval_template),
                 project,
             )
+
+    def test_nonfinite_eval_tag_value_stored_as_null_in_project_version(
+        self, project, eval_template
+    ):
+        from tracer.utils.otel import get_or_create_project_version
+
+        raw_tags = (
+            '[{"custom_eval_name": "nonfinite-tag-eval", '
+            f'"eval_name": "{eval_template.name}", '
+            '"type": "OBSERVATION_SPAN_TYPE", '
+            '"value": 1e400, '
+            '"mapping": {"input": "input.value"}}]'
+        )
+        version = get_or_create_project_version(
+            project_id=project.id,
+            project_version_name="v-nonfinite",
+            project_version_id=None,
+            eval_tags=raw_tags,
+            metadata=None,
+            project_type="experiment",
+        )
+
+        assert version is not None
+        version.refresh_from_db()
+        assert len(version.eval_tags) == 1
+        assert version.eval_tags[0]["type"] == "OBSERVATION_SPAN_TYPE"
+        assert version.eval_tags[0]["value"] is None

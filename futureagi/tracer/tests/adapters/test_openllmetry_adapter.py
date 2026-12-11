@@ -9,6 +9,7 @@ from tracer.utils.adapters.openllmetry import (
     OpenLLMetryAdapter,
     _extract_indexed_messages,
 )
+from tracer.utils.otel import NumberFieldError
 
 _PROMPT_RE = re.compile(r"^gen_ai\.prompt\.(\d+)\.(.+)$")
 _COMPLETION_RE = re.compile(r"^gen_ai\.completion\.(\d+)\.(.+)$")
@@ -359,3 +360,31 @@ class TestOpenLLMetrySpanKindFallback:
         attrs = {"gen_ai.system": "openai"}
         result = adapter.normalize(attrs)
         assert "gen_ai.span.kind" not in result
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_nonfinite_token_count_drops_only_that_field(self, adapter, bad):
+        attrs = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "gpt-4o",
+            "gen_ai.usage.input_tokens": bad,
+            "gen_ai.usage.output_tokens": 7,
+            "gen_ai.usage.total_tokens": bad,
+        }
+        result = adapter.normalize(attrs)
+        assert "llm.token_count.prompt" not in result
+        assert result["llm.token_count.completion"] == 7
+        assert "llm.token_count.total" not in result
+
+    def test_non_numeric_usage_raises_without_quoting_value(self, adapter):
+        secret = "raw-openllmetry-usage-secret"
+        with pytest.raises(NumberFieldError) as raised:
+            adapter.normalize(
+                {
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.request.model": "gpt-4o",
+                    "gen_ai.usage.input_tokens": secret,
+                }
+            )
+        assert str(raised.value) == "prompt_tokens must be a number"
+        assert raised.value.__cause__ is None
+        assert secret not in str(raised.value)

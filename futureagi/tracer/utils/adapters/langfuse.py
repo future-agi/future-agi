@@ -37,7 +37,7 @@ from tracer.utils.adapters.base import (
 from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
 from tracer.utils.adapters.skill_reads import langfuse_skill_read
 from tracer.utils.attribute_text import text_attribute
-from tracer.utils.otel import SpanAttributes
+from tracer.utils.otel import SpanAttributes, adapter_token_count
 
 # Langfuse observation type → fi.span.kind
 _TYPE_MAP = {
@@ -167,29 +167,30 @@ class LangfuseAdapter(BaseTraceAdapter):
                 attributes[SpanAttributes.LLM_INVOCATION_PARAMETERS] = params
 
             if usage:
-                prompt_val = first_not_none(
+                prompt_raw = first_not_none(
                     usage.get("input_tokens"), usage.get("input")
                 )
+                prompt_val = adapter_token_count("prompt_tokens", prompt_raw)
                 if prompt_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = int(prompt_val)
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = prompt_val
 
-                completion_val = first_not_none(
+                comp_raw = first_not_none(
                     usage.get("output_tokens"), usage.get("output")
                 )
-                if completion_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = int(
-                        completion_val
-                    )
+                comp_val = adapter_token_count("completion_tokens", comp_raw)
+                if comp_val is not None:
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = comp_val
 
-                total_val = first_not_none(
+                total_raw = first_not_none(
                     usage.get("total_tokens"), usage.get("total")
                 )
+                total_val = adapter_token_count("total_tokens", total_raw)
                 if total_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(total_val)
-                elif prompt_val is not None and completion_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(
-                        prompt_val
-                    ) + int(completion_val)
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = total_val
+                elif prompt_val is not None and comp_val is not None:
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = (
+                        prompt_val + comp_val
+                    )
 
             flatten_input_messages(obs_input, attributes)
             flatten_output_messages(obs_output, attributes)

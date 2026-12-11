@@ -1,6 +1,7 @@
 """Unit tests for shared adapter utilities in base.py."""
 
 import json
+import math
 
 import pytest
 
@@ -205,6 +206,24 @@ class TestSetIoValue:
         set_io_value(attrs, "input", None)
         assert "input.value" not in attrs
         assert "input.mime_type" not in attrs
+
+    def test_nan_scalar_kept_as_nonfinite_float(self):
+        attrs = {}
+        set_io_value(attrs, "input", float("nan"))
+        assert isinstance(attrs["input.value"], float)
+        assert math.isnan(attrs["input.value"])
+        assert attrs["input.mime_type"] == "text/plain"
+
+    def test_dict_and_list_with_nan_scrubbed_to_null(self):
+        attrs = {}
+        set_io_value(attrs, "input", {"score": float("nan"), "ok": 1})
+        assert json.loads(attrs["input.value"]) == {"score": None, "ok": 1}
+        assert attrs["input.mime_type"] == "application/json"
+
+        list_attrs = {}
+        set_io_value(list_attrs, "output", [float("inf"), "ok"])
+        assert json.loads(list_attrs["output.value"]) == [None, "ok"]
+        assert list_attrs["output.mime_type"] == "application/json"
 
 
 # ---------------------------------------------------------------------------

@@ -40,7 +40,11 @@ from tracer.utils.adapters.base import (
     strip_keys,
 )
 from tracer.utils.attribute_text import text_attribute
-from tracer.utils.otel import DETAILED_USAGE_KEYS, SpanAttributes
+from tracer.utils.otel import (
+    DETAILED_USAGE_KEYS,
+    SpanAttributes,
+    adapter_token_count,
+)
 
 # traceloop.span.kind → fi.span.kind
 _TRACELOOP_KIND_MAP = {
@@ -293,18 +297,17 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
                 attributes[SpanAttributes.LLM_PROVIDER] = provider
                 attributes[SpanAttributes.LLM_SYSTEM] = provider
 
-            if prompt_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = int(prompt_tokens)
-            if completion_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = int(
-                    completion_tokens
-                )
-            if total_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(total_tokens)
-            elif prompt_tokens is not None and completion_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(
-                    prompt_tokens
-                ) + int(completion_tokens)
+            prompt = adapter_token_count("prompt_tokens", prompt_tokens)
+            if prompt is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = prompt
+            comp = adapter_token_count("completion_tokens", completion_tokens)
+            if comp is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = comp
+            total = adapter_token_count("total_tokens", total_tokens)
+            if total is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = total
+            elif prompt is not None and comp is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = prompt + comp
 
             if invocation_params:
                 attributes[SpanAttributes.LLM_INVOCATION_PARAMETERS] = invocation_params

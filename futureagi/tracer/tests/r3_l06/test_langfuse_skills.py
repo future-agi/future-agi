@@ -1,4 +1,5 @@
 import json
+import math
 from uuid import uuid4
 
 import pytest
@@ -220,3 +221,32 @@ def test_read_with_native_availability_is_marked_unverified_never_a_skill_load()
         "fi.external.skill_read.name": "refund-policy",
         "fi.external.skill_read.tool": "Read",
     }
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_double_in_skill_keys_is_stored_as_null(bad):
+    metadata = '{"available_skills": [{"score": 1e400}]}'
+    result = normalize_langfuse_skills(
+        {
+            "langfuse.trace.id": "trace-a",
+            "langfuse.project.id": bad,
+            "langfuse.skill.score": bad,
+            "langfuse.skills.scores": {"a": bad, "b": 1.5},
+            "langfuse.skill.label": "NaN",
+            "langfuse.observation.metadata": metadata,
+            "langfuse.observation.skills_available": bad,
+        }
+    )
+
+    assert result["fi.external.langfuse.skills_status"] == "retained"
+    retained = result["fi.external.langfuse.skills"]
+    assert retained == {
+        "langfuse.trace.id": "trace-a",
+        "langfuse.project.id": None,
+        "langfuse.skill.score": None,
+        "langfuse.skills.scores": {"a": None, "b": 1.5},
+        "langfuse.skill.label": "NaN",
+        "available_skills": [{"score": None}],
+        "langfuse.observation.skills_available": None,
+    }
+    assert math.isnan(bad) or not math.isfinite(bad)
