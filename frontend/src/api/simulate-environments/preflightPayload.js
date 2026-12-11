@@ -117,6 +117,13 @@ export function environmentNameFor(draft) {
       return "cua-endpoint";
     }
   }
+  if (draft.kind === "website") {
+    try {
+      return new URL(String(draft.url || "").trim()).hostname || "website";
+    } catch {
+      return "website";
+    }
+  }
   return "agent";
 }
 
@@ -382,6 +389,77 @@ function cuaEndpointPayload(draft, name) {
   };
 }
 
+const WEBSITE_MODES = new Set(["auto", "replay", "hybrid", "clone"]);
+
+function websitePayload(draft, name) {
+  const url = String(draft.url || "").trim();
+  if (!url) {
+    return { skipped: "Website capture needs an https:// URL" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { skipped: "Website URL must be a valid https:// URL" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return { skipped: "Website URL must use https://" };
+  }
+  if (draft.authorizationAttested !== true) {
+    return {
+      skipped: "Confirm that you own or are authorized to test this website",
+    };
+  }
+
+  const mode = WEBSITE_MODES.has(draft.mode) ? draft.mode : "auto";
+  const authSecretAlias = String(draft.authSecretAlias || "").trim();
+  const openapiSpec = String(draft.openapiSpec || "").trim();
+  const extraOrigins = Array.isArray(draft.extraOrigins)
+    ? draft.extraOrigins
+        .map((origin) => String(origin || "").trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+  const parsedMaxStates = Number.parseInt(String(draft.maxStates ?? ""), 10);
+  const maxStates = Number.isFinite(parsedMaxStates)
+    ? Math.min(50, Math.max(5, parsedMaxStates))
+    : 50;
+  const targetIsTestTenant = Boolean(
+    authSecretAlias && draft.targetIsTestTenant === true,
+  );
+  const captureWritePolicy =
+    targetIsTestTenant && draft.captureWritePolicy === "sandbox_tenant"
+      ? "sandbox_tenant"
+      : "block";
+
+  const website = {
+    url,
+    mode,
+    ...(authSecretAlias ? { auth_secret_alias: authSecretAlias } : {}),
+    ...(openapiSpec ? { openapi_spec: openapiSpec } : {}),
+    ...(extraOrigins.length ? { extra_origins: extraOrigins } : {}),
+    max_states: maxStates,
+    capture_write_policy: captureWritePolicy,
+    authorization_attested: true,
+    target_is_test_tenant: targetIsTestTenant,
+  };
+
+  return {
+    payload: {
+      ...envelope(draft, name),
+      source: {
+        kind: "website",
+        website,
+      },
+      agent: {
+        connector: PREFLIGHT_CONNECTOR.AUTO,
+        config: {},
+        secret_refs: draft.secret_refs || {},
+      },
+    },
+  };
+}
+
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
   const name = environmentNameFor(draft);
@@ -389,5 +467,6 @@ export function draftToPreflightPayload(draft) {
   if (draft.kind === "platform") return platformPayload(draft, name);
   if (draft.kind === "upload") return uploadPayload(draft, name);
   if (draft.kind === "cua_endpoint") return cuaEndpointPayload(draft, name);
+  if (draft.kind === "website") return websitePayload(draft, name);
   return { skipped: `\`${draft.kind}\` is not a preflightable source` };
 }
