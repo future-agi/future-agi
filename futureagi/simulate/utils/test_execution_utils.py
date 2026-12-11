@@ -2,24 +2,28 @@
 Utility functions for generating dynamic prompts for SimulatorAgent based on agent definitions.
 """
 
+import copy
 import math
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import structlog
 from django.core.exceptions import EmptyResultSet
 from django.db import connection, models, transaction
-from django.db.models import Case, DateTimeField, F, Value, When
+from django.db.models import Case, DateTimeField, F, Prefetch, Value, When
 from django.db.models.functions import Cast
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 
-from model_hub.models.develop_dataset import Column, Row
+from model_hub.models.develop_dataset import Cell, Column, Row
 from simulate.models.agent_definition import AgentDefinition
 from simulate.models.agent_version import AgentVersion
 from simulate.models.hosted_harness import HostedHarnessJob
+from simulate.utils.baseline import resolve_baseline_id
 from simulate.utils.persona_filtering import (
     UnsupportedPersonaFilter,
     apply_persona_filter,
@@ -1683,3 +1687,441 @@ def reconcile_eval_column_order(
         preserved.add(eval_id)
         changed = True
     return reconciled, changed
+
+
+def resolve_execution_agent_type(test_execution: Any) -> str:
+    """Resolve the historical agent_type for a TestExecution."""
+    run_test = test_execution.run_test
+    agent_version = test_execution.agent_version
+    agent_definition = test_execution.agent_definition
+
+    if agent_version:
+        # Use snapshot for historical agent type
+        snapshot = agent_version.configuration_snapshot or {}
+        return (
+            snapshot.get("agent_type")
+            or (
+                agent_version.agent_definition.agent_type
+                if agent_version.agent_definition
+                else None
+            )
+            or (agent_definition.agent_type if agent_definition else None)
+            or AgentDefinition.AgentTypeChoices.VOICE
+        )
+    if agent_definition:
+        return agent_definition.agent_type
+    if run_test.agent_definition:
+        # Fallback to run_test's agent_definition for legacy executions
+        return run_test.agent_definition.agent_type
+    # Prompt-based simulations are always TEXT/chat type
+    return AgentDefinition.AgentTypeChoices.TEXT
+
+
+def collect_execution_eval_outputs(
+    test_execution: Any,
+) -> tuple[set[str], dict[str, dict[str, Any]]]:
+    """Collect evaluated eval IDs and harness eval outputs across a run's calls."""
+    from simulate.models import CallExecution
+
+    evaluated_eval_ids: set[str] = set()
+    harness_eval_outputs: dict[str, dict[str, Any]] = {}
+    for eo in CallExecution.objects.filter(test_execution=test_execution).values_list(
+        "eval_outputs", flat=True
+    ):
+        if isinstance(eo, dict):
+            evaluated_eval_ids.update(eo.keys())
+            for eval_id, eval_output in eo.items():
+                if (
+                    isinstance(eval_output, dict)
+                    and eval_output.get("source") == "harness"
+                ):
+                    harness_eval_outputs.setdefault(str(eval_id), eval_output)
+    return evaluated_eval_ids, harness_eval_outputs
+
+
+def repair_execution_column_order(
+    test_execution: Any,
+    *,
+    all_eval_configs: list[Any] | None = None,
+    eval_configs: list[Any] | None = None,
+    scenarios: list[Any] | None = None,
+    agent_type: str | None = None,
+    evaluated_eval_ids: set[str] | None = None,
+    harness_eval_outputs: dict[str, dict[str, Any]] | None = None,
+) -> bool:
+    """Repair ``test_execution.execution_metadata["column_order"]`` in memory.
+
+    Never writes to the database; callers that own a write persist
+    ``test_execution.execution_metadata`` themselves. Returns whether any step
+    mutated ``execution_metadata``.
+    """
+    from simulate.models import (
+        CallExecution,
+        Scenarios,
+        SimulateEvalConfig,
+        TestExecution,
+    )
+    from simulate.utils.test_execution import (
+        DEFAULT_CHAT_SIM_COL,
+        DEFAULT_VOICE_SIM_COL,
+        LEGACY_SIM_COLUMN_ID_MAP,
+    )
+
+    if not isinstance(test_execution.execution_metadata, dict):
+        test_execution.execution_metadata = {}
+
+    if all_eval_configs is None:
+        all_eval_configs = list(
+            SimulateEvalConfig.all_objects.filter(
+                run_test=test_execution.run_test
+            ).select_related("eval_template")
+        )
+    if eval_configs is None:
+        eval_configs = [config for config in all_eval_configs if not config.deleted]
+    if scenarios is None:
+        scenario_ids = test_execution.scenario_ids or []
+        scenarios = (
+            list(
+                Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+                .select_related("dataset")
+                .order_by("name")
+            )
+            if scenario_ids
+            else []
+        )
+    if agent_type is None:
+        agent_type = resolve_execution_agent_type(test_execution)
+
+    changed = False
+    column_order = test_execution.execution_metadata.get("column_order") or []
+
+    # Step 1: Normalize legacy camelCase keys and id values in stored column_order
+    # entries so the response is always snake_case for the frontend.
+    column_order_mutated = False
+    for _col in column_order:
+        if not isinstance(_col, dict):
+            continue
+        if "columnName" in _col and "column_name" not in _col:
+            _col["column_name"] = _col.pop("columnName")
+            column_order_mutated = True
+        legacy_id = _col.get("id")
+        if legacy_id in LEGACY_SIM_COLUMN_ID_MAP:
+            _col["id"] = LEGACY_SIM_COLUMN_ID_MAP[legacy_id]
+            column_order_mutated = True
+    if column_order_mutated:
+        test_execution.execution_metadata["column_order"] = column_order
+        changed = True
+
+    # Step 2: Default columns + "Provider" flag
+    if not column_order or not test_execution.execution_metadata.get("Provider", False):
+        previous_column_order = column_order
+        if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
+            default_columns = copy.deepcopy(DEFAULT_VOICE_SIM_COL)
+        else:
+            logger.info("Creating default column order for chat agent")
+            default_columns = copy.deepcopy(DEFAULT_CHAT_SIM_COL)
+
+        for eval_config in eval_configs:
+            default_columns.append(build_eval_column(eval_config))
+
+        default_column_ids = {
+            col.get("id")
+            for col in default_columns
+            if isinstance(col, dict) and col.get("id") is not None
+        }
+        for col in previous_column_order:
+            if not isinstance(col, dict) or col.get("type") != "tool_evaluation":
+                continue
+            col_id = col.get("id")
+            if col_id is not None and col_id in default_column_ids:
+                continue
+            default_columns.append(col)
+            if col_id is not None:
+                default_column_ids.add(col_id)
+
+        test_execution.execution_metadata["column_order"] = default_columns
+        test_execution.execution_metadata["Provider"] = True
+        column_order = default_columns
+        changed = True
+
+    # Step 3: Reconcile scenario columns
+    lean_calls = (
+        CallExecution.objects.filter(test_execution=test_execution)
+        .order_by("created_at")
+        .only("id", "call_metadata")
+    )
+    column_order, scenario_columns_changed = reconcile_scenario_column_order(
+        scenarios=scenarios,
+        call_executions=lean_calls,
+        column_order=column_order,
+    )
+    if scenario_columns_changed:
+        test_execution.execution_metadata["column_order"] = column_order
+        changed = True
+
+    # Step 4: Reconcile evaluation columns
+    if evaluated_eval_ids is None or harness_eval_outputs is None:
+        loaded_eval_ids, loaded_harness = collect_execution_eval_outputs(test_execution)
+        if evaluated_eval_ids is None:
+            evaluated_eval_ids = loaded_eval_ids
+        if harness_eval_outputs is None:
+            harness_eval_outputs = loaded_harness
+
+    column_order, eval_columns_changed = reconcile_eval_column_order(
+        column_order=column_order,
+        eval_configs=all_eval_configs,
+        evaluated_eval_ids=evaluated_eval_ids,
+        harness_eval_outputs=harness_eval_outputs,
+    )
+    if eval_columns_changed:
+        test_execution.execution_metadata["column_order"] = column_order
+        changed = True
+
+    # Step 5: Collect any missing tool evaluation columns from call executions' evaluation_data
+    if (
+        test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+        and test_execution.run_test.enable_tool_evaluation
+    ):
+        existing_column_ids = {col.get("id") for col in column_order}
+        existing_tool_column_names = {
+            col.get("column_name") or col.get("columnName")
+            for col in column_order
+            if col.get("type") == "tool_evaluation"
+        }
+
+        missing_tool_columns = []
+        for evaluation_data in (
+            CallExecution.objects.filter(test_execution=test_execution)
+            .order_by("created_at")
+            .values_list("evaluation_data", flat=True)
+        ):
+            if (
+                isinstance(evaluation_data, dict)
+                and "tool_column_order" in evaluation_data
+            ):
+                tool_columns = evaluation_data.get("tool_column_order") or []
+                for col in tool_columns:
+                    col_id = col.get("id")
+                    col_name = col.get("column_name") or col.get("columnName")
+                    # Only add if this column ID doesn't exist and name doesn't exist
+                    if (
+                        col_id
+                        and col_id not in existing_column_ids
+                        and col_name not in existing_tool_column_names
+                    ):
+                        missing_tool_columns.append(col)
+                        existing_column_ids.add(col_id)
+                        existing_tool_column_names.add(col_name)
+
+        if missing_tool_columns:
+            column_order.extend(missing_tool_columns)
+            test_execution.execution_metadata["column_order"] = column_order
+            changed = True
+
+    # Step 6: CSAT rename for overall_score
+    csat_column_changed = False
+    for col in column_order:
+        if not isinstance(col, dict) or col.get("id") != "overall_score":
+            continue
+        if col.get("column_name") != "CSAT":
+            col["column_name"] = "CSAT"
+            csat_column_changed = True
+        if col.get("visible") is not True:
+            col["visible"] = True
+            csat_column_changed = True
+    if csat_column_changed:
+        test_execution.execution_metadata["column_order"] = column_order
+        changed = True
+
+    # Step 7: Required voice system metric columns
+    if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
+        required_voice_columns = {
+            "turn_count": {
+                "column_name": "Turn Count",
+                "id": "turn_count",
+                "visible": True,
+            },
+            "agent_talk_percentage": {
+                "column_name": "Agent Talk (%)",
+                "id": "agent_talk_percentage",
+                "visible": True,
+            },
+        }
+
+        existing_by_id = {
+            col.get("id"): col
+            for col in column_order
+            if isinstance(col, dict) and col.get("id")
+        }
+
+        did_update_columns = False
+
+        for column_id, required_col in required_voice_columns.items():
+            if column_id not in existing_by_id:
+                column_order.append(copy.deepcopy(required_col))
+                did_update_columns = True
+
+        for col in column_order:
+            if not isinstance(col, dict):
+                continue
+            column_id = col.get("id")
+            if column_id not in required_voice_columns:
+                continue
+
+            if "columnName" in col and "column_name" not in col:
+                col["column_name"] = col.pop("columnName")
+                did_update_columns = True
+
+            required_col = required_voice_columns[column_id]
+            required_name = required_col["column_name"]
+            if col.get("column_name") != required_name:
+                col["column_name"] = required_name
+                did_update_columns = True
+
+            if col.get("visible") is False:
+                col["visible"] = True
+                did_update_columns = True
+
+        if did_update_columns:
+            test_execution.execution_metadata["column_order"] = column_order
+            changed = True
+
+    return changed
+
+
+def visible_transcripts_prefetch(lookup: str = "transcripts") -> Prefetch:
+    """Prefetch non-unknown CallTranscript rows with speaker annotations."""
+    from simulate.models import CallTranscript
+    from simulate.selectors.call_transcripts import with_speakers
+
+    return Prefetch(
+        lookup,
+        queryset=with_speakers(
+            CallTranscript.objects.exclude(
+                speaker_role=CallTranscript.SpeakerRole.UNKNOWN
+            )
+        ),
+        to_attr="visible_transcripts",
+    )
+
+
+def build_call_detail_page_context(
+    call_executions: Iterable[Any],
+    *,
+    is_replay: bool = False,
+    include_row_session_ids: bool = True,
+    include_snapshots: bool = True,
+) -> dict[str, Any]:
+    """Batch-load page-level context maps for ``CallExecutionDetailSerializer``.
+
+    Loads Row/Column/Cell data, rerun snapshots, active ScenarioGraphs, and
+    optionally ``row_session_id_map`` in a fixed number of queries per page.
+    """
+    from simulate.models.scenario_graph import ScenarioGraph
+    from simulate.models.test_execution import CallExecutionSnapshot
+
+    calls = [ce for ce in (call_executions or ()) if ce is not None]
+
+    row_ids: set[str] = set()
+    scenario_ids: set[str] = set()
+    call_ids: list[str] = []
+    for call_execution in calls:
+        ce_id = getattr(call_execution, "id", None)
+        if ce_id is not None:
+            call_ids.append(str(ce_id))
+        scenario_id = getattr(call_execution, "scenario_id", None)
+        if scenario_id is not None:
+            scenario_ids.add(str(scenario_id))
+        row_id = getattr(call_execution, "row_id", None)
+        if (
+            not row_id
+            and hasattr(call_execution, "call_metadata")
+            and isinstance(call_execution.call_metadata, dict)
+        ):
+            row_id = call_execution.call_metadata.get("row_id")
+        if row_id:
+            row_ids.add(str(row_id))
+
+    row_session_id_map: dict[str, Any] = {}
+    rows_map: dict[str, Any] = {}
+    columns_by_dataset: dict[str, list[Any]] = {}
+    cells_by_row: dict[str, dict[str, Any]] = {}
+    if row_ids:
+        rows_qs = Row.all_objects.filter(id__in=row_ids).select_related("dataset")
+        for row in rows_qs:
+            r_id = str(row.id)
+            rows_map[r_id] = row
+            if include_row_session_ids:
+                baseline_id = resolve_baseline_id(row.metadata, is_replay=is_replay)
+                if baseline_id:
+                    row_session_id_map[r_id] = baseline_id
+
+        all_column_ids: set[Any] = set()
+        dataset_ids_seen: set[Any] = set()
+        for row in rows_map.values():
+            if row.dataset and row.dataset.id not in dataset_ids_seen:
+                dataset_ids_seen.add(row.dataset.id)
+                all_column_ids.update(row.dataset.column_order or [])
+
+        columns_map = (
+            {
+                str(col.id): col
+                for col in Column.all_objects.filter(id__in=list(all_column_ids))
+            }
+            if all_column_ids
+            else {}
+        )
+        for row in rows_map.values():
+            if row.dataset:
+                ds_id = str(row.dataset.id)
+                if ds_id not in columns_by_dataset:
+                    columns_by_dataset[ds_id] = [
+                        columns_map[str(cid)]
+                        for cid in (row.dataset.column_order or [])
+                        if str(cid) in columns_map
+                    ]
+
+        cells_qs = Cell.all_objects.filter(row_id__in=list(row_ids))
+        for cell in cells_qs:
+            r_id = str(cell.row_id)
+            c_id = str(cell.column_id)
+            if r_id not in cells_by_row:
+                cells_by_row[r_id] = {}
+            cells_by_row[r_id].setdefault(c_id, cell)
+
+    snapshots_by_call: dict[str, list[Any]] = {}
+    if include_snapshots and call_ids:
+        snapshots_qs = (
+            CallExecutionSnapshot.objects.filter(
+                call_execution_id__in=call_ids,
+                rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            )
+            .select_related("call_execution")
+            .order_by("-snapshot_timestamp")
+        )
+        for snapshot in snapshots_qs:
+            ce_id = str(snapshot.call_execution_id)
+            if ce_id not in snapshots_by_call:
+                snapshots_by_call[ce_id] = []
+            snapshots_by_call[ce_id].append(snapshot)
+
+    scenario_graphs_by_scenario: dict[str, Any] = dict.fromkeys(scenario_ids)
+    if scenario_ids:
+        for graph in ScenarioGraph.objects.filter(
+            scenario_id__in=list(scenario_ids),
+            is_active=True,
+        ).order_by("scenario_id", "-created_at"):
+            sid = str(graph.scenario_id)
+            if scenario_graphs_by_scenario.get(sid) is None:
+                scenario_graphs_by_scenario[sid] = graph
+
+    context: dict[str, Any] = {
+        "rows_map": rows_map,
+        "columns_by_dataset": columns_by_dataset,
+        "cells_by_row": cells_by_row,
+        "snapshots_by_call": snapshots_by_call,
+        "scenario_graphs_by_scenario": scenario_graphs_by_scenario,
+    }
+    if include_row_session_ids:
+        context["row_session_id_map"] = row_session_id_map
+    return context
