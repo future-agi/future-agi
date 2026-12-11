@@ -957,7 +957,7 @@ def _scrub_nested(
     if isinstance(value, list):
         return [_scrub_nested(path, item, strict, cache, depth + 1) for item in value]
     scrub_keys = path.lower() == "langfuse" or path.lower().startswith("langfuse.")
-    scrubbed = {}
+    scrubbed: dict[Any, Any] = {}
     next_suffix: dict[str, int] = {}
     for key, item in value.items():
         name = str(key)
