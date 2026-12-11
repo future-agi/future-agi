@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
@@ -15,15 +16,18 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// newRedisClient builds the collector's Redis client from FI_AUTH_REDIS_ADDR
-// and FI_AUTH_REDIS_PASSWORD. The address is either host:port or a
-// redis:// / rediss:// URL; rediss:// connects with TLS, as does host:port
-// with FI_REDIS_TLS=true (system CA pool, server name from the host). A
-// password in the URL wins over FI_AUTH_REDIS_PASSWORD. Errors never include
-// the address, which may carry a password.
+// newRedisClient builds the collector's Redis client from FI_AUTH_REDIS_ADDR,
+// FI_AUTH_REDIS_PASSWORD, and optional FI_AUTH_REDIS_DB. The address is either
+// host:port or a redis:// / rediss:// URL; rediss:// connects with TLS, as does
+// host:port with FI_REDIS_TLS=true (system CA pool, server name from the host).
+// A password in the URL wins over FI_AUTH_REDIS_PASSWORD. When FI_AUTH_REDIS_DB
+// is set, it selects the Redis database index unless the URL already specifies
+// a non-zero database path. Errors never include the address, which may carry a
+// password.
 func newRedisClient(addr, password string, getenv func(string) string) (*redis.Client, error) {
 	addr = strings.TrimSpace(addr)
 	var opts *redis.Options
+	urlHadExplicitDB := false
 	if strings.HasPrefix(addr, "redis://") || strings.HasPrefix(addr, "rediss://") {
 		parsed, err := redis.ParseURL(addr)
 		if err != nil {
@@ -33,8 +37,20 @@ func newRedisClient(addr, password string, getenv func(string) string) (*redis.C
 		if opts.Password == "" {
 			opts.Password = password
 		}
+		if opts.DB != 0 {
+			urlHadExplicitDB = true
+		}
 	} else {
 		opts = &redis.Options{Addr: addr, Password: password}
+	}
+	if dbRaw := strings.TrimSpace(getenv("FI_AUTH_REDIS_DB")); dbRaw != "" {
+		dbNum, err := strconv.Atoi(dbRaw)
+		if err != nil || dbNum < 0 {
+			return nil, errors.New("FI_AUTH_REDIS_DB must be a non-negative integer")
+		}
+		if !urlHadExplicitDB {
+			opts.DB = dbNum
+		}
 	}
 	tlsFlag := strings.ToLower(strings.TrimSpace(getenv("FI_REDIS_TLS")))
 	switch tlsFlag {

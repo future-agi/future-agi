@@ -109,6 +109,7 @@ from tfc.settings.settings import (
     get_started_url,
     marketplace_signup_next_url,
 )
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -202,6 +203,38 @@ def _saml_denial_redirect(reason):
         b"SAML is not enabled for your organization. Please contact your Administrator"
     )
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+
+
+def _require_saml_sso_entitlement(org_id):
+    """Gate Cloud SAML IdP management and ACS on Security Pack (has_saml_sso).
+
+    Self-hosted OSS/EE deployments are allowed via the two-tier capability
+    registry (`oss_locked=False`). On Cloud, an org without `has_saml_sso`
+    receives HTTP 402 with an 'Add Security Pack' upgrade CTA.
+    """
+    if org_id is None:
+        return
+    try:
+        check_ee_feature(EEFeature.SAML_SSO, org_id=str(org_id))
+    except FeatureUnavailable as exc:
+        detail = str(getattr(exc, "detail", "") or "")
+        if "Security Pack" not in detail:
+            detail = (
+                "SAML SSO requires the Security Pack. "
+                "Add Security Pack to enable SAML SSO for your organization."
+            )
+        cta = exc.upgrade_cta or {
+            "label": "Add Security Pack",
+            "addon": "security_pack",
+            "feature": EEFeature.SAML_SSO.value,
+        }
+        raise FeatureUnavailable(
+            EEFeature.SAML_SSO,
+            detail=detail,
+            code=getattr(exc, "error_code", None),
+            upgrade_cta=cta,
+            metadata=getattr(exc, "metadata", None),
+        ) from exc
 
 
 OAUTH_DENIED_WORK_EMAIL = "work_email_required"
@@ -441,6 +474,7 @@ class ACSView(APIView):
             ).first()
             if attempt is None:
                 raise SamlDenied("attempt_unavailable")
+            _require_saml_sso_entitlement(attempt.idp.organization_id)
             candidate = store_candidate(attempt=attempt, payload=payload)
             response = HttpResponseRedirect(
                 f"/saml2_auth/complete/?{urlencode({'c': candidate.candidate_key})}"
@@ -802,8 +836,10 @@ class IDPUploadViews(viewsets.ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        data, error = self._request_data(request)
         organization = get_request_organization(request)
+        if organization is not None:
+            _require_saml_sso_entitlement(organization.id)
+        data, error = self._request_data(request)
         if data is None or organization is None:
             return self._gm.bad_request(error or "Please select a XML file.")
         if SAMLMetadataModel.objects.filter(
@@ -854,6 +890,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
     )
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
+        _require_saml_sso_entitlement(obj.organization_id)
         with transaction.atomic():
             obj = self.get_queryset().select_for_update().get(id=obj.id)
             obj.deleted = True
@@ -883,6 +920,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
     )
     def update(self, request, *args, **kwargs):
         original = self.get_object()
+        _require_saml_sso_entitlement(original.organization_id)
         data, error = self._request_data(request)
         if data is None:
             return self._gm.bad_request(error)

@@ -3013,7 +3013,7 @@ class DatasetRunPromptStatsView(APIView):
 
                 if len(run_prompters) == 0:
                     return self._gm.success_response(
-                        {"avg_tokens": 0, "avg_cost": 0, "avg_time": 0, "prompts": []}
+                        {"avg_tokens": 0, "avg_cost": 0, "avg_time": None, "prompts": []}
                     )
             else:
                 run_prompters = RunPrompter.objects.filter(

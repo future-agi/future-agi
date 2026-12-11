@@ -216,6 +216,14 @@ FEATURE_SCIM = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
+FEATURE_SAML_SSO = FeatureDefinition(
+    id="saml_sso",
+    display_name="SAML SSO",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
 FEATURE_PROJECT_RBAC = FeatureDefinition(
     id="project_rbac",
     display_name="Project RBAC",
@@ -308,6 +316,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_FIX_MY_AGENT,
     FEATURE_OPTIMIZATION,
     FEATURE_SCIM,
+    FEATURE_SAML_SSO,
     FEATURE_PROJECT_RBAC,
     FEATURE_CUSTOM_ROLES,
     FEATURE_AUDIT_LOGS,

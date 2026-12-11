@@ -2070,6 +2070,37 @@ print("no egress")
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         self.assertIn("no egress", process.stdout)
 
+    def test_no_placeholder_update_safety_attestations_in_migrations(self):
+        placeholders = (
+            "<actual-github-login>",
+            "<actual-PR-review-discussion-permalink>",
+        )
+        offending = []
+        for path in sorted((ROOT / "futureagi").glob("*/migrations/*.py")):
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for token in placeholders:
+                if token in text:
+                    offending.append(f"{path.relative_to(ROOT)}: {token}")
+        self.assertEqual(offending, [], f"Placeholder UPDATE_SAFETY tokens found: {offending}")
+
+        # Verify the gate itself refuses placeholder reviewer/review declarations.
+        bad_decl = {
+            "schema_version": 1,
+            "risk_classes": ["data_migration"],
+            "tables": ["postgres:hot_events"],
+            "mitigation": "Batched cursor backfill.",
+            "review": "<actual-PR-review-discussion-permalink>",
+            "reviewer": "<actual-github-login>",
+            "large_volume_rehearsal": True,
+        }
+        with self.assertRaises(gate.GateError):
+            gate.validate_declaration(
+                bad_decl,
+                [{"table": "postgres:hot_events", "risk_class": "data_migration"}],
+                REGISTRY,
+                "0003_placeholder.py",
+            )
+
 
 if __name__ == "__main__":
     # Local fixture invocation explicitly names TestLoaderFixtures. Running this

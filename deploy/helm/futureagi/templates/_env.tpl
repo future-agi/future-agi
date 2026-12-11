@@ -356,7 +356,15 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_DATABASE" $v.clickhouse.propertyCatalogDatabase -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- end -}}
-{{- if not $redisTls }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
+{{- /* Align collector usage-stream Redis DB with backend/worker REDIS_URL
+(including config.extraEnv.REDIS_URL overrides), never agentccGateway.redis.db. */ -}}
+{{- $effectiveRedisUrl := (index ($v.config.extraEnv | default dict) "REDIS_URL") | default (include "futureagi.redis.url" (dict "root" $root "db" 0)) | toString -}}
+{{- $redisUrlPath := (urlParse $effectiveRedisUrl).path | default "" | trimPrefix "/" -}}
+{{- $usageRedisDb := ternary $redisUrlPath "0" (regexMatch "^[0-9]+$" $redisUrlPath) -}}
+{{- if not $redisTls -}}
+{{- $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) -}}
+{{- $_ := set $plain "FI_AUTH_REDIS_DB" $usageRedisDb -}}
+{{- end -}}
 {{- /* With fiCollector.persistence the volume outlives the pod: each pod keeps its
 files in a directory named after itself (POD_NAME, set in the Deployment), which
 the collector creates. */ -}}

@@ -19176,8 +19176,41 @@
                 "description": "``BaseModel.delete()`` flips ``deleted=True`` instead of removing\nthe row. Attached automation rules go dormant (the scheduler\nfilters ``queue__deleted=False``), items stay invisible but\nrecoverable, label bindings preserved.\n\nFor truly destructive removal, use the ``hard-delete`` action\nbelow.",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -143192,6 +143225,22 @@
                 }
             }
         },
+        "QueueStatusResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/AnnotationQueue"
+                }
+            }
+        },
         "QueueLabelRequest": {
             "required": [
                 "label_id"
@@ -144043,22 +144092,6 @@
             "type": "object",
             "properties": {},
             "additionalProperties": false
-        },
-        "QueueStatusResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/AnnotationQueue"
-                }
-            }
         },
         "QueueStatusRequest": {
             "required": [
@@ -148930,7 +148963,8 @@
                 },
                 "avg_time": {
                     "title": "Avg time",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prompts": {
                     "type": "array",

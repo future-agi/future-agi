@@ -698,8 +698,53 @@ def check_local(docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_db_from_url(url: str) -> str:
+    path = (urlparse(url).path or "").lstrip("/")
+    return path if path.isdigit() else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB must match the backend/worker REDIS_URL."""
+    failed = []
+    app = next(
+        (
+            env_values(pod_spec(d)["containers"][0])
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        {},
+    )
+    app_redis_url = app.get("REDIS_URL") or ""
+    if not app_redis_url:
+        return failed
+    expected_db = _redis_db_from_url(app_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
+            continue
+        values = env_values(pod_spec(doc)["containers"][0])
+        addr = values.get("FI_AUTH_REDIS_ADDR") or ""
+        if not addr:
+            continue
+        if addr.startswith(("redis://", "rediss://")):
+            url_path = (urlparse(addr).path or "").lstrip("/")
+            collector_db = (
+                url_path if url_path.isdigit() else (values.get("FI_AUTH_REDIS_DB") or "0")
+            )
+        else:
+            collector_db = values.get("FI_AUTH_REDIS_DB") or "0"
+        if collector_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector Redis DB {collector_db} != backend REDIS_URL DB {expected_db}"
+            )
+    return failed
+
+
 def check_render(name: str, docs: list[dict]) -> list[str]:
-    failed = check_gateway_redis(name, docs) + check_scheduling(name, docs)
+    failed = (
+        check_gateway_redis(name, docs)
+        + check_collector_redis_db(name, docs)
+        + check_scheduling(name, docs)
+    )
     workloads = [d for d in docs if d["kind"] in WORKLOADS]
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")

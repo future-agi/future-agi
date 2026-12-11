@@ -3418,6 +3418,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 auto_assign_items(instance, unassigned)
                 QueueItem.objects.bulk_update(unassigned, ["assigned_to"])
 
+    @swagger_auto_schema(
+        responses={200: QueueStatusResponseSerializer, **ERROR_RESPONSES},
+    )
     def destroy(self, request, *args, **kwargs):
         """Archive a queue (soft delete).
 

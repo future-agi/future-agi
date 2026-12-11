@@ -15131,6 +15131,125 @@ export const ModelHubAnnotationQueuesDeleteParams = zod.object({
     .describe("A UUID string identifying this annotation queue."),
 });
 
+export const modelHubAnnotationQueuesDeleteResponseStatusDefault = true;
+export const modelHubAnnotationQueuesDeleteResponseResultNameMax = 255;
+
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMin =
+  -2147483648;
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMax = 2147483647;
+
+export const modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMin =
+  -2147483648;
+export const modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMax = 2147483647;
+
+export const modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMin =
+  -2147483648;
+export const modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMax = 2147483647;
+
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotatorsItemRoleDefault = `annotator`;
+
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotatorIdsDefault =
+  [];
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotatorRolesDefault =
+  {};
+
+export const ModelHubAnnotationQueuesDeleteResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesDeleteResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid().optional(),
+    name: zod
+      .string()
+      .min(1)
+      .max(modelHubAnnotationQueuesDeleteResponseResultNameMax),
+    description: zod.string().optional(),
+    instructions: zod.string().optional(),
+    status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
+    assignment_strategy: zod
+      .enum(["manual", "round_robin", "load_balanced"])
+      .optional(),
+    annotations_required: zod
+      .number()
+      .min(modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMin)
+      .max(modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMax)
+      .optional(),
+    reservation_timeout_minutes: zod
+      .number()
+      .min(
+        modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMin,
+      )
+      .max(
+        modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMax,
+      )
+      .optional(),
+    requires_review: zod.boolean().optional(),
+    auto_assign: zod
+      .boolean()
+      .optional()
+      .describe(
+        "When enabled, all queue members can annotate any item without explicit assignment.",
+      ),
+    organization: zod.string().uuid().optional(),
+    project: zod.string().uuid().optional(),
+    dataset: zod.string().uuid().optional(),
+    agent_definition: zod.string().uuid().optional(),
+    is_default: zod.boolean().optional(),
+    labels: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid().optional(),
+          label_id: zod.string().uuid(),
+          name: zod.string().min(1).optional(),
+          type: zod.string().min(1).optional(),
+          required: zod.boolean().optional(),
+          order: zod
+            .number()
+            .min(modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMin)
+            .max(modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMax)
+            .optional(),
+        }),
+      )
+      .optional(),
+    annotators: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid().optional(),
+          user_id: zod.string().uuid(),
+          name: zod.string().min(1).optional(),
+          email: zod.string().email().min(1).optional(),
+          role: zod
+            .string()
+            .min(1)
+            .default(
+              modelHubAnnotationQueuesDeleteResponseResultAnnotatorsItemRoleDefault,
+            ),
+          roles: zod.array(zod.string().min(1)).optional(),
+        }),
+      )
+      .optional(),
+    label_ids: zod.array(zod.string().uuid()).min(1),
+    annotator_ids: zod
+      .array(zod.string().uuid())
+      .default(modelHubAnnotationQueuesDeleteResponseResultAnnotatorIdsDefault),
+    annotator_roles: zod
+      .record(zod.string(), zod.object({}).passthrough())
+      .default(
+        modelHubAnnotationQueuesDeleteResponseResultAnnotatorRolesDefault,
+      ),
+    label_count: zod.number().optional(),
+    annotator_count: zod.number().optional(),
+    item_count: zod.number().optional(),
+    completed_count: zod.number().optional(),
+    created_by: zod.string().uuid().optional(),
+    created_by_name: zod.string().min(1).optional(),
+    viewer_role: zod.string().min(1).optional(),
+    viewer_roles: zod.array(zod.string().min(1)).optional(),
+    deleted: zod.boolean().optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+  }),
+});
+
 /**
  * Add a label to an annotation queue.
 Labels apply to all sources in the queue's project (for default queues).
