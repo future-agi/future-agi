@@ -586,6 +586,10 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 
 // writeGenAIShortCircuit renders a plugin-produced response in GenAI format.
 func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.RequestContext) {
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	translator, ok := translation.InboundFor("google")
 	if !ok || rc.Response == nil {
 		h.setAgentccHeaders(w, rc)
@@ -691,6 +695,10 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
 	}

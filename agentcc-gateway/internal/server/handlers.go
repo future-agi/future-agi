@@ -146,6 +146,18 @@ func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 	if v := r.Header.Get("Cache-Control"); v != "" {
 		rc.Metadata["cache_control"] = v
 	}
+	if v := r.Header.Get("If-None-Match"); v != "" {
+		rc.Metadata["if_none_match"] = v
+	}
+}
+
+func isConditionalCacheHit(rc *models.RequestContext) bool {
+	return rc.Flags.CacheHit && rc.Metadata["cache_status"] == "hit_conditional" && rc.Response == nil
+}
+
+func (h *Handlers) writeConditionalCacheHit(w http.ResponseWriter, rc *models.RequestContext) {
+	h.setAgentccHeadersForProvider(w, rc, nil)
+	w.WriteHeader(http.StatusNotModified)
 }
 
 func setAuthMetadataFromRequest(rc *models.RequestContext, r *http.Request) {
@@ -1816,6 +1828,11 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 		return
 	}
 
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
+
 	if rc.Response == nil {
 		models.WriteError(w, models.ErrInternal("no response from provider"))
 		return
@@ -1900,6 +1917,11 @@ func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.Respo
 
 	if err := h.processTextInspection(ctx, rc, "chat.completions", providerCall); err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
 		return
 	}
 
@@ -2404,6 +2426,15 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 	} else if rc.Flags.CacheHit {
 		w.Header().Set("x-agentcc-cache", "hit")
 	}
+	if v := rc.Metadata["edge_cache_control"]; v != "" {
+		w.Header().Set("Cache-Control", v)
+	}
+	if v := rc.Metadata["edge_cache_vary"]; v != "" {
+		addVaryHeader(w.Header(), v)
+	}
+	if v := rc.Metadata["edge_cache_etag"]; v != "" {
+		w.Header().Set("ETag", v)
+	}
 	// A cache hit makes no provider attempt, so nothing above set the notes
 	// header. Report the notes the cache restored with the cached response;
 	// callers cannot write translation_drops metadata (see the denylist).
@@ -2458,6 +2489,17 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 
 func latencyString(d time.Duration) string {
 	return strconv.FormatInt(d.Milliseconds(), 10)
+}
+
+func addVaryHeader(headers http.Header, value string) {
+	for _, existing := range headers.Values("Vary") {
+		for _, part := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), value) {
+				return
+			}
+		}
+	}
+	headers.Add("Vary", value)
 }
 
 func splitCSV(s string) []string {
@@ -2701,6 +2743,10 @@ func isBlockedMetadataKey(key string) bool {
 		// swallow caller dimensions such as audio_language or input_source.
 		// Another measured-usage key the cost plugin prices must be added here
 		// by hand.
+		return true
+	case "edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag", "if_none_match":
+		// Edge cache outputs and conditional request headers belong to the server;
+		// edge_cache_opt_in remains a caller option.
 		return true
 	case models.MetadataVideoID, models.MetadataVideoSettlement, models.MetadataVideoCostUSD,
 		models.MetadataVideoGlobalScopes, models.MetadataVideoWire:

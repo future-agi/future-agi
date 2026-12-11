@@ -452,6 +452,10 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 // writeAnthropicShortCircuit renders a plugin-produced response in Anthropic
 // wire format.
 func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.RequestContext) {
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	translator, ok := translation.InboundFor("anthropic")
 	if !ok || rc.Response == nil {
 		h.setAgentccHeaders(w, rc)
@@ -703,6 +707,10 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
 	}

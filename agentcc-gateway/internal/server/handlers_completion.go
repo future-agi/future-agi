@@ -276,6 +276,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		return
 	}
 
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
+
 	if nativeResp == nil {
 		models.WriteError(w, models.ErrInternal("no response from provider"))
 		return
@@ -307,6 +312,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 
 	if err := h.processTextInspection(ctx, rc, "completions.create", providerCall); err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
 		return
 	}
 

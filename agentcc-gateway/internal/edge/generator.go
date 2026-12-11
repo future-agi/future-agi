@@ -26,6 +26,9 @@ func Generate(cfg config.EdgeConfig) string {
 	b.WriteString(cacheConfig(cfg.Cache))
 	b.WriteString(selectBackendFunc())
 	b.WriteString(buildCacheKeyFunc())
+	if cfg.Cache.Enabled {
+		b.WriteString(cacheHelpersFunc())
+	}
 	b.WriteString(fetchHandler(cfg.Cache.Enabled))
 	b.WriteString(footer())
 
@@ -74,18 +77,115 @@ function selectBackend() {
 }
 
 func buildCacheKeyFunc() string {
-	return `// Build a cache key from the request.
+	return `// Build a cache key scoped to caller identity, request path, cache namespace, and body.
 async function buildCacheKey(request, body) {
   const url = new URL(request.url);
+  const auth = request.headers.get("authorization") || "";
+  const apiKey = request.headers.get("x-api-key") || "";
+  const googApiKey = request.headers.get("x-goog-api-key") || "";
+  const namespace = request.headers.get("x-agentcc-cache-namespace") || "";
+  const metadata = request.headers.get("x-agentcc-metadata") || "";
+  const providerLock = request.headers.get("x-agentcc-provider-lock") || "";
+  const guardrailPolicy = request.headers.get("x-guardrail-policy") || "";
+  const keyMaterial = JSON.stringify([
+    request.method,
+    url.pathname,
+    url.search,
+    auth,
+    apiKey,
+    googApiKey,
+    namespace,
+    metadata,
+    providerLock,
+    guardrailPolicy,
+    body,
+  ]);
   const encoder = new TextEncoder();
-  const data = encoder.encode(body);
+  const data = encoder.encode(keyMaterial);
   const hashBuffer = await crypto.subtle.digest("SHA-256", data);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   const hashHex = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
   return new Request(url.origin + "/__cache/" + hashHex, {
     method: "GET",
-    headers: request.headers,
   });
+}
+
+`
+}
+
+func cacheHelpersFunc() string {
+	return `// Check whether the request carries a gateway credential.
+function hasCallerCredential(request, url) {
+  const auth = (request.headers.get("authorization") || "").trim();
+  const apiKey = (request.headers.get("x-api-key") || "").trim();
+  const googApiKey = (request.headers.get("x-goog-api-key") || "").trim();
+  const queryKey = (url.searchParams.get("key") || "").trim();
+  const hasAuth = auth !== "" && !/^bearer$/i.test(auth);
+  return Boolean(hasAuth || apiKey || googApiKey || queryKey);
+}
+
+// Parse Cache-Control header directives into a lowercase dictionary.
+function parseCacheControl(headerValue) {
+  const directives = Object.create(null);
+  if (!headerValue) return directives;
+  for (const rawPart of headerValue.split(",")) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) {
+      directives[part.toLowerCase()] = true;
+    } else {
+      const name = part.slice(0, eqIdx).trim().toLowerCase();
+      let val = part.slice(eqIdx + 1).trim();
+      if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
+        val = val.slice(1, -1);
+      }
+      if (name) {
+        directives[name] = val;
+      }
+    }
+  }
+  return directives;
+}
+
+// Check whether the gateway response explicitly authorizes edge caching.
+function isResponseEdgeCacheable(proxyResponse) {
+  if (proxyResponse.status !== 200) return false;
+  const etag = (proxyResponse.headers.get("etag") || "").trim();
+  if (!etag) return false;
+  const agentccCache = (proxyResponse.headers.get("x-agentcc-cache") || "").toLowerCase();
+  if (agentccCache.startsWith("skip")) return false;
+  const varyValues = (proxyResponse.headers.get("vary") || "")
+    .split(",")
+    .map(v => v.trim());
+  if (varyValues.includes("*")) return false;
+  const cc = parseCacheControl(proxyResponse.headers.get("cache-control"));
+  if (!("public" in cc)) return false;
+  if ("no-store" in cc || "private" in cc || "no-cache" in cc) return false;
+  if (cc["max-age"] === "0") return false;
+  return true;
+}
+
+// Resolve the effective cache TTL in seconds from gateway response headers.
+function resolveEdgeCacheTTL(proxyResponse) {
+  const cc = parseCacheControl(proxyResponse.headers.get("cache-control"));
+  let ccTTL = null;
+  if ("max-age" in cc) {
+    if (typeof cc["max-age"] !== "string" || !/^\d+$/.test(cc["max-age"])) return 0;
+    ccTTL = parseInt(cc["max-age"], 10);
+  }
+  const ttlHeader = proxyResponse.headers.get("x-agentcc-cache-ttl");
+  let headerTTL = null;
+  if (ttlHeader !== null && ttlHeader.trim() !== "") {
+    if (!/^\d+$/.test(ttlHeader.trim())) return 0;
+    headerTTL = parseInt(ttlHeader.trim(), 10);
+  }
+  if (ccTTL !== null && headerTTL !== null) {
+    return Math.min(ccTTL, headerTTL);
+  }
+  if (ccTTL !== null) return ccTTL;
+  if (headerTTL !== null) return headerTTL;
+  return CACHE_DEFAULT_TTL;
 }
 
 `
@@ -109,41 +209,60 @@ func fetchHandler(cacheEnabled bool) string {
     const body = await request.text();
 
     // Check if this is a streaming request.
-    let isStream = false;
-    try {
-      const parsed = JSON.parse(body);
-      isStream = parsed.stream === true;
-    } catch (e) {
-      // Not JSON, forward as-is.
-    }
-
-`)
-
-	if cacheEnabled {
-		b.WriteString(`    // Check edge cache (skip for streaming requests).
-    if (CACHE_ENABLED && !isStream) {
-      const cacheKey = await buildCacheKey(request, body);
-      const cache = caches.default;
-      const cachedResponse = await cache.match(cacheKey);
-      if (cachedResponse) {
-        const resp = new Response(cachedResponse.body, cachedResponse);
-        resp.headers.set("x-agentcc-edge-cache", "hit");
-        resp.headers.set("x-agentcc-edge-region", backend.name);
-        return resp;
+    let isStream = url.pathname.endsWith(":streamGenerateContent");
+    if (!isStream) {
+      try {
+        const parsed = JSON.parse(body);
+        isStream = parsed.stream === true;
+      } catch (e) {
+        // Not JSON, forward as-is.
       }
     }
 
-`)
-	}
-
-	b.WriteString(`    // Forward headers (including auth).
+    // Forward headers (including auth).
     const headers = new Headers();
     for (const [key, value] of request.headers) {
       headers.set(key, value);
     }
     headers.set("x-agentcc-edge-region", backend.name);
 
-    const proxyResponse = await fetch(targetURL, {
+`)
+
+	if cacheEnabled {
+		b.WriteString(`    // Revalidate cached responses with the gateway before serving any hit
+    // so authentication, authorization, and org/key cache policies always run.
+    const hasAuth = hasCallerCredential(request, url);
+    const reqCC = parseCacheControl(request.headers.get("cache-control"));
+    const reqNoStore = "no-store" in reqCC;
+    const reqForceRefresh =
+      "no-cache" in reqCC ||
+      reqCC["max-age"] === "0" ||
+      request.headers.get("x-agentcc-cache-force-refresh") === "true";
+    const canUseCache = CACHE_ENABLED && !isStream && hasAuth && !reqNoStore;
+    const canReadCache = canUseCache && !reqForceRefresh;
+
+    let cacheKey = null;
+    let cachedResponse = null;
+    let sentConditional = false;
+    if (canUseCache) {
+      cacheKey = await buildCacheKey(request, body);
+      if (canReadCache) {
+        const candidate = await caches.default.match(cacheKey);
+        const candidateETag = candidate ? (candidate.headers.get("etag") || "").trim() : "";
+        if (candidate && candidateETag) {
+          cachedResponse = candidate;
+          if (!headers.has("if-none-match")) {
+            headers.set("if-none-match", candidateETag);
+            sentConditional = true;
+          }
+        }
+      }
+    }
+
+`)
+	}
+
+	b.WriteString(`    let proxyResponse = await fetch(targetURL, {
       method: "POST",
       headers: headers,
       body: body,
@@ -152,23 +271,73 @@ func fetchHandler(cacheEnabled bool) string {
 `)
 
 	if cacheEnabled {
-		b.WriteString(`    // Cache non-streaming successful responses.
-    if (CACHE_ENABLED && !isStream && proxyResponse.ok) {
-      const contentLength = parseInt(proxyResponse.headers.get("content-length") || "0", 10);
-      if (contentLength <= CACHE_MAX_SIZE || CACHE_MAX_SIZE === 0) {
-        const ttlHeader = proxyResponse.headers.get("x-agentcc-cache-ttl");
-        const ttl = ttlHeader ? parseInt(ttlHeader, 10) : CACHE_DEFAULT_TTL;
-        if (ttl > 0) {
-          const cacheKey = await buildCacheKey(request, body);
-          const responseToCache = proxyResponse.clone();
-          const cacheHeaders = new Headers(responseToCache.headers);
-          cacheHeaders.set("Cache-Control", "max-age=" + ttl);
-          const cacheable = new Response(responseToCache.body, {
-            status: responseToCache.status,
-            headers: cacheHeaders,
-          });
-          ctx.waitUntil(caches.default.put(cacheKey, cacheable));
+		b.WriteString(`    // Serve the cached response only after the gateway authenticates the
+    // request and validates the org-scoped ETag with 304 Not Modified.
+    if (sentConditional && cachedResponse && proxyResponse.status === 304) {
+      const revalidatedETag = (proxyResponse.headers.get("etag") || "").trim();
+      const cachedETag = (cachedResponse.headers.get("etag") || "").trim();
+      const revalidatedCC = parseCacheControl(proxyResponse.headers.get("cache-control"));
+      const revalidatedCacheStatus = (proxyResponse.headers.get("x-agentcc-cache") || "").toLowerCase();
+      if (
+        revalidatedETag !== "" &&
+        revalidatedETag === cachedETag &&
+        !("no-store" in revalidatedCC) &&
+        !("private" in revalidatedCC) &&
+        !revalidatedCacheStatus.startsWith("skip")
+      ) {
+        const resp = new Response(cachedResponse.body, cachedResponse);
+        resp.headers.set("x-agentcc-edge-cache", "hit");
+        resp.headers.set("x-agentcc-edge-region", backend.name);
+        return resp;
+      }
+      await caches.default.delete(cacheKey);
+      headers.delete("if-none-match");
+      proxyResponse = await fetch(targetURL, {
+        method: "POST",
+        headers: headers,
+        body: body,
+      });
+    }
+
+    // Cache only responses explicitly marked public with an ETag by the gateway.
+    if (canUseCache && cacheKey) {
+      let stored = false;
+      if (isResponseEdgeCacheable(proxyResponse)) {
+        const contentLength = parseInt(proxyResponse.headers.get("content-length") || "0", 10);
+        if (CACHE_MAX_SIZE === 0 || Number.isNaN(contentLength) || contentLength <= CACHE_MAX_SIZE) {
+          const ttl = resolveEdgeCacheTTL(proxyResponse);
+          if (ttl > 0) {
+            const responseToCache = proxyResponse.clone();
+            const bodyBuffer = await responseToCache.arrayBuffer();
+            if (CACHE_MAX_SIZE === 0 || bodyBuffer.byteLength <= CACHE_MAX_SIZE) {
+              const cacheHeaders = new Headers(responseToCache.headers);
+              cacheHeaders.set("Cache-Control", "public, max-age=" + ttl);
+              const varyTokens = (cacheHeaders.get("vary") || "")
+                .split(",")
+                .map(v => v.trim().toLowerCase());
+              if (!varyTokens.includes("authorization")) {
+                cacheHeaders.append("Vary", "Authorization");
+              }
+              const cacheable = new Response(bodyBuffer, {
+                status: responseToCache.status,
+                headers: cacheHeaders,
+              });
+              ctx.waitUntil(caches.default.put(cacheKey, cacheable));
+              stored = true;
+            }
+          }
         }
+      }
+      const respCC = parseCacheControl(proxyResponse.headers.get("cache-control"));
+      const respCacheStatus = (proxyResponse.headers.get("x-agentcc-cache") || "").toLowerCase();
+      const validPassthrough304 =
+        !sentConditional &&
+        proxyResponse.status === 304 &&
+        !("no-store" in respCC) &&
+        !("private" in respCC) &&
+        !respCacheStatus.startsWith("skip");
+      if (!stored && (cachedResponse || reqForceRefresh) && !validPassthrough304) {
+        ctx.waitUntil(caches.default.delete(cacheKey));
       }
     }
 
@@ -176,7 +345,14 @@ func fetchHandler(cacheEnabled bool) string {
 	}
 
 	b.WriteString(`    // Add edge metadata headers.
-    const response = new Response(proxyResponse.body, proxyResponse);
+    const isNullBodyStatus =
+      proxyResponse.status === 204 ||
+      proxyResponse.status === 205 ||
+      proxyResponse.status === 304;
+    const response = new Response(
+      isNullBodyStatus ? null : proxyResponse.body,
+      proxyResponse
+    );
     response.headers.set("x-agentcc-edge-region", backend.name);
     response.headers.set("x-agentcc-edge-cache", "miss");
     return response;

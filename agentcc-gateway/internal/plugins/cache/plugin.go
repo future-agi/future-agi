@@ -114,7 +114,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	// Cache-Control: no-store skips caching entirely.
-	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(cc, "no-store") {
+	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(strings.ToLower(cc), "no-store") {
 		rc.Metadata["cache_status"] = "skip"
 		return pipeline.ResultContinue()
 	}
@@ -141,29 +141,33 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		rc.Metadata["cache_semantic_partition"] = semanticPartition(scope, namespace, rc.Request)
 	}
 
-	// Edge cache: check conditional request (If-None-Match → 304).
-	if p.edgeHandler != nil && p.edgeHandler.IsEnabled() {
-		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
-			if p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
-				rc.Metadata["cache_status"] = "hit_conditional"
-				rc.Metadata["edge_cache"] = "HIT"
-				// Return 304 via short-circuit with nil response (handler checks for 304).
-				rc.Flags.CacheHit = true
-				return pipeline.ResultShortCircuit(nil)
-			}
-		}
-	}
-
-	// Force-refresh: skip cache read but still write later.
+	// Force-refresh: skip cache read (including conditional hits) but still write later.
 	forceRefresh := rc.Metadata["cache_force_refresh"] == "true"
 	noCache := false
-	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(cc, "no-cache") {
+	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(strings.ToLower(cc), "no-cache") {
 		noCache = true
 	}
 
 	if forceRefresh || noCache {
 		rc.Metadata["cache_status"] = "miss"
 		return pipeline.ResultContinue()
+	}
+
+	// Edge cache: check conditional request (If-None-Match → 304) only when
+	// the entry still exists in the cache store (never revalidate expired,
+	// evicted, or output-blocked entries).
+	if p.edgeHandler != nil && p.edgeHandler.IsEnabled() && p.edgeHandler.IsEligible(rc) {
+		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
+			if p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
+				if _, exists := p.store.Get(key); exists {
+					rc.Metadata["cache_status"] = "hit_conditional"
+					p.edgeHandler.SetHeaders(rc, "HIT")
+					// Return 304 via short-circuit with nil response (handler checks for 304).
+					rc.Flags.CacheHit = true
+					return pipeline.ResultShortCircuit(nil)
+				}
+			}
+		}
 	}
 
 	// L1: Check exact-match cache.
@@ -232,7 +236,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Skip if no-store.
-	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(cc, "no-store") {
+	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(strings.ToLower(cc), "no-store") {
 		return pipeline.ResultContinue()
 	}
 
