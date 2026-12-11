@@ -343,11 +343,14 @@ def test_eval_attempts_use_their_current_workspace(eval_buckets, day, status):
         "status, config, _peerdb_version) VALUES",
         rows,
     )
-    assert client.execute(
-        "SELECT _peerdb_version, isNull(workspace_id), status FROM usage_apicalllog "
-        "WHERE id IN %(ids)s ORDER BY id, _peerdb_version",
-        {"ids": (day + 1, day + 2)},
-    ) == [(1, 0, "success"), (2, 1, status)] * 2
+    assert (
+        client.execute(
+            "SELECT _peerdb_version, isNull(workspace_id), status FROM usage_apicalllog "
+            "WHERE id IN %(ids)s ORDER BY id, _peerdb_version",
+            {"ids": (day + 1, day + 2)},
+        )
+        == [(1, 0, "success"), (2, 1, status)] * 2
+    )
     outcome = {"type": "eval_metric", "name": SECONDARY, "output_type": "PASS_FAIL"}
     # The bucket keeps the earlier primary; neither moved row is eligible.
     assert query(start=day, end=day + 1, breakdowns=[outcome]) == [

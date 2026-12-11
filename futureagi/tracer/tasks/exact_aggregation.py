@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from inspect import unwrap
 from threading import Event, Thread
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
@@ -220,7 +220,7 @@ def _dashboard_payload(identity: dict[str, Any]) -> Any:
         raise RuntimeError("dashboard exact refresh did not complete")
     semantics = identity.get("eval_snapshot_semantics")
     if semantics is not None:
-        return {**payload, "eval_snapshot_semantics": semantics}
+        return {**cast(dict[str, Any], payload), "eval_snapshot_semantics": semantics}
     return payload
 
 

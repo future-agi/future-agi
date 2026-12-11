@@ -2002,7 +2002,7 @@ class DashboardQueryBuilder:
             # election even though only a recorded project can join a companion.
             candidates = f"""
                 SELECT toUUIDOrZero(usage_target.eval_trace_id)
-                {_usage_eval_request_slice(scope_column, 'usage_target')}
+                {_usage_eval_request_slice(scope_column, "usage_target")}
                 WHERE usage_target.eval_trace_id != ''
             """
         # Resolve physical versions before applying live/status predicates.
@@ -2010,7 +2010,7 @@ class DashboardQueryBuilder:
         return f"""(
             SELECT usage_main_latest.*
             FROM (
-                SELECT {_usage_eval_latest_projection('usage_main_scan')}
+                SELECT {_usage_eval_latest_projection("usage_main_scan")}
                 {version_source}
                 ORDER BY usage_main_scan._peerdb_version DESC
                 LIMIT 1 BY {key}
@@ -2018,7 +2018,7 @@ class DashboardQueryBuilder:
             LEFT JOIN ({_visible_trace_keys(candidates)}) AS visible_trace
               ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id
              AND visible_trace.trace_id = toUUIDOrZero(usage_main_latest.eval_trace_id)
-            WHERE {_usage_eval_scope(scope_column, 'usage_main_latest')}
+            WHERE {_usage_eval_scope(scope_column, "usage_main_latest")}
               AND usage_main_latest._peerdb_is_deleted = 0
               AND usage_main_latest.deleted = 0
               AND usage_main_latest.status = 'success'
@@ -2054,7 +2054,7 @@ class DashboardQueryBuilder:
         key = _USAGE_EVAL_STORAGE_KEY
         candidate_keys = f"""
             SELECT {key} FROM usage_apicalllog AS usage_witness
-            PREWHERE {_usage_eval_scope(scope_column, 'usage_witness')}
+            PREWHERE {_usage_eval_scope(scope_column, "usage_witness")}
               AND source_id = %({param_key})s
               AND created_at >=
                   {bucket_fn}(toDateTime64(%(start_date)s, 6)) - INTERVAL 1 DAY
@@ -2522,7 +2522,7 @@ class DashboardQueryBuilder:
                 SELECT DISTINCT
                     {_usage_eval_project_expr()} AS eval_project_id,
                     usage_trace_candidate.eval_trace_id
-                {_usage_eval_request_slice(scope_column, 'usage_trace_candidate')}
+                {_usage_eval_request_slice(scope_column, "usage_trace_candidate")}
                 WHERE usage_trace_candidate.eval_trace_id != ''
                   AND eval_project_id != toUUID('{NIL_UUID}')
             """
