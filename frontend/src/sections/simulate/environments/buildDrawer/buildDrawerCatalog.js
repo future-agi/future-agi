@@ -243,7 +243,7 @@ const ALL_CATALOG_ITEMS = [
     next: "Up to 200 MB · built in our sandbox for every run",
     icon: "solar:upload-minimalistic-linear",
     keywords: "upload folder files local code",
-    setup: { panel: "upload", title: "Upload a folder", flush: true },
+    setup: { panel: "upload", title: "Upload a folder or ZIP", flush: true },
   },
   hosted(
     "vapi",

@@ -721,6 +721,106 @@ def test_debug_groups_a_run_once_every_call_is_read(
     assert len(claim["pending_snapshots"]) == 2
 
 
+@override_settings(
+    ERROR_FEED_GROUPING_ENABLED=True,
+    ERROR_FEED_GROUPING_ALL_PROJECTS=True,
+    ERROR_FEED_GROUPING_DEBOUNCE_SECONDS=0,
+    ERROR_FEED_GROUPING_PROJECT_BUDGET_USD="10",
+    ERROR_FEED_GROUPING_WORK_BUDGET_USD="10",
+    ERROR_FEED_GROUPING_TENANT_BUDGET_USD="10",
+)
+def test_claim_grouping_work_defers_settling_run_in_one_batch_and_skips_active_scope(
+    auth_client, organization, workspace, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from tracer.models.trace_grouping import GroupingWorkState, TraceGroupingWork
+
+    monkeypatch.setattr(grouping_context, "GroupingFeatureStore", FakeFeatureStore)
+    scenario = Scenarios.objects.create(
+        name="Refund",
+        source="Refund policy",
+        organization=organization,
+        workspace=workspace,
+    )
+
+    # Settling simulation run: 5 completed reports + 1 call still running.
+    settling_exec, _ = _execution(
+        organization,
+        workspace,
+        scenario,
+        "settling",
+        CallExecution.CallStatus.COMPLETED,
+    )
+    for idx in range(5):
+        CallExecution.objects.create(
+            test_execution=settling_exec,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_summary=f"settling {idx}",
+        )
+    auth_client.post(f"/simulate/test-executions/{settling_exec.id}/debug-analysis/")
+    settling_claims = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=6
+    )["claims"]
+    for claim in settling_claims[:5]:
+        _publish(claim)
+    _ready_features()
+
+    # First, with ONLY the 5-work settling run due, verify all 5 works defer in
+    # one O(1) batch (bounded query count, no N+1 row-by-row deferral).
+    before = timezone.now()
+    with CaptureQueriesContext(connection) as settle_queries:
+        empty = claim_grouping_work(worker_id="test-f6-worker", limit=1)
+    assert empty == {"claims": []}
+    assert len(settle_queries) < 15
+    deferred = list(
+        TraceGroupingWork.no_workspace_objects.filter(
+            report__test_execution_id=settling_exec.id,
+            state=GroupingWorkState.PENDING,
+        ).values_list("not_before", flat=True)
+    )
+    assert len(deferred) == 5
+    assert all(ts > before for ts in deferred)
+
+    # Ready simulation run #2: all calls completed, ready to claim immediately
+    # even when settling_exec's works are due again.
+    TraceGroupingWork.no_workspace_objects.filter(
+        report__test_execution_id=settling_exec.id,
+        state=GroupingWorkState.PENDING,
+    ).update(not_before=before - timedelta(seconds=5))
+    ready_exec, _ = _execution(
+        organization, workspace, scenario, "ready", CallExecution.CallStatus.COMPLETED
+    )
+    auth_client.post(f"/simulate/test-executions/{ready_exec.id}/debug-analysis/")
+    (ready_claim,) = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=1
+    )["claims"]
+    _publish(ready_claim)
+    _ready_features()
+
+    result = claim_grouping_work(worker_id="test-f6-worker", limit=1)
+    assert len(result["claims"]) == 1
+    assert result["claims"][0]["project_id"] == str(ready_claim["project_id"])
+
+    # Now create a second ready run while ready_exec holds a live CLAIMED attempt;
+    # the busy scope must be skipped without blocking the new ready scope.
+    third_exec, _ = _execution(
+        organization, workspace, scenario, "third", CallExecution.CallStatus.COMPLETED
+    )
+    auth_client.post(f"/simulate/test-executions/{third_exec.id}/debug-analysis/")
+    (third_claim,) = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=1
+    )["claims"]
+    _publish(third_claim)
+    _ready_features()
+
+    next_result = claim_grouping_work(worker_id="test-f6-worker", limit=1)
+    assert len(next_result["claims"]) == 1
+    assert next_result["claims"][0]["project_id"] == str(third_claim["project_id"])
+
+
 def _unreadable_result(claim, call):
     """An Omega attempt that could not read the call (e.g. unparseable output)."""
     result = _failure_result(claim, call)

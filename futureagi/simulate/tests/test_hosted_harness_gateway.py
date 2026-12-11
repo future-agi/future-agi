@@ -1741,7 +1741,9 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
                 "    return os.environ.get('TOGETHER_API_KEY')\n"
             ),
             "settings.py": (
-                'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
+                "from os import environ\n"
+                'groq = environ.get("GROQ_API_KEY", "")\n'
+                'tts = environ.get("ELEVENLABS_API_KEY") or ""\n'
             ),
             "server.ts": (
                 "// const claude = process.env.ANTHROPIC_API_KEY;\n"
@@ -1757,23 +1759,77 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     )
     names = detect_source_api_keys(archive)
 
-    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
+    # Nullable Python reads (getenv, environ.get) are not required: GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
+        "FI_API_KEY",
         "OPENAI_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
     # They are optional instead; comments and docstrings still don't count.
     required, optional, nullable_required = detect_source_api_key_reads(archive)
-    assert required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"]
+    assert required == names
     assert optional == [
-        "FI_API_KEY",
+        "ELEVENLABS_API_KEY",
         "GROQ_API_KEY",
         "TOGETHER_API_KEY",
     ]
     # JS/TS process.env reads are nullable; Python os.environ[...] stays hard-required.
     assert nullable_required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY"]
+
+
+def test_model_keys_read_with_a_fallback_are_one_choice_not_required():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                'openai_key = os.getenv("OPENAI_API_KEY", "")\n'
+                'anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")\n'
+                'stt = os.environ["DEEPGRAM_API_KEY"]\n'
+            )
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert required == ["DEEPGRAM_API_KEY"]
+    assert optional == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert nullable_required == []
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "src-1",
+                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+
+    assert readiness["missing"] == ["DEEPGRAM_API_KEY"]
+    assert readiness["report"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+    assert {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] in {*required, *optional}
+    } == {
+        "ANTHROPIC_API_KEY": (True, "configured"),
+        "DEEPGRAM_API_KEY": (True, "missing"),
+        "OPENAI_API_KEY": (False, "optional"),
+    }
 
 
 def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js():
@@ -1796,6 +1852,55 @@ def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js
     assert required == ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
     assert optional == []
     assert nullable_required == ["GEMINI_API_KEY"]
+
+
+def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                "llm = anthropic.LLM(\n"
+                '    model="claude-sonnet-4",\n'
+                '    api_key=os.environ.get("ANTHROPIC_API_KEY"),\n'
+                ")\n"
+                'client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))\n'
+                'cohere = Cohere(model="c", api_key=os.getenv("COHERE_API_KEY"))\n'
+                'hub = Hub(token=getenv("HF_API_KEY"))\n'
+                'vault = Vault(secret=environ.get("VAULT_API_KEY"), region="eu")\n'
+                'groq = Groq(api_key=os.environ.get("GROQ_API_KEY", "x"))\n'
+                'deep = DeepSeek(api_key=os.getenv("DEEPSEEK_API_KEY") or settings.key)\n'
+                'xai = Grok(default_api_key=os.getenv("XAI_API_KEY"))\n'
+                'self.api_key = os.getenv("PERPLEXITY_API_KEY")\n'
+                'key = os.getenv("MISTRAL_API_KEY")\n'
+                'together = Together(api_key=os.environ["TOGETHER_API_KEY"])\n'
+                'gemini = Gemini(api_key=os.environ.get("GEMINI_API_KEY", "x"))\n'
+                'stt = os.getenv("DEEPGRAM_API_KEY") or settings.stt_key\n'
+                'tts = os.getenv("ELEVEN_API_KEY")\n'
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == (
+        [
+            "ANTHROPIC_API_KEY",
+            "COHERE_API_KEY",
+            "HF_API_KEY",
+            "OPENAI_API_KEY",
+            "TOGETHER_API_KEY",
+            "VAULT_API_KEY",
+        ],
+        [
+            "DEEPGRAM_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "ELEVEN_API_KEY",
+            "GEMINI_API_KEY",
+            "GROQ_API_KEY",
+            "MISTRAL_API_KEY",
+            "PERPLEXITY_API_KEY",
+            "XAI_API_KEY",
+        ],
+        [],
+    )
 
 
 _LIVEKIT_GOOGLE_AGENT = (
@@ -3403,8 +3508,9 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
 ):
     """A build of a code agent's environment installs the agent's own code to check what it
     builds, so its sandbox reaches PyPI and GitHub: without them the agent's `pip install` fails
-    when the sandbox drops the connection. Remote builds and simulation-only runs do not
-    gain these build-time hosts."""
+    when the sandbox drops the connection. A simulation-only code run installs the agent's
+    packages when it starts, so it reaches the package indexes but not GitHub. Remote runs
+    reach neither."""
     payload = _payload()
     payload["source"] = source
     payload["metadata"] = {
@@ -3433,11 +3539,13 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
     reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
         client.params.allowed_domains
     )
-    assert reached == (
-        {"pypi.org", "files.pythonhosted.org", "github.com"}
-        if reaches and not simulation_only
-        else set()
-    )
+    if not reaches:
+        expected = set()
+    elif simulation_only:
+        expected = {"pypi.org", "files.pythonhosted.org"}
+    else:
+        expected = {"pypi.org", "files.pythonhosted.org", "github.com"}
+    assert reached == expected
 
 
 @pytest.mark.django_db

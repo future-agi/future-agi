@@ -484,8 +484,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "d1a2c308794a390a96a6ed961f503907fb3871ae4330c7e1de3994087d5482b6"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after chat_eval (TH-8876), which writes a live eval config, a user-owned eval template and each chat call's eval result through the ORM, builds the input-missing row with the product's own builder and adds no statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "59e37904725939f547fde087f709e4b5fe67185344cac3c7ef47d69a4cd9ffd6"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

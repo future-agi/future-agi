@@ -24,6 +24,7 @@ from django.utils import timezone
 from pydantic import ValidationError
 
 from simulate.models import (
+    AgentFixIssueJob,
     EvidenceImport,
     EvidenceImportCase,
     HostedHarnessConversation,
@@ -42,6 +43,7 @@ from simulate.services.harness_usage import (
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.utils.websocket_notifications import notify_issue_epoch_update
 from tracer.utils.pii_scrubber import find_pii, find_pii_basic, redact
 
 logger = structlog.get_logger(__name__)
@@ -869,6 +871,24 @@ def _next_batch(evidence_import_id: str, *, settled: bool) -> None:
         return
     if started is None:
         from simulate.services.evidence_reproduce import maybe_start_reproduce
+
+        try:
+            for issue_job in AgentFixIssueJob.no_workspace_objects.filter(
+                evidence_import_id=uuid.UUID(str(evidence_import_id)),
+                fix_run__isnull=True,
+                ending__isnull=True,
+            ):
+                notify_issue_epoch_update(
+                    job_id=issue_job.id,
+                    organization_id=issue_job.organization_id,
+                    environment_id=issue_job.environment_id,
+                    workspace_id=issue_job.workspace_id,
+                    fix_run_id=issue_job.fix_run_id,
+                )
+        except Exception:  # noqa: BLE001 - draft finish stands
+            logger.exception(
+                "issue_epoch_draft_notify_failed", evidence_import=evidence_import_id
+            )
 
         try:
             maybe_start_reproduce(evidence_import_id)
