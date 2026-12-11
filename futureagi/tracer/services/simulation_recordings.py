@@ -86,13 +86,17 @@ read at least the bytes the statement reads, so that under those caps it
 overruns the read cap wherever the statement would (see
 ``read_detail_trace_evidence``). A trace it finds a candidate in, one with more
 rows than the read takes (which the read serves in strict mode), one whose
-probe overruns its caps, and one whose probe ran under an overflow mode other
-than ``throw`` (which the probe returns, so that one that may have stopped
-reading early is never taken for one that found nothing) are read; the read
-is skipped for any other. A client that sends no settings runs the probe
-under its server's profile, which is where such a mode can apply. A probe
-that fails, runs out of
-time or finds no row of the trace leaves the detail unavailable.
+probe overruns its caps, one whose probe ran under an overflow mode other
+than ``throw`` (so that one that may have stopped reading early is never
+taken for one that found nothing), and one whose probe ran with ``final`` on
+or with any table filter (``additional_table_filters``), either of which can
+hide a stored row from it, are read; the read is skipped for any other. The
+probe returns each of those settings as the server applies it. One that
+neither its clause nor the read policy sets (the leaf overflow modes,
+``final`` and the table filters) is the server profile's on any client, and
+on a client that sends no settings every one of them is. A probe that fails,
+runs out of time, finds no row of the trace or returns a row without one of
+those settings leaves the detail unavailable.
 
 Every Postgres lookup a gate asks runs in a transaction of its own, under its
 own ``SET LOCAL statement_timeout`` (``simulate.utils.recording_visibility``).
@@ -1683,6 +1687,18 @@ PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
 )
 
 
+# The settings the candidate probe returns that can hide a stored row from a
+# read, each as ``(column, expression)``: ``final``, under which a read sees
+# only the latest version of each row, and ``additional_table_filters``, as
+# text, under which it sees only the rows a filter keeps. Kept apart from the
+# overflow modes, which are compared to ``throw``: each of these is compared
+# to the value under which it hides no row (``_probe_rows_hidden``).
+PROBE_ROW_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("ev_final", "getSetting('final')"),
+    ("ev_table_filters", "toString(getSetting('additional_table_filters'))"),
+)
+
+
 @lru_cache(maxsize=1)
 def candidate_probe_statement() -> str:
     """The candidate probe of a detail: ``ev_candidate``, whether any
@@ -1692,10 +1708,12 @@ def candidate_probe_statement() -> str:
     size probe counts them (``probe_statement``); ``ev_read``, a read of
     every column the evidence statement reads, each whole
     (``EVIDENCE_COLUMNS``), so the probe reads at least the bytes that
-    statement reads; and the overflow modes the probe runs under, each as
-    the server applies it (``PROBE_OVERFLOW_SETTINGS``). One row per trace,
-    every physical row of it read, with no row limit, time window or version
-    collapse; no row is decoded."""
+    statement reads; the overflow modes the probe runs under, each as the
+    server applies it (``PROBE_OVERFLOW_SETTINGS``); and ``final`` and the
+    table filters it runs under, each as the server applies it
+    (``PROBE_ROW_SETTINGS``). One row per trace, every physical row of it
+    read, with no row limit, time window or version collapse; no row is
+    decoded."""
     # ``ignore`` reads its arguments and answers 0: each column is read, and
     # nothing of it is decoded or returned.
     read = ", ".join(EVIDENCE_COLUMNS)
@@ -1703,10 +1721,14 @@ def candidate_probe_statement() -> str:
         f"any(getSetting({_sql_text(setting)})) AS {name}"
         for name, setting in PROBE_OVERFLOW_SETTINGS
     )
+    row_settings = ", ".join(
+        f"any({expression}) AS {name}" for name, expression in PROBE_ROW_SETTINGS
+    )
     return (
         f"WITH\n    {_aliases_sql(evidence_candidate_aliases())}\n"
         f"SELECT {_KEY_COLUMNS}, max(ev_cand) AS ev_candidate, "
-        f"count() AS ev_rows, max(ignore({read})) AS ev_read, {modes}\n"
+        f"count() AS ev_rows, max(ignore({read})) AS ev_read, {modes}, "
+        f"{row_settings}\n"
         f"{_KEY_FILTER}"
     )
 
@@ -2181,6 +2203,35 @@ def _probe_may_stop_early(row: Mapping[str, Any]) -> bool:
     return any(mode != "throw" for mode in modes)
 
 
+# The texts of no table filter: the empty map as ``toString`` writes it
+# (``{}``), and the empty text, the setting's default as it is declared.
+_NO_TABLE_FILTERS = ("{}", "")
+
+
+def _final_is_off(value: Any) -> bool:
+    """Whether ``value``, ``final`` as the probe returns it, is off: ``False``,
+    ``0``, ``"0"`` or ``"false"``, each of its own type, as the driver may
+    return the setting (a bool or an integer) or its text. No other value is,
+    so ``0.0``, ``None`` and ``"False"`` are not."""
+    if type(value) is bool:
+        return value is False
+    if type(value) is int:
+        return value == 0
+    return type(value) is str and value in ("0", "false")
+
+
+def _probe_rows_hidden(row: Mapping[str, Any]) -> bool:
+    """Whether the candidate probe's ``row`` says it ran with a setting that
+    can hide a stored row of the trace from it (``PROBE_ROW_SETTINGS``):
+    ``final`` other than off (``_final_is_off``), under which it sees only the
+    latest version of each row, or any table filter, a value other than the
+    text of none (``_NO_TABLE_FILTERS``). Both are read first, so a row
+    without one of them raises ``KeyError``."""
+    final, filters = [row[name] for name, _ in PROBE_ROW_SETTINGS]
+    no_filters = type(filters) is str and filters in _NO_TABLE_FILTERS
+    return not (_final_is_off(final) and no_filters)
+
+
 def _detail_trace_needs_read(
     analytics: Any, key: TraceKey, deadline: ReadDeadline
 ) -> bool:
@@ -2190,13 +2241,18 @@ def _detail_trace_needs_read(
     read; where the trace has more rows than the read takes, by the read's
     own size rules (``_sized``), so that the read serves it in strict mode
     unread; where the probe ran under an overflow mode other than ``throw``
-    (``_probe_may_stop_early``), so that it may have stopped reading early,
-    as on a client that sends no settings under a server profile that sets
-    one; or where the probe, which reads every column of the read's
+    (``_probe_may_stop_early``), so that it may have stopped reading early;
+    where it ran with ``final`` on or with any table filter
+    (``_probe_rows_hidden``), so that a stored row may have been hidden from
+    it; or where the probe, which reads every column of the read's
     statement (``EVIDENCE_COLUMNS``), overruns its own per-query caps, those
     of that statement at half its memory cap (``is_cap_overrun``), so that
     the read runs and serves it in strict mode where its own statement
-    overruns its caps too.
+    overruns its caps too. Each of those settings is read as the server
+    applied it: one that neither the probe's clause nor the read policy sets
+    (the leaf overflow modes, ``final`` and the table filters) is the server
+    profile's on any client, and on a client that sends no settings every
+    one of them is.
 
     Sent as a detail sends its other statements (``read_trace_detail``):
     through ``analytics.execute_ch_query``, with the detail's read settings,
@@ -2205,10 +2261,10 @@ def _detail_trace_needs_read(
     client that keeps its server's read-only mode runs it too, without its
     settings, its caps or that limit. A probe that fails, runs out of time,
     hits any other budget, or returns no row of the trace (which has stored
-    rows) or a row without its count or one of its overflow modes raises
-    ``TraceDetailReadUnavailable`` (``recording_evidence_unavailable``): no
-    answer is reached, and the read is never skipped for it. Asks no
-    Postgres lookup.
+    rows) or a row without its count, one of its overflow modes, ``final``
+    or the table filters raises ``TraceDetailReadUnavailable``
+    (``recording_evidence_unavailable``): no answer is reached, and the read
+    is never skipped for it. Asks no Postgres lookup.
     """
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         _QUERY_TIMEOUT_MS,
@@ -2225,11 +2281,14 @@ def _detail_trace_needs_read(
             settings={**_READ_SETTINGS, "max_result_rows": 2},
             server_execution_cap_ms=remaining_ms,
         )
+        # Every value of a row is read, none skipped for another's answer, so
+        # a row without one of them never answers.
         found = [
             (
                 bool(row["ev_candidate"]),
                 int(row["ev_rows"]),
                 _probe_may_stop_early(row),
+                _probe_rows_hidden(row),
             )
             for row in result.data or []
             if _row_key(row) == key
@@ -2252,12 +2311,15 @@ def _detail_trace_needs_read(
         logger.warning("detail_candidate_probe_found_no_row")
         raise TraceDetailReadUnavailable("recording_evidence_unavailable")
     # A trace over the read's bounds is served in strict mode by the read.
-    counted = sum(rows for _, rows, _ in found)
+    counted = sum(rows for _, rows, _, _ in found)
     _, set_aside = _sized({key: counted}, page_budget=True)
-    # A probe that may have stopped reading early cannot tell that no row is
-    # a candidate: the read runs.
-    stopped = any(early for _, _, early in found)
-    return any(candidate for candidate, _, _ in found) or stopped or bool(set_aside)
+    # A probe that may have stopped reading early, or from which a stored row
+    # may have been hidden, cannot tell that no row is a candidate: the read
+    # runs.
+    stopped = any(early for _, _, early, _ in found)
+    hidden = any(rows_hidden for _, _, _, rows_hidden in found)
+    candidate = any(is_candidate for is_candidate, _, _, _ in found)
+    return candidate or stopped or hidden or bool(set_aside)
 
 
 def read_detail_trace_evidence(
@@ -2294,17 +2356,21 @@ def read_detail_trace_evidence(
     the read takes (``_sized``), where the probe overruns its own per-query
     caps, those of the read's statement at half its memory cap, which it is
     sent under except on a client that keeps its server's read-only mode,
-    which sends it with none of them, and where the probe ran under an
-    overflow mode other than ``throw`` (which it returns,
-    ``PROBE_OVERFLOW_SETTINGS``), so that a probe that may have stopped
-    reading early is never taken for one that found nothing; elsewhere it is
-    skipped, nothing returned. A client that sends no settings runs the probe
-    under its server's profile, which is where such a mode can apply. The
-    probe's byte and memory use is meant to be at least the read's (it reads
-    every column the read's statement reads, ``EVIDENCE_COLUMNS``, under the
-    read's byte cap and half its memory cap), so a trace the read would set
-    aside for a cap is read;
-    that this holds on every server is not shown.
+    which sends it with none of them, where the probe ran under an overflow
+    mode other than ``throw`` (which it returns, ``PROBE_OVERFLOW_SETTINGS``),
+    so that a probe that may have stopped reading early is never taken for
+    one that found nothing, and where it ran with ``final`` on or with any
+    table filter (which it returns too, ``PROBE_ROW_SETTINGS``), either of
+    which can hide a stored row from it; elsewhere it is skipped, nothing
+    returned. The probe returns each of those settings as the server applies
+    it: one that neither its clause nor the read policy sets (the leaf
+    overflow modes, ``final`` and the table filters) is the server profile's
+    on any client, and on a client that sends no settings every one of them
+    is. The probe's byte and memory use is meant to be at least the read's
+    (it reads every column the read's statement reads, ``EVIDENCE_COLUMNS``,
+    under the read's byte cap and half its memory cap), so a trace the read
+    would set aside for a cap is read; that this holds on every server is not
+    shown.
 
     ``deadline`` is what is left of the detail's wall, or a function that
     starts it, called at most once and only where a statement (the probe or
@@ -2337,8 +2403,9 @@ def read_detail_trace_evidence(
     # The rows served are the latest versions only: where they and the
     # organization start no read, one probe of every stored row checks first
     # for a candidate row, the row count against the read's bounds, an
-    # overflow mode under which it may have stopped reading early, and an
-    # overrun of its own caps.
+    # overflow mode under which it may have stopped reading early, ``final``
+    # or a table filter that may have hidden a row from it, and an overrun of
+    # its own caps.
     linked = spans_may_link_a_call(organization, list(spans), memo)
     if not linked and not _detail_trace_needs_read(analytics, key, wall()):
         return DetailTraceEvidence()
