@@ -8,8 +8,8 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0001_initial"),
-        ("simulate", "0172_harnessagentversionruntime_required_variable_choices"),
-        ("simulate", "0174_harness_locked_version_agent_version"),
+        ("simulate", "0175_merge_20261211_1245"),
+        ("simulate", "0175_merge_required_variable_choices_and_rl_training"),
     ]
 
     operations = [
