@@ -4456,23 +4456,33 @@ def _persist_bundle_stage_outputs(
     if "scenarios" not in existing:
         scenario_docs = _load_bundle_scenarios(manifest, job)
         if scenario_docs:
-            scenario_data = [
-                {
-                    **doc,
-                    "name": doc.get("name") or doc.get("scenario_key"),
-                    "use_case": doc.get("use_case") or doc.get("tests") or "",
-                }
-                for doc in scenario_docs
-            ]
-            outputs.append(
-                HostedHarnessStageOutput(
-                    job=job,
-                    title="Scenarios",
-                    summary=f"{len(scenario_data)} pre-authored scenarios",
-                    kind="scenarios",
-                    data=scenario_data,
+            from simulate.services.harness_scenarios import index_scenarios
+
+            indexed_bundle_scenarios = False
+            try:
+                with transaction.atomic():
+                    index_scenarios(job, scenario_docs)
+                indexed_bundle_scenarios = True
+            except Exception:  # noqa: BLE001 - indexing must not block a run
+                logger.exception("could not index bundle scenarios job=%s", job.id)
+            if indexed_bundle_scenarios:
+                scenario_data = [
+                    {
+                        **doc,
+                        "name": doc.get("name") or doc.get("scenario_key"),
+                        "use_case": doc.get("use_case") or doc.get("tests") or "",
+                    }
+                    for doc in scenario_docs
+                ]
+                outputs.append(
+                    HostedHarnessStageOutput(
+                        job=job,
+                        title="Scenarios",
+                        summary=f"{len(scenario_data)} pre-authored scenarios",
+                        kind="scenarios",
+                        data=scenario_data,
+                    )
                 )
-            )
     if "sub_goals" not in existing:
         catalogue = _load_bundle_file(manifest, "sub_goals.json", job)
         if isinstance(catalogue, dict):
@@ -7385,27 +7395,34 @@ class HostedHarnessGateway:
                 )
                 _note_freeze_failure(job, attempt_number)
                 job.refresh_from_db()
+        indexed_scenarios: list[dict[str, Any]] | None = (
+            scenarios if isinstance(scenarios, list) and not scenarios else None
+        )
         if isinstance(scenarios, list) and scenarios:
             from simulate.services.harness_scenarios import index_scenarios
 
             try:
-                index_scenarios(
-                    job,
-                    scenarios,
-                    prune=authoring_complete
-                    or isinstance(invariants, dict)
-                    or isinstance(certified, dict),
-                )
+                with transaction.atomic():
+                    index_scenarios(
+                        job,
+                        scenarios,
+                        prune=authoring_complete
+                        or isinstance(invariants, dict)
+                        or isinstance(certified, dict),
+                    )
+                indexed_scenarios = scenarios
             except Exception:  # noqa: BLE001 - indexing must never stop a run
                 logger.exception("could not index authored scenarios job=%s", job.id)
-        if isinstance(procedural_coverage, Mapping):
+        if isinstance(procedural_coverage, Mapping) and (
+            scenarios is None or indexed_scenarios is not None
+        ):
             procedural_coverage = _archive_unsolvable_scenarios(
-                job, scenarios, procedural_coverage
+                job, indexed_scenarios, procedural_coverage
             )
         outputs = authoring_stage_outputs(
             contract,
             environment,
-            scenarios,
+            indexed_scenarios,
             bundle if isinstance(bundle, dict) else authored_bundle,
             sub_goals=sub_goals,
             build_output=build_output,
@@ -11413,6 +11430,32 @@ def _note_freeze_failure(job: HostedHarnessJob, attempt_number: int) -> None:
         logger.exception("could not count a freeze failure job=%s", job.id)
 
 
+def _index_stage_output_scenarios(
+    job: HostedHarnessJob,
+    stage_outputs: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Register scenario documents before saving stage outputs, omitting on error."""
+    from simulate.services.harness_scenarios import index_scenarios
+
+    gated: list[dict[str, Any]] = []
+    for item in stage_outputs:
+        if item.get("kind") != "scenarios":
+            gated.append(item)
+            continue
+        docs = item.get("data")
+        if not isinstance(docs, list) or not docs:
+            gated.append(item)
+            continue
+        try:
+            with transaction.atomic():
+                index_scenarios(job, docs)
+        except Exception:  # noqa: BLE001 - indexing must not block archive storage
+            logger.exception("could not index archive scenarios job=%s", job.id)
+            continue
+        gated.append(item)
+    return gated
+
+
 def store_authoring_archive(
     job: HostedHarnessJob, body: bytes, *, advance_lifecycle: bool = True
 ) -> str:
@@ -11456,8 +11499,8 @@ def store_authoring_archive(
         locked.payload = payload
         locked.content_updated_at = timezone.now()
         update_fields = ["payload", "content_updated_at", "updated_at"]
-        if advance_lifecycle:
-            locked.stage_outputs = stage_outputs
+        if advance_lifecycle and stage_outputs is not None:
+            locked.stage_outputs = _index_stage_output_scenarios(locked, stage_outputs)
             locked.current_stage = "validating_scenarios"
             locked.state = HostedHarnessJob.State.ADMITTED
             update_fields.extend(["stage_outputs", "current_stage", "state"])
