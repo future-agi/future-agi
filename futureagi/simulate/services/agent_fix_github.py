@@ -219,8 +219,7 @@ def _hidden_cases(
         if verdict:
             for field in ("must_pass_regressions", "must_pass_within_noise"):
                 referenced |= {
-                    str(check).partition(": ")[0]
-                    for check in verdict.get(field) or []
+                    str(check).partition(": ")[0] for check in verdict.get(field) or []
                 }
         report: dict[str, Any] = fix_run.report or {}
         referenced |= {
