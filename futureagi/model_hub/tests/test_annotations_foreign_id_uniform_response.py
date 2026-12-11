@@ -261,9 +261,7 @@ class TestAnnotationColumnsUniformResponses:
     ):
         missing_col_id = str(uuid.uuid4())
         bad_col = (
-            env.deleted_col
-            if target == "deleted_col"
-            else getattr(env, target).column
+            env.deleted_col if target == "deleted_col" else getattr(env, target).column
         )
 
         def payload(col_id):
@@ -315,9 +313,7 @@ class TestAnnotationColumnsUniformResponses:
     def test_patch_rejects_foreign_columns_identically_to_missing_id(self, env, target):
         missing_col_id = str(uuid.uuid4())
         bad_col = (
-            env.deleted_col
-            if target == "deleted_col"
-            else getattr(env, target).column
+            env.deleted_col if target == "deleted_col" else getattr(env, target).column
         )
         url = f"/model-hub/annotations/{env.ann_a.id}/"
 
