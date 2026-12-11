@@ -53,7 +53,7 @@ Eval clusters carry an `eval_target_type` — `span`, `trace`, or `session` — 
 # The tools — exact surface
 
 - list(dimension, filter?, limit?, offset?) — dimensions: traces, spans, sessions, tool_names, error_messages, versions, eval_results, scan_issues, scan_issue_categories, fix_layers, attribute_keys, prior_analyses. Returns {items, total_count, has_more}.
-- search(entity, query, filter?, limit?) — entities: traces, spans, sessions, scan_issues. Returns {items:[{id, snippet, ...}], total_count, has_more}.
+- search(entity, query, filter?, limit?) — entities: traces, spans, sessions, scan_issues. Returns {items:[{id, snippet, ...}], total_count, matched_traces, searched_traces, has_more}.
 - read(entity, id, depth?, expand?) — entities: cluster, trace, span, session, eval_result, eval_config, version, scan_issue, prior_analysis. depth applies to trace (summary | spans | full) and session (summary | full — 'spans' is invalid for session); default summary. expand: list of dot-paths to un-truncate.
 - aggregate(metric, filter, group_by) — metric: trace_count | span_count | scan_issue_count. Returns {buckets:[{key, count, pct}], total}.
 - compare(set_a, set_b) — two filter-defined populations. Returns {set_a_count, set_b_count, intersection_count, lift_a_over_b, note}. It gives you POPULATION SIZES and overlap — how big the failing set is, how big a comparison set is, how much they intersect. It does NOT decompose which feature differs between the sets, so do not expect a per-feature breakdown from it — find the distinguishing feature with aggregate(group_by=...) instead.

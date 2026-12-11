@@ -64,6 +64,7 @@ from tracer.services.clickhouse.cluster_rca_spans import (
     error_messages_in_traces,
     list_spans_in_traces,
     read_span,
+    search_sessions_in_traces,
     search_spans_in_traces,
     search_trace_ids,
     spans_for_trace,
@@ -2162,10 +2163,22 @@ class ClusterAnalysisAgent:
         if err:
             return err
         if not trace_uuids:
-            return {"items": [], "total_count": 0, "has_more": False}
-        matched = search_trace_ids(self.project_id, trace_uuids, query, limit=limit + 1)
-        has_more = len(matched) > limit
-        matched = matched[:limit]
+            return {
+                "items": [],
+                "total_count": 0,
+                "matched_traces": 0,
+                "searched_traces": 0,
+                "has_more": False,
+            }
+        matched, total_count = search_trace_ids(
+            self.project_id, trace_uuids, query, limit=limit
+        )
+        if total_count is None:
+            return tool_error(
+                ERROR_CODE_UNAVAILABLE,
+                "search(traces) requires ClickHouse, which is unavailable. "
+                "Retry once CH is back.",
+            )
         roots = trace_roots(self.project_id, matched) if matched else {}
         items = [
             {
@@ -2180,8 +2193,10 @@ class ClusterAnalysisAgent:
         ]
         return {
             "items": items,
-            "total_count": len(items),
-            "has_more": has_more,
+            "total_count": total_count,
+            "matched_traces": total_count,
+            "searched_traces": len(trace_uuids),
+            "has_more": total_count > len(items),
         }
 
     def _search_spans(self, query: str, filter: dict, limit: int) -> dict:
@@ -2195,12 +2210,23 @@ class ClusterAnalysisAgent:
         if err:
             return err
         if not trace_uuids:
-            return {"items": [], "total_count": 0, "has_more": False}
-        rows = search_spans_in_traces(
-            self.project_id, trace_uuids, query, limit=limit + 1
+            return {
+                "items": [],
+                "total_count": 0,
+                "matched_traces": 0,
+                "searched_traces": 0,
+                "has_more": False,
+            }
+        rows, counts = search_spans_in_traces(
+            self.project_id, trace_uuids, query, limit=limit
         )
-        has_more = len(rows) > limit
-        rows = rows[:limit]
+        if counts is None:
+            return tool_error(
+                ERROR_CODE_UNAVAILABLE,
+                "search(spans) requires ClickHouse, which is unavailable. "
+                "Retry once CH is back.",
+            )
+        total_count, matched_traces = counts
         items = [
             {
                 "span": self._mint_alias("span", s["span_id"]),
@@ -2218,8 +2244,10 @@ class ClusterAnalysisAgent:
         ]
         return {
             "items": items,
-            "total_count": len(items),
-            "has_more": has_more,
+            "total_count": total_count,
+            "matched_traces": matched_traces,
+            "searched_traces": len(trace_uuids),
+            "has_more": total_count > len(items),
         }
 
     def _search_sessions(self, query: str, filter: dict, limit: int) -> dict:
@@ -2234,21 +2262,30 @@ class ClusterAnalysisAgent:
         if err:
             return err
         if not trace_uuids:
-            return {"items": [], "total_count": 0, "has_more": False}
-        # Traces matching the text, then their distinct sessions.
-        matched = search_trace_ids(self.project_id, trace_uuids, query)
-        roots = trace_roots(self.project_id, matched) if matched else {}
-        seen: list[str] = []
-        for tid in matched:
-            sid = (roots.get(tid) or {}).get("trace_session_id")
-            if sid and sid not in seen:
-                seen.append(sid)
-        has_more = len(seen) > limit
-        seen = seen[:limit]
+            return {
+                "items": [],
+                "total_count": 0,
+                "matched_traces": 0,
+                "searched_traces": 0,
+                "has_more": False,
+            }
+        sessions, counts = search_sessions_in_traces(
+            self.project_id, trace_uuids, query, limit=limit
+        )
+        if counts is None:
+            return tool_error(
+                ERROR_CODE_UNAVAILABLE,
+                "search(sessions) requires ClickHouse, which is unavailable. "
+                "Retry once CH is back.",
+            )
+        total_count, matched_traces = counts
+        items = [{"session_id": self._mint_alias("session", sid)} for sid in sessions]
         return {
-            "items": [{"session_id": self._mint_alias("session", sid)} for sid in seen],
-            "total_count": len(seen),
-            "has_more": has_more,
+            "items": items,
+            "total_count": total_count,
+            "matched_traces": matched_traces,
+            "searched_traces": len(trace_uuids),
+            "has_more": total_count > len(items),
         }
 
     def _search_scan_issues(self, query: str, filter: dict, limit: int) -> dict:
@@ -2263,12 +2300,19 @@ class ClusterAnalysisAgent:
             return err
         cluster_uuid = self.cluster_uuid
         if not trace_uuids:
-            return {"items": [], "total_count": 0, "has_more": False}
+            return {
+                "items": [],
+                "total_count": 0,
+                "matched_traces": 0,
+                "searched_traces": 0,
+                "has_more": False,
+            }
         rows = selectors.search_cluster_scan_issues(
             cluster_uuid, trace_uuids, query, limit
+        )[:limit]
+        total_count, matched_traces = selectors.count_matching_scan_issues(
+            cluster_uuid, trace_uuids, query
         )
-        has_more = len(rows) > limit
-        rows = rows[:limit]
         items = [
             {
                 "id": self._mint_alias("scan_issue", i.id),
@@ -2286,8 +2330,10 @@ class ClusterAnalysisAgent:
         ]
         return {
             "items": items,
-            "total_count": len(items),
-            "has_more": has_more,
+            "total_count": total_count,
+            "matched_traces": matched_traces,
+            "searched_traces": len(trace_uuids),
+            "has_more": total_count > len(items),
         }
 
     # ------------------------------------------------------------------------
