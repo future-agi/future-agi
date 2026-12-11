@@ -14,7 +14,6 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from integrations.services.github_app import (
-    GitHubAppError,
     apply_installation_event,
     forget_repositories,
 )
@@ -94,7 +93,7 @@ class HarnessGitHubWebhookView(APIView):
                     action=change.validated_data["action"],
                     requester_id=requester["id"] if requester else None,
                 )
-            except GitHubAppError:
+            except Exception:  # noqa: BLE001 - a redelivery retries the event
                 logger.warning(
                     "harness_webhook_installation_deferred delivery=%s",
                     delivery,

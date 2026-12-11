@@ -55,17 +55,21 @@ def _post(client, body=None, *, signature="sign", event="push", **extra):
     return client.post(URL, data=body, content_type="application/json", **headers)
 
 
-def test_a_failed_installation_apply_lets_the_redelivery_through(api_client):
+@pytest.mark.parametrize(
+    "failure",
+    [RuntimeError("down"), GitHubAppError("github_unreachable", "GitHub down")],
+)
+def test_a_failed_installation_apply_lets_the_redelivery_through(api_client, failure):
     body = json.dumps({"action": "deleted", "installation": {"id": 42}}).encode()
     with patch(
         "simulate.views.harness_github_webhook.apply_installation_event",
-        side_effect=[RuntimeError("down"), None],
+        side_effect=[failure, None],
     ) as apply:
-        with pytest.raises(RuntimeError):
-            _post(api_client, body, event="installation")
+        failed = _post(api_client, body, event="installation")
         again = _post(api_client, body, event="installation")
         third = _post(api_client, body, event="installation")
 
+    assert failed.status_code == 503
     assert again.status_code == 204
     assert third.status_code == 204
     assert apply.call_count == 2
