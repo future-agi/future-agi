@@ -73,10 +73,16 @@ def _lookup_org_byok_key(
     if not organization_id:
         return None
     try:
+        from django.db import DatabaseError
+
         from model_hub.models.api_key import ApiKey
-        from model_hub.utils.custom_model_credentials import refuse_platform_values
-    except Exception:
+        from model_hub.utils import custom_model_credentials
+    except (ImportError, AttributeError):
         return None
+
+    refuse_platform_values = getattr(
+        custom_model_credentials, "refuse_platform_values", None
+    )
 
     try:
         base_qs = ApiKey.objects.filter(
@@ -102,16 +108,27 @@ def _lookup_org_byok_key(
         for row in candidates:
             try:
                 key_val = row.actual_key
-            except Exception:
+            except (ValueError, TypeError, AttributeError, RuntimeError) as exc:
+                logger.debug(
+                    "synthetic_byok_key_decrypt_skipped",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
                 continue
             if not isinstance(key_val, str) or not key_val.strip():
                 continue
-            try:
-                refuse_platform_values(key_val)
-            except Exception:
-                continue
+            if callable(refuse_platform_values):
+                try:
+                    refuse_platform_values(key_val)
+                except (ValueError, TypeError, RuntimeError) as exc:
+                    logger.debug(
+                        "synthetic_byok_platform_key_refused",
+                        provider=provider,
+                        error_type=type(exc).__name__,
+                    )
+                    continue
             return key_val.strip()
-    except Exception as exc:
+    except (DatabaseError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
         logger.warning(
             "synthetic_byok_key_lookup_failed",
             provider=provider,

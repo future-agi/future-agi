@@ -629,8 +629,12 @@ def create_synthetic_dataset(
         try:
             task_manager = SyntheticTaskManager()
             task_manager.mark_failed(str(dataset_id), request_uuid, user_error)
-        except Exception as task_err:
-            logger.error(f"Error marking synthetic task failed: {str(task_err)}")
+        except (OSError, RuntimeError, ValueError, TypeError) as task_err:
+            logger.error(
+                "synthetic_task_mark_failed_error",
+                dataset_id=str(dataset_id),
+                error=str(task_err),
+            )
         try:
             dataset = Dataset.objects.get(id=dataset_id)
             dataset.status = StatusType.FAILED.value

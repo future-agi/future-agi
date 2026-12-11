@@ -154,6 +154,8 @@ def _job_org_id(job: HostedHarnessJob) -> str | None:
     workspace_id = getattr(job, "workspace_id", None)
     if workspace_id:
         try:
+            from django.db import DatabaseError
+
             from accounts.models.workspace import Workspace
 
             org_pk = (
@@ -163,7 +165,7 @@ def _job_org_id(job: HostedHarnessJob) -> str | None:
             )
             if org_pk:
                 return str(org_pk)
-        except Exception:
+        except (DatabaseError, ImportError, ValueError, TypeError, AttributeError):
             return None
     return None
 
@@ -172,6 +174,8 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
     if not test_execution_id:
         return None
     try:
+        from django.db import DatabaseError
+
         row = (
             TestExecution.no_workspace_objects.filter(id=test_execution_id)
             .values_list(
@@ -183,7 +187,7 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
             org_pk = row[0] or row[1]
             if org_pk:
                 return str(org_pk)
-    except Exception:
+    except (DatabaseError, ImportError, ValueError, TypeError, AttributeError):
         return None
     return None
 

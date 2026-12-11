@@ -1,4 +1,7 @@
 import structlog
+from ee.agenthub.synthetic_data_agent.provider_resolver import (
+    resolve_synthetic_llm_config,
+)
 
 logger = structlog.get_logger(__name__)
 import math
@@ -30,9 +33,6 @@ from ee.agenthub.synthetic_data_agent.prompts import (
     BATCH_PROMPT,
     DATA_QUALITY_VALIDATION_PROMPT,
     DATA_REPAIR_PROMPT,
-)
-from ee.agenthub.synthetic_data_agent.provider_resolver import (
-    resolve_synthetic_llm_config,
 )
 from ee.agenthub.synthetic_data_agent.seed_instruction_agent import (
     SeedInstructionAgent,
@@ -124,7 +124,12 @@ class SyntheticDataAgent:
         )
         self._resolved_llm_config = resolved
         logger.info(
-            f"Initializing SyntheticDataAgent with model: {resolved.model_name}, temperature: {resolved.temperature}, max_tokens: {resolved.max_tokens}, provider: {resolved.provider}, source: {resolved.source}"
+            "synthetic_data_agent_initialized",
+            model=resolved.model_name,
+            temperature=resolved.temperature,
+            max_tokens=resolved.max_tokens,
+            provider=resolved.provider,
+            source=resolved.source,
         )
         self.llm = LLM(
             model_name=resolved.model_name,

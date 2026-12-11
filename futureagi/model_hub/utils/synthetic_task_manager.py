@@ -279,12 +279,16 @@ class SyntheticTaskManager:
             task_data["last_updated"] = str(int(time.time()))
             cache.set(task_key, task_data, timeout=86400)
             logger.info(
-                f"Marked synthetic task failed for dataset {dataset_id}: {task_data['error']}"
+                "synthetic_task_marked_failed",
+                dataset_id=str(dataset_id),
+                error=task_data["error"],
             )
             return True
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError, TypeError) as e:
             logger.error(
-                f"Failed to mark task failed for dataset {dataset_id}: {str(e)}"
+                "synthetic_task_mark_failed_cache_error",
+                dataset_id=str(dataset_id),
+                error=str(e),
             )
             return False
 

@@ -250,7 +250,7 @@ def calculate_total_cost(
             fallback_type = "default_stt"
         else:
             logger.warning(
-                f"Model '{model_name}' not found in AVAILABLE_MODELS, returning unknown pricing",
+                "unknown_model_pricing",
                 model=model_name,
                 fallback_type="unknown",
             )
