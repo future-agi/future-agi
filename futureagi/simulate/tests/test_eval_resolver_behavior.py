@@ -1110,6 +1110,185 @@ def test_xl_error_write_stamps_failed_status(
     assert has_stored_verdict(call_execution, ec.id) is False
 
 
+_JUDGE_TEXT = "synthetic-provider-body-7f3a"
+
+
+def _assert_failure_keeps_judge_text_out(call_execution, ec, logs):
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
+    call_execution.refresh_from_db()
+    row = call_execution.eval_outputs[str(ec.id)]
+    assert row["reason"] == EVALUATION_FAILED_REASON
+    assert _JUDGE_TEXT not in repr(call_execution.eval_outputs)
+    assert _JUDGE_TEXT not in repr(logs)
+    [failed] = [e for e in logs if e.get("event") == "simulate_evaluation_failed"]
+    assert failed["error_type"] == "ValueError"
+    assert not [e for e in logs if e.get("exc_info")]
+
+
+@pytest.mark.django_db
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_xl_failure_records_a_fixed_reason_and_logs_only_the_class(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from structlog.testing import capture_logs
+
+    from model_hub.views.utils import evals as evals_mod
+
+    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    error = ValueError(f"provider replied 500: {_JUDGE_TEXT}")
+    with capture_logs() as logs:
+        with patch.object(evals_mod, "run_eval_func", side_effect=error):
+            with pytest.raises(ValueError):
+                _run_xl(ec, call_execution, transcript_data)
+
+    _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
+
+
+@pytest.mark.django_db
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_xl_credit_failure_records_the_fixed_credit_message_not_the_returned_text(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from model_hub.views.utils import evals as evals_mod
+    from tfc.utils.error_codes import get_error_message
+
+    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    returned = f"insufficient_credits: {_JUDGE_TEXT}"
+    with patch.object(evals_mod, "run_eval_func", return_value=returned):
+        with pytest.raises(ValueError):
+            _run_xl(ec, call_execution, transcript_data)
+
+    call_execution.refresh_from_db()
+    row = call_execution.eval_outputs[str(ec.id)]
+    assert row["reason"] == get_error_message("INSUFFICIENT_CREDITS")
+    assert _JUDGE_TEXT not in repr(call_execution.eval_outputs)
+
+
+@pytest.mark.django_db
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_xl_loop_logs_only_the_class_of_a_failed_eval(
+    run_test, call_execution, transcript_data, eval_template, capsys
+):
+    from structlog.testing import capture_logs
+
+    from model_hub.views.utils import evals as evals_mod
+    from simulate.temporal.activities import xl
+
+    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    error = ValueError(f"provider replied 500: {_JUDGE_TEXT}")
+    with capture_logs() as logs:
+        with (
+            patch.object(xl, "_build_transcript_data", return_value=transcript_data),
+            patch.object(evals_mod, "run_eval_func", side_effect=error),
+        ):
+            xl._run_evaluations_standalone(call_execution, [ec.id])
+
+    _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
+    [looped] = [e for e in logs if e.get("event") == "simulate_evaluation_loop_failed"]
+    assert looped["error_type"] == "ValueError"
+    captured = capsys.readouterr()
+    assert _JUDGE_TEXT not in captured.out
+    assert _JUDGE_TEXT not in captured.err
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_xl_tool_eval_failure_records_a_fixed_reason_and_logs_only_the_class(
+    test_execution, chat_call_execution, agent_definition, capsys
+):
+    """The tool-call judge raises on the Temporal path: the tool column stores
+    the fixed reason and the log names only the error class."""
+    from structlog.testing import capture_logs
+
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+    from simulate.temporal.activities import xl
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    error = RuntimeError(f"provider replied 500: {_JUDGE_TEXT}")
+    logged_call = SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
+    with (
+        capture_logs() as logs,
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.ToolEvalAgent") as judge,
+        patch("ee.agenthub.tool_eval_agent.adapters.ChatToolCallAdapter"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",
+            return_value=logged_call,
+        ),
+    ):
+        agent = judge.return_value
+        agent.llm = SimpleNamespace(model_name="synthetic-judge", cost={})
+        agent.evaluate_tool_calls.return_value = {
+            "tool_calls_data": [{"tool_name": "lookup_order", "tool_call_id": "c1"}],
+            "conversation_context": [],
+        }
+        agent._evaluate_single_tool_call.side_effect = error
+        xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+
+    agent._evaluate_single_tool_call.assert_called_once()
+    chat_call_execution.refresh_from_db()
+    [stored] = chat_call_execution.tool_outputs.values()
+    assert stored["status"] == "failed"
+    assert stored["reason"] == EVALUATION_FAILED_REASON
+    assert _JUDGE_TEXT not in repr(chat_call_execution.tool_outputs)
+    [failed] = [e for e in logs if e.get("event") == "simulate_tool_evaluation_failed"]
+    assert failed["error_type"] == "RuntimeError"
+    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    assert _JUDGE_TEXT not in repr(logs)
+    assert not [e for e in logs if e.get("exc_info")]
+    captured = capsys.readouterr()
+    assert _JUDGE_TEXT not in captured.out
+    assert _JUDGE_TEXT not in captured.err
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_xl_tool_eval_run_failure_logs_only_the_class(
+    test_execution, chat_call_execution, agent_definition, capsys
+):
+    """An error outside the per-call judge step, here while the judge reads the
+    transcript, reaches the run's last handler: its log names only the error
+    class, and nothing prints the error's text or a traceback."""
+    from structlog.testing import capture_logs
+
+    from simulate.temporal.activities import xl
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    error = RuntimeError(f"provider replied 500: {_JUDGE_TEXT}")
+    with (
+        capture_logs() as logs,
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.ToolEvalAgent") as judge,
+        patch("ee.agenthub.tool_eval_agent.adapters.ChatToolCallAdapter"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+    ):
+        agent = judge.return_value
+        agent.llm = SimpleNamespace(model_name="synthetic-judge", cost={})
+        agent.evaluate_tool_calls.side_effect = error
+        xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+
+    agent.evaluate_tool_calls.assert_called_once()
+    [failed] = [
+        e for e in logs if e.get("event") == "simulate_tool_evaluation_run_failed"
+    ]
+    assert failed["error_type"] == "RuntimeError"
+    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    assert _JUDGE_TEXT not in repr(logs)
+    assert not [e for e in logs if e.get("exc_info")]
+    captured = capsys.readouterr()
+    assert _JUDGE_TEXT not in captured.out
+    assert _JUDGE_TEXT not in captured.err
+
+
 @pytest.mark.django_db
 @patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
 def test_xl_mismatch_error_write_stamps_failed_status(
@@ -1161,6 +1340,9 @@ def test_xl_mismatch_error_write_stamps_failed_status(
     final_row = call_execution.eval_outputs[str(ec.id)]
     assert final_row["status"] == StatusType.FAILED.value
     assert has_stored_verdict(call_execution, ec.id) is False
+    # The message that says which column to fix is the backend's own text, so
+    # the final write keeps it.
+    assert "Column mapping mismatch" in final_row["reason"]
 
 
 @pytest.mark.django_db
@@ -2318,10 +2500,9 @@ def test_xl_standalone_no_transcript_write_keeps_derived_output_type(
 ):
     """The no-transcript write in ``_run_evaluations_standalone`` switched to
     ``build_skipped_eval_output_payload``, but that builder always sets
-    ``output_type`` to ``None``. ``get_kpi_eval_metrics_query``'s ``WHERE
-    output_type IN (...)`` filter needs the derived KPI type to keep the row
-    instead of silently dropping the metric, so the write restores that
-    derivation on top of the skipped-payload shape."""
+    ``output_type`` to ``None``. The write restores it to the template's
+    derived type (``derive_kpi_output_type``) on top of the skipped-payload
+    shape, as the other eval writers stamp their rows."""
     from simulate.temporal.activities.xl import _run_evaluations_standalone
 
     _no_tool_eval(run_test)

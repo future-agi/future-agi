@@ -4011,6 +4011,73 @@ def _authoring_egress_domains(
     return allowed_domains
 
 
+def _package_install_egress_domains() -> list[str]:
+    """The Python package index hosts a code agent's build installs from.
+
+    The defaults apply only when the override setting is unset. A configured override
+    is a list or tuple of plain public DNS hostnames. A value of any other type, an
+    entry that is not a plain hostname, and a private or reserved host are not used;
+    with nothing valid left the list is empty, and a run that installs packages fails
+    with agent_install_egress.
+    """
+    defaults = ["pypi.org", "files.pythonhosted.org"]
+    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return defaults
+    if not isinstance(configured, (list, tuple)):
+        structlog_logger.warning(
+            "package_egress_override_empty", dropped=1, reason="invalid_type"
+        )
+        return []
+    valid: list[str] = []
+    dropped = 0
+    for entry in configured:
+        host = entry.strip().lower().rstrip(".") if isinstance(entry, str) else ""
+        if not _is_plain_dns_hostname(host):
+            dropped += 1
+            continue
+        try:
+            _validate_egress_host(host)
+        except HostedHarnessError:
+            dropped += 1
+            continue
+        valid.append(host)
+    if not valid:
+        structlog_logger.warning(
+            "package_egress_override_empty", dropped=dropped, reason="no_valid_host"
+        )
+        return []
+    if dropped:
+        structlog_logger.warning(
+            "package_egress_override_entries_dropped", dropped=dropped
+        )
+    return list(dict.fromkeys(valid))
+
+
+_DNS_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_NOT_IN_A_HOSTNAME = frozenset(":/,*@_")
+
+
+def _is_plain_dns_hostname(host: str) -> bool:
+    """A lower-case dotted DNS name of letters, digits and inner hyphens; not an IP."""
+    if not host or len(host) > 253 or "." not in host:
+        return False
+    if any(ch in _NOT_IN_A_HOSTNAME or ch.isspace() for ch in host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return False
+    labels = host.split(".")
+    if not all(_DNS_LABEL.fullmatch(label) for label in labels):
+        return False
+    # A top-level label starts with a letter, which rules out the numeric forms of an
+    # address (hex, octal, zero-padded) that parse as a host elsewhere.
+    return labels[-1][0].isalpha()
+
+
 def _with_certify_egress(
     allowed_domains: Iterable[str],
     simulator_env: Mapping[str, str],
@@ -4034,21 +4101,56 @@ def _with_certify_egress(
     return merged
 
 
-# Launch failures of the bundle cache, recorded against the environment-validation stage.
-_BUNDLE_CACHE_FAILURES = frozenset({"bundle_cache_miss_egress", "assembly_unavailable"})
+def _with_package_install_egress(
+    allowed_domains: Iterable[str], *, max_domains: int | None
+) -> set[str]:
+    """A code agent's build installs its packages, so the run needs the index hosts."""
+    package_hosts = _package_install_egress_domains()
+    if not package_hosts:
+        # A configured override with no valid host leaves the run no index to install
+        # from, so the run fails visibly rather than launching without one.
+        raise HostedHarnessError(
+            "agent_install_egress",
+            "this run installs its agent's packages, but the configured package "
+            "index setting has no valid host",
+            status_code=422,
+        )
+    merged = _normalize_egress_domains([*allowed_domains, *package_hosts])
+    if max_domains is not None and len(merged) > max_domains:
+        raise HostedHarnessError(
+            "agent_install_egress",
+            "this run installs its agent's packages, which needs "
+            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}",
+            status_code=422,
+        )
+    return merged
+
+
+# Launch failures of the bundle cache and of the agent's package install egress, recorded
+# against the environment-validation stage.
+_BUNDLE_CACHE_FAILURES = frozenset(
+    {
+        "bundle_cache_miss_egress",
+        "assembly_unavailable",
+        "agent_install_egress",
+        "authoring_runtime_validation_failed",
+    }
+)
 
 
 def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | None]:
     """The run's assembly plan, or the typed failure its launch records.
 
     A run pinned to the environment's default pair falls back to today's path when it
-    cannot be assembled; any other pin has no such path. A storage outage is raised, so
-    the launch is retried.
+    cannot be assembled; any other pin has no such path. A storage outage or active
+    sibling certification wait is raised so launch retries or defers without a sandbox.
     """
     from simulate.services.harness_versioning import assembly as bundle_cache
 
     try:
         return bundle_cache.prepare_launch(job), None
+    except bundle_cache.CertifyWaitRequired:
+        raise
     except Exception as exc:
         if bundle_cache.is_transient(exc):
             raise
@@ -4059,7 +4161,7 @@ def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | 
                 exc_info=True,
             )
             return None, None
-        if isinstance(exc, HostedHarnessError) and exc.code == "assembly_unavailable":
+        if isinstance(exc, HostedHarnessError) and exc.code in _BUNDLE_CACHE_FAILURES:
             logger.warning("could not assemble run=%s: %s", job.id, exc.message)
             return None, exc
         logger.exception("could not assemble run=%s", job.id)
@@ -4580,6 +4682,19 @@ class HostedHarnessGateway:
         self, job: HostedHarnessJob, *, endpoint_base_url: str
     ) -> HostedHarnessAttempt:
         from simulate.services.harness_versioning import assembly as bundle_cache
+
+        try:
+            return self._launch(job, endpoint_base_url=endpoint_base_url)
+        except bundle_cache.CertifyWaitRequired:
+            raise
+        except Exception:
+            bundle_cache.release_certify_claim_best_effort(job)
+            raise
+
+    def _launch(
+        self, job: HostedHarnessJob, *, endpoint_base_url: str
+    ) -> HostedHarnessAttempt:
+        from simulate.services.harness_versioning import assembly as bundle_cache
         from simulate.services.harness_versioning.validation import (
             certify_only,
             check_deadline,
@@ -4622,12 +4737,27 @@ class HostedHarnessGateway:
             # Certified meanwhile, by a run or another validation: nothing to launch.
             return self._complete_without_sandbox(job, endpoint_base_url)
         reviewed = reviewed_builds.launch_material(job)
+        if not provided_bundle and not reviewed:
+            certify_wait = bundle_cache.peek_certify_wait(job)
+            if certify_wait is not None:
+                raise certify_wait
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (
             (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
         )
+        if (
+            validation
+            and not provided_bundle
+            and not only_reading
+            and assembly_error is None
+            and assembled is not None
+            and assembled.hit
+            and bundle_cache.assembled_bundle_ready(job)
+        ):
+            # Certified while waiting or racing: complete without starting a sandbox.
+            return self._complete_without_sandbox(job, endpoint_base_url)
         if (
             validation
             and not provided_bundle
@@ -4797,17 +4927,23 @@ class HostedHarnessGateway:
             platform_host,
             browser_sites=browser_sites_at_pin(payload),
         )
+        code_agent_release = release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        )
+        installs_agent_packages = (
+            (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
+            and bool((payload.get("metadata") or {}).get("simulation_only"))
+            and not code_agent_release
+        )
         if (
             (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
             and not (payload.get("metadata") or {}).get("simulation_only")
-        ) or (
-            release is not None
-            and isinstance((payload.get("metadata") or {}).get(CODE_AGENT), dict)
-        ):
+        ) or code_agent_release:
             # A build of a code agent's environment installs and starts the agent's own code to
             # check what it builds, and a code agent's run starts it beside the world, so both
             # reach the package indexes and source hosts authoring does.
-            # Existing simulation-only bundles keep their run policy. A cache miss adds
+            # A simulation-only code-source run gains only the package index hosts it installs
+            # from, added at launch with their own domain-limit failure. A cache miss adds
             # certification's hosts separately, with its own domain-limit failure handling.
             allowed_domains = _normalize_egress_domains(
                 [
@@ -4902,16 +5038,36 @@ class HostedHarnessGateway:
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
+        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
+        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
+        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
+        # The run's own install needs come before the observability export, which may drop
+        # its collector host past the cap. An unrestricted provider ignores the allow list,
+        # so it takes neither the package hosts nor their cap. A failure is recorded at the
+        # launch stage below.
+        install_egress_error: HostedHarnessError | None = None
+        if installs_agent_packages and not certify and not unrestricted:
+            try:
+                allowed_domains = _with_package_install_egress(
+                    allowed_domains, max_domains=self.client.max_egress_domains
+                )
+            except HostedHarnessError as exc:
+                install_egress_error = exc
         # Decided before the attempt is registered or a sandbox exists, and applied in one
         # step below, so a failure anywhere in it leaves the secrets, the egress list and
         # the document exactly as they were.
-        export_plan = _plan_observability_export(
-            job,
-            payload,
-            selected_snapshot=selected_snapshot,
-            allowed_domains=allowed_domains,
-            max_egress_domains=self.client.max_egress_domains,
-        )
+        # A run that fails at launch plans no export, so no hidden project or key is made
+        # for it.
+        if install_egress_error is not None:
+            export_plan = _ExportPlan()
+        else:
+            export_plan = _plan_observability_export(
+                job,
+                payload,
+                selected_snapshot=selected_snapshot,
+                allowed_domains=allowed_domains,
+                max_egress_domains=self.client.max_egress_domains,
+            )
         simulation_mark, mark_accepted = _simulation_mark(
             job, export_plan, model_hosts=_model_hosts(all_secrets_map, simulator_env)
         )
@@ -5027,9 +5183,6 @@ class HostedHarnessGateway:
         ttl_seconds = _execution_ttl_seconds(
             attempt.job.payload["runtime"], self.client.name
         )
-        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
-        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
-        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
         allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
         sandbox = None
         try:
@@ -5039,6 +5192,8 @@ class HostedHarnessGateway:
                 raise assembly_error
             if seed_error is not None:
                 raise seed_error
+            if install_egress_error is not None:
+                raise install_egress_error
             if certify:
                 allowed_domains = _with_certify_egress(
                     allowed_domains,
@@ -5073,7 +5228,12 @@ class HostedHarnessGateway:
             )
             if not self._record_created_sandbox(attempt, sandbox):
                 # A Stop landed (or the job settled) while the sandbox was created.
+                bundle_cache.release_certify_claim_best_effort(job)
                 return self._end_stopped_launch(attempt, sandbox)
+            if certify and not provided_bundle:
+                # Refresh the certification lease after sandbox creation so a slow create
+                # cannot let the claim expire before uploads and the first poll complete.
+                bundle_cache.renew_certify_claim(job)
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -5565,12 +5725,16 @@ class HostedHarnessGateway:
                 _ask_harness_to_design(job, attempt, endpoint_base_url)
             elif customization is not None:
                 _ask_harness_to_customize(job, attempt, endpoint_base_url)
+            if certify and not provided_bundle:
+                bundle_cache.renew_certify_claim(job)
             return attempt
         except LaunchStopped:
             # A Stop landed (or the job settled) during the uploads, before the guest
             # started: the launch ends as one stopped during creation does.
+            bundle_cache.release_certify_claim_best_effort(job)
             return self._end_stopped_launch(attempt, sandbox)
         except Exception as exc:
+            bundle_cache.release_certify_claim_best_effort(job)
             provider_status_code = getattr(exc, "status_code", None)
             provider_reason = None
             provider_message = str(exc).lower()
@@ -6868,13 +7032,15 @@ class HostedHarnessGateway:
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
-        if (
-            bundle_cache.wants_fill(job, attempt.attempt_number)
-            and isinstance(bundle, dict)
-            and _json("/work/runtime-validation.json") is not None
-        ):
-            bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
-            job.refresh_from_db(fields=["payload"])
+        if bundle_cache.wants_fill(job, attempt.attempt_number):
+            if (
+                isinstance(bundle, dict)
+                and _json("/work/runtime-validation.json") is not None
+            ):
+                bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
+                job.refresh_from_db(fields=["payload"])
+            else:
+                bundle_cache.renew_certify_claim(job)
         authoring_complete = (
             isinstance(bundle, dict)
             and isinstance(scenarios, list)
@@ -7331,8 +7497,10 @@ class HostedHarnessGateway:
             record_confirmation,
             stop_pending,
         )
+        from simulate.services.harness_versioning import assembly as bundle_cache
 
         job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+        bundle_cache.release_certify_claim_best_effort(job)
         if not hang_up_failed:
             confirm_cancel(job)
         elif stop_pending(job):
@@ -8672,6 +8840,8 @@ class HostedHarnessGateway:
         retry_pending: bool = False,
         after_provider_cleanup: Callable[[], Any] | None = None,
     ) -> HostedHarnessJob:
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
         try:
             sandbox = self.client.get(
                 str(attempt.provider_ref),
@@ -8709,6 +8879,11 @@ class HostedHarnessGateway:
                 "deleted_at": timezone.now().isoformat(),
             },
         )
+        if (
+            attempt.state != HostedHarnessAttempt.State.SUPERSEDED
+            and attempt.attempt_number >= job.current_attempt_number
+        ):
+            bundle_cache.release_certify_claim_best_effort(job)
         self._cleanup_conversation_runtime(job)
         return job
 

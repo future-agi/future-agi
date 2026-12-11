@@ -77,6 +77,7 @@ from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     StatusChoices,
@@ -314,8 +315,13 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as e:
-            logger.exception(f"Error in running standalone eval: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
+            # The judge's text can quote a provider's reply: log the class only.
+            logger.error(
+                "sdk_standalone_eval_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
@@ -326,11 +332,13 @@ def _standalone_error_response(gm, error):
 
     A failed Jev run keeps its typed code and fixed text; the agent evaluator's
     refusal of an input too large to grade carries its own code; anything else
-    is a plain 400 with the error's text. A batch stops at such an item (a
-    refused one is its own entry instead), and the body also gains the earlier
-    items' entries and the failed item's index.
+    is a plain 400 with the fixed reason for the failed run, never the judge's
+    own text (an input the caller can fix keeps its text). A batch stops at such
+    an item (a refused one is its own entry instead), and the body also gains
+    the earlier items' entries and the failed item's index.
     """
     from model_hub.utils.jev_templates import jev_error_response
+    from model_hub.views.utils.evals import failed_evaluation_reason
 
     refusal = input_too_large_refusal(error)
     if refusal is not None:
@@ -341,7 +349,14 @@ def _standalone_error_response(gm, error):
     else:
         # A failed Jev run carries its typed code (JEV_MODEL_UNKNOWN,
         # JEV_KEY_INVALID, ...) and fixed text, not the generic "invalid".
-        response = jev_error_response(error) or gm.bad_request(str(error))
+        # The run's error is the first argument; an input check's message is
+        # the backend's own text and is passed as a string.
+        failure = error.args[0] if error.args else None
+        response = jev_error_response(error) or gm.bad_request(
+            failed_evaluation_reason(failure)
+            if isinstance(failure, BaseException)
+            else str(error)
+        )
     if error.completed_results is not None:
         response.data.update(
             completed_results=error.completed_results,
@@ -781,8 +796,12 @@ class StandaloneEvalView_v2(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as e:
-            logger.exception(f"Error in running standalone eval: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
+            logger.error(
+                "sdk_standalone_eval_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             response = self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
