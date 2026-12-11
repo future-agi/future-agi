@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -19,6 +19,7 @@ from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
+    HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
@@ -140,16 +141,41 @@ def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None
     return "This scenario can't be graded. Fix the scenario's sub-goals."
 
 
+def _truncate_sub_goal_reason(value: str) -> str:
+    if len(value) <= HARNESS_SUB_GOAL_REASON_MAX_LENGTH:
+        return value
+    return value[:HARNESS_SUB_GOAL_REASON_MAX_LENGTH].rstrip()
+
+
 def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
     """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
-    failure = body.get("failure")
+    result = body
+    failure = result.get("failure")
     if (
         isinstance(failure, dict)
         and failure.get("code") == "check_broken"
         and failure.get("domain") != "grading"
     ):
-        return {**body, "failure": {**failure, "domain": "grading"}}
-    return body
+        result = {**result, "failure": {**failure, "domain": "grading"}}
+    sub_goals = result.get("sub_goals")
+    if isinstance(sub_goals, list):
+        normalized_goals = []
+        changed = False
+        for goal in sub_goals:
+            if (
+                isinstance(goal, dict)
+                and isinstance(goal.get("reason"), str)
+                and len(goal["reason"]) > HARNESS_SUB_GOAL_REASON_MAX_LENGTH
+            ):
+                normalized_goals.append(
+                    {**goal, "reason": _truncate_sub_goal_reason(goal["reason"])}
+                )
+                changed = True
+            else:
+                normalized_goals.append(goal)
+        if changed:
+            result = {**result, "sub_goals": normalized_goals}
+    return result
 
 
 _ARTIFACT_KINDS = {
@@ -1684,6 +1710,9 @@ def sub_goal_result(goal: dict[str, Any]) -> str | None:
 # The checks of a trial's case its proof never verified on the run's versions, kept on the call (`unverified_checks`).
 UNVERIFIED_KEY = "harness_unverified_checks"
 UNVERIFIED_REASON = "This check was never verified for this scenario, so it does not count against the agent."
+# In-memory marker placed by `graded_sub_goals` on sub-goals masked from the suite proof's `excused` list
+# (stripped on raw/unmasked reads so readers distinguish proof excusal from unmeasured evidence structurally).
+PROOF_EXCUSED_KEY = "proof_excused"
 
 
 def case_key(allocation: Any) -> str:
@@ -1693,33 +1722,90 @@ def case_key(allocation: Any) -> str:
     return str(source.scenario_key if source is not None else allocation.scenario_key)
 
 
+def unverified_checks_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> dict[str, list[str]]:
+    """Current proof-excused checks per scenario key for ``(suite_version_id,
+    environment_version_id)`` in one query: ``agent_version_id``'s own entry when it has
+    one, else the case's entry; none without a proof."""
+    from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning.versions import OTHER_AGENTS
+
+    keys = list(dict.fromkeys(scenario_keys))
+    if not keys or not (suite_version_id and environment_version_id):
+        return {}
+    proofs = (
+        HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=suite_version_id,
+            environment_version_id=environment_version_id,
+        )
+        .values_list("proofs", flat=True)
+        .first()
+    ) or {}
+    if not isinstance(proofs, Mapping) or not proofs:
+        return {}
+    by_token: dict[str, Any] = {}
+    for key, entry in proofs.items():
+        by_token.setdefault(scenario_token(key), entry)
+    agent_id = str(agent_version_id)
+    out: dict[str, list[str]] = {}
+    for key in keys:
+        entry = by_token.get(scenario_token(key))
+        if not isinstance(entry, dict):
+            continue
+        own = (entry.get(OTHER_AGENTS) or {}).get(agent_id)
+        entry = own if isinstance(own, dict) else entry
+        excused = sorted(str(one) for one in entry.get("excused") or [])
+        if excused:
+            out[key] = excused
+    return out
+
+
+def unverified_checks_for_run(
+    job: HostedHarnessJob,
+    scenario_keys: Iterable[str],
+) -> dict[str, list[str]]:
+    """Current proof-excused checks per scenario key for ``job``'s suite and environment
+    versions in one query."""
+    return unverified_checks_for_versions(
+        job.suite_version_id,
+        job.environment_version_id,
+        scenario_keys,
+        agent_version_id=getattr(job, "agent_version_id", None),
+    )
+
+
 def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
     """The checks the case's proof on the run's suite and environment versions could not verify (its `excused`, which a
     step it could only assume would have decided): the run's agent version's own entry when it has one, else the
     case's entry; none without a proof. A proof plays the reference, not the agent, so another version's still says
     which checks it could verify."""
-    from simulate.services.harness_starting_records import scenario_token
-    from simulate.services.harness_versioning.versions import OTHER_AGENTS
+    return unverified_checks_for_run(job, [scenario_key]).get(scenario_key, [])
 
-    if not (job.suite_version_id and job.environment_version_id):
-        return []
-    proofs = (
-        HarnessSuiteValidation.no_workspace_objects.filter(
-            suite_version_id=job.suite_version_id,
-            environment_version_id=job.environment_version_id,
-        )
-        .values_list("proofs", flat=True)
-        .first()
-    ) or {}
-    token = scenario_token(scenario_key)
-    entry = next(
-        (one for key, one in proofs.items() if scenario_token(key) == token), None
-    )
-    if not isinstance(entry, dict):
-        return []
-    own = (entry.get(OTHER_AGENTS) or {}).get(str(job.agent_version_id))
-    entry = own if isinstance(own, dict) else entry
-    return sorted(str(one) for one in entry.get("excused") or [])
+
+def _strip_proof_excused_marker(body: dict[str, Any]) -> dict[str, Any]:
+    """Strip any stray ``PROOF_EXCUSED_KEY`` from a receipt's sub-goals without copying
+    when absent, so unverified checks can only be marked by ``graded_sub_goals``."""
+    raw_sub_goals = body.get("sub_goals")
+    if not isinstance(raw_sub_goals, list) or not any(
+        isinstance(one, dict) and PROOF_EXCUSED_KEY in one for one in raw_sub_goals
+    ):
+        return body
+    return {
+        **body,
+        "sub_goals": [
+            (
+                {k: v for k, v in one.items() if k != PROOF_EXCUSED_KEY}
+                if isinstance(one, dict) and PROOF_EXCUSED_KEY in one
+                else one
+            )
+            for one in raw_sub_goals
+        ],
+    }
 
 
 def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
@@ -1727,11 +1813,21 @@ def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
     what the proof never showed passes right behaviour and fails wrong behaviour is never the agent's pass or failure."""
     return [
         (
-            {**goal, "held": None, "verdict": "unmeasured", "reason": UNVERIFIED_REASON}
+            {
+                **goal,
+                "held": None,
+                "verdict": "unmeasured",
+                "reason": UNVERIFIED_REASON,
+                PROOF_EXCUSED_KEY: True,
+            }
             if isinstance(goal, dict)
             and goal.get("name") in unverified
             and sub_goal_result(goal) in SUB_GOAL_PASSED
-            else goal
+            else (
+                {k: v for k, v in goal.items() if k != PROOF_EXCUSED_KEY}
+                if isinstance(goal, dict) and PROOF_EXCUSED_KEY in goal
+                else goal
+            )
         )
         for goal in sub_goals
     ]
@@ -1742,9 +1838,10 @@ def graded_receipt(body: dict[str, Any], unverified: list[str]) -> dict[str, Any
     passed: it fails only on a verified check or an evaluation that failed, else it has no score. A trial that ended on
     a failure of the agent's keeps its status; one that ended on a failure of ours (any other domain) is errored, never
     the agent's failure."""
+    clean = _strip_proof_excused_marker(body)
     if not unverified:
-        return body
-    raw_sub_goals = list(body.get("sub_goals") or [])
+        return clean
+    raw_sub_goals = list(clean.get("sub_goals") or [])
     sub_goals = graded_sub_goals(raw_sub_goals, unverified)
     status = body.get("status")
     failure = body.get("failure") if isinstance(body.get("failure"), dict) else None
@@ -1787,10 +1884,12 @@ def graded_call_receipt(metadata: Any) -> Any:
         metadata.get("hosted_harness_receipt") if isinstance(metadata, dict) else None
     )
     unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(receipt, dict):
+        return receipt
     return (
         graded_receipt(receipt, unverified)
-        if isinstance(receipt, dict) and unverified
-        else receipt
+        if unverified
+        else _strip_proof_excused_marker(receipt)
     )
 
 
@@ -1810,7 +1909,7 @@ def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
                 "name": str(goal["name"]),
                 "kind": "judge" if goal.get("judged") else "checkpoint",
                 "passed": SUB_GOAL_PASSED.get(result),
-                "reason": str(goal.get("reason") or ""),
+                "reason": _truncate_sub_goal_reason(str(goal.get("reason") or "")),
                 **({"result": result} if result not in ("pass", "fail") else {}),
                 # A worker's own check, reported beside the task's: kept apart wherever results are listed.
                 **(

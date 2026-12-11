@@ -97,6 +97,7 @@ from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
+from .rl_training_run import RlTrainingRun
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
 from .sandbox_slot import SandboxSlot
@@ -183,6 +184,7 @@ __all__ = [
     "RlEvaluation",
     "RlEvaluationTrial",
     "RlSession",
+    "RlTrainingRun",
     "RunTest",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",

@@ -991,6 +991,7 @@ export function FormCard({
   onBusyChange,
   uiOnly = false,
   fill = false,
+  valuesInline = false,
 }) {
   const connect = useConnectMode();
   // An environment's Connect agent (UI only) finishes with a sample agent.
@@ -1034,7 +1035,9 @@ export function FormCard({
                 build.keys?.blocked
                 ? build.keys.reason
                 : build.valuesToFix?.length || build.agentValuesToFix?.length
-                  ? "Update the values above to continue"
+                  ? valuesInline && !build.agentValuesToFix?.length
+                    ? "Update the highlighted values above, then run preflight again"
+                    : "Update the values above to continue"
                   : build.status === "done" || build.status === "error"
                     ? "Fix what preflight found, then run it again"
                     : "Run preflight first"
@@ -1107,7 +1110,11 @@ export function FormCard({
                 onRun={onRun}
               />
               {uncheckedKeys && <KeysNotChecked names={uncheckedKeys} />}
-              <RefusedValuesForm build={build} canEdit={canEdit} />
+              <RefusedValuesForm
+                build={build}
+                canEdit={canEdit}
+                valuesInline={valuesInline}
+              />
               <CreditExhaustionBanner
                 error={build.creditExhaustion.error}
                 onUpgrade={build.creditExhaustion.onUpgrade}
@@ -1165,6 +1172,7 @@ FormCard.propTypes = {
   // The design without its API yet: sample preflight, no real build.
   uiOnly: PropTypes.bool,
   fill: PropTypes.bool,
+  valuesInline: PropTypes.bool,
   intro: PropTypes.node,
   children: PropTypes.node,
   build: PropTypes.object.isRequired,
