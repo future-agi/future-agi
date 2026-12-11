@@ -54,6 +54,15 @@ SMART_FILTER_VALUE_READ_WALL_MS = settings.SMART_FILTER_VALUE_READ_WALL_MS
 SMART_FILTER_VALUE_LIMIT = settings.SMART_FILTER_VALUE_LIMIT
 SMART_FILTER_SEARCH_MAX_BYTES = settings.SMART_FILTER_SEARCH_MAX_BYTES
 SMART_FILTER_PROJECT_SCOPE_LIMIT = settings.SMART_FILTER_PROJECT_SCOPE_LIMIT
+# What a value read leaves of the request wall for the work after it: the
+# recording check inside a custom attribute's value read may use what is left
+# of the request wall less this. Once the last value is fetched, the same wall
+# still has to cover one more model turn (the one that submits the filter), the
+# filter validation and the response itself. 1500 ms is a starting allowance for
+# that one turn plus the rest, not a measured figure: a value read that finds the
+# wall nearly spent is refused as unavailable, like any other read that runs out
+# of time.
+SMART_FILTER_RECORDING_CHECK_RESERVE_MS = 1500
 
 
 class SmartFilterGroundingError(Exception):
@@ -376,6 +385,10 @@ def _fetch_trace_field_values(
                 organization=organization,
                 json_attribute_mode="arrays",
                 wall_timeout_ms=deadline.remaining_ms(SMART_FILTER_VALUE_READ_WALL_MS),
+                # The attribute statements keep the value read wall above; the
+                # recording check of the values runs in the request wall.
+                recording_check_deadline=deadline,
+                recording_check_reserve_ms=SMART_FILTER_RECORDING_CHECK_RESERVE_MS,
             ).read_values(
                 project_ids,
                 metric_name,

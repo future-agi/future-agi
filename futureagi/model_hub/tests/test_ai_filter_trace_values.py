@@ -79,6 +79,9 @@ def test_final_status_uses_bounded_typed_attribute_reader(monkeypatch):
     assert capture["selector_kwargs"]["typed_only"] is True
     assert capture["selector_kwargs"]["json_attribute_mode"] == "arrays"
     assert 0 < capture["selector_kwargs"]["wall_timeout_ms"] <= 4_000
+    # The recording check of the values runs in the caller's wall, less a reserve.
+    assert capture["selector_kwargs"]["recording_check_deadline"] is not None
+    assert capture["selector_kwargs"]["recording_check_reserve_ms"] > 0
     assert capture["project_ids"] == [PROJECT_ID]
     assert capture["key"] == "final_status"
     assert capture["read_kwargs"] == {

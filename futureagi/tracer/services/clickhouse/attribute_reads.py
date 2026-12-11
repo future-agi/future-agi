@@ -1283,6 +1283,14 @@ class AttributeReadSelector:
     A value read serves a value that holds a URL only where the recording
     verdict of the value's trace keeps it, read in ``organization`` (unknown
     where none is given): see ``_withhold_recording_values``.
+
+    That check is its own read, and by default it runs inside what is left of
+    the operation's wall. A caller that owns a longer wall of its own passes it
+    as ``recording_check_deadline``: the check then gets what is left of that
+    wall less ``recording_check_reserve_ms`` (kept for what the caller does
+    after the value read), and the operation's wall is moved forward by the
+    time the check took, so the statements after it are not charged for it.
+    The attribute statements keep the operation's wall.
     """
 
     def __init__(
@@ -1297,6 +1305,8 @@ class AttributeReadSelector:
         json_attribute_mode: JsonAttributeMode | None = None,
         application_read: bool = True,
         retained_lookup_deadline: ReadDeadline | None = None,
+        recording_check_deadline: ReadDeadline | None = None,
+        recording_check_reserve_ms: int = 0,
     ):
         if not isinstance(application_read, bool):
             raise TypeError("Application read mode must be bool")
@@ -1304,6 +1314,11 @@ class AttributeReadSelector:
             application_read=application_read
         )
         self._retained_lookup_deadline = retained_lookup_deadline
+        # The caller's own wall for the recording check of a value read, and
+        # what it keeps back for its work after the read; unset, the check
+        # runs inside this selector's operation wall.
+        self._recording_check_deadline = recording_check_deadline
+        self._recording_check_reserve_ms = max(int(recording_check_reserve_ms), 0)
         self._clock = clock
         self._wall_timeout_seconds = max(int(wall_timeout_ms), 1) / 1000
         self._deadline: float | None = None
@@ -1479,7 +1494,9 @@ class AttributeReadSelector:
         (``strict_mode_value``). Its trace is decided by every physical row
         of it (``read_trace_evidence``), with its own executor
         (``evidence_execute``), statements and settings, under what is left
-        of this operation's wall; none of its statements counts toward
+        of this operation's wall or, where the caller gave
+        ``recording_check_deadline``, what is left of that wall less the
+        reserve (see the class docstring); none of its statements counts toward
         ``query_count``. The read runs only where the organization has any
         simulation call or is unknown, or such a value names a call or a
         simulation mark (``spans_may_link_a_call``); elsewhere every value is
@@ -1541,15 +1558,28 @@ class AttributeReadSelector:
             if not trace_keys:
                 return withheld
             assert self._deadline is not None
-            remaining_ms = int((self._deadline - self._clock()) * 1000)
+            check_deadline = self._recording_check_deadline
+            if check_deadline is None:
+                remaining_ms = int((self._deadline - self._clock()) * 1000)
+            else:
+                # The caller's wall, less what it keeps back: raises where
+                # less than the floor of it is left.
+                remaining_ms = (
+                    check_deadline.remaining_ms() - self._recording_check_reserve_ms
+                )
             if remaining_ms < 25:
                 raise ReadDeadlineExceeded("Attribute read deadline exceeded")
-            evidence = recordings.read_trace_evidence(
-                trace_keys,
-                execute=recordings.evidence_execute,
-                deadline=ReadDeadline.start(remaining_ms),
-                memo=self._recording_memo,
-            )
+            check_started = self._clock()
+            try:
+                evidence = recordings.read_trace_evidence(
+                    trace_keys,
+                    execute=recordings.evidence_execute,
+                    deadline=ReadDeadline.start(remaining_ms),
+                    memo=self._recording_memo,
+                )
+            finally:
+                if check_deadline is not None:
+                    self._credit_recording_check(check_started, check_deadline)
             gate = recordings.TracePageRecordingGate(
                 self._organization,
                 values,
@@ -1571,6 +1601,26 @@ class AttributeReadSelector:
             )
             self._values_unverified = True
             return None
+
+    def _credit_recording_check(
+        self, check_started: float, check_deadline: ReadDeadline
+    ) -> None:
+        """Move this operation's wall forward by the time the recording check
+        took (read on this selector's clock from ``check_started``), so the
+        statements after it are not charged for it. Never past what is left of
+        ``check_deadline`` less the reserve, and never back."""
+
+        if self._deadline is None:
+            return
+        now = self._clock()
+        took = max(now - check_started, 0.0)
+        left_ms = (
+            check_deadline.total_ms
+            - check_deadline.elapsed_ms()
+            - self._recording_check_reserve_ms
+        )
+        ceiling = now + left_ms / 1000
+        self._deadline = max(self._deadline, min(self._deadline + took, ceiling))
 
     def _execute(
         self,

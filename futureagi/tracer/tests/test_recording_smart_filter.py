@@ -27,7 +27,11 @@ spans:
   keeps every URL. The view reads the organization of the request's
   workspace, so the unknown case calls the real value fetch with none;
 - where the evidence read fails, no verdict is reached: the grounding is
-  unavailable (503) and nothing is handed to the model.
+  unavailable (503) and nothing is handed to the model;
+- the evidence read of a value runs in the request wall, less a reserve, not
+  in the value read wall: one that outlasts the value read wall but fits what
+  the request wall leaves still reaches its verdict, and one that does not fit
+  it is unavailable. The value read's own statements keep the value read wall.
 
 A value read that is a sample is refused as too broad (422) by design: on the
 large-trace fixture, whose URL is a typed value beside the JSON overflow lane
@@ -38,9 +42,11 @@ its URLs or not, and nothing is handed to the model.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -49,10 +55,13 @@ from rest_framework import status
 
 from model_hub.views import ai_filter
 from tracer.services import simulation_recordings
+from tracer.services.clickhouse import read_budget
 from tracer.services.clickhouse.attribute_reads import (
     AttributeReadSelector,
     AttributeValueRead,
 )
+from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.v2.query_service import reset_v2_query_client
 from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
 from tracer.tests._ch_seed import seed_ch_spans
 from tracer.tests.test_recording_failure_paths import install_faults, store_error
@@ -316,11 +325,6 @@ def test_grounding_is_unavailable_where_the_evidence_read_fails(
     withheld, kept = seed_kept_and_withheld(seeded, organization, workspace)
     faults = install_faults(monkeypatch)
 
-    # One discarded read first: this test pins the gate, not how long a cold
-    # first read takes inside the smart filter's value wall.
-    grounding.ask(auth_client, seeded, RECORDINGS_KEY)
-    faults.sent.clear()
-
     # Keep twin: with no fault the kept URL is handed to the model.
     response = grounding.ask(auth_client, seeded, RECORDINGS_KEY)
     assert response.status_code == status.HTTP_200_OK, response.content
@@ -373,3 +377,272 @@ def test_sampled_grounding_is_refused_as_too_broad(
     assert read.metadata.query_complete is False
     assert read.metadata.query_error_code == "sample_limit"
     assert "://" not in response.content.decode()
+
+
+# --- The recording check runs in the request wall -----------------------------------
+
+REQUEST_WALL_MS = ai_filter.SMART_FILTER_REQUEST_WALL_MS
+VALUE_READ_WALL_MS = ai_filter.SMART_FILTER_VALUE_READ_WALL_MS
+RESERVE_MS = ai_filter.SMART_FILTER_RECORDING_CHECK_RESERVE_MS
+# An evidence statement that outlasts the value read wall, but fits what the
+# request wall leaves after the reserve.
+SLOW_EVIDENCE_MS = VALUE_READ_WALL_MS + 500
+# One that outlasts even that.
+STUCK_EVIDENCE_MS = REQUEST_WALL_MS - RESERVE_MS + 500
+
+
+class OffsetClock:
+    """A monotonic clock plus an offset the test moves forward: the one clock
+    of the request wall, the evidence deadline and the value read."""
+
+    def __init__(self, base: Callable[[], float] = time.monotonic) -> None:
+        self.base = base
+        self.offset = 0.0
+
+    def __call__(self) -> float:
+        return self.base() + self.offset
+
+    def advance(self, seconds: float) -> None:
+        self.offset += seconds
+
+
+def use_clock(monkeypatch: pytest.MonkeyPatch, clock: OffsetClock) -> None:
+    """Make ``clock`` the clock of every wall of the request: the deadlines
+    (``read_budget``) and each value read selector, whose default clock is
+    bound where the class is defined. The selector's constructor is wrapped
+    in place, not replaced, as the module refers to the class by name."""
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=clock))
+    construct = AttributeReadSelector.__init__
+
+    def with_clock(self: AttributeReadSelector, *args: Any, **kwargs: Any) -> None:
+        kwargs["clock"] = clock
+        construct(self, *args, **kwargs)
+
+    monkeypatch.setattr(AttributeReadSelector, "__init__", with_clock)
+
+
+def make_first_read_cold() -> None:
+    """Drop what a first evidence read builds: the query client and the two
+    cached statement texts. The read the test sends is then the first."""
+    reset_v2_query_client()
+    simulation_recordings.evidence_aliases_sql.cache_clear()
+    simulation_recordings._holds_settings_clause.cache_clear()
+
+
+class EvidenceCost:
+    """Stands in for ``simulation_recordings.evidence_execute`` with an
+    evidence statement (the one with ``groupUniqArrayIf``) that takes
+    ``cost_ms`` on ``clock``. Handed less than that as its timeout it raises
+    ``TimeoutError``, as the client's socket does; otherwise it runs for real
+    and the clock moves forward by what the cost is more than the real run
+    took, so the statement takes the cost in all, not that and its real time
+    as well. The size probe passes through. ``timeouts`` are the timeouts
+    handed to the evidence statement."""
+
+    def __init__(self, clock: OffsetClock, cost_ms: int) -> None:
+        self.base = simulation_recordings.evidence_execute
+        self.clock = clock
+        self.cost_ms = cost_ms
+        self.timeouts: list[int] = []
+
+    def __call__(
+        self,
+        sql: str,
+        params: dict[str, Any],
+        settings: dict[str, Any],
+        timeout_ms: int,
+    ) -> list[dict[str, Any]]:
+        if "groupUniqArrayIf" not in sql:
+            return self.base(sql, params, settings, timeout_ms)
+        self.timeouts.append(timeout_ms)
+        if timeout_ms < self.cost_ms:
+            raise TimeoutError("evidence statement timed out")
+        started = time.perf_counter()
+        rows = self.base(sql, params, settings, timeout_ms)
+        real_seconds = time.perf_counter() - started
+        self.clock.advance(max(self.cost_ms / 1000 - real_seconds, 0.0))
+        return rows
+
+
+def slow_evidence(monkeypatch: pytest.MonkeyPatch, cost_ms: int) -> EvidenceCost:
+    """One clock for the request, the first read cold, and an evidence
+    statement of ``cost_ms``."""
+    clock = OffsetClock()
+    use_clock(monkeypatch, clock)
+    cost = EvidenceCost(clock, cost_ms)
+    monkeypatch.setattr(simulation_recordings, "evidence_execute", cost)
+    make_first_read_cold()
+    return cost
+
+
+# Both tests below fail with the selector's evidence deadline taken from the
+# value read wall again (the evidence statement is then handed under four
+# seconds, less than either statement costs): the first no longer reaches its
+# verdict, the second is handed no more than the value read wall.
+
+
+def test_grounding_reaches_its_verdict_where_the_check_outlasts_the_value_wall(
+    auth_client, seeded, organization, workspace, grounding, monkeypatch
+):
+    withheld, kept = seed_kept_and_withheld(seeded, organization, workspace)
+    cost = slow_evidence(monkeypatch, SLOW_EVIDENCE_MS)
+
+    response = grounding.ask(auth_client, seeded, RECORDINGS_KEY)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert_complete(grounding)
+    # The kept URL is handed to the model, the withheld one is not.
+    assert grounding.values == {RECORDINGS_KEY: [kept]}
+    assert withheld not in json.dumps(grounding.values)
+    assert grounding.refusals == []
+    # The evidence statement was handed more than the value read wall, and no
+    # more than what the request wall leaves after the reserve. One evidence
+    # statement decides both roots of the page.
+    assert len(cost.timeouts) == 1
+    assert all(
+        SLOW_EVIDENCE_MS <= timeout <= REQUEST_WALL_MS - RESERVE_MS
+        for timeout in cost.timeouts
+    )
+
+
+def test_grounding_is_unavailable_where_the_check_outlasts_the_request_wall(
+    auth_client, seeded, organization, workspace, grounding, monkeypatch
+):
+    withheld, kept = seed_kept_and_withheld(seeded, organization, workspace)
+    cost = slow_evidence(monkeypatch, STUCK_EVIDENCE_MS)
+
+    response = grounding.ask(auth_client, seeded, RECORDINGS_KEY)
+
+    # No verdict is reached: the grounding is unavailable and no value is
+    # handed to the model, the kept URL included.
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["code"] == "ai_filter_grounding_unavailable"
+    assert grounding.refusals == [(503, "ai_filter_grounding_unavailable")]
+    assert grounding.values == {}
+    (read,) = grounding.reads
+    assert read.metadata.query_complete is False
+    assert read.metadata.query_error_code == "query_failed"
+    body = response.content.decode()
+    assert "://" not in body
+    assert withheld not in body
+    assert kept not in body
+    # The statement was handed more than the value read wall (so the check had
+    # the request wall) and no more than the request wall less the reserve (so
+    # the check does not take what the rest of the request needs).
+    assert cost.timeouts
+    assert all(
+        VALUE_READ_WALL_MS < timeout <= REQUEST_WALL_MS - RESERVE_MS
+        for timeout in cost.timeouts
+    )
+
+
+# --- The selector's recording check, on its own -------------------------------------
+
+
+def check_recordings(
+    monkeypatch: pytest.MonkeyPatch,
+    clock: OffsetClock,
+    selector: AttributeReadSelector,
+    *,
+    takes_seconds: float,
+) -> list[int]:
+    """Run the selector's recording check of one value with an evidence read
+    that takes ``takes_seconds`` on ``clock`` and then fails. Returns the
+    budgets (ms) the evidence reads were handed."""
+    handed: list[int] = []
+
+    def read_trace_evidence(keys: Any, *, execute: Any, deadline: Any, memo: Any):
+        handed.append(deadline.total_ms)
+        clock.advance(takes_seconds)
+        raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")
+
+    monkeypatch.setattr(
+        simulation_recordings, "spans_may_link_a_call", lambda *args, **kwargs: True
+    )
+    monkeypatch.setattr(
+        simulation_recordings, "read_trace_evidence", read_trace_evidence
+    )
+    selector._begin_operation()
+    clock.advance(1.0)  # the attribute statements before the check
+    values = [{"key": "value"}]
+    withheld = selector._withheld_trace_keys(values, [("project", "trace")])
+    assert withheld is None
+    assert selector._values_unverified is True
+    return handed
+
+
+def frozen_clock() -> OffsetClock:
+    return OffsetClock(lambda: 100.0)
+
+
+def test_recording_check_budget_is_the_callers_wall_less_the_reserve(monkeypatch):
+    clock = frozen_clock()
+    use_clock(monkeypatch, clock)
+    outer = ReadDeadline(total_ms=9000, started=clock())
+    selector = AttributeReadSelector(
+        executor=SimpleNamespace(),
+        wall_timeout_ms=4000,
+        recording_check_deadline=outer,
+        recording_check_reserve_ms=1500,
+    )
+
+    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=2.0)
+
+    # 9 s, less the 1 s the statements before the check took, less the reserve:
+    # not the 3 s the selector's own wall had left.
+    assert handed == [6500]
+    # The selector's wall started at 100 s for 4 s and moves forward by the 2 s
+    # the check took, so the next statement is not charged for it.
+    assert selector._deadline == pytest.approx(106.0)
+
+
+def test_recording_check_never_moves_the_selector_wall_past_the_callers(monkeypatch):
+    clock = frozen_clock()
+    use_clock(monkeypatch, clock)
+    outer = ReadDeadline(total_ms=9000, started=clock())
+    selector = AttributeReadSelector(
+        executor=SimpleNamespace(),
+        wall_timeout_ms=4000,
+        recording_check_deadline=outer,
+        recording_check_reserve_ms=1500,
+    )
+
+    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=5.0)
+
+    assert handed == [6500]
+    # 5 s later the caller's wall has 3 s left, 1.5 s of them the reserve: the
+    # selector's wall (4 s, moved forward by the 5 s the check took) stops there.
+    assert selector._deadline == pytest.approx(106.0 + 1.5)
+
+
+def test_recording_check_is_unavailable_where_only_the_reserve_is_left(monkeypatch):
+    clock = frozen_clock()
+    use_clock(monkeypatch, clock)
+    # The caller's wall started 6.6 s ago; the check below runs 1 s later.
+    outer = ReadDeadline(total_ms=9000, started=clock() - 6.6)
+    selector = AttributeReadSelector(
+        executor=SimpleNamespace(),
+        wall_timeout_ms=4000,
+        recording_check_deadline=outer,
+        recording_check_reserve_ms=1500,
+    )
+
+    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=0.0)
+
+    # 1.4 s are left of the caller's wall, less than the reserve: no read is
+    # sent and no verdict is reached.
+    assert handed == []
+
+
+def test_recording_check_without_the_callers_wall_runs_in_the_selector_wall(
+    monkeypatch,
+):
+    clock = frozen_clock()
+    use_clock(monkeypatch, clock)
+    selector = AttributeReadSelector(executor=SimpleNamespace(), wall_timeout_ms=4000)
+
+    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=2.0)
+
+    # What the selector's own wall had left, and the wall does not move.
+    assert handed == [3000]
+    assert selector._deadline == pytest.approx(104.0)
