@@ -49,6 +49,41 @@ def _extract_primary_entity_id(result_text: str) -> str | None:
     return match.group(1) if match else None
 
 
+class _MalformedToolArgumentsError(ValueError):
+    """Streamed tool-call arguments did not decode to a JSON object."""
+
+
+def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
+    """Parse streamed tool-call arguments into a JSON object.
+
+    Empty arguments (for parameterless tools) return ``{}``. Any malformed
+    JSON or non-object JSON value raises ``_MalformedToolArgumentsError``
+    instead of coercing to ``{}`` so defaulted parameters cannot run
+    unintended actions.
+    """
+    if raw_arguments is None or raw_arguments == "":
+        return {}
+    if not isinstance(raw_arguments, str):
+        raise _MalformedToolArgumentsError(
+            "Invalid tool arguments: expected a JSON object. "
+            "Please resend the complete JSON object."
+        )
+    try:
+        parsed = json.loads(raw_arguments)
+    except json.JSONDecodeError as e:
+        raise _MalformedToolArgumentsError(
+            f"Invalid JSON in tool arguments ({e.msg} at position {e.pos}). "
+            "Please resend the complete JSON object."
+        ) from e
+    if not isinstance(parsed, dict):
+        raise _MalformedToolArgumentsError(
+            "Invalid tool arguments: expected a JSON object, "
+            f"got {type(parsed).__name__}. "
+            "Please resend the complete JSON object."
+        )
+    return parsed
+
+
 class AgentLoop:
     # Pure safety circuit breaker — should never be hit.
     # The token budget warning (at 80% of MAX_TURN_TOKENS) is the real stopping mechanism.
@@ -553,13 +588,28 @@ class AgentLoop:
             # Execute tool calls in parallel
             tool_call_items = list(tool_calls_accumulator.items())
             tool_executions = []
+            malformed_calls: list[dict[str, Any]] = []
 
             for idx, tc in tool_call_items:
                 tool_name = tc["name"]
                 try:
-                    args = json.loads(tc["arguments"]) if tc["arguments"] else {}
-                except json.JSONDecodeError:
-                    args = {}
+                    args = _parse_tool_arguments(tc["arguments"])
+                except _MalformedToolArgumentsError as e:
+                    error_text = str(e)
+                    logger.warning(
+                        "falcon_malformed_tool_arguments",
+                        tool=tool_name,
+                        error=error_text,
+                    )
+                    malformed_calls.append(
+                        {
+                            "idx": idx,
+                            "tc": tc,
+                            "tool_name": tool_name,
+                            "error": error_text,
+                        }
+                    )
+                    continue
 
                 # With an override, both active and deferred tools come from
                 # the caller. Only ordinary runs consult the shared registry.
@@ -583,6 +633,53 @@ class AgentLoop:
                         "tool_name": tool_name,
                         "tool": tool,
                         "args": args,
+                    }
+                )
+
+            # Reject malformed tool calls before queuing or dispatching tools
+            iteration_errors = 0
+            for bad_call in malformed_calls:
+                tool_call_counter += 1
+                call_id = f"tc_{tool_call_counter}"
+                step = tool_call_counter
+                error_text = bad_call["error"]
+                iteration_errors += 1
+                result_summary = self._build_result_summary(
+                    bad_call["tool_name"], error_text, True
+                )
+                await send_callback(
+                    {
+                        "type": "tool_call_result",
+                        "data": {
+                            "message_id": assistant_message_id,
+                            "call_id": call_id,
+                            "tool_name": bad_call["tool_name"],
+                            "status": "error",
+                            "result_summary": result_summary,
+                            "result_full": error_text[:2000],
+                            "step": step,
+                        },
+                    }
+                )
+                all_tool_calls_log.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": bad_call["tool_name"],
+                        "tool_description": f"Execute {bad_call['tool_name']}",
+                        "params": {},
+                        "status": "error",
+                        "result_summary": result_summary,
+                        "result_full": error_text[:2000],
+                        "step": step,
+                    }
+                )
+                content_for_llm = self._clean_error_message(error_text)
+                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": bad_call["tc"]["id"],
+                        "content": truncated_result,
                     }
                 )
 
@@ -673,7 +770,6 @@ class AgentLoop:
             )
 
             # Process results and send tool_call_result events
-            iteration_errors = 0
             for exec_info, result in zip(tool_executions, results):
                 if isinstance(result, Exception):
                     logger.error(
@@ -800,7 +896,7 @@ class AgentLoop:
                 break
 
             # Self-correction: track consecutive errors
-            if iteration_errors == len(tool_executions):
+            if iteration_errors == len(tool_call_items):
                 consecutive_errors += 1
             else:
                 consecutive_errors = 0
