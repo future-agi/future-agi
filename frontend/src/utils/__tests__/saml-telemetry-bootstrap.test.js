@@ -100,6 +100,125 @@ describe("Sentry callback URL configuration", () => {
     });
   });
 
+  it("leaves link codes, user names and search text out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSend({
+        message: "Cannot navigate to /shared/example",
+        request: {
+          url: "https://name:pw@app.invalid/skills?search=Jane",
+          headers: {
+            Referer: "https://app.invalid/auth/jwt/verify/id/example",
+          },
+        },
+      }),
+    ).toEqual({
+      message: "Cannot navigate to /shared/:token",
+      request: {
+        url: "https://app.invalid/skills?search=",
+        headers: {
+          Referer: "https://app.invalid/auth/jwt/verify/:uid/:token",
+        },
+      },
+    });
+    expect(
+      options.beforeBreadcrumb({
+        category: "xhr",
+        data: { url: "https://files.invalid/a.png?X-Amz-Signature=example" },
+      }),
+    ).toEqual({
+      category: "xhr",
+      data: { url: "https://files.invalid/a.png" },
+    });
+    expect(
+      options.beforeSendSpan({
+        description: "GET https://api.invalid/tracer/shared/example/",
+        data: { "http.query": "?search=Jane" },
+      }),
+    ).toEqual({
+      description: "GET https://api.invalid/tracer/shared/:token/",
+      data: { "http.query": "?search=" },
+    });
+  });
+
+  it("leaves span page codes and twice-encoded names out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSendSpan({
+        op: "ui.interaction.click",
+        data: { transaction: "/shared/example" },
+      }),
+    ).toEqual({
+      op: "ui.interaction.click",
+      data: { transaction: "/shared/:token" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "ui.webvital.lcp",
+        attributes: { transaction: "/auth/jwt/verify/id/example" },
+      }),
+    ).toEqual({
+      op: "ui.webvital.lcp",
+      attributes: { transaction: "/auth/jwt/verify/:uid/:token" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "http.client",
+        data: {
+          url: "https://api.invalid/v1/?next=%252Fdownload%253FX-Amz-Signature%253Dexample",
+        },
+      }),
+    ).toEqual({
+      op: "http.client",
+      data: { url: "https://api.invalid/v1/?next=%252Fdownload" },
+    });
+    expect(
+      options.beforeSend({
+        request: {
+          url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard%253Fsso_token%253Dexample",
+        },
+      }),
+    ).toEqual({
+      request: {
+        url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard",
+      },
+    });
+    const transaction = options.beforeSendTransaction({
+      type: "transaction",
+      transaction: "/dashboard",
+      spans: [
+        {
+          op: "ui.interaction.click",
+          data: { transaction: "/shared/example" },
+        },
+      ],
+    });
+    expect(transaction.spans[0].data.transaction).toBe("/shared/:token");
+  });
+
+  it.each([
+    ["/shared/example", "/shared/:token"],
+    [
+      "/auth/jwt/invitation/accept/id/example",
+      "/auth/jwt/invitation/accept/:uid/:token",
+    ],
+  ])(
+    "leaves the page code out of a slow import's extra.path %s",
+    (path, clean) => {
+      // The shape lazyWithRetry.js reports for a slow chunk.
+      const event = {
+        message: "Lazy import still pending after 10000ms",
+        level: "warning",
+        tags: { source: "lazyWithRetry" },
+        extra: { path },
+      };
+      expect(sentryOptions().beforeSend(event)).toEqual({
+        ...event,
+        extra: { path: clean },
+      });
+    },
+  );
+
   it("leaves Replay registration to the post-paint effect", () => {
     expect(
       sentryOptions().integrations.find(
