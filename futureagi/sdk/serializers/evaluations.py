@@ -19,7 +19,7 @@ def _composite_accepted_keys(eval_template):
         .order_by("order")
     )
     if not links:
-        return False, [], []
+        return False, [], [], False
 
     accepted: list[str] = []
     named: list[str] = []
@@ -32,6 +32,23 @@ def _composite_accepted_keys(eval_template):
         child_named = [
             key for key in child_keys if isinstance(key, str) and key.strip()
         ]
+        child_code = child_config.get("code")
+        if (
+            child_config.get("eval_type_id") == "CustomCodeEval"
+            and child.owner == OwnerChoices.USER.value
+            and isinstance(child_code, str)
+            and child_code.strip()
+        ):
+            try:
+                from evaluations.utils.code_eval_entry import code_eval_entry
+
+                child_entry = code_eval_entry(child_code)
+            except ImportError:
+                child_entry = None
+            if child_entry is None:
+                return True, [], [], True
+            child_keys = [*child_entry.parameters, *child_keys]
+            child_named = [*child_entry.parameters, *child_named]
         accepted.extend(child_keys)
         named.extend(child_named)
 
@@ -39,6 +56,7 @@ def _composite_accepted_keys(eval_template):
         True,
         list(dict.fromkeys(accepted)),
         list(dict.fromkeys(named)),
+        False,
     )
 
 
@@ -113,22 +131,25 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
             )
 
         if getattr(eval_template, "template_type", None) == "composite":
-            has_children, accepted, named = _composite_accepted_keys(eval_template)
+            has_children, accepted, named, accepts_any = _composite_accepted_keys(
+                eval_template
+            )
             if not has_children:
                 raise serializers.ValidationError(
                     {"inputs": "Composite eval has no children."}
                 )
-            unexpected_keys = sorted(set(inputs.keys()) - set(accepted))
-            if unexpected_keys:
-                provided = f"Unexpected keys provided: {', '.join(unexpected_keys)}."
-                if named:
-                    message = f"{provided} Accepted keys are: {', '.join(named)}"
-                else:
-                    message = (
-                        f"{provided} Composite evaluation '{eval_template.name}' "
-                        "declares no input keys."
-                    )
-                raise serializers.ValidationError({"inputs": message})
+            if not accepts_any:
+                unexpected_keys = sorted(set(inputs.keys()) - set(accepted))
+                if unexpected_keys:
+                    provided = f"Unexpected keys provided: {', '.join(unexpected_keys)}."
+                    if named:
+                        message = f"{provided} Accepted keys are: {', '.join(named)}"
+                    else:
+                        message = (
+                            f"{provided} Composite evaluation '{eval_template.name}' "
+                            "declares no input keys."
+                        )
+                    raise serializers.ValidationError({"inputs": message})
         else:
             required_keys = eval_template.config.get("required_keys", [])
             optional_keys = eval_template.config.get("optional_keys", [])

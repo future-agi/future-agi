@@ -93,11 +93,12 @@ def test_composite_accepted_keys_unions_child_required_and_optional_keys():
         "model_hub.models.evals_metric.CompositeEvalChild.objects.filter",
         return_value=_mock_child_qs(links),
     ):
-        has_children, accepted, named = _composite_accepted_keys(parent)
+        has_children, accepted, named, accepts_any = _composite_accepted_keys(parent)
 
     assert has_children is True
     assert accepted == ["text", "context", "reference"]
     assert named == ["text", "context", "reference"]
+    assert accepts_any is False
 
 
 def test_composite_serializer_accepts_child_keys_and_rejects_unknown_keys():
