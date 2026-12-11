@@ -221,13 +221,22 @@ def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
         "-N",  # Allow network access — code can fetch URLs
         "-R",
         "/",  # Bind-mount root read-only
-        "-T",
-        "/tmp:size=16777216",  # Writable tmpfs at /tmp (16MB)
+        # -T takes a destination path only (no :size=...); -m mounts a sized
+        # tmpfs at /tmp so temp files, cwd and HOME stay writable on the
+        # read-only root.
+        "-m",
+        "none:/tmp:tmpfs:size=16777216",
         # After "/" and over it: the jail's /sandbox is this run's directory
         # alone, read-only, which hides RUN_BASE_DIR and every other run's
         # directory in it.
         "-R",
         f"{run_dir}:{JAIL_SANDBOX_DIR}",
+        "-D",
+        "/tmp",
+        "-E",
+        "TMPDIR=/tmp",
+        "-E",
+        "HOME=/tmp",
         "--",
         *argv,
     ]
