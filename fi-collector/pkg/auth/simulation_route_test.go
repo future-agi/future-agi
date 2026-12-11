@@ -63,7 +63,8 @@ func (s *routeSim) callCount() int {
 
 func hiddenProject() SimulationProject {
 	return SimulationProject{
-		ID: routeHiddenID, OrganizationID: routeOrg, WorkspaceID: routeWorkspace, Name: routeHiddenKey, Created: true,
+		ID: routeHiddenID, OrganizationID: routeOrg, WorkspaceID: routeWorkspace,
+		Name: routeHiddenKey, TraceType: ProjectTypeObserve, Created: true,
 	}
 }
 
@@ -589,22 +590,32 @@ func TestStampFindsTheRoutedNameInTheKeyMap(t *testing.T) {
 	a.projects = failingProjectResolver{t}
 	result := sandboxResult()
 	a.cache.putPositive("ck", result)
-	traces := routeTraces("customer-prod", "other")
+	for _, path := range []string{"cold", "warm"} {
+		traces := routeTraces("customer-prod", "other")
+		traces.ResourceSpans().At(0).Resource().Attributes().PutStr(resourceProjectTypeKey, ProjectTypeExperiment)
 
-	if _, err := a.RouteSimulation(context.Background(), "ck", traces, result); err != nil {
-		t.Fatal(err)
-	}
-	dropped, err := StampResourceAttrs(context.Background(), a, "ck", traces, result)
-	if err != nil || dropped != 0 {
-		t.Fatalf("stamp dropped %d, err = %v", dropped, err)
-	}
-	for i := 0; i < traces.ResourceSpans().Len(); i++ {
-		if got, _ := resourceStr(t, traces, i, "fi.project_id"); got != routeHiddenID {
-			t.Errorf("resource %d fi.project_id = %q", i, got)
+		out, err := a.RouteSimulation(context.Background(), "ck", traces, result)
+		if err != nil || out.DroppedSpans() != 0 || out.Hidden != routeHiddenID {
+			t.Fatalf("%s route: %+v, err = %v", path, out, err)
 		}
-		if got, _ := resourceStr(t, traces, i, "fi.org_id"); got != routeOrg {
-			t.Errorf("resource %d fi.org_id = %q", i, got)
+		if got, _ := resourceStr(t, traces, 0, resourceProjectTypeKey); got != ProjectTypeObserve {
+			t.Errorf("%s route: project_type = %q, want %q", path, got, ProjectTypeObserve)
 		}
+		dropped, err := StampResourceAttrs(context.Background(), a, "ck", traces, result)
+		if err != nil || dropped != 0 {
+			t.Fatalf("%s stamp dropped %d, err = %v", path, dropped, err)
+		}
+		for i := 0; i < traces.ResourceSpans().Len(); i++ {
+			if got, _ := resourceStr(t, traces, i, "fi.project_id"); got != routeHiddenID {
+				t.Errorf("%s resource %d fi.project_id = %q", path, i, got)
+			}
+			if got, _ := resourceStr(t, traces, i, "fi.org_id"); got != routeOrg {
+				t.Errorf("%s resource %d fi.org_id = %q", path, i, got)
+			}
+		}
+	}
+	if got := sim.callCount(); got != 1 {
+		t.Errorf("hidden project resolved %d times, want 1", got)
 	}
 }
 

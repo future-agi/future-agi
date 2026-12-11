@@ -15,6 +15,10 @@ import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
 import { BUILD_PARAM } from "./buildDrawer/buildDraft";
+import {
+  CATALOGUE_VIEW_VALUE,
+  exitCatalogueParams,
+} from "./catalogue/catalogueParams";
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
 import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
 import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
@@ -67,6 +71,8 @@ export default function EnvironmentsHome() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const buildWay = params.get(BUILD_PARAM);
+  const isCatalogueView = params.get("view") === CATALOGUE_VIEW_VALUE;
+  const drawerOpen = buildWay !== null || isCatalogueView;
   // "My Environments 37": how many there are in all, from the unfiltered first
   // page. It shares the list's query while the list shows that page; on a
   // filtered or later page, or on Personas, it is its own request and polls
@@ -102,6 +108,47 @@ export default function EnvironmentsHome() {
           if (next === null) q.delete(BUILD_PARAM);
           else q.set(BUILD_PARAM, next);
           return q;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const openCatalogue = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const q = new URLSearchParams(current);
+          q.delete(BUILD_PARAM);
+          q.set("view", CATALOGUE_VIEW_VALUE);
+          q.set("from", "build");
+          return q;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const backToBuild = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const next = exitCatalogueParams(current);
+          next.set(BUILD_PARAM, "");
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const closeDrawer = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const next = exitCatalogueParams(current);
+          next.delete(BUILD_PARAM);
+          return next;
         },
         { replace: true },
       ),
@@ -253,16 +300,20 @@ export default function EnvironmentsHome() {
       <TabPanel
         onBuild={() => setBuildWay("")}
         onPickWay={setBuildWay}
-        drawerOpen={buildWay !== null}
+        onBrowseCatalogue={openCatalogue}
+        drawerOpen={drawerOpen}
       />
       <BuildEnvironmentDrawer
-        open={buildWay !== null}
+        open={drawerOpen}
         way={buildWay}
+        catalogueOpen={isCatalogueView}
         onWayChange={setBuildWay}
+        onBrowseCatalogue={openCatalogue}
+        onBackFromCatalogue={backToBuild}
         initialContainerImage={buildWay !== null ? initialContainerImage : null}
         onClose={() => {
           setInitialContainerImage(null);
-          setBuildWay(null);
+          closeDrawer();
         }}
       />
       {importOpen && (

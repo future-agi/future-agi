@@ -49,6 +49,7 @@ type SimulationProject struct {
 	OrganizationID string
 	WorkspaceID    string
 	Name           string
+	TraceType      string
 	// Created is true when this call inserted the row.
 	Created bool
 }
@@ -95,9 +96,9 @@ const ensureSimulationProjectQuery = `
 		ON CONFLICT (simulation_agent_id)
 		DO UPDATE SET updated_at = EXCLUDED.updated_at
 		WHERE tracer_project.deleted = false
-		RETURNING id, name, workspace_id, organization_id, (xmax = 0) AS inserted
+		RETURNING id, name, workspace_id, organization_id, trace_type, (xmax = 0) AS inserted
 	)
-	SELECT ag.deleted, ag.ws,
+	SELECT ag.deleted, ag.ws, COALESCE(p.trace_type, ins.trace_type),
 	       p.id, p.name, p.workspace_id, p.organization_id, p.deleted,
 	       ins.id, ins.name, ins.workspace_id, ins.organization_id, ins.inserted
 	FROM ag
@@ -122,13 +123,13 @@ func (r *PGResolver) EnsureSimulationProject(ctx context.Context, orgID, agentID
 
 func (r *PGResolver) ensureSimulationProjectOnce(ctx context.Context, orgID, agentID string) (SimulationProject, error) {
 	var agentDeleted bool
-	var agentWorkspace *string
+	var agentWorkspace, traceType *string
 	var existingID, existingName, existingWorkspace, existingOrg *string
 	var existingDeleted *bool
 	var id, name, workspaceID, organizationID *string
 	var inserted *bool
 	err := r.write.QueryRow(ctx, ensureSimulationProjectQuery, agentID, orgID, uuid.NewString()).Scan(
-		&agentDeleted, &agentWorkspace,
+		&agentDeleted, &agentWorkspace, &traceType,
 		&existingID, &existingName, &existingWorkspace, &existingOrg, &existingDeleted,
 		&id, &name, &workspaceID, &organizationID, &inserted)
 	if err != nil {
@@ -151,7 +152,7 @@ func (r *PGResolver) ensureSimulationProjectOnce(ctx context.Context, orgID, age
 			return SimulationProject{}, ErrSimulationAgentDeleted
 		}
 		return SimulationProject{
-			ID: *existingID, Name: deref(existingName),
+			ID: *existingID, Name: deref(existingName), TraceType: deref(traceType),
 			WorkspaceID: deref(existingWorkspace), OrganizationID: deref(existingOrg),
 		}, nil
 	case agentWorkspace == nil:
@@ -162,7 +163,7 @@ func (r *PGResolver) ensureSimulationProjectOnce(ctx context.Context, orgID, age
 		return SimulationProject{}, ErrSimulationAgentDeleted
 	}
 	return SimulationProject{
-		ID: *id, Name: deref(name),
+		ID: *id, Name: deref(name), TraceType: deref(traceType),
 		WorkspaceID: deref(workspaceID), OrganizationID: deref(organizationID),
 		Created: inserted != nil && *inserted,
 	}, nil

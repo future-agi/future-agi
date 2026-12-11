@@ -7,6 +7,8 @@ from unittest import mock
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from minio.error import S3Error
+from structlog.testing import capture_logs
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
@@ -15,6 +17,7 @@ from simulate.services import harness_source_generation, harness_sources
 from simulate.services import harness_source_reviews as reviews
 from simulate.services.harness_source_summary import resolve_legacy_filenames
 from simulate.services.harness_versioning import archives, assembly, drafts, versions
+from simulate.services.harness_versioning.draft_pieces import piece_files
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_unpinned_runs import _held
@@ -2116,3 +2119,123 @@ def test_world_snapshot_is_read_from_the_environment_files(user, workspace, requ
     assert (
         _REAL_WORLD_SNAPSHOT_MISSING(_built(user, workspace, "snapshot-read")) is True
     )
+
+
+def _no_such_key(resource: str = "/bucket/missing.tar.gz"):
+    return S3Error(
+        code="NoSuchKey",
+        message="The specified key does not exist.",
+        resource=resource,
+        request_id="req-1",
+        host_id="host-1",
+        response=SimpleNamespace(status=404),
+    )
+
+
+@pytest.mark.django_db
+def test_piece_files_and_sources_endpoint_handle_missing_minio_archive_key(
+    user, workspace, request, auth_client, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "missing-archive")
+
+    monkeypatch.setattr(
+        archives,
+        "get_archive",
+        lambda key: (_ for _ in ()).throw(_no_such_key(key)),
+    )
+
+    with capture_logs() as piece_logs, pytest.raises(HostedHarnessError) as refused:
+        piece_files(environment, "environment", environment.environment_version)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "version_archive_missing",
+        409,
+    )
+    assert any(
+        entry.get("event") == "harness_version_archive_missing"
+        and entry.get("environment_id") == str(environment.id)
+        and entry.get("archive_object_key")
+        == environment.environment_version.archive_object_key
+        for entry in piece_logs
+    )
+
+    with capture_logs() as summary_logs:
+        response = auth_client.get(
+            f"/simulate/api/harness-environments/{environment.id}/sources/"
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.json() == {
+        "draft": False,
+        "snapshot_digest": None,
+        "sources": [],
+        "validation_status": None,
+    }
+    assert any(
+        entry.get("event") == "harness_source_summary_archive_missing"
+        and entry.get("environment_id") == str(environment.id)
+        and entry.get("archive_object_key")
+        == environment.environment_version.archive_object_key
+        for entry in summary_logs
+    )
+
+
+def _s3_error(code: str, resource: str = "/bucket/archive.tar.gz"):
+    return S3Error(
+        code=code,
+        message=f"S3 error: {code}",
+        resource=resource,
+        request_id="req-2",
+        host_id="host-2",
+        response=SimpleNamespace(status=403 if code == "AccessDenied" else 404),
+    )
+
+
+@pytest.mark.django_db
+def test_piece_files_preserves_non_missing_s3_error_when_fallback_is_missing(
+    user, workspace, request, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "denied-archive")
+    primary_key = environment.environment_version.archive_object_key
+    fallback_key = "fallback/authoring.tar.gz"
+    monkeypatch.setattr(archives, "own_authoring_key", lambda env: fallback_key)
+
+    def _get(key):
+        if key == primary_key:
+            raise _s3_error("AccessDenied", key)
+        raise _no_such_key(key)
+
+    monkeypatch.setattr(archives, "get_archive", _get)
+
+    with pytest.raises(S3Error) as exc_info:
+        piece_files(environment, "environment", environment.environment_version)
+    assert exc_info.value.code == "AccessDenied"
+
+    with pytest.raises(S3Error) as summary_exc:
+        harness_sources.source_summary(environment)
+    assert summary_exc.value.code == "AccessDenied"
+
+
+@pytest.mark.django_db
+def test_piece_files_falls_back_when_primary_missing_and_fallback_exists(
+    user, workspace, request, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "fallback-archive")
+    primary_key = environment.environment_version.archive_object_key
+    real_get = archives.get_archive
+    fallback_bytes = real_get(primary_key)
+    fallback_key = "fallback/authoring.tar.gz"
+    monkeypatch.setattr(archives, "own_authoring_key", lambda env: fallback_key)
+
+    def _get(key):
+        if key == primary_key:
+            raise _no_such_key(key)
+        return fallback_bytes
+
+    monkeypatch.setattr(archives, "get_archive", _get)
+
+    files = piece_files(environment, "environment", environment.environment_version)
+    assert "contract.json" in files

@@ -1,6 +1,7 @@
 // The generated OpenAPI contract is several MB, so the app shell never imports
-// it statically. Development and test builds load it before the API client is
-// used; production builds load it only when strict response checking is on.
+// it statically. Development builds load it before the API client is used;
+// tests load it on the first check; production builds load it only when strict
+// response checking is on.
 
 type ContractValidation = typeof import("./openapi-contract");
 
@@ -65,7 +66,9 @@ export function checkResponseContract<T>(response: T): T | Promise<T> {
   );
 }
 
-// Development and test builds wait for the contract here, so every check runs
+// Development builds wait for the contract here, so every check runs
 // synchronously, as it did with a static import. Vite removes this branch from
-// production builds.
-if (import.meta.env.MODE !== "production") await loadOpenApiContract();
+// production builds. Tests (mode "test") skip it: most test files never send a
+// checked request, and the first check loads the contract on demand.
+if (import.meta.env.MODE !== "production" && import.meta.env.MODE !== "test")
+  await loadOpenApiContract();

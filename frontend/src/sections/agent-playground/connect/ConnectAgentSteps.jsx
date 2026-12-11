@@ -82,6 +82,8 @@ export function FoundAgents({
       log={scanLog}
       loading={scanLogQuery.isLoading}
       error={scanLogQuery.error}
+      onRetry={scanLogQuery.refetch}
+      retrying={Boolean(scanLogQuery.isFetching)}
       title={scanLog?.title || "Code scan"}
       subtitle={logSubtitle}
       emptyText="No sandbox log recorded for this scan yet."
@@ -162,91 +164,105 @@ export function FoundAgents({
           </Typography>
           {logsLink}
         </Stack>
-      {agents.length >= SEARCH_FROM && (
-        <FormSearchField
-          fullWidth
-          size="small"
-          searchQuery={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${agents.length} agents by name, framework or folder`}
-          inputProps={{ "aria-label": "Search the agents found" }}
-        />
-      )}
-      {needle && !shown.length && (
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          {`No agent here matches "${query.trim()}".`}
-        </Typography>
-      )}
-      {shown.map((agent) => {
-        const selected =
-          picked?.subfolder === agent.subfolder &&
-          picked?.name === agent.name &&
-          picked?.entry === agent.entry;
-        return (
-          <Stack
-            key={`${agent.subfolder}:${agent.entry}:${agent.name}`}
-            component="label"
-            direction="row"
-            spacing={1.25}
-            alignItems="flex-start"
-            data-testid={`found-agent-${agent.name}`}
-            sx={{
-              px: 1.5,
-              py: 1.25,
-              borderRadius: "6px",
-              border: "1px solid",
-              cursor: "pointer",
-              borderColor: selected ? "text.primary" : "divider",
-              bgcolor: selected ? "action.selected" : "transparent",
-            }}
-          >
-            <Radio
-              size="small"
-              checked={selected}
-              onChange={() => onPick(agent)}
-              sx={{ p: 0, mt: 0.25 }}
-            />
-            <Box flex={1} minWidth={0}>
-              <Stack direction="row" alignItems="baseline" spacing={1}>
-                <Typography sx={{ typography: "s1", fontWeight: 500 }}>
-                  {agent.name}
-                </Typography>
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {frameworkLabel(agent.framework)}
-                </Typography>
-              </Stack>
-              <Typography
-                sx={{
-                  typography: "s3",
-                  color: "text.secondary",
-                  fontFamily: MONO,
-                }}
-              >
-                {agent.subfolder ? `${agent.subfolder}/` : rootLabel}
-                {agent.entry ? ` · ${agent.entry}` : ""}
-              </Typography>
-              {estimateLine(agent) && (
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {`${estimateLine(agent)} · ${agent.confidence} confidence`}
-                </Typography>
-              )}
-            </Box>
+        {agents.length >= SEARCH_FROM && (
+          <FormSearchField
+            fullWidth
+            size="small"
+            searchQuery={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`Search ${agents.length} agents by name, framework or folder`}
+            inputProps={{ "aria-label": "Search the agents found" }}
+          />
+        )}
+        {needle && !shown.length && (
+          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+            {`No agent here matches "${query.trim()}".`}
+          </Typography>
+        )}
+        {shown.length > 0 && (
+          <Stack role="radiogroup" aria-label="Agents found" spacing={1}>
+            {shown.map((agent) => {
+              const selected =
+                picked?.subfolder === agent.subfolder &&
+                picked?.name === agent.name &&
+                picked?.entry === agent.entry;
+              const value = `${agent.subfolder}:${agent.entry}:${agent.name}`;
+              return (
+                <Stack
+                  key={value}
+                  component="label"
+                  direction="row"
+                  spacing={1.25}
+                  alignItems="flex-start"
+                  data-testid={`found-agent-${agent.name}`}
+                  sx={{
+                    px: 1.5,
+                    py: 1.25,
+                    borderRadius: "6px",
+                    border: "1px solid",
+                    cursor: "pointer",
+                    borderColor: selected ? "text.primary" : "divider",
+                    bgcolor: selected ? "action.selected" : "transparent",
+                  }}
+                >
+                  <Radio
+                    size="small"
+                    name="found-agent"
+                    value={value}
+                    checked={selected}
+                    onChange={() => onPick(agent)}
+                    inputProps={{ "aria-label": agent.name }}
+                    sx={{ p: 0, mt: 0.25 }}
+                  />
+                  <Box flex={1} minWidth={0}>
+                    <Stack direction="row" alignItems="baseline" spacing={1}>
+                      <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+                        {agent.name}
+                      </Typography>
+                      <Typography
+                        sx={{ typography: "s3", color: "text.secondary" }}
+                      >
+                        {frameworkLabel(agent.framework)}
+                      </Typography>
+                    </Stack>
+                    <Typography
+                      sx={{
+                        typography: "s3",
+                        color: "text.secondary",
+                        fontFamily: MONO,
+                      }}
+                    >
+                      {agent.subfolder ? `${agent.subfolder}/` : rootLabel}
+                      {agent.entry ? ` · ${agent.entry}` : ""}
+                    </Typography>
+                    {estimateLine(agent) && (
+                      <Typography
+                        sx={{ typography: "s3", color: "text.secondary" }}
+                      >
+                        {`${estimateLine(agent)} · ${agent.confidence} confidence`}
+                      </Typography>
+                    )}
+                  </Box>
+                </Stack>
+              );
+            })}
           </Stack>
-        );
-      })}
-      {needle && shown.length > 0 && (
-        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-          {`${shown.length} of ${agents.length}`}
-        </Typography>
-      )}
-      {scan.truncated && (
-        <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-          {agents.length >= 50
-            ? "Only the first 50 are listed."
-            : "Some agents may be missing from this list."}
-        </Typography>
-      )}
-      <TextLink onClick={onManual}>{manualLabel}</TextLink>
+        )}
+        {needle && shown.length > 0 && (
+          <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+            {`${shown.length} of ${agents.length}`}
+          </Typography>
+        )}
+        {scan.truncated && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {agents.length >= 50
+              ? "Only the first 50 are listed."
+              : "Some agents may be missing from this list."}
+          </Typography>
+        )}
+        <TextLink onClick={onManual} sx={{ alignSelf: "flex-start" }}>
+          {manualLabel}
+        </TextLink>
       </Stack>
       {logsDrawer}
     </>
@@ -268,7 +284,7 @@ FoundAgents.propTypes = {
 };
 
 /** A folder the scan missed, named by hand. */
-export function ManualAgent({ subfolder, onSubfolder, onBack }) {
+export function ManualAgent({ subfolder, onSubfolder, onBack, error = null }) {
   return (
     <Stack spacing={1}>
       <Field
@@ -278,8 +294,11 @@ export function ManualAgent({ subfolder, onSubfolder, onBack }) {
         value={subfolder}
         onChange={onSubfolder}
         helper="Relative to the repository root."
+        error={error}
       />
-      <TextLink onClick={onBack}>Back to the agents we found</TextLink>
+      <TextLink onClick={onBack} sx={{ alignSelf: "flex-start" }}>
+        Back to the agents we found
+      </TextLink>
     </Stack>
   );
 }
@@ -287,6 +306,7 @@ ManualAgent.propTypes = {
   subfolder: PropTypes.string.isRequired,
   onSubfolder: PropTypes.func.isRequired,
   onBack: PropTypes.func.isRequired,
+  error: PropTypes.node,
 };
 
 /**

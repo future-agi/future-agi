@@ -44,12 +44,14 @@ from tracer.serializers.dashboard import (
     DashboardMetricsCatalogResponseSerializer,
     DashboardPreviewQuerySerializer,
     DashboardQueryApiResponseSerializer,
-    DashboardQuerySerializer,
+    DashboardReadFilterQuerySerializer,
     DashboardRefreshQuerySerializer,
     DashboardSampleOptInSerializer,
     DashboardSerializer,
     DashboardWidgetSerializer,
+    stored_dashboard_query_for_read,
 )
+from tracer.serializers.filters import FILTER_ITEM_ALLOWED_KEYS
 from tracer.services.annotation_label_source import (
     AnnotationLabelScoresProjectPG,
     AnnotationScoreReadUnavailable,
@@ -98,6 +100,7 @@ from tracer.services.clickhouse.list_cursor import (
 from tracer.services.clickhouse.query_builders.dashboard import (
     GRANULARITY_TO_CH,
     METRIC_UNITS,
+    DashboardQueryBuilder,
     InvalidMetricCombinationError,
     _generate_time_buckets,
 )
@@ -105,6 +108,7 @@ from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_FILTER_COLUMNS,
     DATASET_METRIC_UNITS,
     DatasetQueryBuilder,
+    dataset_metric_filter_applies,
 )
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     ERROR_RATE_MERGE_EXPRESSION,
@@ -172,9 +176,16 @@ from tracer.services.dataset_filter_values import (
     read_dataset_metadata_values,
 )
 from tracer.services.exact_aggregation_cache import (
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+    exact_refresh_workers_ready,
     read_or_schedule_exact_snapshot,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.simulation_recordings import (
+    request_organization as recording_organization,
+)
 from tracer.utils.helper import get_annotation_labels_by_project
 from tracer.utils.property_registry import (
     names_a_stored_definition,
@@ -234,6 +245,9 @@ def _read_property_catalog_value_page(request, query_params, *, deadline):
     return PropertyCatalogValueReader(
         catalog_database=settings.PROPERTY_CATALOG_DATABASE,
         deadline=deadline,
+        # A value holding a URL is served only where one of its source traces
+        # keeps its recordings, decided in the request's organization.
+        organization=recording_organization(request),
     ).read_page(
         scope=scope,
         query={
@@ -1963,6 +1977,7 @@ def _read_public_dashboard_query(
     *,
     cache_identity,
     refresh,
+    namespace="dashboard-query",
     deadline=None,
     try_rollup=True,
 ):
@@ -1973,7 +1988,7 @@ def _read_public_dashboard_query(
     if not try_rollup:
         try:
             snapshot = read_or_schedule_exact_snapshot(
-                "dashboard-query",
+                namespace,
                 cache_identity,
                 refresh=bool(refresh),
                 pending_payload=_pending_dashboard_payload(query_config),
@@ -2009,7 +2024,7 @@ def _read_public_dashboard_query(
         )
     try:
         snapshot = read_or_schedule_exact_snapshot(
-            "dashboard-query",
+            namespace,
             cache_identity,
             refresh=bool(refresh),
             pending_payload=_pending_dashboard_payload(query_config),
@@ -2073,14 +2088,6 @@ DASHBOARD_METRIC_TYPE_TO_FILTER_COL_TYPE = {
     for col_type, metric_type in DASHBOARD_FILTER_COL_TYPE_TO_METRIC_TYPE.items()
 }
 
-_DASHBOARD_CANONICAL_FILTER_KEYS = {
-    "column_id",
-    "property_id",
-    "display_name",
-    "source",
-    "output_type",
-    "filter_config",
-}
 _DASHBOARD_NUMERIC_FILTER_OPS = {
     "greater_than",
     "greater_than_or_equal",
@@ -2124,7 +2131,7 @@ def _legacy_dashboard_filter_type(filter_item, filter_op):
     return "text"
 
 
-def _canonicalize_persisted_dashboard_filter_for_read(filter_item):
+def _canonicalize_persisted_dashboard_filter_for_read(filter_item, *, per_metric=False):
     """Return one canonical filter from either current or legacy storage.
 
     Dashboard widgets created before the canonical filter contract persisted
@@ -2145,7 +2152,7 @@ def _canonicalize_persisted_dashboard_filter_for_read(filter_item):
         restored = {
             key: value
             for key, value in canonical_filter.items()
-            if key in _DASHBOARD_CANONICAL_FILTER_KEYS
+            if key in FILTER_ITEM_ALLOWED_KEYS
         }
         canonical_config = restored.get("filter_config")
         if isinstance(canonical_config, dict):
@@ -2182,9 +2189,12 @@ def _canonicalize_persisted_dashboard_filter_for_read(filter_item):
         "column_id": column_id,
         "filter_config": canonical_config,
     }
-    for key in ("property_id", "display_name", "source", "output_type"):
+    for key in ("property_id", "display_name", "output_type"):
         if filter_item.get(key) is not None:
             restored[key] = filter_item[key]
+    # Per-metric validation distinguishes a missing source from an explicit null.
+    if "source" in filter_item and (per_metric or filter_item["source"] is not None):
+        restored["source"] = filter_item["source"]
     return restored
 
 
@@ -2197,8 +2207,7 @@ def _canonicalize_persisted_dashboard_query_filters_for_read(query_config):
     filters = query_config.get("filters")
     if isinstance(filters, list):
         restored["filters"] = [
-            _canonicalize_persisted_dashboard_filter_for_read(filter_item)
-            for filter_item in filters
+            _canonicalize_persisted_dashboard_filter_for_read(item) for item in filters
         ]
 
     metrics = query_config.get("metrics")
@@ -2212,7 +2221,9 @@ def _canonicalize_persisted_dashboard_query_filters_for_read(query_config):
             metric_filters = metric.get("filters")
             if isinstance(metric_filters, list):
                 metric_copy["filters"] = [
-                    _canonicalize_persisted_dashboard_filter_for_read(filter_item)
+                    _canonicalize_persisted_dashboard_filter_for_read(
+                        filter_item, per_metric=True
+                    )
                     for filter_item in metric_filters
                 ]
             restored_metrics.append(metric_copy)
@@ -2220,7 +2231,7 @@ def _canonicalize_persisted_dashboard_query_filters_for_read(query_config):
     return restored
 
 
-class DashboardReadQuerySerializer(DashboardQuerySerializer):
+class DashboardReadQuerySerializer(DashboardReadFilterQuerySerializer):
     """Accept historical filters and annotation semantics on read endpoints only.
 
     Dashboard writes continue to use the strict canonical serializer.  The
@@ -2240,12 +2251,6 @@ class DashboardReadQuerySerializer(DashboardQuerySerializer):
         ):
             attrs["legacy_annotation_compatibility"] = True
         return attrs
-
-    class Meta(DashboardQuerySerializer.Meta):
-        # This adapter changes runtime read compatibility only. Keep the public
-        # request-body component identical to the existing DashboardQuery
-        # contract so generated clients do not see a new schema/ref.
-        ref_name = "DashboardQuery"
 
     def to_internal_value(self, data):
         # Compatibility canonicalization must never iterate or silently coerce
@@ -2339,14 +2344,27 @@ def _normalize_dashboard_query_filters(query_config):
     return query_config
 
 
-def _dashboard_requires_annotation_completeness(query_config) -> bool:
+def _dashboard_requires_annotation_completeness(query_config, trace_metrics) -> bool:
+    if not trace_metrics:
+        return False
     filters = list(query_config.get("filters") or [])
-    for metric in query_config.get("metrics") or []:
+    for metric in trace_metrics:
+        filters.extend(metric.get("filters") or [])
+    trace_only = len(trace_metrics) == len(query_config["metrics"])
+    return any(
+        DashboardQueryBuilder.filter_requires_annotation_labels(
+            item, trace_only=trace_only
+        )
+        for item in filters
+    )
+
+
+def _dashboard_has_other_source_annotation_filter(query_config, trace_metrics) -> bool:
+    filters = list(query_config.get("filters") or [])
+    for metric in trace_metrics:
         filters.extend(metric.get("filters") or [])
     return any(
-        (item.get("metric_type") or item.get("type")) == "system_metric"
-        and (item.get("metric_name") or item.get("name") or item.get("id"))
-        == "has_annotation"
+        DashboardQueryBuilder.filter_is_other_source_annotation_presence(item)
         for item in filters
     )
 
@@ -2355,15 +2373,18 @@ def _bind_dashboard_annotation_completeness(
     query_config,
     workspace,
     *,
+    trace_metrics,
     deadline,
     allow_metadata_read,
 ):
     """Bind authoritative per-project label sets into the snapshot identity."""
 
-    if not _dashboard_requires_annotation_completeness(query_config):
+    if not _dashboard_requires_annotation_completeness(query_config, trace_metrics):
         return query_config
 
     project_ids = tuple(str(value) for value in query_config.get("project_ids") or ())
+    if not project_ids:
+        return {**query_config, "annotation_label_ids_by_project": {}}
     existing = query_config.get("annotation_label_ids_by_project")
     if isinstance(existing, dict):
         normalized = {
@@ -2626,7 +2647,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 instance, context={"request": request}
             )
             return self._gm.success_response(serializer.data)
-        except Dashboard.DoesNotExist:
+        except (Http404, Dashboard.DoesNotExist):
             return self._gm.not_found("Dashboard not found.")
         except Exception as e:
             logger.error(f"Failed to retrieve dashboard: {e}", exc_info=True)
@@ -2665,6 +2686,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 dashboard, context={"request": request}
             )
             return self._gm.success_response(response_serializer.data)
+        except Http404:
+            return self._gm.not_found("Dashboard not found.")
         except Exception as e:
             logger.error(f"Failed to update dashboard: {e}", exc_info=True)
             return self._gm.bad_request("Failed to update dashboard.")
@@ -2688,6 +2711,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 update_fields=["deleted", "deleted_at", "updated_by", "updated_at"]
             )
             return self._gm.success_response("Dashboard deleted successfully.")
+        except Http404:
+            return self._gm.not_found("Dashboard not found.")
         except Exception as e:
             logger.error(f"Failed to delete dashboard: {e}", exc_info=True)
             return self._gm.bad_request("Failed to delete dashboard.")
@@ -2760,6 +2785,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+    # This POST only reads chart data, so read-only roles may run it; every
+    # other dashboard write still requires workspace write access.
+    query._read_query_post = True  # type: ignore[attr-defined]  # set on the decorated action, read by the write check
 
     # ------------------------------------------------------------------
     # Unified metrics endpoint — all sources, no workflow selector
@@ -3463,11 +3492,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             ]
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
+            # A page that left out a value holding a URL whose verdict was not
+            # reached reads as degraded; a value its verdict withholds is left
+            # out with no mark.
+            complete = catalog_page.complete is True
             return self._gm.success_response(
                 {
                     "values": values,
-                    "query_complete": True,
-                    "query_status": "complete",
+                    "query_complete": complete,
+                    "query_status": "complete" if complete else "degraded",
+                    **({} if complete else {"query_error_code": "query_failed"}),
                     "query_exact": False,
                     "query_count": catalog_page.query_count,
                     "has_more": catalog_page.has_more,
@@ -5075,6 +5109,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             )
                             selector = AttributeReadSelector(
                                 typed_only=True,
+                                organization=recording_organization(request),
                                 json_attribute_mode="arrays",
                                 wall_timeout_ms=filter_value_deadline.remaining_ms(
                                     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS
@@ -5313,6 +5348,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         if value_selector is None:
                             value_selector = AttributeReadSelector(
                                 typed_only=True,
+                                organization=recording_organization(request),
                                 json_attribute_mode="arrays",
                                 wall_timeout_ms=filter_value_deadline.remaining_ms(
                                     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS
@@ -5425,6 +5461,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                     selector = AttributeReadSelector(
                         typed_only=True,
+                        organization=recording_organization(request),
                         json_attribute_mode="arrays",
                         now=datetime.now(UTC),
                         wall_timeout_ms=filter_value_deadline.remaining_ms(
@@ -6351,6 +6388,8 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             instance.dashboard.updated_by = request.user
             instance.dashboard.save(update_fields=["updated_by", "updated_at"])
             return self._gm.success_response(DashboardWidgetSerializer(new_widget).data)
+        except Http404:
+            return self._gm.not_found("Widget not found.")
         except Exception as e:
             logger.error(f"Failed to duplicate widget: {e}", exc_info=True)
             return self._gm.bad_request("Failed to duplicate widget.")
@@ -6417,21 +6456,21 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
 
             return self._gm.success_response(dashboard_result(query_config, workspace))
 
-        query_config["metrics"] = self._normalize_metric_sources(
-            query_config["metrics"]
-        )
+        # Replay validates the original selections; only execution uses routed sources.
+        execution_metrics = self._normalize_metric_sources(query_config["metrics"])
+        indices_by_source: dict[str, list[int]] = {}
+        for index, metric in enumerate(execution_metrics):
+            source = metric["source"]
+            if source in ("both", "all"):
+                source = "traces"
+            indices_by_source.setdefault(source, []).append(index)
 
-        trace_metrics = [
-            m
-            for m in query_config["metrics"]
-            if m.get("source") in ("traces", "both", "all")
-        ]
-        dataset_metrics = [
-            m for m in query_config["metrics"] if m.get("source") == "datasets"
-        ]
-        simulation_metrics = [
-            m for m in query_config["metrics"] if m.get("source") == "simulation"
-        ]
+        def _metrics_for(source):
+            return [execution_metrics[i] for i in indices_by_source.get(source, ())]
+
+        trace_metrics = _metrics_for("traces")
+        dataset_metrics = _metrics_for("datasets")
+        simulation_metrics = _metrics_for("simulation")
 
         try:
             query_config = _materialize_dashboard_query_scope(
@@ -6450,6 +6489,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             query_config = _bind_dashboard_annotation_completeness(
                 query_config,
                 workspace,
+                trace_metrics=trace_metrics,
                 deadline=read_deadline,
                 allow_metadata_read=not _exact_worker,
             )
@@ -6471,14 +6511,43 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         if trace_metrics:
             # Do not reuse the previous uncollapsed physical-window results.
             # The worker receives this same identity; no cache TTL is relaxed.
+            # v3: eval breakdown labels join on the eval row's recorded
+            # project and trace id, so v2 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v2"
+                "physical-latest-complete-series-v3"
             )
+
+        namespace = "dashboard-query"
+        if any(
+            "group" in item["canonical_filter"]
+            for selection in (query_config, *query_config["metrics"])
+            for item in selection["filters"]
+        ):
+            # Only workers that retain row-correlation groups may publish here.
+            namespace = GROUPED_FILTER_DASHBOARD_NAMESPACE
+        elif len(indices_by_source) > 1:
+            # Mixed-source snapshots require workers that preserve selection order.
+            namespace = ORDERED_DASHBOARD_NAMESPACE
+        elif query_config.get("workflow") == "dataset" and any(
+            not dataset_metric_filter_applies(item, dataset_workflow=True)
+            for metric in dataset_metrics
+            for item in metric["filters"]
+        ):
+            # Only a worker that honors per-metric sources may publish this result.
+            namespace = SOURCE_SCOPED_DASHBOARD_NAMESPACE
+        elif trace_metrics and _dashboard_has_other_source_annotation_filter(
+            query_config, trace_metrics
+        ):
+            # A trace read leaves this filter out and freezes no labels. Only a
+            # worker that checks the filter's source may publish the result.
+            namespace = SOURCE_SCOPED_DASHBOARD_NAMESPACE
+        query_config = {**query_config, "metrics": execution_metrics}
 
         def _schedule_heavy_dashboard_read():
             payload = _read_public_dashboard_query(
                 query_config,
                 cache_identity=cache_identity,
+                namespace=namespace,
                 refresh=True,
                 deadline=read_deadline,
                 try_rollup=False,
@@ -6491,7 +6560,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # worker instead of repeating the same 30-second foreground scan.
             try:
                 cached = read_or_schedule_exact_snapshot(
-                    "dashboard-query",
+                    namespace,
                     cache_identity,
                     refresh=False,
                     pending_payload=_pending_dashboard_payload(query_config),
@@ -6520,7 +6589,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             if _dashboard_snapshot_is_renderable(rollup_payload):
                 return self._gm.success_response(rollup_payload)
-            if refresh:
+            if refresh and exact_refresh_workers_ready(namespace):
                 return _schedule_heavy_dashboard_read()
 
         # One HTTP request (or explicit background refresh) owns one wall
@@ -6548,7 +6617,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         ch_client = None
         legacy_analytics = None
-        metric_results = []
+        results_by_index: dict[int, tuple[dict, list[dict]]] = {}
+
+        def _store_results(source, results):
+            for index, result in zip(indices_by_source[source], results, strict=True):
+                results_by_index[index] = result
+
         trace_analytics = None
         trace_builder = None
         trace_prepared = ()
@@ -6599,8 +6673,8 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     trace_prepared
                 )
             else:
-                metric_results.extend(
-                    _complete_empty_metric_results(trace_builder, "traces")
+                _store_results(
+                    "traces", _complete_empty_metric_results(trace_builder, "traces")
                 )
 
         if dataset_metrics:
@@ -6620,8 +6694,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     dataset_builder
                 )
             else:
-                metric_results.extend(
-                    _complete_empty_metric_results(dataset_builder, "datasets")
+                _store_results(
+                    "datasets",
+                    _complete_empty_metric_results(dataset_builder, "datasets"),
                 )
 
         if simulation_metrics:
@@ -6743,14 +6818,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 if not _exact_worker:
                     return _schedule_heavy_dashboard_read()
                 raise
-            trace_results = [None] * len(trace_prepared)
+            trace_indices = indices_by_source["traces"]
             for (indices, _plan), results in zip(
                 trace_query_groups, grouped_results, strict=True
             ):
                 for index, result in zip(indices, results, strict=True):
-                    trace_results[index] = result
-            assert all(result is not None for result in trace_results)
-            metric_results.extend(trace_results)
+                    results_by_index[trace_indices[index]] = result
 
         if dataset_prepared:
             if legacy_analytics is None:
@@ -6765,13 +6838,14 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     settings=read_settings,
                 )
 
-            metric_results.extend(
+            _store_results(
+                "datasets",
                 DashboardViewSet._run_metric_queries(
                     dataset_builder,
                     "datasets",
                     _fetch_ds_rows,
                     prepared_queries=dataset_prepared,
-                )
+                ),
             )
 
         if simulation_prepared:
@@ -6789,15 +6863,22 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     settings=read_settings,
                 )
 
-            metric_results.extend(
+            _store_results(
+                "simulation",
                 DashboardViewSet._run_metric_queries(
                     simulation_builder,
                     "simulation",
                     _fetch_simulation_rows,
                     prepared_queries=simulation_prepared,
-                )
+                ),
             )
 
+        try:
+            metric_results = [
+                results_by_index[i] for i in range(len(execution_metrics))
+            ]
+        except KeyError as exc:
+            raise DashboardExactReadError("missing selected metric result") from exc
         incomplete_metric_infos = [
             metric_info
             for metric_info, _rows in metric_results
@@ -6904,7 +6985,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "Widget has no query configuration or metrics defined."
                 )
             query_config = {
-                **widget.query_config,
+                **stored_dashboard_query_for_read(widget.query_config),
                 "allow_sampled": False,
             }
 
@@ -6937,6 +7018,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+    # Running a saved widget's query only reads chart data, so read-only roles
+    # may run it; changing the widget still requires workspace write access.
+    execute_query._read_query_post = True
 
     @bounded_dashboard_action_request(resource="dashboard_widget_preview")
     @validated_request(

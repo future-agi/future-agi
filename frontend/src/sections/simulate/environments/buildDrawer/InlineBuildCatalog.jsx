@@ -15,7 +15,11 @@ import { SCRATCH_ITEM, worldItem } from "./starts/startItems";
  * tab when the workspace has no environments yet. Picking any option opens
  * that setup flow inside BuildEnvironmentDrawer (`?build=<way>`).
  */
-export default function InlineBuildCatalog({ onPickWay, covered = false }) {
+export default function InlineBuildCatalog({
+  onPickWay,
+  onBrowseCatalogue,
+  covered = false,
+}) {
   const [view, setView] = useState("catalog");
   const { items: availableItems, note: availabilityNote } = useConnectWays();
   const {
@@ -121,7 +125,7 @@ export default function InlineBuildCatalog({ onPickWay, covered = false }) {
             availabilityNote={availabilityNote}
             covered={covered}
             onPick={pick}
-            onBrowseWorlds={() => setView("worlds")}
+            onBrowseWorlds={onBrowseCatalogue || (() => setView("worlds"))}
           />
         </>
       )}
@@ -130,5 +134,6 @@ export default function InlineBuildCatalog({ onPickWay, covered = false }) {
 }
 InlineBuildCatalog.propTypes = {
   onPickWay: PropTypes.func.isRequired,
+  onBrowseCatalogue: PropTypes.func,
   covered: PropTypes.bool,
 };

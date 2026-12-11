@@ -138,7 +138,7 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 }
 
 func routeR2Policy(mode, action, name string, cfg map[string]interface{}) *tenant.KeyGuardrailPolicy {
-	return &tenant.KeyGuardrailPolicy{ID: "r2-block", Name: "R2 selected check", Mode: mode, Priority: 2, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{
+	return &tenant.KeyGuardrailPolicy{ID: "r2-block", Name: "R2 selected check", Mode: mode, Priority: 2, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{
 		name: {Enabled: true, Action: action, ConfidenceThreshold: .8, Config: cfg},
 	}}
 }
@@ -219,7 +219,7 @@ func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 							case "org":
 								org.Checks = map[string]*tenant.GuardrailCheck{"pii-detection": redact}
 							case "key":
-								org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: mode, Priority: 1, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
+								org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: mode, Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
 							}
 							srv, wire, audit := routeR2Server(t, routeR2Options{org: org, staticRedact: source == "static", translated: path == "translated"})
 							body := fmt.Sprintf(`{"model":"gpt-5.5","prompt":%q,"max_tokens":17,"temperature":0.2,"top_p":0.9,"n":1,"stop":["END"],"presence_penalty":0.1,"frequency_penalty":0.2,"logit_bias":{"42":1},"logprobs":2,"echo":true,"suffix":"finish","best_of":1,"user":"synthetic-user","seed":7,"stream":%v}`, routeR2Prompt, path == "translated-stream")
@@ -501,7 +501,7 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 								if payload.Request.User != user || payload.Request.Model != "gpt-5.5" || len(payload.Request.Messages) != 1 || string(payload.Request.Messages[0].Content) != `"hello"` || payload.Request.Messages[0].Role != "user" {
 									t.Fatalf("webhook request context mismatch: %+v", payload.Request)
 								}
-								if payload.Metadata["org_id"] != "org-r2" || payload.Metadata["auth_key_id"] != "key_1" {
+								if payload.Metadata["org_id"] != "org-r2" || payload.Metadata["auth_key_id"] != "cfg_1" {
 									t.Fatal("webhook lost selected key/org context")
 								}
 							}

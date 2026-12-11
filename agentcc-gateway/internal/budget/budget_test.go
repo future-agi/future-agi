@@ -46,6 +46,21 @@ func testConfig() config.BudgetsConfig {
 	}
 }
 
+func TestSeedSpendAtUsesSnapshotWindow(t *testing.T) {
+	tracker := NewTracker(testConfig())
+	jan := time.Date(2020, 1, 31, 23, 59, 59, 0, time.UTC)
+	feb := jan.Add(time.Second)
+	tracker.SeedSpendAt("org", "", "monthly", jan, 20, nil)
+	if got, _, _ := tracker.spend(tracker.org, "org", "", jan); got != 20 {
+		t.Fatalf("January spend = %v, want 20", got)
+	}
+	tracker.recordLevel(tracker.org, "org", "", "model", 3, feb)
+	tracker.SeedSpendAt("org", "", "monthly", jan, 20, nil)
+	if got, _, _ := tracker.spend(tracker.org, "org", "", feb); got != 3 {
+		t.Errorf("February spend after January restore = %v, want 3", got)
+	}
+}
+
 // --- PeriodStart ---
 
 func TestPeriodStart_Daily(t *testing.T) {

@@ -82,6 +82,16 @@ describe("formatCost", () => {
     expect(formatCost(1e-12)).toBe("< $0.0000001");
   });
 
+  it("preserves sub-cent precision for costs in [$0.01, $1) without trailing zeros past cents", () => {
+    expect(formatCost(0.052542)).toBe("$0.0525");
+    expect(formatCost(0.048064)).toBe("$0.0481");
+    expect(formatCost(0.010465)).toBe("$0.0105");
+    expect(formatCost(0.05)).toBe("$0.05");
+    expect(formatCost(0.1)).toBe("$0.10");
+    expect(formatCost(0.25)).toBe("$0.25");
+    expect(formatCost(0.6)).toBe("$0.60");
+  });
+
   it("formats larger values with 2 decimals", () => {
     expect(formatCost(0.01)).toBe("$0.01");
     expect(formatCost(1.23)).toBe("$1.23");

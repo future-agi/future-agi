@@ -3,7 +3,6 @@ package redisstate
 import (
 	"context"
 	"fmt"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 	"log/slog"
 	"math"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -282,6 +282,14 @@ func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[str
 	}
 
 	return totalSpend, modelSpend, true
+}
+
+// SeedSpendAt pins the Redis key to the window checked by the caller, even
+// if the clock rolls over between snapshot validation and the Redis write.
+func (s *BudgetStore) SeedSpendAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool {
+	pinned := *s
+	pinned.at = at
+	return pinned.SeedSpend(org, level, key, period, totalSpend, modelSpend)
 }
 
 // SeedSpend sets initial spend values. Used at startup to seed from PostgreSQL.

@@ -42,7 +42,9 @@ from fi.platform import RequestOptions
 client = Client()
 
 # 1. Upload your agent folder and start the cloud build
-files = [p for p in Path(".").rglob("*.py") if ".venv" not in p.parts]
+skip = {".git", ".venv", "venv", "node_modules", "__pycache__"}
+keep = lambda p: p.suffix == ".py" or p.name == "pyproject.toml" or (p.name.startswith("requirements") and p.suffix == ".txt")
+files = [p for p in Path(".").rglob("*") if p.is_file() and not skip & set(p.parts) and keep(p)]
 upload = client.simulation.jobs.upload_sources(
     files=files,
     paths=[p.as_posix() for p in files],
@@ -57,7 +59,11 @@ job = client.simulation.jobs.create(
     options=RequestOptions(idempotency_key=str(uuid.uuid4())),
 )
 env_id = job["job"]["job_id"]
-client.simulation.wait_for_job(env_id)
+built = client.simulation.wait_for_job(env_id)
+if built["status"]["state"] != "completed":
+    raise SystemExit(
+        f"Build {env_id} stopped ({built['status']['state']}); answer or retry it in Future AGI, then run"
+    )
 
 # 2. Run your environment in Future AGI
 started = client.simulation.environments.run(env_id, trials=3)
@@ -65,6 +71,12 @@ run = client.simulation.wait_for_run(
     str(started.job_id), test_execution_id=str(started.test_execution_id)
 )
 print(run["execution_status"])`;
+
+export const PYTHON_BUILD_HELPER =
+  "Uploads your local agent files and builds and runs in Future AGI (charged to your workspace). Create an API key pair under Build → Keys (Owner or Admin). Set FI_BASE_URL for self-hosted installs; voice agents like LiveKit require credentials in secret_refs.";
+
+export const CLI_ENV_LOCATION =
+  "Once the build finishes, the environment shows up in My environments.";
 
 export const MCP_ADD_CMD =
   "claude mcp add futureagi --transport http https://api.futureagi.com/mcp";

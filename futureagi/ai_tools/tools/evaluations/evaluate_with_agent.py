@@ -113,6 +113,156 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
         return False
 
 
+def _estimated_run_cost_usd() -> float:
+    """Price a full-length run before the scout has chosen a strategy."""
+    from agentic_eval.core.utils.model_config import ModelConfigs
+    from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+    from ee.agenthub.eval_orchestrator import EvalOrchestrator
+
+    turns = EvalOrchestrator.MAX_TURNS + 2  # Include both forced-submission calls.
+    # (Model, calls, input tokens/call, output tokens/call). Allow for a short
+    # scout brief, accumulated tool history on every turn and large-model judges.
+    # Formalization has no separate cap: budget one per turn in addition to all
+    # judges. These token allowances are estimates, not enforced limits.
+    steps = (
+        (ModelConfigs.TURING_FLASH, 1, 4_000, 2_000),
+        (ModelConfigs.TURING_SMALL, turns, 16_000, 16_000),
+        (ModelConfigs.TURING_FLASH, turns, 8_000, 2_000),
+        (ModelConfigs.TURING_LARGE, EvalOrchestrator.MAX_EVAL_CALLS, 16_000, 4_000),
+    )
+    cost_usd = 0.0
+    for model, calls, prompt, completion in steps:
+        tokens = {
+            "prompt_tokens": calls * prompt,
+            "completion_tokens": calls * completion,
+        }
+        cost_usd += float(calculate_total_cost(model.model_name, tokens)["total_cost"])
+    return cost_usd
+
+
+def _usage_refusal(context: ToolContext) -> ToolResult | None:
+    """Check the cap and pause budgets against estimated credits; reserve nothing."""
+    org_id = str(context.organization_id)
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.budgets import with_pause_budgets
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        logger.warning(
+            "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="check"
+        )
+        return None
+
+    try:
+        amount = BillingConfig.get().calculate_ai_credits(_estimated_run_cost_usd())
+        check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT, amount=amount)
+        check = with_pause_budgets(org_id, check, amount)
+    except Exception:  # noqa: BLE001 - billing's Redis or config; fail closed
+        logger.exception("evaluate_with_agent_usage_check_failed", org_id=org_id)
+        return ToolResult.error(
+            "AI credits could not be checked, so the evaluation did not run. "
+            "Try again shortly.",
+            error_code="USAGE_CHECK_UNAVAILABLE",
+        )
+    if check.allowed:
+        return None
+    return ToolResult.error(
+        check.reason or "Usage limit exceeded",
+        error_code=check.error_code or "USAGE_LIMIT_EXCEEDED",
+    )
+
+
+def _billable_usage(source: Any) -> list[dict]:
+    """``source.billable_usage()``: per-model token counts, or none."""
+    try:
+        entries = source.billable_usage()
+    except Exception:  # noqa: BLE001 - must not hide the run's own error
+        logger.exception("evaluate_with_agent_usage_read_failed")
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _charge_ai_credits(
+    context: ToolContext, params: EvaluateWithAgentInput, usage: list[dict]
+) -> None:
+    """Charge the organization AI credits for the evaluation's model calls.
+
+    Priced the way a Falcon chat turn is: each model's tokens at that
+    model's price, then billing's markup, under the same event type. One
+    event per tool call. Never raises: a metering failure must not fail
+    the evaluation.
+    """
+    if not usage:
+        return
+    org_id = str(context.organization_id)
+    try:
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        logger.warning(
+            "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="charge"
+        )
+        return
+
+    try:
+        cost_usd = 0.0
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens = 0
+        models: list[str] = []
+        pricing_sources: list[str] = []
+        for entry in usage:
+            model = str(entry.get("model") or "")
+            tokens = {
+                "prompt_tokens": int(entry.get("prompt_tokens") or 0),
+                "completion_tokens": int(entry.get("completion_tokens") or 0),
+            }
+            cost = calculate_total_cost(model, tokens)
+            cost_usd += float(cost.get("total_cost") or 0)
+            prompt_tokens += tokens["prompt_tokens"]
+            completion_tokens += tokens["completion_tokens"]
+            total_tokens += entry["total_tokens"]
+            if model and model not in models:
+                models.append(model)
+            pricing_source = str(cost.get("pricing_source") or "")
+            if pricing_source and pricing_source not in pricing_sources:
+                pricing_sources.append(pricing_source)
+        # With reported tokens, let billing apply its minimum even at zero cost.
+        if not total_tokens:
+            return
+        credits = BillingConfig.get().calculate_ai_credits(cost_usd)
+        emit(
+            UsageEvent(
+                org_id=org_id,
+                event_type=BillingEventType.FALCON_AI_CHAT,
+                amount=credits,
+                properties={
+                    "source": "evaluate_with_agent",
+                    "source_id": params.source_id,
+                    "input_scope": params.input_scope,
+                    "model_used": ",".join(models),
+                    "input_tokens": prompt_tokens,
+                    "output_tokens": completion_tokens,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": total_tokens,
+                    "raw_cost_usd": str(cost_usd),
+                    "pricing_source": ",".join(pricing_sources),
+                },
+            )
+        )
+    except Exception:  # noqa: BLE001 - metering must not fail the evaluation
+        logger.exception("evaluate_with_agent_usage_emit_failed", org_id=org_id)
+
+
 @register_tool
 class EvaluateWithAgentTool(BaseTool):
     name = "evaluate_with_agent"
@@ -181,44 +331,62 @@ class EvaluateWithAgentTool(BaseTool):
             if not kb_visible_to_context(params.kb_id, context):
                 return ToolResult.not_found("Knowledge base", params.kb_id)
 
-        # Gather external resources (KB, feedback examples, MCP tools)
-        available_resources = gather_available_resources(
-            organization_id=str(context.organization_id),
-            eval_template_id=params.eval_template_id,
-            kb_id=params.kb_id,
-        )
+        # The scout and the orchestrator call managed models that the
+        # organization pays for in AI credits: check before the first call.
+        refusal = _usage_refusal(context)
+        if refusal is not None:
+            return refusal
 
-        # Build a lightweight input summary for the Scout pre-pass
-        input_summary = build_input_summary(params.input_scope, params.source_id)
+        # Tokens each model call used, charged once when the run ends,
+        # whether it finished or failed part way.
+        usage: list[dict] = []
+        try:
+            # Gather external resources (KB, feedback examples, MCP tools)
+            available_resources = gather_available_resources(
+                organization_id=str(context.organization_id),
+                eval_template_id=params.eval_template_id,
+                kb_id=params.kb_id,
+            )
 
-        # Scout: cheap pre-pass to determine evaluation strategy
-        scout = EvalScout()
-        scout_brief = scout.run(
-            criteria=params.criteria,
-            input_summary=input_summary,
-            available_resources=available_resources,
-        )
-        # Orchestrator expects available_resources embedded in the brief
-        scout_brief["available_resources"] = available_resources
+            # Build a lightweight input summary for the Scout pre-pass
+            input_summary = build_input_summary(params.input_scope, params.source_id)
 
-        # Build eval config
-        eval_config = EvalConfig(
-            criteria=params.criteria,
-            input_scope=params.input_scope,
-            source_id=params.source_id,
-            choices=params.choices,
-            eval_template_id=params.eval_template_id,
-            kb_id=params.kb_id,
-            available_resources=available_resources,
-            organization_id=str(context.organization_id),
-            workspace=context.workspace,
-        )
+            # Scout: cheap pre-pass to determine evaluation strategy
+            scout = EvalScout()
+            try:
+                scout_brief = scout.run(
+                    criteria=params.criteria,
+                    input_summary=input_summary,
+                    available_resources=available_resources,
+                )
+            finally:
+                usage.extend(_billable_usage(scout))
+            # Orchestrator expects available_resources embedded in the brief
+            scout_brief["available_resources"] = available_resources
 
-        # Run the orchestrator (agentic loop)
-        orchestrator = EvalOrchestrator(
-            eval_config=eval_config, scout_brief=scout_brief
-        )
-        output = orchestrator.run()
+            # Build eval config
+            eval_config = EvalConfig(
+                criteria=params.criteria,
+                input_scope=params.input_scope,
+                source_id=params.source_id,
+                choices=params.choices,
+                eval_template_id=params.eval_template_id,
+                kb_id=params.kb_id,
+                available_resources=available_resources,
+                organization_id=str(context.organization_id),
+                workspace=context.workspace,
+            )
+
+            # Run the orchestrator (agentic loop)
+            orchestrator = EvalOrchestrator(
+                eval_config=eval_config, scout_brief=scout_brief
+            )
+            try:
+                output = orchestrator.run()
+            finally:
+                usage.extend(_billable_usage(orchestrator))
+        finally:
+            _charge_ai_credits(context, params, usage)
 
         return self._format_result(output, params)
 

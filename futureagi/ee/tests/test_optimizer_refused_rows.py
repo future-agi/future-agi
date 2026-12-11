@@ -120,6 +120,7 @@ def optimise(monkeypatch):
             optimizer_config=dict(OPTIMISERS[optimiser]),
             optimization_model="gpt-4o-mini",
             api_key="synthetic-not-a-real-key",
+            api_key_provider="openai",
             use_direct_evaluation=True,
             on_trial_callback=on_trial,
         )

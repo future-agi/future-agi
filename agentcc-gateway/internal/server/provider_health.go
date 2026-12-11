@@ -7,12 +7,14 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // recordProviderOutcome samples only the operator's actual upstream instance.
 // Org instances can share its routing ID but have different credentials/endpoints,
 // so their failures (a revoked org key, say) never reach shared health or weights.
-// Cache hits, policy refusals and client cancellations are not upstream outcomes.
+// Cache hits, policy refusals and client cancellations are not upstream outcomes;
+// nor is a gateway tool refusal, which the adapter raised before any upstream call.
 // A failed call's duration feeds only the least-latency tracker, as a penalty
 // that never lowers its average, so least-latency moves off a provider that
 // starts failing. Adaptive scoring uses successful calls' latency only: a
@@ -20,6 +22,9 @@ import (
 func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers.Provider, elapsed time.Duration, err error) {
 	// Adapters may normalize cancellation to an API timeout without an Unwrap.
 	if h.healthMonitor == nil || h.registry == nil || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		return
+	}
+	if routing.IsGatewayToolRefusal(err) {
 		return
 	}
 	base, ok := h.registry.GetProvider(provider.ID())

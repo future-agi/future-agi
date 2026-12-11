@@ -30,6 +30,10 @@ import {
 import { getTypeConfig } from "./spanTypeConfig";
 import { getOwnEvalScores } from "./evalScores";
 import { timingSpanIds, withoutTimingSpans } from "./timingSpans";
+import {
+  getSummaryRootSpanId,
+  resolveSpanUsageMetrics,
+} from "./traceUsageTotals";
 
 function getSpan(entry) {
   return entry?.observation_span || {};
@@ -254,6 +258,8 @@ const TreeNodeRow = ({
   visibleMetrics,
   rootLatency,
   searchQuery,
+  summaryRootSpanId,
+  traceSummary,
 }) => {
   const span = getSpan(entry);
   const rowRef = useRef(null);
@@ -271,7 +277,13 @@ const TreeNodeRow = ({
   const type = span.observation_type || "unknown";
   const cfg = getTypeConfig(type);
   const latency = span.latency_ms ?? span.latency ?? 0;
-  const tokens = span.total_tokens ?? 0;
+  const { totalTokens: resolvedTokens, cost: resolvedCost } =
+    resolveSpanUsageMetrics(span, {
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
+      traceSummary,
+    });
+  const tokens = resolvedTokens ?? 0;
   const hasError = span.status === "ERROR";
   const errorCount = isRoot ? countErrors(entry) : hasError ? 1 : 0;
   const spanName = span.name || "unnamed";
@@ -437,7 +449,7 @@ const TreeNodeRow = ({
                   {formatTokenCount(tokens)}
                 </Typography>
               )}
-              {visibleMetrics?.cost && span.cost > 0 && (
+              {visibleMetrics?.cost && resolvedCost > 0 && (
                 <Typography
                   component="span"
                   sx={{
@@ -449,7 +461,7 @@ const TreeNodeRow = ({
                   }}
                 >
                   <Iconify icon="solar:dollar-minimalistic-linear" width={9} />
-                  {formatCost(span.cost)}
+                  {formatCost(resolvedCost)}
                 </Typography>
               )}
               {errorCount > 0 && (
@@ -682,6 +694,8 @@ TreeNodeRow.propTypes = {
   visibleMetrics: PropTypes.object,
   rootLatency: PropTypes.number,
   searchQuery: PropTypes.string,
+  summaryRootSpanId: PropTypes.string,
+  traceSummary: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
@@ -697,6 +711,8 @@ const TraceTreeV2 = ({
   onRefresh,
   showTimingSpans: showTimingProp,
   onTimingVisibilityChange,
+  traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showTimingLocal, setShowTimingLocal] = useState(false);
@@ -721,6 +737,11 @@ const TraceTreeV2 = ({
   );
 
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
   const allIds = useMemo(
     () => (spans ? collectAllIds(spans) : new Set()),
     [spans],
@@ -820,6 +841,8 @@ const TraceTreeV2 = ({
             visibleMetrics={visibleMetrics}
             rootLatency={rootLatency}
             searchQuery={searchQuery}
+            summaryRootSpanId={summaryRootSpanId}
+            traceSummary={traceSummary}
           />
         ))}
       </Box>
@@ -837,6 +860,8 @@ TraceTreeV2.propTypes = {
   onRefresh: PropTypes.func,
   showTimingSpans: PropTypes.bool,
   onTimingVisibilityChange: PropTypes.func,
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(TraceTreeV2);

@@ -26,7 +26,13 @@ vi.mock("src/api/harness/harness", () => ({ cancelHarnessJob: vi.fn() }));
 
 // The chat is the builder's own console; this page only places it.
 vi.mock("../../../buildEnvironment/console/BuilderConsole", () => ({
-  default: () => <div>Builder chat</div>,
+  // eslint-disable-next-line react/prop-types
+  default: ({ frozen, frozenReason }) => (
+    <div>
+      <div>Builder chat</div>
+      {frozen && <div>{frozenReason}</div>}
+    </div>
+  ),
 }));
 
 const { useHarnessAdaptationDesign, approveHarnessAdaptation } = await import(
@@ -121,7 +127,6 @@ describe("Review the design", () => {
     expect(screen.getByText("Checking")).toBeInTheDocument();
     expect(screen.queryByText("Awaiting approval")).toBeNull();
     expect(screen.queryByText("Instructions not checked yet")).toBeNull();
-    expect(screen.getByText("Runs: Live")).toBeInTheDocument();
     expect(screen.getByText("Builder chat")).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -332,4 +337,167 @@ describe("Review the design", () => {
     expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
+});
+
+const RECOVERY = {
+  ...DESIGN,
+  state: "needs_input",
+  ready_environment_id: "ready-bank",
+  recovery: {
+    reason: "The combined tool cannot lock a card without opening a dispute.",
+    proved: 10,
+    unscorable: 88,
+    failed: [
+      {
+        scenario_key: "lock-only",
+        reason: "No transaction belongs to this customer.",
+      },
+    ],
+  },
+};
+
+it("shows real proof blockers and opens the ready picker only after cancelling the old attempt", async () => {
+  useHarnessAdaptationDesign.mockReturnValue({ data: RECOVERY });
+  cancelHarnessJob.mockResolvedValue({});
+  render();
+  expect(
+    screen.getByText("The adaptation needs your input"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "10 proved · 1 failed · 88 outside this agent's tool scope",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Lock only: No transaction/)).toBeInTheDocument();
+  expect(approve()).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  );
+  await waitFor(() =>
+    expect(cancelHarnessJob).toHaveBeenCalledWith("adapt-job"),
+  );
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith(
+      expect.stringContaining("?build=world%3Aready-bank%3Astart"),
+    ),
+  );
+  expect(approveHarnessAdaptation).not.toHaveBeenCalled();
+});
+
+it("does not show zero proof counts for an unproved revised binding", () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      recovery: {
+        ...RECOVERY.recovery,
+        proof_checked: false,
+        proved: 0,
+        unscorable: 0,
+        failed: [],
+      },
+    },
+  });
+  render();
+  expect(
+    screen.getByText("This binding has no completed proof yet."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/0 proved/)).not.toBeInTheDocument();
+  expect(approve()).toBeDisabled();
+});
+
+it("does not navigate or reuse an active attempt if cancelling fails", async () => {
+  useHarnessAdaptationDesign.mockReturnValue({ data: RECOVERY });
+  cancelHarnessJob.mockRejectedValue(new Error("Cannot cancel"));
+  render();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  );
+  await waitFor(() => expect(cancelHarnessJob).toHaveBeenCalled());
+  expect(navigate).not.toHaveBeenCalled();
+  expect(approve()).toBeDisabled();
+});
+
+it("allows a new attempt after the person chose to revise in chat", async () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      state: "failed",
+      recovery: null,
+      failure: {
+        code: "adaptation_revision_requested",
+        message: "Start a fresh adaptation.",
+      },
+    },
+  });
+  render();
+  expect(
+    screen.getByText("Ready to revise the mapping or agent"),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  );
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(cancelHarnessJob).not.toHaveBeenCalled();
+});
+
+it("does not let viewers restart an adaptation", () => {
+  vi.mocked(useSimulationAccess).mockReturnValue({
+    canEdit: false,
+    canRun: false,
+  });
+  useHarnessAdaptationDesign.mockReturnValue({ data: RECOVERY });
+  render();
+  expect(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  ).toBeDisabled();
+});
+
+it("describes a user's cancellation as stopped rather than a builder failure", () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      state: "failed",
+      recovery: null,
+      failure: {
+        code: "adaptation_declined",
+        message: "The person cancelled.",
+      },
+    },
+  });
+  render({
+    chat: {
+      ...CHAT,
+      frozen: true,
+      frozenReason:
+        "This run has no saved workspace to restore, so chat isn't available.",
+    },
+  });
+  expect(screen.getByText("Adaptation cancelled")).toBeInTheDocument();
+  expect(screen.getByText("No environment was made.")).toBeInTheDocument();
+  expect(screen.getByText("Cancelled")).toBeInTheDocument();
+  expect(screen.queryByText("Failed")).not.toBeInTheDocument();
+  expect(screen.queryByText("The person cancelled.")).not.toBeInTheDocument();
+  expect(
+    screen.getByText("Adaptation cancelled, so chat is closed."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  ).toBeInTheDocument();
+});
+
+it("keeps a builder failure red and its own chat reason", () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      state: "failed",
+      recovery: null,
+      failure: { code: "binding_unproved", message: "Not proved." },
+    },
+  });
+  render({
+    chat: { ...CHAT, frozen: true, frozenReason: "No saved workspace." },
+  });
+  expect(screen.getByText("The adaptation failed")).toBeInTheDocument();
+  expect(screen.getByText("No saved workspace.")).toBeInTheDocument();
+  expect(screen.queryByText("Cancelled")).not.toBeInTheDocument();
 });

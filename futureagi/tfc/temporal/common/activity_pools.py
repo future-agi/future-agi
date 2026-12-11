@@ -68,6 +68,12 @@ POOLS: dict[str, PoolSpec] = {
     # orphaned thread of a timed-out run, each with its own thread.
     "feed_alerts": PoolSpec(threads=2, admission_cap=2),
     "integrations": PoolSpec(threads=2, admission_cap=4),
+    # A blind test trial holds its thread for the whole episode (up to 35 min).
+    # Sized to one org's test-trial cap (RL_TEST_EVALUATION_ORG_SANDBOXES). No
+    # cap: the activity has no retry, so a rejection would strand the trial
+    # until it is found lost. A trial queued here past its last start goes back
+    # to pending by itself (rl_test_trials._last_start).
+    "rl_test_trials": PoolSpec(threads=8, admission_cap=None),
 }
 
 # Activity type name -> pool. Drop-in activities are named after their
@@ -94,6 +100,9 @@ ACTIVITY_POOL: dict[str, str] = {
     "drain_feed_alerts": "feed_alerts",
     "poll_active_integrations": "integrations",
     "check_integration_error_alerts": "integrations",
+    # tasks_l: long trials must not take the threads every other activity on
+    # the worker shares.
+    "play_rl_test_trial": "rl_test_trials",
 }
 
 

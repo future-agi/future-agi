@@ -413,7 +413,9 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		}
 		rc.TranscriptionResp = resp
 		rc.ResolvedModel = rc.Model
-		if secs, ok := wavDurationSeconds(rc.TranscriptionReq.FileData); ok {
+		if resp.AudioSeconds > 0 {
+			rc.SetMetadata("audio_seconds", formatAudioSeconds(resp.AudioSeconds))
+		} else if secs, ok := wavDurationSeconds(rc.TranscriptionReq.FileData); ok {
 			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
 		}
 		return nil

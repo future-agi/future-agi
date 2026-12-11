@@ -35,6 +35,7 @@ from simulate.services.harness_versioning.run_warnings import created_run
 from simulate.services.harness_versioning.versions import default_pair, is_versioned
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    VersionPicks,
     create_selected_harness_run,
 )
 from simulate.tests import test_harness_compositions as compositions
@@ -388,6 +389,43 @@ class TestLock:
 
 
 class TestSplitRuns:
+    def test_reviewed_release_version_ids_run_the_locked_pair(self, auth_client, copy):
+        assert _lock(auth_client, copy).status_code == 200
+        pair = default_pair(copy)
+        run, created = create_selected_harness_run(
+            copy,
+            scenario_keys=[],
+            trials=1,
+            idempotency_key="reviewed-release-pair",
+            split="test",
+            picks=VersionPicks(
+                environment_version_id=str(pair.environment.id),
+                suite_version_id=str(pair.suite.id),
+            ),
+        )
+        assert created
+        assert run.locked_version.suite_version_id == pair.suite.id
+        assert (
+            run.payload["metadata"]["run_manifest"]["suite"]["digest"]
+            == pair.suite.hash
+        )
+        assert _no_pointers(copy)
+
+    @pytest.mark.parametrize("piece", ["agent", "environment", "suite"])
+    def test_mismatched_release_version_ids_are_refused(self, auth_client, copy, piece):
+        assert _lock(auth_client, copy).status_code == 200
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                copy,
+                scenario_keys=[],
+                trials=1,
+                idempotency_key=f"stale-release-{piece}",
+                split="test",
+                picks=VersionPicks(**{f"{piece}_version_id": str(uuid.uuid4())}),
+            )
+        assert refused.value.code == "version_not_pickable"
+        assert refused.value.details["piece"] == piece
+
     def test_a_split_run_records_its_lock_and_plays_the_locked_suite(
         self, auth_client, copy
     ):

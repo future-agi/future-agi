@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 )
 
 // ---------------------------------------------------------------------------
@@ -15,6 +17,28 @@ import (
 
 func ptrFloat64(v float64) *float64 { return &v }
 func ptrInt(v int) *int             { return &v }
+
+func TestCachedContentPricingMatchesBetweenResponseModes(t *testing.T) {
+	const wire = `{"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":800,"candidatesTokenCount":5,"totalTokenCount":1005}}`
+	var resp geminiResponse
+	if err := json.Unmarshal([]byte(wire), &resp); err != nil {
+		t.Fatal(err)
+	}
+	const model = "priced-model"
+	chunk, err := newStreamState(model).parseStreamData(wire)
+	if err != nil || chunk == nil {
+		t.Fatalf("chunk=%v err=%v", chunk, err)
+	}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{model: {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, OutputPerToken: 2e-6, CachedInputPerToken: 0.5e-6}}}, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, u := range []*models.Usage{translateResponse(&resp, model).Usage, chunk.Usage} {
+		rc := &models.RequestContext{Model: model, Response: &models.ChatCompletionResponse{Usage: u}, Metadata: map[string]string{}}
+		plugin.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != "0.000610" {
+			t.Errorf("cost=%s, want 0.000610", got)
+		}
+	}
+}
 
 func mustJSON(v interface{}) json.RawMessage {
 	b, err := json.Marshal(v)
@@ -288,15 +312,145 @@ func TestTranslateRequest_AllowedToolsRestrictsDeclarations(t *testing.T) {
 				},
 				ToolChoice: json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"` + tc.mode + `","tools":[{"type":"function","function":{"name":"tool_b"}}]}}`),
 			}
-			if err := validateToolPolicy(req); err != nil {
+			prepared, err := prepareToolRequest(req)
+			if err != nil {
 				t.Fatal(err)
 			}
-			gr, _ := translateRequest(req)
+			gr, _ := translateRequest(prepared)
 			if len(gr.Tools) != 1 || len(gr.Tools[0].FunctionDeclarations) != 1 || gr.Tools[0].FunctionDeclarations[0].Name != "tool_b" {
 				t.Fatalf("forwarded tools = %+v, want only tool_b", gr.Tools)
 			}
 			if gr.ToolConfig == nil || gr.ToolConfig.FunctionCallingConfig == nil || gr.ToolConfig.FunctionCallingConfig.Mode != tc.wantMode {
 				t.Fatalf("toolConfig = %+v, want %s", gr.ToolConfig, tc.wantMode)
+			}
+		})
+	}
+}
+
+func TestTranslateRequest_ToolStrictMode(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	fn := func(name, toolType string, strict *bool) models.Tool {
+		return models.Tool{Type: toolType, Function: models.ToolFunction{
+			Name:       name,
+			Parameters: json.RawMessage(`{"type":"object"}`),
+			Strict:     strict,
+		}}
+	}
+	for _, tc := range []struct {
+		name        string
+		tools       []models.Tool
+		toolChoice  string
+		wantMode    string // "" when no toolConfig is sent
+		wantAllowed []string
+		wantDecls   int
+	}{
+		{
+			name:      "strict without tool_choice",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "", &strictTrue)},
+			wantMode:  "VALIDATED",
+			wantDecls: 2,
+		},
+		{
+			name:       "strict with auto",
+			tools:      []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice: `"auto"`,
+			wantMode:   "VALIDATED",
+			wantDecls:  1,
+		},
+		{
+			name:       "strict with required",
+			tools:      []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice: `"required"`,
+			wantMode:   "ANY",
+			wantDecls:  1,
+		},
+		{
+			name:       "strict with none",
+			tools:      []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice: `"none"`,
+			wantMode:   "NONE",
+			wantDecls:  1,
+		},
+		{
+			name:        "strict with a named function",
+			tools:       []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice:  `{"type":"function","function":{"name":"a"}}`,
+			wantMode:    "ANY",
+			wantAllowed: []string{"a"},
+			wantDecls:   1,
+		},
+		{
+			name:       "allowed_tools auto keeps only strict tools",
+			tools:      []models.Tool{fn("a", "function", nil), fn("b", "function", &strictTrue)},
+			toolChoice: `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"b"}}]}}`,
+			wantMode:   "VALIDATED",
+			wantDecls:  1,
+		},
+		{
+			name:      "strict false without tool_choice",
+			tools:     []models.Tool{fn("a", "function", &strictFalse)},
+			wantDecls: 1,
+		},
+		{
+			name:       "strict unset with auto",
+			tools:      []models.Tool{fn("a", "function", nil)},
+			toolChoice: `"auto"`,
+			wantMode:   "AUTO",
+			wantDecls:  1,
+		},
+		// A mixed set is forwarded as before: no error, no enforcement.
+		{
+			name:      "mixed true and false",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed true and unset",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", nil)},
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed true and untyped unset",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "", nil)},
+			wantDecls: 2,
+		},
+		{
+			name:       "mixed with auto",
+			tools:      []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
+			toolChoice: `"auto"`,
+			wantMode:   "AUTO",
+			wantDecls:  2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "gemini-2.5-flash",
+				Messages: []models.Message{{Role: "user", Content: mustJSON("hi")}},
+				Tools:    tc.tools,
+			}
+			if tc.toolChoice != "" {
+				req.ToolChoice = json.RawMessage(tc.toolChoice)
+			}
+			prepared, err := prepareToolRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gr, _ := translateRequest(prepared)
+			if len(gr.Tools) != 1 || len(gr.Tools[0].FunctionDeclarations) != tc.wantDecls {
+				t.Fatalf("forwarded tools = %+v, want %d declarations", gr.Tools, tc.wantDecls)
+			}
+			if tc.wantMode == "" {
+				if gr.ToolConfig != nil {
+					t.Fatalf("toolConfig = %+v, want none", gr.ToolConfig.FunctionCallingConfig)
+				}
+				return
+			}
+			if gr.ToolConfig == nil || gr.ToolConfig.FunctionCallingConfig == nil {
+				t.Fatalf("toolConfig missing, want mode %s", tc.wantMode)
+			}
+			fc := gr.ToolConfig.FunctionCallingConfig
+			if fc.Mode != tc.wantMode || !slices.Equal(fc.AllowedFunctionNames, tc.wantAllowed) {
+				t.Fatalf("functionCallingConfig = %+v, want mode %s names %v", fc, tc.wantMode, tc.wantAllowed)
 			}
 		})
 	}

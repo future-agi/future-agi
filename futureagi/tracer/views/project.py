@@ -3,7 +3,6 @@ from datetime import timedelta
 from functools import wraps
 
 import structlog
-from django.conf import settings
 from django.db import models, transaction
 from django.db.models import Count
 from django.http import Http404
@@ -16,13 +15,17 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
-from tfc.ee_loader import is_cloud_env
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    no_rows_q,
+    reads_no_workspace_rows,
+    withholds_workspace_rows,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
@@ -104,7 +107,6 @@ from tracer.utils.constants import (
     INSTRUMENTORS,
     OBSERVE_CODEBLOCK,
     ORG_KEYS,
-    ORG_SELF_HOSTED_URLS,
     PROTOTYPE_CODEBLOCK,
 )
 from tracer.utils.graphs_optimized import (
@@ -120,6 +122,7 @@ from tracer.utils.parsers import NestingSafeJSONParser
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
+from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -127,21 +130,13 @@ logger = structlog.get_logger(__name__)
 def sdk_key_snippets():
     """The keys block of the in-app SDK snippet, per language, with placeholder
     keys. Off Future AGI Cloud it also sets FI_BASE_URL to this install's API
-    (FI_API_PUBLIC_URL) and FI_TRACES_URL to its trace collector
-    (FI_COLLECTOR_PUBLIC_URL): the SDKs default to Cloud, and without them the
-    spans (prompts and completions included) would leave for
-    api.futureagi.com."""
-    snippets = {
-        lang: code.format("YOUR_FI_API_KEY", "YOUR_FI_SECRET_KEY")
-        for lang, code in ORG_KEYS.items()
-    }
-    if not is_cloud_env(settings.CLOUD_DEPLOYMENT):
-        urls = {
-            "api_url": settings.FI_API_PUBLIC_URL.rstrip("/"),
-            "traces_url": settings.FI_COLLECTOR_PUBLIC_URL.rstrip("/"),
-        }
-        for lang, lines in ORG_SELF_HOSTED_URLS.items():
-            snippets[lang] += lines.format(**urls)
+    and FI_TRACES_URL to its trace collector, both from ``sdk_urls()``: the
+    SDKs default to Cloud, and without them the spans (prompts and completions
+    included) would leave for api.futureagi.com."""
+    snippets = {}
+    for lang, code in ORG_KEYS.items():
+        keys = code.format("YOUR_FI_API_KEY", "YOUR_FI_SECRET_KEY")
+        snippets[lang] = keys + sdk_url_lines(lang)
     return snippets
 
 
@@ -338,6 +333,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads no project; otherwise
+            # the organization filter is the whole scope.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return models.Q()
 
         if getattr(workspace, "is_default", False):
@@ -389,6 +388,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         # project.  The explicit no-workspace manager keeps authorization bound
         # to the authenticated request while avoiding inherited worker/request
         # context from changing the result.
+        #
+        # The viewset mixin's rule still holds: no workspace for a caller below
+        # organization Admin, or a request authentication marked, reads no
+        # project. Admins and Owners without one read the organization's.
+        if reads_no_workspace_rows(getattr(self, "request", None)):
+            return Project.no_workspace_objects.none()
         queryset = self._project_scope_queryset()
 
         project_id = self.kwargs.get("pk")
@@ -533,6 +538,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     config=get_default_project_version_config(),
                 )
                 self._invalidate_pii_cache(project, [project.name])
+                if serializer.validated_data.get("trace_type") == "experiment":
+                    # The collector briefly caches that a name has no Experiment
+                    # project; drop that on commit so the new one is seen at once.
+                    project_ids = [str(project.id)]
+                    transaction.on_commit(
+                        lambda: project_deletion.publish_project_invalidation(
+                            project_ids
+                        )
+                    )
 
                 return self._gm.success_response(
                     {
@@ -1721,6 +1735,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "project_add_code": sdk_code,
             "keys": sdk_key_snippets(),
             "instruments": INSTRUMENTORS,
+            # The same URLs as plain fields, for hints built in the frontend.
+            "sdk_urls": sdk_urls(),
         }
         return self._gm.success_response(response)
 

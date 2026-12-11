@@ -56,6 +56,10 @@ bootstrap:
       readOnly: true
 fiCollector:
   ingestBudgetMiB: 300
+  # One replica on a ReadWriteOnce volume: a PVC, no surge, per-pod directories.
+  persistence:
+    enabled: true
+    size: 2Gi
   maxBodyMiB: 8
   grpcMaxRecvMiB: 12
   maxConnections: 512

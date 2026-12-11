@@ -15,6 +15,7 @@ import { paths } from "src/routes/paths";
 import { Columns } from "./MappingTab";
 import { plural } from "./sources.constants";
 import { isHeading, readableField } from "./importSourceReview";
+import { suggestedIdentity, textChoiceFields } from "./sourceRepairs";
 
 function passageCaption(rule, text) {
   if (rule?.status === "conflict") return "Conflicting rule · reference only";
@@ -245,21 +246,14 @@ ReviewedColumns.propTypes = {
 
 export function SourceRepairs({ source, choices, repair, change, editable }) {
   const fieldNames = source.fields.map((f) => f.source_field);
-  const text = choices
-    .filter((c) => c.decision === "keep_text")
-    .flatMap((c) => c.fields);
+  const text = textChoiceFields(choices);
   const empty = text.filter((name) =>
     source.fields.some(
       (f) => f.source_field === name && f.null_count === source.row_count,
     ),
   );
   const identity = choices.find((c) => c.decision === "choose_identity");
-  const suggested = source.fields.find(
-    (f) =>
-      /(^id$|_id$)/i.test(f.source_field) &&
-      f.null_count === 0 &&
-      f.unique_count === source.row_count,
-  );
+  const suggested = suggestedIdentity(source);
   return (
     <Stack spacing={1}>
       {empty.length > 0 && (

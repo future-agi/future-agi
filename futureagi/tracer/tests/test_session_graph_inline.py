@@ -503,6 +503,80 @@ def test_other_session_metrics_are_unchanged(scheduled):
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    "metric_id",
+    [
+        "cost",
+        "total_cost",
+        "tokens",
+        "total_tokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "input_tokens",
+        "output_tokens",
+    ],
+)
+def test_cost_and_token_charts_never_run_the_member_pass_inline(scheduled, metric_id):
+    analytics = _Analytics()
+
+    _fetch(analytics, [WINDOW], metric_id=metric_id)
+
+    assert analytics.calls == []
+    assert [call.namespace for call in scheduled] == [NAMESPACE]
+
+
+USAGE_FILTER_SHAPES = {
+    "total_cost": [WINDOW, _system("total_cost", "number", "less_than", 10)],
+    "total_tokens": [WINDOW, _system("total_tokens", "number", "greater_than", 1)],
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", USAGE_FILTER_SHAPES)
+def test_a_usage_filtered_latency_chart_declines_inline(scheduled, shape):
+    """The member usage pass runs only on the worker, under its slot."""
+
+    from tracer.services.clickhouse.session_graph import session_latency_may_inline
+
+    analytics = _Analytics()
+    assert not session_latency_may_inline(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=USAGE_FILTER_SHAPES[shape],
+    )
+
+    payload = _fetch(analytics, USAGE_FILTER_SHAPES[shape])
+
+    # No estimate and no statement on the request path.
+    assert analytics.calls == []
+    assert [call.namespace for call in scheduled] == [NAMESPACE]
+    assert payload["query_status"] == "pending"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", USAGE_FILTER_SHAPES)
+def test_the_inline_reader_itself_refuses_the_member_pass(scheduled, shape):
+    from tracer.services.clickhouse.session_graph import (
+        _inline_session_latency_graph,
+    )
+
+    analytics = _Analytics()
+
+    result = _inline_session_latency_graph(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=USAGE_FILTER_SHAPES[shape],
+        interval="hour",
+        metric_id="latency",
+        wall_deadline_ms=20_000,
+        identity={"project_id": PROJECT_ID, "metric_id": "latency"},
+    )
+
+    assert result is None
+    assert analytics.calls == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     "error",
     [
         ServerException("stopped", code=ErrorCodes.TIMEOUT_EXCEEDED),

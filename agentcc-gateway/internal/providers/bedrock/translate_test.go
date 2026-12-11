@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -162,6 +163,54 @@ func TestTranslateRequest_ResponseFormatJSONSchema(t *testing.T) {
 	}
 	if _, ok := parsed["strict"]; ok {
 		t.Fatal("schema should not include OpenAI wrapper fields like strict")
+	}
+}
+
+// InvokeModel sends Anthropic's tool shape, so a function tool's strict flag
+// goes upstream as given; unset stays off the wire.
+func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	for _, tc := range []struct {
+		name   string
+		strict *bool
+		want   string // raw JSON of the strict field, "" when omitted
+	}{
+		{name: "true", strict: &strictTrue, want: "true"},
+		{name: "false", strict: &strictFalse, want: "false"},
+		{name: "omitted", strict: nil, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "anthropic.claude-3-sonnet-20240229-v1:0",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools: []models.Tool{{
+					Type: "function",
+					Function: models.ToolFunction{
+						Name:       "get_weather",
+						Parameters: json.RawMessage(`{"type":"object"}`),
+						Strict:     tc.strict,
+					},
+				}},
+			}
+			br, _ := translateRequest(req)
+			if len(br.Tools) != 1 {
+				t.Fatalf("tools length = %d, want 1", len(br.Tools))
+			}
+			encoded, err := json.Marshal(br.Tools[0])
+			if err != nil {
+				t.Fatalf("encoding tool: %v", err)
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &wire); err != nil {
+				t.Fatalf("decoding tool %s: %v", encoded, err)
+			}
+			if got := string(wire["strict"]); got != tc.want {
+				t.Errorf("strict = %q, want %q in %s", got, tc.want, encoded)
+			}
+			if string(wire["input_schema"]) != `{"type":"object"}` {
+				t.Errorf("input_schema = %s, want it unchanged", wire["input_schema"])
+			}
+		})
 	}
 }
 
@@ -1441,8 +1490,63 @@ func TestParseStreamPayload_MessageStart(t *testing.T) {
 	if state.messageID != "msg_123" {
 		t.Errorf("state messageID = %q, want %q", state.messageID, "msg_123")
 	}
-	if state.inputTokens != 10 {
-		t.Errorf("state inputTokens = %d, want 10", state.inputTokens)
+	if state.usage.InputTokens != 10 {
+		t.Errorf("state inputTokens = %d, want 10", state.usage.InputTokens)
+	}
+}
+
+func TestInvokePromptCacheUsage(t *testing.T) {
+	const usage = `{"input_tokens":10,"cache_read_input_tokens":2000,"output_tokens":5}`
+	var resp bedrockResponse
+	if err := json.Unmarshal([]byte(`{"usage":`+usage+`}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if u := translateResponse(&resp).Usage; u == nil || u.PromptTokens != 2010 || u.CachedTokens() != 2000 || u.TotalTokens != 2015 {
+		t.Fatalf("nonstream Invoke usage=%+v", u)
+	}
+	events := []string{
+		`{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":2000,"cache_creation_input_tokens":100,"output_tokens":1}}}`,
+		`{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}`,
+		`{"type":"message_delta","usage":{"cache_read_input_tokens":900}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`,
+	}
+	for _, n := range []int{2, 3, 4} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+			for _, data := range events[:n] {
+				payload, _ := json.Marshal(map[string][]byte{"bytes": []byte(data)})
+				w.Write(encodeEventStreamMessage(map[string]string{":message-type": "event", ":event-type": "chunk"}, payload))
+			}
+		}))
+		p := newTestProvider(t, server.URL)
+		ch, errs := p.StreamChatCompletion(t.Context(), &models.ChatCompletionRequest{
+			Model: "anthropic.claude-3-sonnet-20240229-v1:0", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		var got []models.StreamChunk
+		for c := range ch {
+			got = append(got, c)
+		}
+		p.Close()
+		server.Close()
+		for err := range errs {
+			t.Fatal(err)
+		}
+		if len(got) != n || len(got[1].Choices) != 1 || got[1].Choices[0].Delta.Content == nil || *got[1].Choices[0].Delta.Content != "hello" {
+			t.Fatalf("expected text and %d decoded events, got %d", n, len(got))
+		}
+		if u := got[0].ProvisionalUsage; got[0].Usage != nil || u == nil || u.PromptTokens != 2110 || u.CachedTokens() != 2000 || u.CacheCreationInputTokens != 100 {
+			t.Fatalf("start usage=%+v", u)
+		}
+		if n >= 3 {
+			if u := got[2].ProvisionalUsage; got[2].Usage != nil || u == nil || u.PromptTokens != 1010 || u.CachedTokens() != 900 || u.CacheCreationInputTokens != 100 {
+				t.Fatalf("input-only revision=%+v", u)
+			}
+		}
+		if n == 4 {
+			if u := got[3].Usage; u == nil || u.TotalTokens != 1015 || u.CachedTokens() != 900 || u.CacheCreationInputTokens != 100 || u.CompletionTokens != 5 {
+				t.Fatalf("final usage=%+v", u)
+			}
+		}
 	}
 }
 
@@ -1575,7 +1679,7 @@ func TestParseStreamPayload_ContentBlockDeltaInputJSONDelta(t *testing.T) {
 func TestParseStreamPayload_MessageDelta(t *testing.T) {
 	state := newBedrockStreamState("claude-3-sonnet")
 	state.messageID = "msg_123"
-	state.inputTokens = 10
+	state.usage.InputTokens = 10
 
 	msg := &eventStreamMessage{
 		Headers: map[string]string{":message-type": "event"},

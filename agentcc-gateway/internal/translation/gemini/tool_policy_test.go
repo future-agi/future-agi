@@ -3,6 +3,7 @@ package gemini_test
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +58,60 @@ func TestNativeToolPolicySubsets(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// VALIDATED reads as auto with every function strict; AUTO leaves strict unset.
+func TestNativeToolPolicyValidatedMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, wantChoice string
+		wantStrict               bool
+	}{
+		{"validated", `{"mode":"VALIDATED"}`, `"auto"`, true},
+		{"validated-subset", `{"mode":"VALIDATED","allowedFunctionNames":["first"]}`,
+			`{"allowed_tools":{"mode":"auto","tools":[{"name":"first","type":"function"}]},"type":"allowed_tools"}`, true},
+		{"auto", `{"mode":"AUTO"}`, `"auto"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const schema = `{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false}`
+			body := `{"contents":[{"role":"user","parts":[{"text":"synthetic"}]}],"tools":[{"functionDeclarations":[{"name":"first"},{"name":"second","parametersJsonSchema":` + schema + `}]}],"toolConfig":{"functionCallingConfig":` + tc.config + `}}`
+			req, drops, err := translator().RequestToCanonical([]byte(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(drops) != 0 {
+				t.Fatalf("unexpected drops: %v", drops)
+			}
+			if string(req.ToolChoice) != tc.wantChoice {
+				t.Errorf("tool_choice = %s, want %s", req.ToolChoice, tc.wantChoice)
+			}
+			if len(req.Tools) != 2 {
+				t.Fatalf("tools = %+v, want two", req.Tools)
+			}
+			if got := string(req.Tools[1].Function.Parameters); got != schema {
+				t.Errorf("second function parameters = %s, want %s", got, schema)
+			}
+			if tc.name == "validated-subset" {
+				proto := strings.NewReplacer("toolConfig", "tool_config", "functionCallingConfig", "function_calling_config", "allowedFunctionNames", "allowed_function_names").Replace(body)
+				other, drops, err := translator().RequestToCanonical([]byte(proto))
+				if err != nil || len(drops) != 0 || !reflect.DeepEqual(other, req) {
+					t.Fatalf("protobuf field names changed the restricted request: %+v, drops %v, err %v", other, drops, err)
+				}
+			}
+			for _, tool := range req.Tools {
+				got := tool.Function.Strict != nil && *tool.Function.Strict
+				if got != tc.wantStrict || (!tc.wantStrict && tool.Function.Strict != nil) {
+					t.Errorf("%s: strict = %v, want %v", tool.Function.Name, tool.Function.Strict, tc.wantStrict)
+				}
+			}
+		})
+	}
+}
+
+func TestValidatedEmptySchemaIsNotAZeroArgumentDeclaration(t *testing.T) {
+	body := `{"tools":[{"functionDeclarations":[{"name":"first","parametersJsonSchema":{}}]}],"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}}}`
+	if _, _, err := translator().RequestToCanonical([]byte(body)); err == nil {
+		t.Fatal("accepted an explicit unconstrained schema as a strict declaration")
 	}
 }
 

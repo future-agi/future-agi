@@ -2,6 +2,7 @@ package guardrails
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -181,6 +182,7 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 		case ActionBlock:
 			result.Blocked = true
 			result.Unavailable = checkResult.Err != nil
+			result.Misconfigured = errors.Is(checkResult.Err, ErrMisconfigured)
 			return result // Short-circuit on block.
 		case ActionWarn:
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", rule.guardrail.Name(), checkResult.Message))
@@ -315,7 +317,7 @@ func (e *Engine) handleError(rule resolvedRule, err error) *CheckResult {
 	return &CheckResult{
 		Pass: false, Score: 1.0, Action: rule.action,
 		Err: err, FailureAdmitted: e.failOpen,
-		Message: fmt.Sprintf("guardrail_unavailable: %q", rule.guardrail.Name()),
+		Message: failureMessage(rule.guardrail.Name(), err),
 	}
 }
 

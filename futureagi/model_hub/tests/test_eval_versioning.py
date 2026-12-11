@@ -504,7 +504,7 @@ class TestDraftPublishLifecycle:
     - /update/ keystrokes mutate live row only (no versions)
     - /update/ with publish=true creates V1 lazily
     - Re-publish is idempotent
-    - Post-publish updates do not create new versions
+    - Post-publish draft keystroke updates (is_draft=true) do not create new versions
     For each eval_type the FE supports.
     """
 
@@ -618,12 +618,12 @@ class TestDraftPublishLifecycle:
         auth_client.put(_update_url(template_id), {"publish": True}, format="json")
         auth_client.put(
             _update_url(template_id),
-            {"instructions": "Evaluate {{x}} carefully"},
+            {"instructions": "Evaluate {{x}} carefully", "is_draft": True},
             format="json",
         )
         auth_client.put(
             _update_url(template_id),
-            {"instructions": "Evaluate {{x}} carefully and twice"},
+            {"instructions": "Evaluate {{x}} carefully and twice", "is_draft": True},
             format="json",
         )
         assert (

@@ -328,6 +328,38 @@ class TestGetOrganizationRole:
             == OrganizationRoles.MEMBER_VIEW_ONLY
         )
 
+    @pytest.mark.parametrize(
+        ("level", "role", "expected"),
+        [
+            (Level.MEMBER, OrganizationRoles.ADMIN, OrganizationRoles.MEMBER),
+            (Level.ADMIN, OrganizationRoles.MEMBER, OrganizationRoles.ADMIN),
+            (Level.ADMIN, OrganizationRoles.WORKSPACE_ADMIN, OrganizationRoles.MEMBER),
+            (None, OrganizationRoles.WORKSPACE_ADMIN, "workspace_admin"),
+            (10, OrganizationRoles.OWNER, None),
+            (0, OrganizationRoles.OWNER, None),
+        ],
+    )
+    def test_effective_role_in_target_org(
+        self, owner_user, org_beta, level, role, expected
+    ):
+        OrganizationMembership.no_workspace_objects.create(
+            user=owner_user,
+            organization=org_beta,
+            role=role,
+            level=level,
+        )
+
+        assert owner_user.get_organization_role(org_beta) == expected
+        assert owner_user.get_organization_role() == OrganizationRoles.OWNER
+
+    def test_inactive_primary_membership_has_no_role(self, owner_user, org_alpha):
+        OrganizationMembership.no_workspace_objects.filter(
+            user=owner_user,
+            organization=org_alpha,
+        ).update(is_active=False)
+
+        assert owner_user.get_organization_role(org_alpha) is None
+
     def test_legacy_fallback_for_primary_org(self, legacy_user, org_alpha):
         """Legacy user falls back to user.organization_role."""
         assert legacy_user.get_organization_role(org_alpha) == OrganizationRoles.ADMIN

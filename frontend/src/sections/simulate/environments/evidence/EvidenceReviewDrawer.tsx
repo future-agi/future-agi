@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSnackbar } from "notistack";
+import { useSnackbar, type OptionsObject, type SnackbarKey } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import ErrorState from "src/components/error-state";
@@ -16,6 +16,7 @@ import {
   runnableCases,
   useEvidenceReview,
   useMergeCases,
+  useUnrejectCases,
   type EvidenceReview,
   type ReviewCase,
 } from "src/api/simulate-environments/evidenceReview";
@@ -64,6 +65,14 @@ function Provenance({ review }: { review: EvidenceReview }) {
   );
 }
 
+// Top, not the provider's bottom-right: there toasts cover this drawer's
+// footer CTAs ("Add N to the suite" / "Add & run Epoch"), and hovering them
+// to click pauses their auto-hide.
+const REVIEW_TOAST_ANCHOR = {
+  vertical: "top",
+  horizontal: "center",
+} as const;
+
 // C2, the import review: drafts on the left, one draft on the right, and the
 // add at the foot. Drafts join the list as each batch of 20 finishes. Every
 // source link opens a new tab; Run Epoch keeps the review open.
@@ -73,7 +82,43 @@ export default function EvidenceReviewDrawer({
   open = false,
   onClose = () => {},
 }: EvidenceReviewDrawerProps) {
-  const { enqueueSnackbar } = useSnackbar();
+  const { enqueueSnackbar, closeSnackbar } = useSnackbar();
+  const statusToastKeyRef = useRef<SnackbarKey | null>(null);
+  const showReviewToast = useCallback(
+    (
+      message: string,
+      options: OptionsObject & { dismissOnClose?: boolean } = {},
+    ) => {
+      const { dismissOnClose = true, ...snackbarOptions } = options;
+      if (statusToastKeyRef.current != null) {
+        closeSnackbar(statusToastKeyRef.current);
+        statusToastKeyRef.current = null;
+      }
+      const key = enqueueSnackbar(message, {
+        ...snackbarOptions,
+        anchorOrigin: REVIEW_TOAST_ANCHOR,
+      });
+      if (dismissOnClose) {
+        statusToastKeyRef.current = key;
+      }
+    },
+    [closeSnackbar, enqueueSnackbar],
+  );
+  useEffect(() => {
+    if (!open && statusToastKeyRef.current != null) {
+      closeSnackbar(statusToastKeyRef.current);
+      statusToastKeyRef.current = null;
+    }
+  }, [open, closeSnackbar]);
+  useEffect(
+    () => () => {
+      if (statusToastKeyRef.current != null) {
+        closeSnackbar(statusToastKeyRef.current);
+        statusToastKeyRef.current = null;
+      }
+    },
+    [closeSnackbar],
+  );
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
   const epochFeature = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
@@ -81,6 +126,7 @@ export default function EvidenceReviewDrawer({
   const { data: drafts } = useDrafts(envId, { enabled: open });
   const add = useAddEvidenceCases(envId, importId);
   const merge = useMergeCases(envId, importId as string);
+  const unreject = useUnrejectCases(envId, importId as string);
   const [openId, setOpenId] = useState<string | null>(null);
   // Every drawn draft is in the add until unticked, new ones included. One the
   // list does not draw joins only through "Select all N drafts".
@@ -90,7 +136,6 @@ export default function EvidenceReviewDrawer({
   const [confirming, setConfirming] = useState(false);
   // The merge waiting for its confirm: it can't be undone.
   const [mergeAsk, setMergeAsk] = useState<ReviewCase[][] | null>(null);
-  const toasted = useRef<string | null>(null);
 
   const data = review.data;
   const cases = useMemo(() => data?.cases ?? [], [data]);
@@ -119,6 +164,32 @@ export default function EvidenceReviewDrawer({
   const suggestions = useMemo(() => mergeSets(drafted), [drafted]);
   const running = draftingLeft(data) > 0;
   const k = ticked.size;
+  const selectedFailingCount = useMemo(
+    () =>
+      drafted.filter(
+        (one) =>
+          ticked.has(one.id) &&
+          one.shows !== "success" &&
+          one.reproduction?.status !== "not_reproduced",
+      ).length,
+    [drafted, ticked],
+  );
+  const totalFailingDrafts = useMemo(
+    () =>
+      drafted.filter(
+        (one) =>
+          one.shows !== "success" &&
+          one.reproduction?.status !== "not_reproduced",
+      ).length,
+    [drafted],
+  );
+  // Q5 / B4: hide "Add N and run Epoch" when fewer than 3 failing cases are
+  // selected (unless a backend epoch_blocker is active or 3+ drafts exist and
+  // the user simply hasn't ticked any yet).
+  const showEpochButton =
+    Boolean(data?.epoch_blocker) ||
+    (k === 0 ? totalFailingDrafts >= 3 : selectedFailingCount >= 3);
+  const missingForEpoch = Math.max(3 - selectedFailingCount, 0);
   const beside = Boolean((drafts as { any?: boolean } | undefined)?.any);
   const opened = cases.find((one) => one.id === openId) ?? null;
 
@@ -126,16 +197,7 @@ export default function EvidenceReviewDrawer({
     if (!data) return;
     if (!openId || !cases.some((one) => one.id === openId))
       setOpenId(firstOpen(cases));
-    if (toasted.current !== data.id && data.progress.drafted > 0) {
-      toasted.current = data.id;
-      // Top, not the provider's bottom-right: there it covers this drawer's
-      // Add button, and hovering it to click pauses its auto-hide.
-      enqueueSnackbar(REVIEW_COPY.waiting(data.progress.drafted), {
-        variant: "info",
-        anchorOrigin: { vertical: "top", horizontal: "center" },
-      });
-    }
-  }, [data, cases, openId, enqueueSnackbar]);
+  }, [data, cases, openId]);
 
   const refresh = () =>
     queryClient.invalidateQueries({
@@ -157,11 +219,11 @@ export default function EvidenceReviewDrawer({
       {
         onSuccess: (answer: { saved?: boolean }) => {
           refresh();
-          enqueueSnackbar(
+          showReviewToast(
             answer?.saved
               ? EVIDENCE_COPY.added_(caseIds.length)
               : EVIDENCE_COPY.addedToDraft(caseIds.length),
-            { variant: "success" },
+            { variant: "success", dismissOnClose: false },
           );
         },
       },
@@ -182,7 +244,7 @@ export default function EvidenceReviewDrawer({
       return;
     }
     setMergeAsk(null);
-    enqueueSnackbar(REVIEW_COPY.merged(merging), { variant: "success" });
+    showReviewToast(REVIEW_COPY.merged(merging), { variant: "success" });
   };
   const askMerge = (sets: ReviewCase[][]) => {
     merge.reset();
@@ -194,8 +256,9 @@ export default function EvidenceReviewDrawer({
   const onStarted = (next: EvidenceReview) => {
     setConfirming(false);
     const href = baselineHref(envId, next);
-    enqueueSnackbar(REVIEW_COPY.epochStarted(k), {
+    showReviewToast(REVIEW_COPY.epochStarted(k), {
       variant: "success",
+      dismissOnClose: false,
       ...(href
         ? {
             action: (
@@ -280,6 +343,19 @@ export default function EvidenceReviewDrawer({
           <>
             <Provenance review={data} />
             <EpochStatus envId={envId} review={data} />
+            {data.reproducing ? (
+              <Alert
+                severity="info"
+                sx={{ mx: 2.5, mt: 1.5 }}
+                data-testid="evidence-reproducing-banner"
+              >
+                {REVIEW_COPY.reproducingBanner(
+                  data.reproduce_progress?.done ?? 0,
+                  data.reproduce_progress?.total ?? drafted.length,
+                  data.reproduce_trials ?? 1,
+                )}
+              </Alert>
+            ) : null}
             {data.progress.blocked > 0 ? (
               <Alert
                 severity="warning"
@@ -356,6 +432,41 @@ export default function EvidenceReviewDrawer({
                     review={data}
                     row={opened}
                     canEdit={canEdit}
+                    onRejected={(rejectedRow) =>
+                      showReviewToast(REVIEW_COPY.rejected, {
+                        variant: "info",
+                        action: (snackbarKey) => (
+                          <Button
+                            color="inherit"
+                            size="small"
+                            disabled={unreject.isPending}
+                            onClick={() => {
+                              closeSnackbar(snackbarKey);
+                              unreject.mutate(
+                                { case_ids: [rejectedRow.id] },
+                                {
+                                  onSuccess: () =>
+                                    showReviewToast(REVIEW_COPY.restored, {
+                                      variant: "success",
+                                    }),
+                                  onError: (err) =>
+                                    showReviewToast(errorText(err), {
+                                      variant: "error",
+                                    }),
+                                },
+                              );
+                            }}
+                          >
+                            {REVIEW_COPY.undoRemove}
+                          </Button>
+                        ),
+                      })
+                    }
+                    onRestored={() =>
+                      showReviewToast(REVIEW_COPY.restored, {
+                        variant: "success",
+                      })
+                    }
                   />
                 ) : (
                   <Typography
@@ -384,11 +495,26 @@ export default function EvidenceReviewDrawer({
                 flexShrink: 0,
               }}
             >
-              <Typography
-                sx={{ typography: "s1", color: "text.secondary", flex: 1 }}
-              >
-                {REVIEW_COPY.selected(k, drafted.length)}
-              </Typography>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  {REVIEW_COPY.selected(k, drafted.length)}
+                  {!showEpochButton &&
+                  !data.epoch &&
+                  missingForEpoch > 0 &&
+                  k > 0 &&
+                  selectedFailingCount !== k
+                    ? ` (${selectedFailingCount} failing)`
+                    : ""}
+                </Typography>
+                {!showEpochButton && !data.epoch && missingForEpoch > 0 ? (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.tertiary" }}
+                    data-testid="epoch-min-hint"
+                  >
+                    {REVIEW_COPY.epochMinCases(missingForEpoch)}
+                  </Typography>
+                ) : null}
+              </Box>
               {canEdit && hiddenDrafts > 0 ? (
                 <Button
                   size="small"
@@ -404,7 +530,8 @@ export default function EvidenceReviewDrawer({
                 <span>
                   <LoadingButton
                     size="small"
-                    variant="outlined"
+                    variant={showEpochButton ? "outlined" : "contained"}
+                    color="primary"
                     disabled={Boolean(addReason)}
                     loading={add.isPending}
                     onClick={onAdd}
@@ -415,19 +542,21 @@ export default function EvidenceReviewDrawer({
                   </LoadingButton>
                 </span>
               </Tooltip>
-              <Tooltip title={epochReason ?? ""}>
-                <span>
-                  <Button
-                    size="small"
-                    variant="contained"
-                    color="primary"
-                    disabled={Boolean(epochReason)}
-                    onClick={() => setConfirming(true)}
-                  >
-                    {REVIEW_COPY.addAndRun(k)}
-                  </Button>
-                </span>
-              </Tooltip>
+              {showEpochButton ? (
+                <Tooltip title={epochReason ?? ""}>
+                  <span>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      color="primary"
+                      disabled={Boolean(epochReason)}
+                      onClick={() => setConfirming(true)}
+                    >
+                      {REVIEW_COPY.addAndRun(k)}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : null}
             </Stack>
           </>
         ) : null}

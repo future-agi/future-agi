@@ -99,11 +99,11 @@ cd future-agi
 <b>2. SDK를 설치하고 키를 설정합니다.</b>
 
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
 # 자체 호스팅 전용: 설치한 인스턴스의 수집기로 트레이스 전송
-export FI_BASE_URL="http://localhost:4318"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
 <b>3. 자동 추적을 켜고 앱을 실행합니다.</b> 코드에서 추적 모듈을 가져올 필요가 없습니다. `fi-instrument`로 앱을 시작하면 해당 traceAI 패키지가 설치된 라이브러리를 자동으로 추적합니다.

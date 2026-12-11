@@ -1,6 +1,5 @@
 """Dashboard API endpoints for MCP configuration."""
 
-from django.conf import settings
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,6 +8,7 @@ from rest_framework.views import APIView
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.public_url import mcp_public_url
 from mcp_server.serializers.connection import (
     MCPConnectionSerializer,
     MCPConnectionUpdateSerializer,
@@ -29,10 +29,11 @@ class MCPConfigView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _get_mcp_url(self):
-        """Build the public MCP endpoint URL."""
-        host = getattr(settings, "MCP_SERVER_HOST", None) or getattr(
-            settings, "BASE_URL", ""
-        )
+        """Build the public MCP endpoint URL from the one MCP public URL, which
+        OAuth discovery and the transport's host allowlist also use. Off Future
+        AGI Cloud its fallback is FI_API_PUBLIC_URL, not BASE_URL, which keeps
+        its in-container default while ./bin/install moves the published port."""
+        host = mcp_public_url()
         return f"{host}/mcp" if host else None
 
     @swagger_auto_schema(

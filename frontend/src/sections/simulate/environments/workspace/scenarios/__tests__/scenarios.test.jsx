@@ -158,7 +158,9 @@ describe("ScenariosStep", () => {
     renderStep();
     await screen.findByRole("table");
     expect(screen.queryByRole("tab", { name: "List" })).toBeNull();
-    expect(screen.getByRole("button", { name: /^Group by/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Group by/ }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Row height" })).toBeNull();
 
     const panel = openDisplay();
@@ -428,9 +430,7 @@ describe("ScenariosStep — locked template", () => {
     expect(
       screen.getAllByRole("button", { name: "Hide this group" })[0],
     ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: /^Group by/ }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Group by/ })).toBeEnabled();
   });
 
   it("leaves the row controls enabled and checkboxes present when not locked", async () => {
@@ -723,9 +723,7 @@ describe("ScenariosStep lifecycle", () => {
       };
     });
     renderStep();
-    expect(
-      await screen.findByText("4 not proved"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("4 not proved")).toBeInTheDocument();
 
     // State sits inside Filter: one pick, "Is" only, as the list takes it.
     fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
@@ -750,7 +748,7 @@ describe("ScenariosStep lifecycle", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the Must-pass N · of M scenarios banner computed from lifecycle.must_pass (X4)", async () => {
+  it("shows the Must-pass N of M scenarios banner computed from lifecycle.must_pass (X4)", async () => {
     const withMustPass = SERVER_ROWS.map((row, idx) => ({
       ...row,
       lifecycle: { state: "active", must_pass: idx < 2 },
@@ -761,6 +759,6 @@ describe("ScenariosStep lifecycle", () => {
     renderStep();
     expect(
       await screen.findByTestId("scenarios-must-pass-banner"),
-    ).toHaveTextContent(`Must-pass 2 · of ${withMustPass.length} scenarios`);
+    ).toHaveTextContent(`Must-pass 2 of ${withMustPass.length} scenarios`);
   });
 });

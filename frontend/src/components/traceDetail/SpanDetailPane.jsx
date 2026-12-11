@@ -85,6 +85,7 @@ import {
 } from "src/components/multimodal/extractMediaSrc";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
+import { resolveSpanUsageMetrics } from "./traceUsageTotals";
 
 /* ── helpers ──────────────────────────────────────────── */
 
@@ -1956,6 +1957,7 @@ const SpanDetailPane = ({
   allSpans,
   traceStartTime,
   isRootSpan,
+  traceSummary = null,
   traceTags,
   projectId,
   onClose,
@@ -2013,6 +2015,11 @@ const SpanDetailPane = ({
   const output = span?.output;
   const spanEvents = span?.span_events || [];
 
+  const resolvedUsage = useMemo(
+    () => resolveSpanUsageMetrics(span, { isRootSpan, traceSummary }),
+    [span, isRootSpan, traceSummary],
+  );
+
   // Build metric chips — show key properties
   const chips = useMemo(() => {
     if (!span) return [];
@@ -2021,10 +2028,7 @@ const SpanDetailPane = ({
     const model = span.model;
     const provider = span.provider;
     const latency = span.latency_ms || span.latency;
-    const totalTokens = span.total_tokens;
-    const promptTokens = span.prompt_tokens;
-    const completionTokens = span.completion_tokens;
-    const cost = span.cost;
+    const { totalTokens, promptTokens, completionTokens, cost } = resolvedUsage;
     const status = span.status;
 
     // Only include chips that have values (skip empty ones)
@@ -2059,7 +2063,7 @@ const SpanDetailPane = ({
       },
     ];
     return all.filter(Boolean);
-  }, [span]);
+  }, [span, resolvedUsage]);
 
   const hasLogView = allSpans?.length > 0;
   const TAB_CONFIG = useMemo(() => {
@@ -2091,6 +2095,8 @@ const SpanDetailPane = ({
 
   if (!span) return null;
 
+  const captureRef = !readOnly ? physicalCaptureRef(projectId, span) : null;
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
       {/* ── Span Header ────────────────────────────── */}
@@ -2107,23 +2113,35 @@ const SpanDetailPane = ({
           direction="row"
           justifyContent="space-between"
           alignItems="flex-start"
+          flexWrap="wrap"
+          columnGap={1.5}
+          rowGap={1}
         >
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Stack direction="row" alignItems="center" spacing={0.5}>
+          <Box sx={{ flex: "1 1 180px", minWidth: 0, overflow: "hidden" }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.5}
+              sx={{ minWidth: 0 }}
+            >
               <Typography
                 variant="body1"
                 noWrap
+                title={span.name || "unnamed"}
                 sx={{
                   fontSize: 12,
                   fontWeight: 500,
                   fontFamily: "'IBM Plex Sans', sans-serif",
+                  minWidth: 0,
                 }}
               >
                 {span.name || "unnamed"}
               </Typography>
               <IconButton
                 size="small"
+                aria-label="Copy span name"
                 onClick={() => copyText(span.name || "")}
+                sx={{ flexShrink: 0 }}
               >
                 <Iconify
                   icon="solar:copy-linear"
@@ -2132,18 +2150,31 @@ const SpanDetailPane = ({
                 />
               </IconButton>
             </Stack>
-            <Stack direction="row" alignItems="center" spacing={0.25}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.25}
+              sx={{ minWidth: 0 }}
+            >
               <Typography
                 variant="caption"
+                noWrap
+                title={span.id || undefined}
                 sx={{
                   fontFamily: "monospace",
                   color: "text.secondary",
                   fontSize: 12,
+                  minWidth: 0,
                 }}
               >
                 {span.id}
               </Typography>
-              <IconButton size="small" onClick={() => copyText(span.id || "")}>
+              <IconButton
+                size="small"
+                aria-label="Copy span ID"
+                onClick={() => copyText(span.id || "")}
+                sx={{ flexShrink: 0 }}
+              >
                 <Iconify
                   icon="solar:copy-linear"
                   width={12}
@@ -2153,30 +2184,46 @@ const SpanDetailPane = ({
             </Stack>
           </Box>
 
-          {/* J2: carry the exact observed identity; shared/read-only traces cannot capture. */}
-          {!readOnly && physicalCaptureRef(projectId, span) && (
-            <ContextTraceCaptureAction
-              traceRef={physicalCaptureRef(projectId, span)}
-              contextHint={contextHintFrom(span)}
-            />
-          )}
-          {/* Actions button */}
-          {onAction && (
-            <Button
-              size="small"
-              variant="outlined"
-              endIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
-              }
-              onClick={(e) => onAction("_open", e.currentTarget)}
+          {(captureRef || onAction) && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              useFlexGap
               sx={{
-                borderColor: "divider",
-                color: "text.primary",
-                "&:hover": { borderColor: "border.hover" },
+                flexShrink: 0,
+                flexWrap: "wrap",
+                maxWidth: "100%",
+                "& > *": { flexShrink: 0 },
               }}
             >
-              Actions
-            </Button>
+              {/* J2: carry the exact observed identity; shared/read-only traces cannot capture. */}
+              {captureRef && (
+                <ContextTraceCaptureAction
+                  traceRef={captureRef}
+                  contextHint={contextHintFrom(span)}
+                />
+              )}
+              {/* Actions button */}
+              {onAction && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  endIcon={
+                    <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                  }
+                  onClick={(e) => onAction("_open", e.currentTarget)}
+                  sx={{
+                    flexShrink: 0,
+                    borderColor: "divider",
+                    color: "text.primary",
+                    "&:hover": { borderColor: "border.hover" },
+                  }}
+                >
+                  Actions
+                </Button>
+              )}
+            </Stack>
           )}
         </Stack>
 
@@ -2381,6 +2428,7 @@ const SpanDetailPane = ({
                 AttributesCard={AttributesCard}
                 JsonPreviewBlock={JsonPreviewBlock}
                 drawerOpen={drawerOpen}
+                displayUsage={resolvedUsage}
               />
             </Box>
           </Box>
@@ -3040,6 +3088,7 @@ SpanDetailPane.propTypes = {
   allSpans: PropTypes.array,
   traceStartTime: PropTypes.any,
   isRootSpan: PropTypes.bool,
+  traceSummary: PropTypes.object,
   traceTags: PropTypes.array,
   projectId: PropTypes.string,
   onClose: PropTypes.func.isRequired,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
@@ -14,7 +14,9 @@ import {
 import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
+  toVersion,
   useAgentEnvironments,
   useAgentVersion,
   useChangeVersion,
@@ -55,7 +57,7 @@ import {
   simulationTracesCopy,
 } from "./autoTracerCatalog";
 import { Card, LineSkeleton, Pill } from "./bits";
-import { MONO, ago, syncedText } from "./format";
+import { MONO, ago, effectiveSourceCheckedAt, syncedText } from "./format";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
 import MoveAgentDialog from "./MoveAgentDialog";
 import { newVersionAction } from "./newVersionAction";
@@ -65,6 +67,11 @@ import SyncAgentDialog from "./SyncAgentDialog";
 import UploadVersionDialog from "./UploadVersionDialog";
 import useAgentRoute from "./useAgentRoute";
 import VoiceCredentialsDialog from "./VoiceCredentialsDialog";
+
+type VersionWithStatus = ConnectionVersion & {
+  check?: string | null;
+  createdAt?: string | null;
+};
 
 interface KvRowProps {
   label: string;
@@ -168,7 +175,18 @@ export default function AgentConnectionsTab() {
 
   const agent = (rawAgent ?? null) as ConnectionAgent | null;
   const versionQuery = useAgentVersion(agentId, versionId);
-  const version = (versionQuery.data ?? null) as ConnectionVersion | null;
+  const version = (versionQuery.data ?? null) as VersionWithStatus | null;
+  const versionsList = useAgentDefinitionVersions({
+    selectedAgentId: agent && !versionId ? agentId : undefined,
+    refetchInterval: undefined,
+  });
+  const newestVersion = useMemo(() => {
+    const first = (versionsList.data?.pages?.[0]?.results ?? []).map(
+      toVersion,
+    ) as VersionWithStatus[];
+    return first.find((v) => v.check !== "discarded") ?? null;
+  }, [versionsList.data]);
+  const displayVersion = version ?? newestVersion;
   const environmentsQuery = useAgentEnvironments(agentId);
   const environments = (environmentsQuery.data ?? []) as Array<{
     id: string;
@@ -229,9 +247,13 @@ export default function AgentConnectionsTab() {
   const platformId = normalizePlatformId(agent.provider, agent.source);
   const platformName = providerDisplayName(providerKey);
   const platformLogo = PLATFORM_LOGOS[platformId];
-  const hostedTargetId = currentHostedTargetId(agent, version);
-  const maskedKey = currentHostedMaskedKey(agent, version);
-  const livekitUrl = agent.livekitUrl || version?.config?.livekit_url || null;
+  const hostedTargetId = currentHostedTargetId(agent, displayVersion);
+  const maskedKey = currentHostedMaskedKey(agent, displayVersion);
+  const livekitUrl =
+    agent.livekitUrl || displayVersion?.config?.livekit_url || null;
+  const lastCheckedAt = effectiveSourceCheckedAt(agent, {
+    version: displayVersion,
+  });
 
   const nextAction = newVersionAction(agent);
   const syncCopy =
@@ -577,14 +599,16 @@ export default function AgentConnectionsTab() {
           )}
 
           {/* GitHub source facts */}
-          {category === "github" && versionQuery.isLoading && (
-            <KvRow label="Repository">
-              <LineSkeleton width={200} />
-            </KvRow>
-          )}
+          {category === "github" &&
+            (versionQuery.isLoading ||
+              (!version && versionsList.isLoading)) && (
+              <KvRow label="Repository">
+                <LineSkeleton width={200} />
+              </KvRow>
+            )}
           {category === "github" && (
             <>
-              {version?.source?.repository && (
+              {displayVersion?.source?.repository && (
                 <KvRow label="Repository" testId="connections-repo-row">
                   <Typography
                     sx={{
@@ -593,15 +617,27 @@ export default function AgentConnectionsTab() {
                       wordBreak: "break-all",
                     }}
                   >
-                    {stripProtocol(version.source.repository)}
-                    {version.source.ref ? ` · ${version.source.ref}` : ""}
-                    {version.source.subfolder
-                      ? ` · ${version.source.subfolder}`
+                    {stripProtocol(displayVersion.source.repository)}
+                    {displayVersion.source.subfolder
+                      ? ` · ${displayVersion.source.subfolder}`
                       : ""}
                   </Typography>
                 </KvRow>
               )}
-              {version?.source?.commit_sha && (
+              {displayVersion?.source?.ref && (
+                <KvRow label="Branch" testId="connections-branch-row">
+                  <Typography
+                    sx={{
+                      typography: "s1",
+                      fontFamily: MONO,
+                      wordBreak: "break-all",
+                    }}
+                  >
+                    {displayVersion.source.ref}
+                  </Typography>
+                </KvRow>
+              )}
+              {displayVersion?.source?.commit_sha && (
                 <KvRow label="Commit" testId="connections-commit-row">
                   <Typography
                     sx={{
@@ -610,7 +646,7 @@ export default function AgentConnectionsTab() {
                       wordBreak: "break-all",
                     }}
                   >
-                    {version.source.commit_sha}
+                    {displayVersion.source.commit_sha}
                   </Typography>
                 </KvRow>
               )}
@@ -622,7 +658,7 @@ export default function AgentConnectionsTab() {
             <KvRow label="Source" testId="connections-upload-source-row">
               <Typography sx={{ typography: "s1" }}>
                 Code upload
-                {version?.source?.archive_artifact_id ? (
+                {displayVersion?.source?.archive_artifact_id ? (
                   <Box
                     component="span"
                     sx={{
@@ -631,7 +667,7 @@ export default function AgentConnectionsTab() {
                       ml: 0.75,
                     }}
                   >
-                    {`· ${version.source.archive_artifact_id.slice(0, 12)}`}
+                    {`· ${displayVersion.source.archive_artifact_id.slice(0, 12)}`}
                   </Box>
                 ) : null}
               </Typography>
@@ -649,7 +685,9 @@ export default function AgentConnectionsTab() {
                   variant="outlined"
                   color="inherit"
                   onClick={() =>
-                    navigate(`${agentDetailPath(agentId, "values")}${search}`)
+                    navigate(
+                      `${agentDetailPath(agentId, "definition")}${search}`,
+                    )
                   }
                 >
                   Manage values
@@ -657,8 +695,8 @@ export default function AgentConnectionsTab() {
               }
             >
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                Stored encrypted by name on the Values tab — never shown in
-                full.
+                Stored encrypted by name under Environment values on the
+                Definition tab — never shown in full.
               </Typography>
             </KvRow>
           )}
@@ -690,9 +728,9 @@ export default function AgentConnectionsTab() {
           {category === "github" &&
             agent.sourceCheckIntervalSeconds != null &&
             agent.sourceCheckIntervalSeconds > 0 && (
-              <KvRow label="Last checked">
+              <KvRow label="Last checked" testId="connections-last-checked-row">
                 <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-                  {syncedText(agent.sourceCheckedAt)}
+                  {syncedText(lastCheckedAt)}
                 </Typography>
               </KvRow>
             )}
@@ -790,11 +828,14 @@ export default function AgentConnectionsTab() {
           <KvRow label="Current version">
             <Stack direction="row" alignItems="center" spacing={1}>
               <Typography
+                data-testid="connections-current-version"
                 sx={{ typography: "s1", fontFamily: MONO, fontWeight: 500 }}
               >
                 {agent.activeVersionNumber != null
                   ? `v${agent.activeVersionNumber}`
-                  : "No active version"}
+                  : newestVersion?.check === "pending"
+                    ? `Reading ${newestVersion.label}…`
+                    : "No active version"}
               </Typography>
               {agent.versionCount != null && agent.versionCount > 0 && (
                 <Pill>{`${agent.versionCount} total`}</Pill>
@@ -814,7 +855,7 @@ export default function AgentConnectionsTab() {
         <Card title="Tracing project">
           <Box data-testid="connections-tracing-card">
             <KvRow
-              label="Tracing project"
+              label="Project"
               testId="connections-tracing-row"
               action={
                 observe ? (
@@ -1085,7 +1126,7 @@ export default function AgentConnectionsTab() {
         <MoveAgentDialog
           open
           agent={agent}
-          version={version}
+          version={displayVersion}
           onClose={() => setMoving(false)}
         />
       )}

@@ -23,8 +23,8 @@ vi.mock("src/api/agents/connectedAgents", () => ({
 }));
 
 const releases = vi.fn();
-vi.mock("src/api/harness/releases", () => ({
-  HARNESS_RELEASES_KEY: ["harness-releases"],
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
   useHarnessReleases: () => releases(),
   createHarnessAdaptation: vi.fn(),
   useHarnessReleaseFit: () => ({}),

@@ -1,32 +1,15 @@
 import { request } from '@playwright/test';
-import type { APIRequestContext, Locator, Page, Request, Response } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { fetchRoute } from '../../lib/backend-request';
-import { sendTrace } from '../../lib/otlp';
-import { POLL, StateProbe } from '../../lib/state-probe';
-import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { PAGER_VIEWPORT, UI_READY, openObserveList, pagerButton, readPager, selectPageSize, waitForCurrentPage } from '../../lib/pager';
-import type { TestActor } from '../../lib/provisioning';
+import { TRACE_LIST_PATH, isTraceListResponse, seedTraceProject, traceListParams } from '../../lib/trace-list-seed';
 test.use({ viewport: PAGER_VIEWPORT }); // why this size: lib/pager.ts
 
-// The trace list request the Observe trace table issues, pinned off the running
-// app (frontend TraceGrid.jsx `loadTraceObservePage` -> endpoints.project.getTracesForObserveProject).
-const TRACE_LIST_PATH = '/tracer/trace/list_traces_of_session/';
+// Split from list-pagination-interaction.spec.ts so the two halves can run on
+// different shards; the seed and the trace list request matchers are shared in
+// lib/trace-list-seed.ts.
 
-// readQuery sends list parameters in a JSON POST body, not the URL.
-function traceListParams(request: Request): Record<string, unknown> {
-  return request.postDataJSON();
-}
-
-function isTraceListResponse(
-  response: Response, expected: Record<string, string | number>,
-): boolean {
-  if (new URL(response.url()).pathname !== TRACE_LIST_PATH
-    || response.request().method() !== 'POST' || !response.ok()) return false;
-  const params = traceListParams(response.request());
-  return Object.entries(expected).every(([key, value]) => params[key] === value);
-}
 const PAGE_SIZE = 10;
 // 4 full pages of PAGE_SIZE plus a 5-row remainder page, so the walk crosses
 // the point where the pager's window first opens a leading gap (page 4, by
@@ -35,139 +18,6 @@ const PAGE_SIZE = 10;
 const TOTAL_TRACES = 45;
 const LAST_PAGE = 5;
 const LAST_PAGE_ROWS = TOTAL_TRACES - PAGE_SIZE * (LAST_PAGE - 1);
-
-// Ingest-visibility poll for 45 traces (90 spans) across parallel batches —
-// wider than POLL.SPAN_VISIBLE (sized for a single 2-span trace).
-const SEED_VISIBLE = { timeout: 45_000, intervals: [1000, 2000, 3000] };
-
-/** The `<Stack>` that owns Previous, the page numbers, both ellipses and
- * Next — the "pager subtree" INT-01/INT-02/INT-03 attach listeners and
- * observers to. Derived from Previous page's own DOM ancestry rather than a
- * dedicated test id, since nothing about this container is otherwise
- * addressable. */
-function pagerRoot(page: Page): Locator {
-  return pagerButton(page, 'Previous page').locator(
-    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " MuiStack-root ")][1]',
-  );
-}
-
-/**
- * Seeds `count` traces into one fresh project (first trace sent alone so
- * project auto-create settles before the rest arrive in parallel batches —
- * same reasoning as OBS-E2E-027's own seed step) and waits for all of them to
- * land in CH before returning the project id. Shared by every test below that
- * just needs "N traces, one project" and does not otherwise duplicate
- * OBS-E2E-027's own inline seed, which stays as-is to avoid touching a test
- * already pinned against a passing run.
- */
-async function seedTraceProject(
-  req: APIRequestContext, probe: StateProbe, actor: TestActor, count: number, label: string,
-): Promise<string> {
-  const suffix = `${label}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const projectName = `e2e-${suffix}`;
-  const cfg = { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey, projectName };
-
-  const first = await sendTrace(req, { ...cfg, rootName: `e2e.${suffix}-0` });
-  await expect.poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
-      'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: first.traceId });
-    return Number(rows[0].n);
-  }, POLL.SPAN_VISIBLE).toBe(first.spanIds.length);
-
-  const remaining = Array.from({ length: count - 1 }, (_, i) => `e2e.${suffix}-${i + 1}`);
-  for (let i = 0; i < remaining.length; i += 10) {
-    const batch = remaining.slice(i, i + 10);
-    // eslint-disable-next-line no-await-in-loop
-    await Promise.all(batch.map((rootName) => sendTrace(req, { ...cfg, rootName })));
-  }
-
-  const projects = await probe.pg<{ id: string }>(
-    'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2',
-    [projectName, actor.organizationId]);
-  expect(projects).toHaveLength(1);
-  const projectId = projects[0].id;
-
-  await expect.poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
-      'SELECT count(DISTINCT trace_id) AS n FROM spans FINAL WHERE project_id = {p:UUID}', { p: projectId });
-    return Number(rows[0].n);
-  }, SEED_VISIBLE).toBe(count);
-
-  return projectId;
-}
-
-/**
- * Installs capture-phase `pointerdown`/`pointerup`/`click` counters on the
- * pager root (INT-01/INT-02). Capture phase so a remounted label between
- * press and release still gets counted by the (stable) ancestor listener,
- * even though the label itself changed identity.
- */
-async function installDwellCounters(page: Page): Promise<void> {
-  const root = pagerRoot(page);
-  await root.evaluate((el) => {
-    const w = window as unknown as { __dwellCounts?: Record<string, number> };
-    w.__dwellCounts = { pointerdown: 0, pointerup: 0, click: 0 };
-    (['pointerdown', 'pointerup', 'click'] as const).forEach((type) => {
-      el.addEventListener(type, () => {
-        w.__dwellCounts![type] += 1;
-      }, true);
-    });
-  });
-}
-
-async function resetDwellCounters(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    (window as unknown as { __dwellCounts: Record<string, number> }).__dwellCounts =
-      { pointerdown: 0, pointerup: 0, click: 0 };
-  });
-}
-
-async function readDwellCounters(page: Page): Promise<{ pointerdown: number; pointerup: number; click: number }> {
-  return page.evaluate(() => (
-    window as unknown as { __dwellCounts: { pointerdown: number; pointerup: number; click: number } }
-  ).__dwellCounts);
-}
-
-// INT-06: cellHeight is a URL-backed display preference on LLMTracingView.
-// TraceGrid renders both the `cell-wrap` class on its root Box and the pager
-// below it. A transition of that class proves a React commit, not merely an
-// AG Grid animation. Notify the router without moving the pressed mouse,
-// opening a menu over the click target, or navigating to a new document.
-async function driveGridRenders(page: Page, cycles: number): Promise<void> {
-  const root = page.locator('.clean-data-table:visible').locator('xpath=..')
-    .filter({ has: pagerButton(page, 'Next page') });
-  await expect(root).not.toContainClass('cell-wrap'); // default Short height
-  for (let i = 0; i < cycles; i += 1) {
-    for (const height of ['Medium', 'Short']) {
-      await page.evaluate((value) => {
-        const url = new URL(location.href);
-        url.searchParams.set('cellHeight', value);
-        history.replaceState(history.state, '', url);
-        window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
-      }, height);
-      const commit = expect(root, `INT-06: TraceGrid must render ${height} rows`);
-      if (height === 'Medium') await commit.toContainClass('cell-wrap');
-      else await commit.not.toContainClass('cell-wrap');
-      // Pace the observation (~1.5s for ten cycles, ~300ms for two).
-      // The assertion above, not this delay, acknowledges each render.
-      await page.waitForTimeout(75);
-    }
-  }
-}
-
-async function dwellClick(page: Page, button: Locator): Promise<void> {
-  await expect(button).toBeEnabled();
-  await button.scrollIntoViewIfNeeded();
-  const box = await button.boundingBox();
-  if (!box) throw new Error('dwellClick: button has no bounding box (not visible?)');
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  try {
-    await driveGridRenders(page, 2);
-  } finally {
-    await page.mouse.up();
-  }
-}
 
 // Pinned off the running app (2026-09-07 capture against Sessions, 136 rows at
 // page size 25, walked to its true last page): the window is `{1} ∪
@@ -205,49 +55,15 @@ test('OBS-E2E-027: trace list pager windows forward without an endless page coun
     backendChecks: ['all 45 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project',
                     'project row auto-created in PG tracer_project, scoped to the actor org'],
   }),
-}, async ({ page, actor, probe }, testInfo) => {
-  // Chains SEED_VISIBLE + navigation + up to 5x UI_READY across the page walk,
+}, async ({ page, actor, probe }) => {
+  // Chains the seed's 45 s ingest wait + navigation + up to 5x UI_READY across the page walk,
   // past the config's 120s default; without this a slow run ends as a bare
   // timeout instead of the assertion that actually ran out.
   test.setTimeout(300_000);
   const req = await request.newContext();
-  const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
-  const projectName = `e2e-obs4-${suffix}`;
-  const cfg = { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey,
-                secretKey: actor.secretKey, projectName };
 
-  const projectId = await test.step('seed: 45 traces in one project', async () => {
-    // Send the first trace alone so project auto-create settles before the
-    // rest arrive in parallel — the remaining sends target an already-known
-    // project row instead of racing its creation.
-    const first = await sendTrace(req, { ...cfg, rootName: `e2e.pg-${suffix}-0` });
-    await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
-        'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: first.traceId });
-      return Number(rows[0].n);
-    }, POLL.SPAN_VISIBLE).toBe(first.spanIds.length);
-
-    const remaining = Array.from({ length: TOTAL_TRACES - 1 }, (_, i) => `e2e.pg-${suffix}-${i + 1}`);
-    for (let i = 0; i < remaining.length; i += 10) {
-      const batch = remaining.slice(i, i + 10);
-      // eslint-disable-next-line no-await-in-loop
-      await Promise.all(batch.map((rootName) => sendTrace(req, { ...cfg, rootName })));
-    }
-
-    const projects = await probe.pg<{ id: string }>(
-      'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2',
-      [projectName, actor.organizationId]);
-    expect(projects).toHaveLength(1);
-    const id = projects[0].id;
-
-    await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
-        'SELECT count(DISTINCT trace_id) AS n FROM spans FINAL WHERE project_id = {p:UUID}', { p: id });
-      return Number(rows[0].n);
-    }, SEED_VISIBLE).toBe(TOTAL_TRACES);
-
-    return id;
-  });
+  const projectId = await test.step('seed: 45 traces in one project', () =>
+    seedTraceProject(req, probe, actor, TOTAL_TRACES, 'obs4'));
 
   // Primary and compare grids stay mounted to preserve view state; scope to
   // the visible grid the same way trace-ingestion.spec.ts and
@@ -641,123 +457,6 @@ test('OBS-E2E-030: has_more without a strictly greater total promises no page nu
   await req.dispose();
 });
 
-test('OBS-E2E-031: the Next label DOM node survives ~1.5s of ancestor re-render churn', {
-  tag: ['@flow'],
-  annotation: flowAnnotation({
-    id: 'OBS-E2E-031', area: 'observe',
-    userGoal: "A developer's pointer never lands on a button whose label React just tore down and rebuilt underneath it",
-    steps: ['seed 15 traces into one project over OTLP',
-            "open the project's trace list at page size 10 (Next enabled)",
-            "capture the Next label's DOM node and observe it while alternating row heights for ~1.5s",
-            'verify each row-height change re-renders the pager ancestor (INT-06)',
-            'confirm the node is never removed from the DOM and stays connected'],
-    backendChecks: ['all 15 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
-  }),
-}, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(120_000);
-  const req = await request.newContext();
-  const TOTAL = 15;
-  const SIZE = 10;
-  const projectId = await seedTraceProject(req, probe, actor, TOTAL, 'int03');
-  const traceNames = page.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]');
-
-  await openObserveList(page, `/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`);
-  await expect(traceNames).toHaveCount(TOTAL, { timeout: UI_READY });
-
-  const resized = page.waitForResponse(
-    (r) => isTraceListResponse(r, { project_id: projectId, page_size: SIZE }),
-    { timeout: UI_READY });
-  await selectPageSize(page, String(SIZE));
-  await resized;
-  await expect(traceNames).toHaveCount(SIZE, { timeout: UI_READY });
-  expect((await readPager(page)).nextDisabled).toBe(false);
-
-  // Install the observer before the first commit and keep it armed through
-  // the last one, even on a slow runner. Ripple spans aren't label remounts.
-  const observation = await pagerButton(page, 'Next page').evaluateHandle((button) => {
-    const label = button.querySelector('div');
-    if (!label) throw new Error('Next button has no label');
-    let removed = false;
-    const observer = new MutationObserver((records) => {
-      if (records.some((r) => Array.from(r.removedNodes).some((node) => node.contains(label)))) removed = true;
-    });
-    observer.observe(button, { childList: true, subtree: true });
-    return () => {
-      observer.disconnect();
-      return { removed, connected: label.isConnected, sameLabel: button.querySelector('div') === label };
-    };
-  });
-  await driveGridRenders(page, 10);
-  expect(await observation.evaluate((finish) => finish())).toEqual({
-    removed: false, connected: true, sameLabel: true,
-  });
-
-  await req.dispose();
-});
-
-test('OBS-E2E-032: a real dwell-click on Next/Back actually fires a click, not just a press', {
-  tag: ['@flow'],
-  annotation: flowAnnotation({
-    id: 'OBS-E2E-032', area: 'observe',
-    userGoal: "A developer's mouse press on Back/Next always produces a click, even while the ancestor is mid-re-render",
-    steps: ['seed 15 traces into one project over OTLP',
-            "open the project's trace list at page size 10",
-            'install capture-phase pointer/click counters on the pager root',
-            'hold Next down while changing row heights and verifying the ancestor re-renders, then release',
-            'confirm the page advanced with one press, release and click',
-            'repeat the same dwell-click on Back and confirm the pager returns to page 1'],
-    backendChecks: ['all 15 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
-  }),
-}, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(120_000);
-  const req = await request.newContext();
-  const TOTAL = 15;
-  const SIZE = 10;
-  const projectId = await seedTraceProject(req, probe, actor, TOTAL, 'int0102');
-  const traceNames = page.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]');
-
-  await openObserveList(page, `/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`);
-  await expect(traceNames).toHaveCount(TOTAL, { timeout: UI_READY });
-
-  const resized = page.waitForResponse(
-    (r) => isTraceListResponse(r, { project_id: projectId, page_size: SIZE }),
-    { timeout: UI_READY });
-  await selectPageSize(page, String(SIZE));
-  await resized;
-  await expect(traceNames).toHaveCount(SIZE, { timeout: UI_READY });
-
-  await installDwellCounters(page);
-
-  await test.step('INT-01/INT-02: dwell-click Next actually advances the page', async () => {
-    await resetDwellCounters(page);
-    await Promise.all([
-      page.waitForResponse((r) => isTraceListResponse(r, { project_id: projectId }), { timeout: UI_READY }),
-      dwellClick(page, pagerButton(page, 'Next page')),
-    ]);
-    await waitForCurrentPage(page, 2);
-    const counts = await readDwellCounters(page);
-    // INT-02: distinguishes "the press landed but no click fired" (the bug)
-    // from "the click fired and the handler was wrong" — assert the raw
-    // counters, not just that the page moved.
-    expect(counts).toEqual({ pointerdown: 1, pointerup: 1, click: 1 });
-  });
-
-  await test.step('INT-01/INT-02: dwell-click Back actually returns to page 1', async () => {
-    // Page 1 was already fetched on initial load, so AG Grid serves it back
-    // out of its own server-side block cache rather than re-invoking the
-    // datasource (see the `pagerFlagsForPage` comment in listPagerState.js) —
-    // unlike the Next leg above, this click is not guaranteed to hit the
-    // wire, so only the pager's own DOM state is awaited here.
-    await resetDwellCounters(page);
-    await dwellClick(page, pagerButton(page, 'Previous page'));
-    await waitForCurrentPage(page, 1);
-    const counts = await readDwellCounters(page);
-    expect(counts).toEqual({ pointerdown: 1, pointerup: 1, click: 1 });
-  });
-
-  await req.dispose();
-});
-
 test('OBS-E2E-033: changing page size changes the outbound page_size, the rendered row count, and resets to page 1', {
   tag: ['@flow'],
   annotation: flowAnnotation({
@@ -798,182 +497,6 @@ test('OBS-E2E-033: changing page size changes the outbound page_size, the render
   await req.dispose();
 });
 
-test('OBS-E2E-035: changing the date filter resets pagination to page 1 and drops the old cursor', {
-  tag: ['@flow'],
-  annotation: flowAnnotation({
-    id: 'OBS-E2E-035', area: 'observe',
-    userGoal: 'A developer who narrows the date range never sees stale rows or a stale page position from the filter they just replaced',
-    steps: ['seed 45 traces into one project over OTLP',
-            "open the project's trace list at page size 10, date range Past 12M",
-            'walk forward three pages (into the window where a leading ellipsis has opened)',
-            'switch the date filter to Past 30D',
-            'confirm the pager resets to page 1 with its page-1 shape, and the resulting request carries no stale cursor'],
-    backendChecks: ['all 45 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
-  }),
-}, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(180_000);
-  const req = await request.newContext();
-  const TOTAL = 45;
-  const SIZE = 10;
-  const projectId = await seedTraceProject(req, probe, actor, TOTAL, 'pag12');
-  const traceNames = page.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]');
-
-  await openObserveList(page, `/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`);
-  await expect(traceNames).toHaveCount(25, { timeout: UI_READY });
-
-  const resized = page.waitForResponse(
-    (r) => isTraceListResponse(r, { project_id: projectId, page_size: SIZE }),
-    { timeout: UI_READY });
-  await selectPageSize(page, String(SIZE));
-  await resized;
-  await expect(traceNames).toHaveCount(SIZE, { timeout: UI_READY });
-  await waitForCurrentPage(page, 1);
-
-  await test.step('set the date range to Past 12M', async () => {
-    const toTwelveMonths = page.waitForResponse(
-      (r) => isTraceListResponse(r, { project_id: projectId }),
-      { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Past 7D' }).click();
-    await page.getByRole('menuitem', { name: 'Past 12M' }).click();
-    await toTwelveMonths;
-    await expect(traceNames).toHaveCount(SIZE, { timeout: UI_READY });
-    await waitForCurrentPage(page, 1);
-  });
-
-  await test.step('walk forward three pages, opening a leading ellipsis', async () => {
-    for (const target of [2, 3, 4]) {
-      const advanced = page.waitForResponse(
-        (r) => isTraceListResponse(r, { project_id: projectId }),
-        { timeout: UI_READY });
-      // eslint-disable-next-line no-await-in-loop
-      await pagerButton(page, 'Next page').click();
-      // eslint-disable-next-line no-await-in-loop
-      await advanced;
-      // eslint-disable-next-line no-await-in-loop
-      await waitForCurrentPage(page, target);
-    }
-    const pager = await readPager(page);
-    expect(pager.current).toBe(4);
-    expect(pager.leadingEllipsis).toBe(true);
-  });
-
-  await test.step('switch the date filter — pagination resets, no stale cursor on the wire', async () => {
-    const afterFilter = page.waitForResponse(
-      (r) => isTraceListResponse(r, { project_id: projectId }),
-      { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Past 12M' }).click();
-    await page.getByRole('menuitem', { name: 'Past 30D' }).click();
-    const response = await afterFilter;
-
-    // The result set is unchanged (all 45 traces are recent), so the reset
-    // page 1 has the exact same shape as any fresh page 1 in this file —
-    // proof this is a real reset, not a coincidental smaller window.
-    await waitForCurrentPage(page, 1);
-    await expect(traceNames).toHaveCount(SIZE, { timeout: UI_READY });
-    const pager = await readPager(page);
-    expect(pager.current).toBe(1);
-    expect(pager.numbers).toEqual([1, 2]);
-    expect(pager.leadingEllipsis).toBe(false);
-
-    // The part a UI-only assertion would miss: a stale cursor from the old
-    // (pre-filter) page 4 would silently keep returning rows from the old
-    // result set. A fresh filter's page-1 request never carries a `cursor` field
-    // (listCursorPagination.js `requestParams`, the `pageNumber === 0` branch).
-    expect(traceListParams(response.request())).not.toHaveProperty('cursor');
-  });
-
-  await req.dispose();
-});
-
-test('OBS-E2E-036: the furthest-visited page reappears as a boundary after walking back to page 1', {
-  tag: ['@flow'],
-  annotation: flowAnnotation({
-    id: 'OBS-E2E-036', area: 'observe',
-    userGoal: 'A developer who has already paged deep into a trace list and jumps back to page 1 can still return straight to the page they left off on',
-    steps: ['seed 45 traces into one project over OTLP',
-            "open the project's trace list at page size 10 (5 pages)",
-            'walk forward via Next to the true last page (page 5)',
-            'jump directly back to page 1 via the pager',
-            'confirm page 5 is offered as a right-hand boundary button, is clickable, and navigating to it lands on the true last page again'],
-    backendChecks: ['all 45 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
-  }),
-}, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(180_000);
-  const req = await request.newContext();
-  const TOTAL = 45;
-  const SIZE = 10;
-  const LAST = 5;
-  const projectId = await seedTraceProject(req, probe, actor, TOTAL, 'pag13');
-  const traceNames = page.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]');
-
-  await openObserveList(page, `/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`);
-  await expect(traceNames).toHaveCount(25, { timeout: UI_READY });
-
-  await test.step('drop to page size 10 (5 pages)', async () => {
-    const resized = page.waitForResponse(
-      (r) => isTraceListResponse(r, { project_id: projectId, page_size: SIZE }),
-      { timeout: UI_READY });
-    await selectPageSize(page, String(SIZE));
-    await resized;
-    await expect(traceNames).toHaveCount(SIZE, { timeout: UI_READY });
-    await waitForCurrentPage(page, 1);
-  });
-
-  await test.step('walk forward to the true last page', async () => {
-    for (const target of [2, 3, 4, LAST]) {
-      const advanced = page.waitForResponse(
-        (r) => isTraceListResponse(r, { project_id: projectId }),
-        { timeout: UI_READY });
-      // eslint-disable-next-line no-await-in-loop
-      await pagerButton(page, 'Next page').click();
-      // eslint-disable-next-line no-await-in-loop
-      await advanced;
-      // eslint-disable-next-line no-await-in-loop
-      await waitForCurrentPage(page, target);
-    }
-    const pager = await readPager(page);
-    expect(pager.current).toBe(LAST);
-    expect(pager.nextDisabled).toBe(true);
-    expect(pager.trailingEllipsis).toBe(false);
-  });
-
-  await test.step('jump straight back to page 1', async () => {
-    // Page 1 was fetched during the initial load and is still cached
-    // client-side, so this click is not guaranteed to hit the wire — wait on
-    // the pager's own DOM state, not a response (same reasoning as the
-    // cached-page legs in OBS-E2E-028/OBS-E2E-032/OBS-E2E-034).
-    await pagerButton(page, 'Go to page 1').click();
-    await waitForCurrentPage(page, 1);
-    await expect(traceNames).toHaveCount(SIZE, { timeout: UI_READY });
-  });
-
-  await test.step(`page ${LAST} reappears as a boundary, is clickable, and navigates`, async () => {
-    const boundary = pagerButton(page, `Go to page ${LAST}`);
-    await expect(boundary).toBeVisible();
-    await expect(boundary).toBeEnabled();
-    // The boundary sits beyond the ordinary `{1} ∪ {cur-1, cur, cur+1}`
-    // window (here just `[1, 2]`), so its gap must be the dedicated
-    // boundary-ellipsis test id, not the leading-ellipsis one PAG-01 uses.
-    await expect(page.getByTestId('pager-boundary-ellipsis').filter({ visible: true }))
-      .toHaveCount(1);
-    await expect(page.getByTestId('pager-leading-ellipsis').filter({ visible: true }))
-      .toHaveCount(0);
-
-    // Page 5 was also fetched during the forward walk and is cached, so this
-    // click too is not guaranteed to hit the wire (same reasoning as above).
-    await boundary.click();
-    await waitForCurrentPage(page, LAST);
-    await expect(traceNames).toHaveCount(TOTAL - SIZE * (LAST - 1), { timeout: UI_READY });
-
-    const finalPager = await readPager(page);
-    expect(finalPager.current).toBe(LAST);
-    expect(finalPager.nextDisabled).toBe(true);
-    expect(finalPager.trailingEllipsis).toBe(false);
-  });
-
-  await req.dispose();
-});
-
 // NOTE: the window cap asserted throughout this file (PAG-01/NEG-02,
 // `pager.numbers.length` <= 5, and the `formulaWindow`/EXPECTED_WINDOWS
 // shapes) is pinned to the *current* `windowedPageNumbers` formula in
@@ -982,4 +505,5 @@ test('OBS-E2E-036: the furthest-visited page reappears as a boundary after walki
 // earlier page. `EXPECTED_WINDOWS` itself needed no change: during a forward
 // walk the frontier always equals the current page, so the boundary sits
 // inside the window the formula already produces — the widened cap and the
-// boundary-return behaviour are covered separately by OBS-E2E-036 below.
+// boundary-return behaviour are covered separately by OBS-E2E-036 in
+// list-pagination-interaction.spec.ts.

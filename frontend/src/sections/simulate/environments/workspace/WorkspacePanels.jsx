@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useId, useState } from "react";
 import { Alert, Box, IconButton, Stack, Tab, Typography } from "@mui/material";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import { resolveContainerImageWorldsEnabled } from "src/config-global";
@@ -23,6 +23,12 @@ import WorkspaceTabLabel from "./WorkspaceTabLabel";
 import CompositionPanel from "./composition/CompositionPanel";
 import SideDrawer from "../components/SideDrawer";
 import { BUILD_STATUS } from "../myEnvironments.constants";
+import BlockedHandoffAlert from "../evidence/BlockedHandoffAlert";
+import {
+  ADD_PARAM,
+  HANDOFF_PARAMS,
+  readHandoff,
+} from "../evidence/sourcePanel";
 import TabWaiting from "./TabWaiting";
 import {
   TAB_UNAVAILABLE_COPY,
@@ -92,6 +98,9 @@ export default function WorkspacePanels({
   tabWaits = {},
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [blockedHandoff, setBlockedHandoff] = useState(null);
   const {
     runs = [],
     count: runCount,
@@ -207,6 +216,26 @@ export default function WorkspacePanels({
         ? WORKSPACE_COPY.buildLock.stopped
         : null;
 
+  const waitingForScenariosHandoff =
+    current.id === "scenarios" &&
+    Boolean(tabWaits[current.id]) &&
+    searchParams.has(ADD_PARAM);
+  useEffect(() => {
+    if (!waitingForScenariosHandoff || !env?.id) return;
+    const handoff = readHandoff(searchParams, location.state);
+    if (handoff) setBlockedHandoff({ envId: env.id, handoff });
+    const next = new URLSearchParams(searchParams);
+    HANDOFF_PARAMS.forEach((key) => next.delete(key));
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingForScenariosHandoff, env?.id]);
+  const activeBlockedHandoff =
+    blockedHandoff && env?.id && blockedHandoff.envId === env.id
+      ? blockedHandoff.handoff
+      : null;
+
   const handleReinspectImage = resolveContainerImageWorldsEnabled()
     ? (containerImage, currentEnv) => {
         const rawName =
@@ -235,11 +264,27 @@ export default function WorkspacePanels({
     if (wait)
       return (
         // The same name the second row shows, e.g. Tools & data, not World & tools.
-        <TabWaiting
-          tabId={current.id}
-          tabLabel={WORKSPACE_SUB_TAB_LABEL[current.id] || current.label}
-          wait={wait}
-        />
+        <>
+          {current.id === "scenarios" && activeBlockedHandoff ? (
+            <Box sx={{ p: 2, pb: 0 }}>
+              <BlockedHandoffAlert
+                handoff={activeBlockedHandoff}
+                buildStatus={env?.buildStatus}
+                lockReason={buildLock}
+                onOpenOverview={() => {
+                  setBlockedHandoff(null);
+                  go("overview");
+                }}
+                onDismiss={() => setBlockedHandoff(null)}
+              />
+            </Box>
+          ) : null}
+          <TabWaiting
+            tabId={current.id}
+            tabLabel={WORKSPACE_SUB_TAB_LABEL[current.id] || current.label}
+            wait={wait}
+          />
+        </>
       );
     switch (current.id) {
       case "world":
@@ -287,6 +332,7 @@ export default function WorkspacePanels({
             onRunPlanKeysChange={onRunPlanKeysChange}
             canRun={canRun}
             runBlockedReason={runBlockedReason}
+            onOpenOverview={() => go("overview")}
           />
         );
       case "evals":

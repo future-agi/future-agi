@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax,
@@ -27,6 +28,10 @@ export const TRANSCRIPT_NAME_CHARS =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax;
 // What one import keeps of its sources, in characters (MAX_IMPORT_CHARS).
 export const MAX_IMPORT_KEPT_CHARS = 60_000;
+// How often drafting progress and open imports are polled while a batch runs.
+export const REVIEW_POLL_MS = 10_000;
+// Interactive timeout for evidence picker, import list, and review reads.
+export const EVIDENCE_REQUEST_TIMEOUT_MS = INTERACTIVE_REQUEST_TIMEOUT_MS;
 
 const importsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/evidence-imports/", {
@@ -61,12 +66,26 @@ export const evidenceImportsKey = (envId) => [
   "harness-evidence-imports",
   envId,
 ];
-const refreshImports = (queryClient, envId) =>
+const refreshImports = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-error-feed", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-error-feed-situations", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-failing-cases", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-imported-sources", envId],
+  });
+};
 // Every import review of the environment: one import's change can move another's
-// cases, as a discard that makes another import's repeat the case to draft. A read
-// still under way is dropped first, since it answers from before the change.
-const refreshReviews = async (queryClient, envId) => {
+// cases, as a discard or a Reject that makes another import's copy the case to
+// draft. A read still under way is dropped first, since it answers from before
+// the change.
+export const refreshReviews = async (queryClient, envId) => {
   const queryKey = evidenceImportKey(envId).slice(0, 2);
   await queryClient.cancelQueries({ queryKey });
   return queryClient.invalidateQueries({ queryKey });
@@ -88,6 +107,11 @@ export const createBody = ({
   selectedAllRows,
   roles,
   transcripts,
+  picks,
+  runId,
+  scenarioKeys,
+  variationsPerCase,
+  reproduce,
   production,
   goal,
   startingData,
@@ -99,6 +123,23 @@ export const createBody = ({
     suite: suite || undefined,
     tags: tags?.length ? tags : undefined,
   };
+  if (sourceKind === "error_feed")
+    return {
+      source_kind: sourceKind,
+      project_id: projectId,
+      picks,
+      reproduce,
+      ...settings,
+    };
+  if (sourceKind === "failing_case")
+    return {
+      source_kind: sourceKind,
+      run_id: runId,
+      scenario_keys: scenarioKeys,
+      variations_per_case: variationsPerCase,
+      reproduce,
+      ...settings,
+    };
   if (sourceKind === "transcript")
     return {
       source_kind: sourceKind,
@@ -132,9 +173,20 @@ export const createEvidenceImport = async (envId, body) => {
   return (await axios.post(importsPath(envId), createBody(body))).data;
 };
 
-/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>} */
-export const listEvidenceImports = async (envId) =>
-  isDesignEnvId(envId) ? [] : (await axios.get(importsPath(envId))).data;
+/**
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>}
+ */
+export const listEvidenceImports = async (envId, { signal } = {}) =>
+  isDesignEnvId(envId)
+    ? []
+    : (
+        await axios.get(importsPath(envId), {
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+        })
+      ).data;
 
 // Nothing of it added: the import goes, and a transcript's stored text with
 // it. Some of it added: only the cases not added go.
@@ -276,11 +328,20 @@ export function useAddEvidenceCases(envId, importId) {
 }
 
 // Read from what each import stores, so it is cheap to ask again.
+// Poll while any import is still drafting so the Scenarios bar reflects
+// completion or blocks without waiting for a tab switch or reload.
 export function useEvidenceImports(envId) {
   return useQuery({
     queryKey: evidenceImportsKey(envId),
-    queryFn: () => listEvidenceImports(envId),
+    queryFn: ({ signal }) => listEvidenceImports(envId, { signal }),
     enabled: Boolean(envId),
+    refetchOnWindowFocus: false,
+    retry: false,
+    refetchInterval: (query) =>
+      Array.isArray(query.state.data) &&
+      query.state.data.some((item) => item.status === "drafting")
+        ? REVIEW_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }

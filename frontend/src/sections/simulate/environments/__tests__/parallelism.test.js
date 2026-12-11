@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { MAX_PARALLELISM, clampParallelism } from "../parallelism.constants";
+import {
+  MAX_PARALLELISM,
+  clampParallelism,
+  isParallelismOverLimit,
+} from "../parallelism.constants";
 
 // The build form offers "Parallel worlds" and sends only `runtime.parallelism`.
 // HarnessRuntimeSerializer then rejects "voice parallelism must not exceed
@@ -24,5 +28,13 @@ describe("parallelism ceiling", () => {
     expect(clampParallelism(0)).toBe(1);
     expect(clampParallelism("")).toBe(1);
     expect(clampParallelism(2.9)).toBe(2);
+  });
+
+  it("flags a typed value above the ceiling instead of hiding it", () => {
+    expect(isParallelismOverLimit("5")).toBe(true);
+    expect(isParallelismOverLimit("100")).toBe(true);
+    expect(isParallelismOverLimit("4")).toBe(false);
+    expect(isParallelismOverLimit("")).toBe(false);
+    expect(isParallelismOverLimit("0")).toBe(false);
   });
 });
