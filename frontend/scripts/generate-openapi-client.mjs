@@ -187,6 +187,8 @@ const EPOCH_NULLABLE_REFS = [
   "checked_version",
   "current_agent_version",
   "closed_by",
+  "variations_progress",
+  "queue",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
@@ -208,8 +210,11 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
     "variations_blocked",
     "agent",
     "ship",
+    "quotas",
     "must_pass_summary",
   ],
+  // Unlimited monthly spend sends remaining_spend_credits as null.
+  AgentFixOrgQuotas: [],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
@@ -227,6 +232,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
   AgentFixCheckRun: [],
+  AgentFixVariationsProgress: [],
   AgentFixBaselineRun: [],
   AgentFixCheckedVersion: [],
   AgentFixVerifyChangeSpec: [],
@@ -240,6 +246,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixQueue: [],
 };
 // A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
 // as is the ready release of a lock that takes no ready release's split.
@@ -320,6 +327,10 @@ const NULLABLE_FIELDS_ONLY = {
   ExecuteRunTest: ["max_credits"],
   RunTestExecutionResponse: ["max_credits"],
   CallExecutionRerun: ["max_credits"],
+  // A binding may have no name, and reports no average when nothing is graded.
+  EvalBindingSummary: ["name", "avg_score"],
+  // A template reports no total when none of its bindings has anything graded.
+  EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
 };
 const NULLABLE_REFS = {
   // A checking or paused adaptation has no final proof, failure, or composition yet.

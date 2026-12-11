@@ -45,7 +45,7 @@ from simulate.selectors.agent_epoch_constraints import (
 from simulate.selectors.agent_fix import (
     agent_blocker,
     environment_state_blocker,
-    fix_lineage,
+    fix_lineages,
     fix_winner,
     fresh_draft_pieces,
     is_retryable,
@@ -502,7 +502,7 @@ def jobs_of_epochs(
 ) -> dict[UUID, AgentFixIssueJob]:
     """The job each epoch came from: the job that launched it, or the job of the epoch
     it retries."""
-    roots = {run.id: fix_lineage(run)[-1] for run in fix_runs}
+    roots = {run_id: lineage[-1] for run_id, lineage in fix_lineages(fix_runs).items()}
     if not roots:
         return {}
     jobs = {

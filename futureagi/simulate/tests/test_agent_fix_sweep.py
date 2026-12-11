@@ -44,8 +44,18 @@ def workflows():
             side_effect=lambda fix_run_id: fix_run_id in running,
         ) as asked,
         patch(f"{SWEEP}.release") as release,
+        patch(f"{SWEEP}.signal_agent_fix_admitted") as admit,
+        patch(
+            "simulate.services.agent_fix_sandbox.signal_agent_fix_admitted"
+        ) as sandbox_admit,
     ):
-        yield SimpleNamespace(running=running, asked=asked, release=release)
+        yield SimpleNamespace(
+            running=running,
+            asked=asked,
+            release=release,
+            admit=admit,
+            sandbox_admit=sandbox_admit,
+        )
 
 
 def _aged(fix_run, age=START_GRACE + timedelta(minutes=1)):
@@ -127,6 +137,7 @@ def test_a_queued_fix_is_swept_only_after_its_queue_wait_and_the_grace(
     source_run, workflows, settings
 ):
     # A 30-minute fix waits the hour the setting gives, so its sweep comes at 70 minutes.
+    settings.AGENT_FIX_MAX_RUNNING = 0
     settings.AGENT_FIX_MAX_QUEUED_SECONDS = 3600
     fix_run = _fix_run(source_run, state=State.QUEUED)
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(started_at=None)
@@ -142,7 +153,7 @@ def test_a_queued_fix_is_swept_only_after_its_queue_wait_and_the_grace(
     assert (waiting["closed"], late["closed"]) == (0, 1)
     assert (fix_run.state, fix_run.failure["code"]) == (
         State.FAILED,
-        "fix_dispatch_failed",
+        "fix_queue_timeout",
     )
 
 
@@ -401,3 +412,82 @@ def test_the_sweep_runs_every_five_minutes_as_a_registered_activity():
     assert sweep_lost_agent_fixes._metadata["max_retries"] == 0
     activities = registry.get_activities_for_queue("default")
     assert _ACTIVITY_WRAPPERS["sweep_lost_agent_fixes"] in activities
+
+
+def test_healthy_queued_fix_stays_alive_when_max_queued_seconds_is_zero(
+    source_run, workflows, settings
+):
+    settings.AGENT_FIX_MAX_QUEUED_SECONDS = 0
+    settings.AGENT_FIX_MAX_RUNNING = 0
+    healthy = _fix_run(source_run, state=State.QUEUED)
+    AgentFixRun.no_workspace_objects.filter(id=healthy.id).update(started_at=None)
+    _aged(healthy, timedelta(hours=6))
+    workflows.running.add(str(healthy.id))
+
+    assert sweep_lost_fix_runs() == {
+        "checked": 1,
+        "closed": 0,
+        "variation_rows_left": 0,
+    }
+    healthy.refresh_from_db()
+    assert healthy.state == State.QUEUED
+
+    workflows.running.discard(str(healthy.id))
+    assert sweep_lost_fix_runs() == {
+        "checked": 1,
+        "closed": 1,
+        "variation_rows_left": 0,
+    }
+    healthy.refresh_from_db()
+    assert (healthy.state, healthy.failure["code"]) == (
+        State.FAILED,
+        "fix_dispatch_failed",
+    )
+
+
+def test_sweep_promotes_queued_and_resignals_unstarted_promoted_runs(
+    source_run, workflows, settings, django_capture_on_commit_callbacks
+):
+    settings.AGENT_FIX_MAX_RUNNING = 5
+    queued = _fix_run(source_run, state=State.QUEUED)
+    AgentFixRun.no_workspace_objects.filter(id=queued.id).update(started_at=None)
+
+    environment = HostedHarnessJob.no_workspace_objects.get(
+        id=source_run.environment_id
+    )
+    env_fields = {
+        field.attname: getattr(environment, field.attname)
+        for field in HostedHarnessJob._meta.concrete_fields
+    }
+    env2 = HostedHarnessJob.no_workspace_objects.create(
+        **{
+            **env_fields,
+            "id": uuid.uuid4(),
+            "run_id": uuid.uuid4(),
+            "idempotency_key": f"sweep-copy-{uuid.uuid4().hex}",
+            "test_execution_id": None,
+        }
+    )
+    unstarted = AgentFixRun.no_workspace_objects.create(
+        organization_id=env2.organization_id,
+        workspace_id=env2.workspace_id,
+        environment=env2,
+        source_run=source_run,
+        base_agent_version_id=source_run.agent_version_id,
+        state=State.RUNNING,
+        request=queued.request,
+        sandbox_attempt=0,
+        stage="",
+        step="",
+        started_at=timezone.now() - timedelta(minutes=3),
+    )
+    workflows.running.add(str(unstarted.id))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        counts = sweep_lost_fix_runs()
+
+    assert counts == {"checked": 0, "closed": 0, "variation_rows_left": 0}
+    queued.refresh_from_db()
+    assert queued.state == State.RUNNING
+    workflows.sandbox_admit.assert_called_once_with(str(queued.id))
+    workflows.admit.assert_called_once_with(str(unstarted.id))

@@ -716,6 +716,13 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
     enabled: !!agentId && enabled,
     staleTime: 0,
     refetchOnMount: "always",
+    // A version still being checked turns ready or failed on its own.
+    refetchInterval: (query) =>
+      (query?.state?.data?.checks ?? []).some(
+        (check) => check.status === "in_progress",
+      )
+        ? CHECK_POLL_MS
+        : false,
   });
 }
 
