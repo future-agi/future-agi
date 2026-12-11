@@ -41,6 +41,8 @@ import AddSourceMenu from "./AddSourceMenu";
 import KnowledgeBasePicker from "./KnowledgeBasePicker";
 import SourcesTable from "./SourcesTable";
 import {
+  isKbFileMissing,
+  KB_FILE_MISSING_COPY,
   missingSnapshotMessage,
   overUploadLimit,
   POLICY_LABEL,
@@ -455,7 +457,26 @@ export default function SourcesSection({ env, locked }) {
                 Reading {item.label}…
               </Typography>
             ))}
-            {create.isError ? (
+            {create.isError && isKbFileMissing(create.error) ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button
+                    onClick={() => {
+                      create.reset();
+                      closeReview();
+                      setKbOpen(true);
+                    }}
+                  >
+                    {KB_FILE_MISSING_COPY.chooseAnother}
+                  </Button>
+                }
+              >
+                {KB_FILE_MISSING_COPY.message(
+                  sources.knowledge.map((item) => item.name).filter(Boolean),
+                )}
+              </Alert>
+            ) : create.isError ? (
               <Alert
                 severity="error"
                 action={
