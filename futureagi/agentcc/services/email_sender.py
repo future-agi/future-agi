@@ -70,7 +70,7 @@ def send_alert_email(
 
         return result
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - alert delivery is best-effort
         logger.warning("Failed to send alert email (%s)", type(e).__name__)
         return {"success": False, "error": EMAIL_DELIVERY_ERROR}
 

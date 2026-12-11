@@ -125,6 +125,6 @@ class AgentccEmailAlertViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             error_message = result.get("error") or TEST_EMAIL_DELIVERY_ERROR
             return self._gm.bad_request(error_message)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - test send returns a fixed error
             logger.warning("email_alert_test_error", error_type=type(e).__name__)
             return self._gm.bad_request(TEST_EMAIL_DELIVERY_ERROR)
