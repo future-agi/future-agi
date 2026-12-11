@@ -1122,7 +1122,7 @@ class TestStandaloneEvalV2API:
         ):
             result = _run_single_evaluation_sync(str(row.id))
 
-        assert result["status"] == "skipped"
+        assert result == {"evaluation_id": str(row.id), "status": StatusChoices.FAILED}
         charged.assert_not_called()
         row.refresh_from_db()
         assert row.status == StatusChoices.FAILED
