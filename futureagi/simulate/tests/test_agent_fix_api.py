@@ -35,6 +35,7 @@ from simulate.models import (
     HostedHarnessConversation,
     HostedHarnessConversationEvent,
     HostedHarnessConversationMessage,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessStageOutput,
     RunTest,
@@ -67,6 +68,9 @@ from simulate.services import agent_fix_github
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_fix_runs import close_fix_run, retry_fix_run
+from simulate.services.alk_simulate_ingestion import (
+    _apply_harness_evaluation_outputs,
+)
 from simulate.services.harness_environment import (
     annotate_for_list,
     environment_name,
@@ -77,7 +81,15 @@ from simulate.services.harness_environment import (
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_gateway import _source_object_key
+from simulate.services.hosted_harness_ingestion import (
+    UNVERIFIED_KEY,
+    UNVERIFIED_REASON,
+    _receipt_evaluations,
+    graded_receipt,
+    receipt_outcome_status,
+)
 from simulate.services.preview_pagination import _read_revision_state
+from simulate.services.run_results_v3 import call_outcome
 from simulate.services.run_results_v3_queries import (
     build_run_comparison,
     run_calls_queryset,
@@ -1452,6 +1464,7 @@ class TestUserApi:
             "scenarios_min": 1,
             "cases_min": 1,
             "variations_per_case": 3,
+            "variations_per_case_max": 6,
             "verified_cases_min": 6,
             "scenarios_max": 200,
         }
@@ -1827,6 +1840,456 @@ class TestUserApi:
         else:
             assert by_key[KEYS[0]]["passed"] is True
             assert body["suggested"]["protected_scenario_keys"] == [KEYS[0]]
+
+    @staticmethod
+    def _set_proof_excused_receipt(
+        call,
+        raw_receipt,
+        excused,
+        *,
+        eval_outputs=None,
+        outcome_status=None,
+        record_unverified=True,
+    ):
+        graded = graded_receipt(raw_receipt, excused) if excused else raw_receipt
+        metadata = {
+            **(call.call_metadata or {}),
+            "hosted_harness_receipt": raw_receipt,
+            "harness_outcome_status": (
+                outcome_status
+                if outcome_status is not None
+                else receipt_outcome_status(graded)
+            ),
+        }
+        if record_unverified and excused:
+            metadata[UNVERIFIED_KEY] = list(excused)
+        else:
+            metadata.pop(UNVERIFIED_KEY, None)
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = metadata
+        update_fields = ["status", "call_metadata"]
+        if eval_outputs is not None:
+            call.eval_outputs = eval_outputs
+            update_fields.append("eval_outputs")
+        call.save(update_fields=update_fields)
+        return graded
+
+    def test_launch_options_allows_passed_scenario_with_proof_excused_checks_as_must_pass(
+        self, auth_client, source_run
+    ):
+        execution = _executions(source_run).get(source_scenario__scenario_key=KEYS[1])
+        call = execution.call_execution
+        raw_receipt = {
+            "scenario_key": KEYS[1],
+            "status": "passed",
+            "sub_goals": [
+                {
+                    "name": "check_active_alerts",
+                    "held": True,
+                    "judged": True,
+                    "verdict": "pass",
+                    "reason": "Checked active alerts.",
+                },
+                {
+                    "name": "search_service_logs",
+                    "held": True,
+                    "judged": True,
+                    "verdict": "pass",
+                    "reason": "Searched logs.",
+                },
+            ],
+            "evaluations": [],
+        }
+        graded = self._set_proof_excused_receipt(
+            call,
+            raw_receipt,
+            ["search_service_logs"],
+        )
+        # Populate eval_outputs through the real ingestion converter so Run page parity is exercised end-to-end.
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_evaluations": _receipt_evaluations(graded),
+        }
+        _apply_harness_evaluation_outputs(call)
+        call.save(update_fields=["call_metadata", "eval_outputs"])
+        assert receipt_outcome_status(graded) == "no_score"
+
+        # Run page calls this trial passed; launch-options and launch must agree.
+        assert call_outcome(call, {}) == "passed"
+
+        options = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+        assert options.status_code == 200, options.content
+        body = options.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[1]]["passed"] is True
+        assert body["suggested"]["protected_scenario_keys"] == [KEYS[1]]
+
+        launch = auth_client.post(
+            f"{BASE}/",
+            _launch_body(source_run, protected_scenario_keys=[KEYS[1]]),
+            format="json",
+        )
+        assert launch.status_code == 201, launch.content
+
+    def test_launch_options_allows_raw_failed_excused_check_when_verified_checks_pass(
+        self, auth_client, source_run
+    ):
+        execution = _executions(source_run).get(source_scenario__scenario_key=KEYS[1])
+        call = execution.call_execution
+        raw_receipt = {
+            "scenario_key": KEYS[1],
+            "status": "failed",
+            "sub_goals": [
+                {"name": "verified", "held": True, "verdict": "pass"},
+                {"name": "broken_excused", "held": False, "verdict": "fail"},
+            ],
+            "evaluations": [],
+        }
+        graded = self._set_proof_excused_receipt(call, raw_receipt, ["broken_excused"])
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_evaluations": _receipt_evaluations(graded),
+        }
+        _apply_harness_evaluation_outputs(call)
+        call.save(update_fields=["call_metadata", "eval_outputs"])
+        assert receipt_outcome_status(graded) == "no_score"
+        assert call_outcome(call, {}) == "passed"
+
+        options = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+        assert options.status_code == 200, options.content
+        body = options.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[1]]["passed"] is True
+        assert body["suggested"]["protected_scenario_keys"] == [KEYS[1]]
+
+    @pytest.mark.parametrize(
+        "variant",
+        [
+            "all_checks_excused",
+            "non_excused_evidence_unmeasured",
+            "no_score_without_excused",
+            "ungraded_status_with_excused",
+            "failure_dict_present",
+            "eval_passed_none",
+            "eval_grading_error_with_passed_true",
+            "spoofed_unverified_reason_with_unrelated_metadata_key",
+            "worker_only_excused_with_no_score_status",
+            "in_unverified_key_but_evidence_unmeasured",
+            "in_unverified_key_but_not_applicable",
+        ],
+    )
+    def test_launch_options_rejects_every_unsafe_proof_excused_variant(
+        self, auth_client, environment, variant
+    ):
+        run = _run(environment, key=f"guard-{variant}")
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            if variant == "all_checks_excused":
+                raw = {
+                    "scenario_key": key,
+                    "status": "passed",
+                    "sub_goals": [
+                        {"name": "search_service_logs", "held": True, "verdict": "pass"}
+                    ],
+                }
+                self._set_proof_excused_receipt(call, raw, ["search_service_logs"])
+            elif variant == "non_excused_evidence_unmeasured":
+                raw = {
+                    "scenario_key": key,
+                    "status": "passed",
+                    "sub_goals": [
+                        {"name": "refunded", "held": True, "verdict": "pass"},
+                        {"name": "excused_chk", "held": True, "verdict": "pass"},
+                        {
+                            "name": "world_write",
+                            "held": None,
+                            "verdict": "unmeasured",
+                            "reason": "evidence_unmeasured",
+                        },
+                    ],
+                }
+                self._set_proof_excused_receipt(call, raw, ["excused_chk"])
+            elif variant == "no_score_without_excused":
+                raw = {
+                    "scenario_key": key,
+                    "status": "no_score",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                    ],
+                }
+                self._set_proof_excused_receipt(
+                    call, raw, [], outcome_status="no_score"
+                )
+            elif variant == "ungraded_status_with_excused":
+                raw = {
+                    "scenario_key": key,
+                    "status": "ungraded",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {"name": "excused_chk", "held": True, "verdict": "pass"},
+                    ],
+                }
+                self._set_proof_excused_receipt(
+                    call, raw, ["excused_chk"], outcome_status="ungraded"
+                )
+            elif variant == "failure_dict_present":
+                raw = {
+                    "scenario_key": key,
+                    "status": "no_score",
+                    "failure": {"domain": "infrastructure", "code": "probe_note"},
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {"name": "excused_chk", "held": True, "verdict": "pass"},
+                    ],
+                }
+                self._set_proof_excused_receipt(
+                    call, raw, ["excused_chk"], outcome_status="no_score"
+                )
+            elif variant == "eval_passed_none":
+                raw = {
+                    "scenario_key": key,
+                    "status": "passed",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {"name": "excused_chk", "held": True, "verdict": "pass"},
+                    ],
+                    "evaluations": [{"name": "tone", "passed": None}],
+                }
+                self._set_proof_excused_receipt(call, raw, ["excused_chk"])
+            elif variant == "eval_grading_error_with_passed_true":
+                raw = {
+                    "scenario_key": key,
+                    "status": "passed",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {"name": "excused_chk", "held": True, "verdict": "pass"},
+                    ],
+                    "evaluations": [
+                        {"name": "tone", "passed": True, "grading_error": "timeout"}
+                    ],
+                }
+                self._set_proof_excused_receipt(call, raw, ["excused_chk"])
+            elif variant == "spoofed_unverified_reason_with_unrelated_metadata_key":
+                raw = {
+                    "scenario_key": key,
+                    "status": "no_score",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {
+                            "name": "spoofed_chk",
+                            "held": None,
+                            "verdict": "unmeasured",
+                            "reason": UNVERIFIED_REASON,
+                        },
+                    ],
+                }
+                self._set_proof_excused_receipt(
+                    call, raw, ["other_chk"], outcome_status="no_score"
+                )
+            elif variant == "worker_only_excused_with_no_score_status":
+                raw = {
+                    "scenario_key": key,
+                    "status": "no_score",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {
+                            "name": "worker_chk",
+                            "held": None,
+                            "verdict": "unmeasured",
+                            "reason": UNVERIFIED_REASON,
+                            "subject": "worker:refunds",
+                        },
+                    ],
+                }
+                self._set_proof_excused_receipt(
+                    call, raw, ["worker_chk"], outcome_status="no_score"
+                )
+            elif variant == "in_unverified_key_but_evidence_unmeasured":
+                raw = {
+                    "scenario_key": key,
+                    "status": "no_score",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {
+                            "name": "world_write",
+                            "held": None,
+                            "verdict": "unmeasured",
+                            "reason": "evidence_unmeasured",
+                        },
+                    ],
+                }
+                self._set_proof_excused_receipt(
+                    call, raw, ["world_write"], outcome_status="no_score"
+                )
+            elif variant == "in_unverified_key_but_not_applicable":
+                raw = {
+                    "scenario_key": key,
+                    "status": "no_score",
+                    "sub_goals": [
+                        {"name": "verified", "held": True, "verdict": "pass"},
+                        {
+                            "name": "na_chk",
+                            "held": None,
+                            "verdict": "not_applicable",
+                            "reason": UNVERIFIED_REASON,
+                        },
+                    ],
+                }
+                self._set_proof_excused_receipt(
+                    call, raw, ["na_chk"], outcome_status="no_score"
+                )
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["suggested"]["protected_scenario_keys"] == []
+        for row in body["scenarios"]:
+            assert row["passed"] is None
+
+    def test_launch_options_marks_duplicate_commits_failed_even_with_excused_checks(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="proof-excused-duplicate-commits")
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            raw = {
+                "scenario_key": key,
+                "status": "no_score",
+                "call": {"duplicate_commits": 1},
+                "sub_goals": [
+                    {"name": "verified", "held": True, "verdict": "pass"},
+                    {"name": "excused_chk", "held": True, "verdict": "pass"},
+                ],
+            }
+            self._set_proof_excused_receipt(
+                execution.call_execution,
+                raw,
+                ["excused_chk"],
+                outcome_status="no_score",
+            )
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["suggested"]["protected_scenario_keys"] == []
+        for row in body["scenarios"]:
+            assert row["passed"] is False
+
+    def test_launch_options_marks_flaky_when_excused_passing_trial_mixes_with_failed_trial(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="proof-excused-flaky")
+        execution = _executions(run).get(source_scenario__scenario_key=KEYS[0])
+        self._set_proof_excused_receipt(
+            execution.call_execution,
+            {
+                "scenario_key": KEYS[0],
+                "status": "passed",
+                "sub_goals": [
+                    {"name": "verified", "held": True, "verdict": "pass"},
+                    {"name": "excused_chk", "held": True, "verdict": "pass"},
+                ],
+                "evaluations": [],
+            },
+            ["excused_chk"],
+        )
+        # Add a second trial of the same scenario that failed on the verified check.
+        failed_call = CallExecution.objects.create(
+            test_execution=run.test_execution,
+            scenario=execution.call_execution.scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={
+                "hosted_harness_receipt": {
+                    "scenario_key": KEYS[0],
+                    "status": "failed",
+                    "sub_goals": [
+                        {"name": "verified", "held": False, "verdict": "fail"},
+                        {"name": "excused_chk", "held": True, "verdict": "pass"},
+                    ],
+                    "evaluations": [],
+                },
+                "harness_outcome_status": "failed",
+                UNVERIFIED_KEY: ["excused_chk"],
+            },
+        )
+        HostedHarnessExecution.objects.create(
+            job=run,
+            source_scenario=execution.source_scenario,
+            execution_key=f"{KEYS[0]}#2",
+            trial_index=2,
+            call_execution=failed_call,
+        )
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[0]]["passed"] is False
+        assert KEYS[0] not in body["suggested"]["protected_scenario_keys"]
+
+    def test_launch_options_matches_run_page_no_score_for_proof_excused_under_required_evals(
+        self, auth_client, environment, settings
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _run(environment, key="proof-excused-required-eval")
+        template = EvalTemplate.objects.create(
+            name="Required Pass/Fail",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        req_eval = SimulateEvalConfig.objects.create(
+            name="Required check",
+            eval_template=template,
+            run_test=run.run_test,
+            config={"required": True},
+        )
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            raw = {
+                "scenario_key": key,
+                "status": "passed",
+                "sub_goals": [
+                    {"name": "verified", "held": True, "verdict": "pass"},
+                    {"name": "excused_chk", "held": True, "verdict": "pass"},
+                ],
+                "evaluations": [],
+            }
+            self._set_proof_excused_receipt(
+                call,
+                raw,
+                ["excused_chk"],
+                eval_outputs={
+                    str(req_eval.id): {"status": "Completed", "output": "Passed"}
+                },
+            )
+            assert call_outcome(call, {str(req_eval.id): req_eval}) == "no_score"
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert [row["passed"] for row in body["scenarios"]] == [None, None]
+        assert body["suggested"]["protected_scenario_keys"] == []
 
     def test_launch_options_does_not_mark_unmeasured_sub_goals_as_passed(
         self, auth_client, environment
@@ -5097,3 +5560,191 @@ def test_relaunched_candidates_serialize_sequential_display_numbers(
     second = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, attempt=102)
     standalone = AgentFixCandidateSerializer(second).data
     assert (standalone["attempt"], standalone["display_number"]) == (102, 2)
+
+
+def test_oversampled_variations_http_api_e2e_flow(
+    auth_client, user, workspace, storage, settings, django_capture_on_commit_callbacks
+):
+    """HTTP API E2E proof on real Postgres + Redis: launch-options -> POST launch ->
+    variation prompt (4 each for n=5 at floor=12) -> GET detail target_count=20 ->
+    land v1..v4 (v5 ignored) -> check run -> settle DONE with 7/20 failing variations."""
+    from simulate.services import agent_fix_variations as fix_variations
+    from simulate.services.harness_versioning import archives, drafts
+    from simulate.services.hosted_harness_conversation import (
+        promote_conversation_checkpoint,
+    )
+    from simulate.temporal.types.agent_fix import VariationsStep
+    from simulate.tests.test_harness_versioning_record import _authoring, _scenario
+    from simulate.tests.test_hosted_harness_conversation import (
+        _put_conversation_checkpoint,
+    )
+
+    settings.AGENT_FIX_MIN_FAILING_CASES = 12
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+
+    names = [f"api-case-{idx}" for idx in range(1, 8)]
+    documents = [_scenario(name, sub_goals=["refunded"]) for name in names]
+    body = _authoring(
+        names,
+        **{
+            "scenarios.json": json.dumps(documents),
+            **{
+                f"scenarios/{one['name']}/scenario.json": json.dumps(one)
+                for one in documents
+            },
+        },
+    )
+    env = _environment(user, workspace, "api-oversample-env", storage)
+    record_authoring(env, body, origin="manual", user=user)
+    env.refresh_from_db()
+    prove_pair(env)
+
+    failing_keys = names[:5]
+    run = _run(env, keys=names, key="api-oversample-source")
+    _receipts(
+        run,
+        {
+            **{key: {"refunded": False} for key in failing_keys},
+            **{key: {"refunded": True} for key in names[5:]},
+        },
+    )
+
+    # 1. GET /launch-options/ exposes base + max variation limits and passes oversampled count to default_max_minutes
+    with patch(
+        "simulate.selectors.agent_fix.default_max_minutes",
+        side_effect=lambda cases: cases,
+    ):
+        opts_resp = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+    assert opts_resp.status_code == 200, opts_resp.content
+    opts = opts_resp.json()
+    assert opts["limits"]["scenarios_min"] == 3
+    assert opts["limits"]["cases_min"] == 12
+    assert opts["limits"]["variations_per_case"] == 3
+    assert opts["limits"]["variations_per_case_max"] == 6
+    assert opts["limits"]["verified_cases_min"] == 6
+    assert opts["defaults"]["max_minutes"] == len(names) + 20
+
+    # 2. POST / launches Epoch with 5 failing targets and oversampled default max_minutes
+    with patch(
+        "simulate.services.agent_fix_runs.default_max_minutes",
+        side_effect=lambda cases: cases,
+    ):
+        launch_resp = auth_client.post(
+            f"{BASE}/",
+            data=json.dumps(
+                {
+                    "source_run_id": str(run.test_execution_id),
+                    "target_scenario_keys": failing_keys,
+                    "protected_scenario_keys": names[5:],
+                    "surfaces": ["prompt"],
+                    "budget_credits": 1000,
+                }
+            ),
+            content_type="application/json",
+        )
+    assert launch_resp.status_code == 201, launch_resp.content
+    fix_id = launch_resp.json()["id"]
+    assert launch_resp.json()["request"]["max_minutes"] == len(names) + 20
+
+    # 3. Advance to writing and verify prompt + HTTP detail target_count == 20
+    with patch(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+    ):
+        assert fix_variations.advance(fix_id) == VariationsStep.WRITING
+
+    cmd = HostedHarnessConversationMessage.no_workspace_objects.get(
+        conversation__job_id=env.id,
+        client_request_id=f"fix-{fix_id}-variations",
+    )
+    assert (
+        "Add 20 new scenarios: 4 variations of each of the 5 scenarios" in cmd.content
+    )
+    assert "<parent key>-var4" in cmd.content
+    assert "<parent key>-var5" not in cmd.content
+
+    detail_writing = auth_client.get(f"{BASE}/{fix_id}/").json()
+    assert detail_writing["variations_progress"]["phase"] == "writing"
+    assert detail_writing["variations_progress"]["target_count"] == 20
+
+    # 4. Builder writes var1..var5 per parent; landing accepts only var1..var4 (20 total)
+    files = archives.compose(
+        drafts.piece_files(env, "environment", env.environment_version),
+        drafts.piece_files(env, "suite", env.suite_version),
+    )
+    docs = json.loads(files["scenarios.json"])
+    for parent in failing_keys:
+        for num in range(1, 6):
+            written = f"{parent}-var{num}"
+            doc = {
+                "name": written,
+                "scenario_key": written,
+                "folder": f"scenarios/{written}",
+                "instruction": f"variant {num} of {parent}",
+                "tests": "t",
+                "sub_goals": ["refunded"],
+            }
+            docs.append(doc)
+            files[f"scenarios/{written}/scenario.json"] = json.dumps(doc).encode()
+            files[f"scenarios/{written}/ready.py"] = (
+                b"def ready(world):\n    return 1\n"
+            )
+    files["scenarios.json"] = json.dumps(docs).encode()
+    HostedHarnessConversationEvent.no_workspace_objects.create(
+        event_id=f"turn-{cmd.id}",
+        conversation=cmd.conversation,
+        sequence=1001,
+        kind="turn_completed",
+        payload={"command_message_id": str(cmd.id), "outcome": "success"},
+        digest="sha256:" + "e" * 64,
+        emitted_at=timezone.now(),
+    )
+    obj_key, digest = _put_conversation_checkpoint(
+        cmd.conversation, storage, archives.pack_archive(files)
+    )
+    promote_conversation_checkpoint(
+        cmd.conversation,
+        object_key=obj_key,
+        digest=digest,
+        sequence=1,
+        expected_revision=cmd.payload["_environment_revision"],
+        command=cmd,
+    )
+
+    # 5. Start check run and verify HTTP checking progress (target=20, written=20, total=25)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert fix_variations.advance(fix_id) == VariationsStep.CHECKING
+
+    detail_checking = auth_client.get(f"{BASE}/{fix_id}/").json()
+    assert detail_checking["variations_progress"]["phase"] == "checking"
+    assert detail_checking["variations_progress"]["target_count"] == 20
+    assert detail_checking["variations_progress"]["written_count"] == 20
+    assert detail_checking["variations_progress"]["check_total"] == 25
+
+    # 6. Complete check run with 7/20 variations failing (35% repro -> 5 + 7 = 12) and settle DONE
+    check_run = HostedHarnessJob.no_workspace_objects.get(
+        fix_run_id=fix_id, fix_label="variations"
+    )
+    fix_run = AgentFixRun.no_workspace_objects.get(id=fix_id)
+    landed_vars = list(fix_run.suite_version.documents["variations"])
+    assert len(landed_vars) == 20
+    failed_vars = set(landed_vars[:7])
+    _receipts(
+        check_run,
+        {
+            key: {"refunded": not (key in failing_keys or key in failed_vars)}
+            for key in check_run.payload["metadata"]["selected_scenario_keys"]
+        },
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=check_run.id).update(
+        state="completed"
+    )
+    assert fix_variations.advance(fix_id) == VariationsStep.DONE
+    fix_run.refresh_from_db()
+    assert fix_run.request["variations_pending"] is False
+    assert len(fix_run.request["target_scenario_keys"]) == 12
+    assert len(fix_run.request["variation_parents"]) == 7

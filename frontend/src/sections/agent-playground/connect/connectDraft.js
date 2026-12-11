@@ -1,4 +1,5 @@
 import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
+import { unmetChoices } from "src/sections/simulate/environments/panels/preflightCopy";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
 
 const DRAFT_KEYS = {
@@ -95,6 +96,12 @@ export const preflightMissingFileNames = (result) =>
     .map((item) => item.environment_name);
 
 export const preflightRejectedNames = (result) => keyGate(result).rejected;
+
+export const preflightChoiceGroups = (result) =>
+  unmetChoices(result).map((choice) => ({
+    names: [...new Set(choice.options.flat().map(String))],
+    label: choice.options.map((option) => option.join(" + ")).join(" or "),
+  }));
 
 export const draftHasProgress = (draft) =>
   draft.stage === "details" ||

@@ -342,6 +342,14 @@ class HarnessLockedVersion(BaseModel):
     suite_version = models.ForeignKey(
         HarnessSuiteVersion, on_delete=models.RESTRICT, related_name="+"
     )
+    # Agent version pinned when locked; null on older locks where it wasn't recorded.
+    agent_version = models.ForeignKey(
+        "simulate.AgentVersion",
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     source_release_lock = models.ForeignKey(
         "simulate.HarnessReleaseLock",
         on_delete=models.PROTECT,
@@ -529,6 +537,7 @@ class HarnessAgentVersionRuntime(BaseModel):
     credential_names = models.JSONField(default=list, blank=True)
     # NULL means unknown (pre-versioning agents); checks skip it.
     required_variable_names = models.JSONField(null=True, blank=True)
+    required_variable_choices = models.JSONField(null=True, blank=True)
     preflight_status = models.CharField(
         max_length=16,
         choices=PreflightStatus.choices,
