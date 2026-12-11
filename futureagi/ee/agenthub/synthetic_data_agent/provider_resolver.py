@@ -160,7 +160,9 @@ def resolve_synthetic_llm_config(
        Anthropic) and then deployment environment keys.
     3. Explicit non-Vertex provider without ``api_key`` -> check org/workspace
        BYOK key, then provider env var, then fallback providers.
-    4. If nothing is configured -> raise ``SyntheticDataCredentialsError``.
+    4. If nothing is configured -> raise ``SyntheticDataCredentialsError`` for
+       the default Vertex request; an explicit non-Vertex provider passes
+       through so the LLM client resolves its own credentials.
     """
     explicit_key = (
         api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
@@ -260,5 +262,17 @@ def resolve_synthetic_llm_config(
                 max_tokens=min(max_tokens, max_cap),
                 source="env_fallback",
             )
+
+    if requested_provider and requested_provider != "vertex_ai":
+        # An explicitly requested provider with no key anywhere: let the LLM
+        # client resolve its own credentials instead of failing at construction.
+        return ResolvedSyntheticLLM(
+            provider=requested_provider,
+            model_name=model_name,
+            api_key=None,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            source="explicit_provider",
+        )
 
     raise SyntheticDataCredentialsError(MISSING_SYNTHETIC_CREDENTIALS_MESSAGE)
