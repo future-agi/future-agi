@@ -3205,8 +3205,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     else visible_original_evals
                 )
                 evals_changed = (
-                    requested_evals is not None
-                    and new_evals != visible_original_evals
+                    requested_evals is not None and new_evals != visible_original_evals
                 )
                 # Resolve against the locked task once. The guard and save must use
                 # these very same values: a second wire parse can turn an implicit
