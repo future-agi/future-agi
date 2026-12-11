@@ -43833,6 +43833,381 @@ export const ModelHubSkillsImportCreateResponse = zod.object({
   }),
 });
 
+export const ModelHubSkillsImportPlansCreateBody = zod.object({
+  files: zod.instanceof(File),
+});
+
+export const modelHubSkillsImportPlansCreateResponseResultFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemFileCountMin = 0;
+
+export const modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemTotalBytesMin = 0;
+
+export const modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemFilesItemSha256RegExp =
+  new RegExp("^[a-f0-9]{64}$");
+export const modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemFilesItemSizeBytesMin = 0;
+
+export const modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemExpectedHeadDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const ModelHubSkillsImportPlansCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.string().uuid(),
+    fingerprint: zod
+      .string()
+      .min(1)
+      .regex(modelHubSkillsImportPlansCreateResponseResultFingerprintRegExp),
+    inventory: zod.object({
+      items: zod.array(
+        zod.object({
+          key: zod.string().min(1),
+          root: zod.string(),
+          name: zod.string().min(1),
+          filename: zod.string().min(1),
+          upload_source: zod.string().min(1),
+          file_count: zod
+            .number()
+            .min(
+              modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemFileCountMin,
+            ),
+          total_bytes: zod
+            .number()
+            .min(
+              modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemTotalBytesMin,
+            ),
+          files: zod.array(
+            zod.object({
+              path: zod.string().min(1),
+              sha256: zod
+                .string()
+                .min(1)
+                .regex(
+                  modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemFilesItemSha256RegExp,
+                ),
+              size_bytes: zod
+                .number()
+                .min(
+                  modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemFilesItemSizeBytesMin,
+                ),
+            }),
+          ),
+          digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemDigestRegExp,
+            ),
+          status: zod.enum(["new", "changed", "unchanged", "invalid"]),
+          destination_id: zod.string().uuid().nullable(),
+          destination_name: zod.string().min(1).nullable(),
+          expected_head_version: zod.number().nullable(),
+          expected_head_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsImportPlansCreateResponseResultInventoryItemsItemExpectedHeadDigestRegExp,
+            )
+            .nullable(),
+          checks: zod.object({
+            items: zod.array(
+              zod.object({
+                code: zod.string().min(1),
+                severity: zod.enum(["error", "warning", "info"]),
+                message: zod.string().min(1),
+                path: zod.string().min(1).optional(),
+                line: zod.number().optional(),
+                detail: zod.object({}).passthrough().optional(),
+              }),
+            ),
+            summary: zod.object({
+              errors: zod.number(),
+              warnings: zod.number(),
+              infos: zod.number(),
+            }),
+            tokens: zod.object({
+              metadata: zod.number(),
+              skill_md: zod.number(),
+              total: zod.number(),
+            }),
+            frontmatter: zod.object({}).passthrough().nullable(),
+          }),
+          blockers: zod.array(
+            zod.object({
+              path: zod.string().min(1),
+              reason: zod.string().min(1),
+              source: zod.string().min(1).optional(),
+            }),
+          ),
+          rename: zod
+            .object({
+              from: zod.string().min(1),
+              to: zod.string().min(1),
+            })
+            .optional(),
+          parent_plan_id: zod.string().uuid().optional(),
+        }),
+      ),
+      rejected: zod.array(
+        zod.object({
+          path: zod.string().min(1),
+          reason: zod.string().min(1),
+          source: zod.string().min(1).optional(),
+        }),
+      ),
+      skipped: zod.array(zod.string().min(1)),
+    }),
+    expires_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
+export const ModelHubSkillsImportPlansPublishCreateParams = zod.object({
+  plan_id: zod.string().uuid(),
+});
+
+export const modelHubSkillsImportPlansPublishCreateBodyItemKeyMax = 255;
+
+export const modelHubSkillsImportPlansPublishCreateBodyExpectedFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsImportPlansPublishCreateBodyExpectedHeadDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsImportPlansPublishCreateBodyExpectedDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsImportPlansPublishCreateBodyAcknowledgeWarningsDefault =
+  false;
+
+export const modelHubSkillsImportPlansPublishCreateBodyLabelsItemRegExp =
+  new RegExp("^[a-z0-9][a-z0-9-]{0,39}$");
+export const modelHubSkillsImportPlansPublishCreateBodyLabelsDefault = [];
+export const modelHubSkillsImportPlansPublishCreateBodyLabelsMax = 20;
+
+export const modelHubSkillsImportPlansPublishCreateBodyExpectedReleaseRevisionMin = 0;
+
+export const ModelHubSkillsImportPlansPublishCreateBody = zod.object({
+  item_key: zod
+    .string()
+    .min(1)
+    .max(modelHubSkillsImportPlansPublishCreateBodyItemKeyMax),
+  expected_fingerprint: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsImportPlansPublishCreateBodyExpectedFingerprintRegExp),
+  expected_head_version: zod.number().min(1).nullable(),
+  expected_head_digest: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsImportPlansPublishCreateBodyExpectedHeadDigestRegExp)
+    .nullable(),
+  expected_digest: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsImportPlansPublishCreateBodyExpectedDigestRegExp),
+  acknowledge_warnings: zod
+    .boolean()
+    .default(
+      modelHubSkillsImportPlansPublishCreateBodyAcknowledgeWarningsDefault,
+    ),
+  labels: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(modelHubSkillsImportPlansPublishCreateBodyLabelsItemRegExp),
+    )
+    .max(modelHubSkillsImportPlansPublishCreateBodyLabelsMax)
+    .default(modelHubSkillsImportPlansPublishCreateBodyLabelsDefault),
+  expected_release_revision: zod
+    .number()
+    .min(modelHubSkillsImportPlansPublishCreateBodyExpectedReleaseRevisionMin)
+    .optional(),
+});
+
+export const modelHubSkillsImportPlansPublishCreateResponseResultDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const ModelHubSkillsImportPlansPublishCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    item_key: zod.string().min(1),
+    status: zod.enum(["created", "updated", "unchanged"]),
+    resource_id: zod.string().uuid(),
+    name: zod.string().min(1),
+    version: zod.number().min(1),
+    version_id: zod.string().uuid(),
+    digest: zod
+      .string()
+      .min(1)
+      .regex(modelHubSkillsImportPlansPublishCreateResponseResultDigestRegExp),
+    labels_moved: zod.array(zod.string().min(1)),
+  }),
+});
+
+export const ModelHubSkillsImportPlansReviseCreateParams = zod.object({
+  plan_id: zod.string().uuid(),
+});
+
+export const modelHubSkillsImportPlansReviseCreateBodyExpectedFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsImportPlansReviseCreateBodyItemsItemItemKeyMax = 255;
+
+export const modelHubSkillsImportPlansReviseCreateBodyItemsItemNameMax = 255;
+
+export const ModelHubSkillsImportPlansReviseCreateBody = zod.object({
+  expected_fingerprint: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsImportPlansReviseCreateBodyExpectedFingerprintRegExp),
+  items: zod.array(
+    zod.object({
+      item_key: zod
+        .string()
+        .min(1)
+        .max(modelHubSkillsImportPlansReviseCreateBodyItemsItemItemKeyMax),
+      name: zod
+        .string()
+        .min(1)
+        .max(modelHubSkillsImportPlansReviseCreateBodyItemsItemNameMax)
+        .optional(),
+    }),
+  ),
+});
+
+export const modelHubSkillsImportPlansReviseCreateResponseResultFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemFileCountMin = 0;
+
+export const modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemTotalBytesMin = 0;
+
+export const modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemFilesItemSha256RegExp =
+  new RegExp("^[a-f0-9]{64}$");
+export const modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemFilesItemSizeBytesMin = 0;
+
+export const modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemExpectedHeadDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const ModelHubSkillsImportPlansReviseCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.string().uuid(),
+    fingerprint: zod
+      .string()
+      .min(1)
+      .regex(
+        modelHubSkillsImportPlansReviseCreateResponseResultFingerprintRegExp,
+      ),
+    inventory: zod.object({
+      items: zod.array(
+        zod.object({
+          key: zod.string().min(1),
+          root: zod.string(),
+          name: zod.string().min(1),
+          filename: zod.string().min(1),
+          upload_source: zod.string().min(1),
+          file_count: zod
+            .number()
+            .min(
+              modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemFileCountMin,
+            ),
+          total_bytes: zod
+            .number()
+            .min(
+              modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemTotalBytesMin,
+            ),
+          files: zod.array(
+            zod.object({
+              path: zod.string().min(1),
+              sha256: zod
+                .string()
+                .min(1)
+                .regex(
+                  modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemFilesItemSha256RegExp,
+                ),
+              size_bytes: zod
+                .number()
+                .min(
+                  modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemFilesItemSizeBytesMin,
+                ),
+            }),
+          ),
+          digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemDigestRegExp,
+            ),
+          status: zod.enum(["new", "changed", "unchanged", "invalid"]),
+          destination_id: zod.string().uuid().nullable(),
+          destination_name: zod.string().min(1).nullable(),
+          expected_head_version: zod.number().nullable(),
+          expected_head_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsImportPlansReviseCreateResponseResultInventoryItemsItemExpectedHeadDigestRegExp,
+            )
+            .nullable(),
+          checks: zod.object({
+            items: zod.array(
+              zod.object({
+                code: zod.string().min(1),
+                severity: zod.enum(["error", "warning", "info"]),
+                message: zod.string().min(1),
+                path: zod.string().min(1).optional(),
+                line: zod.number().optional(),
+                detail: zod.object({}).passthrough().optional(),
+              }),
+            ),
+            summary: zod.object({
+              errors: zod.number(),
+              warnings: zod.number(),
+              infos: zod.number(),
+            }),
+            tokens: zod.object({
+              metadata: zod.number(),
+              skill_md: zod.number(),
+              total: zod.number(),
+            }),
+            frontmatter: zod.object({}).passthrough().nullable(),
+          }),
+          blockers: zod.array(
+            zod.object({
+              path: zod.string().min(1),
+              reason: zod.string().min(1),
+              source: zod.string().min(1).optional(),
+            }),
+          ),
+          rename: zod
+            .object({
+              from: zod.string().min(1),
+              to: zod.string().min(1),
+            })
+            .optional(),
+          parent_plan_id: zod.string().uuid().optional(),
+        }),
+      ),
+      rejected: zod.array(
+        zod.object({
+          path: zod.string().min(1),
+          reason: zod.string().min(1),
+          source: zod.string().min(1).optional(),
+        }),
+      ),
+      skipped: zod.array(zod.string().min(1)),
+    }),
+    expires_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
 export const ModelHubSkillsImportPreviewCreateBody = zod.object({
   files: zod.instanceof(File),
 });

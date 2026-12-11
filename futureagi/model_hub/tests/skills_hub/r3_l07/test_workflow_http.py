@@ -1,6 +1,8 @@
 """Real authenticated HTTP for retained bytes, CAS review and redacted capture."""
 
+import io
 import json
+import zipfile
 from datetime import timedelta
 from uuid import uuid4
 
@@ -24,6 +26,7 @@ from model_hub.tests.skills_hub.r3_l02.test_intake import (
     bind_publish,
     source_plan,
 )
+from model_hub.tests.skills_hub.r3_l02.test_upload_plans import downgrade
 from model_hub.tests.skills_hub.r3_l05.test_release_requests import text_run
 from model_hub.tests.skills_hub.r3_l06 import conftest as capture_fixtures
 from model_hub.tests.skills_hub.r3_l06 import test_capture as capture_tests
@@ -346,6 +349,9 @@ def test_private_plan_and_private_evidence_never_leak_to_workspace_peer(
     [
         "intake/preview/",
         "intake/{id}/accept/",
+        "import/plans/",
+        "import/plans/{id}/publish/",
+        "import/plans/{id}/revise/",
         "contexts/{id}/captures/preview/",
         "evidence/skills_text/{id}/annotations/",
     ],
@@ -353,3 +359,274 @@ def test_private_plan_and_private_evidence_never_leak_to_workspace_peer(
 def test_anonymous_workflow_writes_are_denied(suffix):
     response = APIClient().post(BASE + suffix.format(id=uuid4()), {}, format="json")
     assert response.status_code in {401, 403}
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "import/plans/",
+        "import/plans/{id}/publish/",
+        "import/plans/{id}/revise/",
+    ],
+)
+def test_system_key_is_refused_on_the_upload_plan_routes(
+    suffix, user, organization, workspace
+):
+    key = OrgApiKey.objects.create(
+        name="Synthetic system key",
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        type="system",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    before = HubSkillIntakePlan.objects.count()
+    response = client.post(BASE + suffix.format(id=uuid4()), {}, format="json")
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "principal_not_supported"
+    assert HubSkillIntakePlan.objects.count() == before
+
+
+def test_user_bound_mcp_key_makes_an_upload_plan_as_its_user(
+    user, organization, workspace, make_skill_files
+):
+    # A user-bound MCP key is a private principal: it acts as its user, with
+    # the same owner, workspace and write checks as the user's own key.
+    key = OrgApiKey.objects.create(
+        name="Synthetic MCP key",
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        type="mcp",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    plan = upload_plan(
+        client, {"one/SKILL.md": make_skill_files(name="mcp-one")[0]["content"]}
+    )
+    stored = HubSkillIntakePlan.objects.get(pk=plan["id"])
+    assert stored.owner_id == user.pk
+    assert stored.workspace_id == workspace.pk
+
+
+def test_mcp_key_of_a_viewer_cannot_publish_or_revise_its_plan(
+    user, organization, workspace, principal, make_skill_files
+):
+    key = OrgApiKey.objects.create(
+        name="Synthetic MCP key",
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        type="mcp",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    plan = upload_plan(
+        client, {"one/SKILL.md": make_skill_files(name="mcp-viewer")[0]["content"]}
+    )
+    item = plan["inventory"]["items"][0]
+    # The key keeps working, but its user can now only read the workspace.
+    downgrade(principal, viewer=True)
+    url = BASE + f"import/plans/{plan['id']}/"
+    published = client.post(
+        url + "publish/",
+        publish_body(plan, item),
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert published.status_code == 403, published.data
+    assert published.data["code"] == "permission_denied"
+    revised = client.post(
+        url + "revise/",
+        {
+            "expected_fingerprint": plan["fingerprint"],
+            "items": [{"item_key": item["key"], "name": "mcp-renamed"}],
+        },
+        format="json",
+    )
+    assert revised.status_code == 403, revised.data
+    assert revised.data["code"] == "permission_denied"
+
+
+def zip_file(entries):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        for path, text in entries.items():
+            archive.writestr(path, text.encode("utf-8"))
+    return SimpleUploadedFile(
+        "skills.zip", output.getvalue(), content_type="application/zip"
+    )
+
+
+def upload_plan(client, entries):
+    response = client.post(
+        BASE + "import/plans/", {"files": [zip_file(entries)]}, format="multipart"
+    )
+    assert response.status_code == 200, response.data
+    assert response["Cache-Control"] == "private, no-store"
+    return response.data["result"]
+
+
+def publish_body(plan, item, **overrides):
+    return {
+        "item_key": item["key"],
+        "expected_fingerprint": plan["fingerprint"],
+        "expected_head_version": item["expected_head_version"],
+        "expected_head_digest": item["expected_head_digest"],
+        "expected_digest": item["digest"],
+        "acknowledge_warnings": True,
+        "labels": [],
+        **overrides,
+    }
+
+
+def test_upload_plan_publish_replay_revise_and_scope(
+    admin, other_scope, make_skill_files
+):
+    plan = upload_plan(
+        admin,
+        {
+            "one/SKILL.md": make_skill_files(name="http-one")[0]["content"],
+            "two/SKILL.md": make_skill_files(name="http-two")[0]["content"],
+        },
+    )
+    items = {row["root"]: row for row in plan["inventory"]["items"]}
+    assert "payload" not in plan and "content" not in items["one"]["files"][0]
+    assert items["one"]["status"] == "new" and items["one"]["blockers"] == []
+    url = BASE + f"import/plans/{plan['id']}/"
+    body, key = publish_body(plan, items["one"]), str(uuid4())
+    assert admin.post(url + "publish/", body, format="json").status_code == 428
+    foreign = other_scope.post(
+        url + "publish/", body, format="json", HTTP_IDEMPOTENCY_KEY=key
+    )
+    assert foreign.status_code == 404
+    response = admin.post(
+        url + "publish/", body, format="json", HTTP_IDEMPOTENCY_KEY=key
+    )
+    assert response.status_code == 200, response.data
+    assert response["Cache-Control"] == "private, no-store"
+    result = response.data["result"]
+    assert result["status"] == "created" and result["name"] == "http-one"
+    assert result["version"] == 1 and result["labels_moved"] == []
+    replay = admin.post(url + "publish/", body, format="json", HTTP_IDEMPOTENCY_KEY=key)
+    assert replay.data == response.data
+    changed = admin.post(
+        url + "publish/",
+        {**body, "labels": ["staging"]},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=key,
+    )
+    assert changed.status_code == 409
+    assert changed.data["code"] == "idempotency_conflict"
+    stale = admin.post(
+        url + "publish/",
+        publish_body(plan, items["two"], expected_fingerprint="sha256:" + "0" * 64),
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert stale.status_code == 409 and stale.data["code"] == "candidate_changed"
+    unknown_field = admin.post(
+        url + "publish/",
+        {**publish_body(plan, items["two"]), "files": []},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert unknown_field.status_code == 400
+    revise_url, two = url + "revise/", items["two"]["key"]
+    revise_body = {
+        "expected_fingerprint": plan["fingerprint"],
+        "items": [{"item_key": two, "name": "http-renamed"}],
+    }
+    assert other_scope.post(revise_url, revise_body, format="json").status_code == 404
+    bad_name = admin.post(
+        revise_url,
+        {**revise_body, "items": [{"item_key": two, "name": "Bad Name"}]},
+        format="json",
+    )
+    assert bad_name.status_code == 400 and bad_name.data["code"] == "invalid_name"
+    empty = admin.post(revise_url, {**revise_body, "items": []}, format="json")
+    assert empty.status_code == 400
+    revised = admin.post(revise_url, revise_body, format="json")
+    assert revised.status_code == 200, revised.data
+    child = revised.data["result"]
+    row = child["inventory"]["items"][0]
+    assert row["rename"] == {"from": "http-two", "to": "http-renamed"}
+    assert row["parent_plan_id"] == plan["id"] and "content" not in row["files"][0]
+    published = admin.post(
+        BASE + f"import/plans/{child['id']}/publish/",
+        publish_body(child, row),
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert published.status_code == 200, published.data
+    assert published.data["result"]["name"] == "http-renamed"
+
+
+def test_plan_kinds_do_not_cross_between_intake_and_upload_routes(
+    admin, make_skill_files
+):
+    upload = upload_plan(
+        admin, {"one/SKILL.md": make_skill_files(name="kind-one")[0]["content"]}
+    )
+    intake, _ = preview_intake(admin, make_skill_files)
+    base = BASE + f"intake/{upload['id']}/"
+    assert admin.get(base).status_code == 404
+    assert admin.get(base + "receipts/").status_code == 404
+    accept = admin.post(
+        base + "accept/",
+        decision(upload),
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert accept.status_code == 404
+    reconcile = admin.post(
+        base + "reconcile/",
+        {
+            "item_key": upload["inventory"]["items"][0]["key"],
+            "expected_fingerprint": upload["fingerprint"],
+            "files": [],
+        },
+        format="json",
+    )
+    assert reconcile.status_code == 404
+    review = admin.post(
+        base + "review/",
+        {
+            "item_key": upload["inventory"]["items"][0]["key"],
+            "expected_fingerprint": upload["fingerprint"],
+        },
+        format="json",
+    )
+    assert review.status_code == 404
+    item = intake["inventory"]["items"][0]
+    wrong = BASE + f"import/plans/{intake['id']}/"
+    published = admin.post(
+        wrong + "publish/",
+        {
+            "item_key": item["key"],
+            "expected_fingerprint": intake["fingerprint"],
+            "expected_head_version": None,
+            "expected_head_digest": None,
+            "expected_digest": "sha256:" + "0" * 64,
+        },
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert published.status_code == 404
+    revised = admin.post(
+        wrong + "revise/",
+        {
+            "expected_fingerprint": intake["fingerprint"],
+            "items": [{"item_key": item["key"]}],
+        },
+        format="json",
+    )
+    assert revised.status_code == 404
+    assert admin.get(BASE + f"intake/{intake['id']}/").status_code == 200

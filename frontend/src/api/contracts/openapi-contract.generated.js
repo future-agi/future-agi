@@ -31371,6 +31371,151 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/skills/import/plans/": {
+      post: {
+        operationId: "model-hub_skills_import_plans_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsUploadPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/skills/import/plans/{plan_id}/publish/": {
+      post: {
+        operationId: "model-hub_skills_import_plans_publish_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SkillsContextUploadPublishInput",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsUploadPublishResultResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/skills/import/plans/{plan_id}/revise/": {
+      post: {
+        operationId: "model-hub_skills_import_plans_revise_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SkillsContextUploadReviseInput",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsUploadPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/skills/import/preview/": {
       post: {
         operationId: "model-hub_skills_import_preview_create",
@@ -116041,6 +116186,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsContextUploadPublishInput: {
+      required: [
+        "item_key",
+        "expected_fingerprint",
+        "expected_head_version",
+        "expected_head_digest",
+        "expected_digest",
+      ],
+      type: "object",
+      properties: {
+        item_key: {
+          title: "Item key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        expected_fingerprint: {
+          title: "Expected fingerprint",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        expected_head_version: {
+          title: "Expected head version",
+          type: "integer",
+          minimum: 1,
+          "x-nullable": true,
+        },
+        expected_head_digest: {
+          title: "Expected head digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        expected_digest: {
+          title: "Expected digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        acknowledge_warnings: {
+          title: "Acknowledge warnings",
+          type: "boolean",
+          default: false,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[a-z0-9][a-z0-9-]{0,39}$",
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 20,
+        },
+        expected_release_revision: {
+          title: "Expected release revision",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    SkillsContextUploadReviseInput: {
+      required: ["expected_fingerprint", "items"],
+      type: "object",
+      properties: {
+        expected_fingerprint: {
+          title: "Expected fingerprint",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsContextUploadReviseItem",
+          },
+        },
+      },
+    },
     SkillsCredentialIssuedResponse: {
       required: ["status", "result"],
       type: "object",
@@ -118082,6 +118308,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
             },
           },
+        },
+      },
+    },
+    SkillsUploadPlanResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsContextUploadPlan",
+        },
+      },
+    },
+    SkillsUploadPublishResultResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsContextUploadPublishResult",
         },
       },
     },
@@ -166927,6 +167179,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsContextUploadReviseItem: {
+      required: ["item_key"],
+      type: "object",
+      properties: {
+        item_key: {
+          title: "Item key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
     SkillsContextCredentialIssued: {
       required: ["id", "secret", "secret_available", "metadata"],
       type: "object",
@@ -171618,6 +171888,89 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxProperties: 0,
         },
       ],
+    },
+    SkillsContextUploadPlan: {
+      required: ["id", "fingerprint", "inventory", "expires_at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        fingerprint: {
+          title: "Fingerprint",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        inventory: {
+          $ref: "#/definitions/SkillsContextUploadInventory",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    SkillsContextUploadPublishResult: {
+      required: [
+        "item_key",
+        "status",
+        "resource_id",
+        "name",
+        "version",
+        "version_id",
+        "digest",
+        "labels_moved",
+      ],
+      type: "object",
+      properties: {
+        item_key: {
+          title: "Item key",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["created", "updated", "unchanged"],
+        },
+        resource_id: {
+          title: "Resource id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          minimum: 1,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        labels_moved: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
     },
     SkillsHubUsage: {
       required: [
@@ -198542,6 +198895,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsContextUploadInventory: {
+      required: ["items", "rejected", "skipped"],
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsContextUploadItem",
+          },
+        },
+        rejected: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubIntakeFinding",
+          },
+        },
+        skipped: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     SkillsHubChannels: {
       required: ["api", "download", "mcp"],
       type: "object",
@@ -206651,6 +207029,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsContextUploadItem: {
+      required: [
+        "key",
+        "root",
+        "name",
+        "filename",
+        "upload_source",
+        "file_count",
+        "total_bytes",
+        "files",
+        "digest",
+        "status",
+        "destination_id",
+        "destination_name",
+        "expected_head_version",
+        "expected_head_digest",
+        "checks",
+        "blockers",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        root: {
+          title: "Root",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        filename: {
+          title: "Filename",
+          type: "string",
+          minLength: 1,
+        },
+        upload_source: {
+          title: "Upload source",
+          type: "string",
+          minLength: 1,
+        },
+        file_count: {
+          title: "File count",
+          type: "integer",
+          minimum: 0,
+        },
+        total_bytes: {
+          title: "Total bytes",
+          type: "integer",
+          minimum: 0,
+        },
+        files: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsContextIntakeFile",
+          },
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["new", "changed", "unchanged", "invalid"],
+        },
+        destination_id: {
+          title: "Destination id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        destination_name: {
+          title: "Destination name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        expected_head_version: {
+          title: "Expected head version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        expected_head_digest: {
+          title: "Expected head digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        checks: {
+          $ref: "#/definitions/SkillsHubChecksResult",
+        },
+        blockers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubIntakeFinding",
+          },
+        },
+        rename: {
+          $ref: "#/definitions/SkillsContextUploadRename",
+        },
+        parent_plan_id: {
+          title: "Parent plan id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     StoredFramework: {
       required: ["name", "version"],
       type: "object",
@@ -207824,6 +208317,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    SkillsContextUploadRename: {
+      required: ["from", "to"],
+      type: "object",
+      properties: {
+        from: {
+          title: "From",
+          type: "string",
+          minLength: 1,
+        },
+        to: {
+          title: "To",
+          type: "string",
+          minLength: 1,
+        },
+      },
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",

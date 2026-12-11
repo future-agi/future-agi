@@ -20883,6 +20883,186 @@ export interface SkillsImportResultResponseApi {
   result: SkillsHubImportResultApi;
 }
 
+export interface SkillsContextIntakeFileApi {
+  /** @minLength 1 */
+  path: string;
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  sha256: string;
+  /** @minimum 0 */
+  size_bytes: number;
+}
+
+export type SkillsContextUploadItemApiStatus =
+  (typeof SkillsContextUploadItemApiStatus)[keyof typeof SkillsContextUploadItemApiStatus];
+
+export const SkillsContextUploadItemApiStatus = {
+  new: "new",
+  changed: "changed",
+  unchanged: "unchanged",
+  invalid: "invalid",
+} as const;
+
+export interface SkillsHubIntakeFindingApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minLength 1 */
+  reason: string;
+  /** @minLength 1 */
+  source?: string;
+}
+
+export interface SkillsContextUploadRenameApi {
+  /** @minLength 1 */
+  from: string;
+  /** @minLength 1 */
+  to: string;
+}
+
+export interface SkillsContextUploadItemApi {
+  /** @minLength 1 */
+  key: string;
+  root: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  filename: string;
+  /** @minLength 1 */
+  upload_source: string;
+  /** @minimum 0 */
+  file_count: number;
+  /** @minimum 0 */
+  total_bytes: number;
+  files: SkillsContextIntakeFileApi[];
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  digest: string;
+  status: SkillsContextUploadItemApiStatus;
+  destination_id: string | null;
+  /** @minLength 1 */
+  destination_name: string | null;
+  expected_head_version: number | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_head_digest: string | null;
+  checks: SkillsHubChecksResultApi;
+  blockers: SkillsHubIntakeFindingApi[];
+  rename?: SkillsContextUploadRenameApi;
+  parent_plan_id?: string;
+}
+
+export interface SkillsContextUploadInventoryApi {
+  items: SkillsContextUploadItemApi[];
+  rejected: SkillsHubIntakeFindingApi[];
+  skipped: string[];
+}
+
+export interface SkillsContextUploadPlanApi {
+  id: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  fingerprint: string;
+  inventory: SkillsContextUploadInventoryApi;
+  expires_at: string;
+}
+
+export interface SkillsUploadPlanResponseApi {
+  status: boolean;
+  result: SkillsContextUploadPlanApi;
+}
+
+export interface SkillsContextUploadPublishInputApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  item_key: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_fingerprint: string;
+  /** @minimum 1 */
+  expected_head_version: number | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_head_digest: string | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_digest: string;
+  acknowledge_warnings?: boolean;
+  /** @maxItems 20 */
+  labels?: string[];
+  /** @minimum 0 */
+  expected_release_revision?: number;
+}
+
+export type SkillsContextUploadPublishResultApiStatus =
+  (typeof SkillsContextUploadPublishResultApiStatus)[keyof typeof SkillsContextUploadPublishResultApiStatus];
+
+export const SkillsContextUploadPublishResultApiStatus = {
+  created: "created",
+  updated: "updated",
+  unchanged: "unchanged",
+} as const;
+
+export interface SkillsContextUploadPublishResultApi {
+  /** @minLength 1 */
+  item_key: string;
+  status: SkillsContextUploadPublishResultApiStatus;
+  resource_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minimum 1 */
+  version: number;
+  version_id: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  digest: string;
+  labels_moved: string[];
+}
+
+export interface SkillsUploadPublishResultResponseApi {
+  status: boolean;
+  result: SkillsContextUploadPublishResultApi;
+}
+
+export interface SkillsContextUploadReviseItemApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  item_key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+}
+
+export interface SkillsContextUploadReviseInputApi {
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_fingerprint: string;
+  items: SkillsContextUploadReviseItemApi[];
+}
+
 export type SkillsHubImportBundleApiStatus =
   (typeof SkillsHubImportBundleApiStatus)[keyof typeof SkillsHubImportBundleApiStatus];
 
@@ -20987,27 +21167,6 @@ export type SkillsContextIntakeItemApiKind =
 export const SkillsContextIntakeItemApiKind = {
   skill: "skill",
 } as const;
-
-export interface SkillsContextIntakeFileApi {
-  /** @minLength 1 */
-  path: string;
-  /**
-   * @minLength 1
-   * @pattern ^[a-f0-9]{64}$
-   */
-  sha256: string;
-  /** @minimum 0 */
-  size_bytes: number;
-}
-
-export interface SkillsHubIntakeFindingApi {
-  /** @minLength 1 */
-  path: string;
-  /** @minLength 1 */
-  reason: string;
-  /** @minLength 1 */
-  source?: string;
-}
 
 export interface SkillsContextIntakeComparisonFileApi {
   /** @minLength 1 */
@@ -65955,6 +66114,11 @@ export type ModelHubSkillsImportCreateBody = {
   expected_release_revisions?: string;
   /** JSON object mapping bundle keys to the exact reviewed omitted path/reason pairs. Required to import a supported subset. */
   acknowledged_omissions?: string;
+};
+
+export type ModelHubSkillsImportPlansCreateBody = {
+  /** Repeat this multipart part for each file. Filename is its relative POSIX path. */
+  files: Blob;
 };
 
 export type ModelHubSkillsImportPreviewCreateBody = {

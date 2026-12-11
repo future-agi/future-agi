@@ -97,7 +97,13 @@ def assert_413(sent):
 
 
 @pytest.mark.parametrize(
-    "path", ["/model-hub/skills/import/", "/model-hub/skills/import/preview/"]
+    "path",
+    [
+        "/model-hub/skills/import/",
+        "/model-hub/skills/import/preview/",
+        "/model-hub/skills/import/plans/",
+        "/model-hub/skills/intake/preview/",
+    ],
 )
 async def test_declared_900_mib_never_enters_django_or_reads_body(path):
     app = AsyncMock(

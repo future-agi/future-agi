@@ -4,6 +4,7 @@ import json
 import re
 from functools import cache
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from jsonschema import Draft7Validator
@@ -145,6 +146,57 @@ def test_actual_success_and_error_payloads_match_schema(client, make_skill_files
                 "selected": json.dumps([preview["bundles"][0]["key"]]),
             },
             format="multipart",
+        )
+    )
+
+
+def test_upload_plan_responses_match_schema(client, make_skill_files):
+    plan = assert_contract(
+        client.post(
+            BASE + "import/plans/",
+            {"files": archive(make_skill_files(name="plan-import"))},
+            format="multipart",
+        )
+    )
+    item = plan["inventory"]["items"][0]
+    revised = assert_contract(
+        client.post(
+            BASE + f"import/plans/{plan['id']}/revise/",
+            {
+                "expected_fingerprint": plan["fingerprint"],
+                "items": [{"item_key": item["key"], "name": "plan-import-renamed"}],
+            },
+            format="json",
+        )
+    )
+    renamed = revised["inventory"]["items"][0]
+    assert renamed["rename"] == {"from": "plan-import", "to": "plan-import-renamed"}
+    published = assert_contract(
+        client.post(
+            BASE + f"import/plans/{revised['id']}/publish/",
+            {
+                "item_key": renamed["key"],
+                "expected_fingerprint": revised["fingerprint"],
+                "expected_head_version": None,
+                "expected_head_digest": None,
+                "expected_digest": renamed["digest"],
+                "acknowledge_warnings": True,
+                "labels": [],
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+        )
+    )
+    assert published["status"] == "created"
+    # An error answer keeps the structured error contract.
+    assert_contract(
+        client.post(
+            BASE + f"import/plans/{revised['id']}/revise/",
+            {
+                "expected_fingerprint": "sha256:" + "0" * 64,
+                "items": [{"item_key": renamed["key"]}],
+            },
+            format="json",
         )
     )
 
