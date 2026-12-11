@@ -29,6 +29,7 @@ import (
 	rbacplugin "github.com/futureagi/agentcc-gateway/internal/plugins/rbac"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/rbac"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 type otlpCaptureCollector struct {
@@ -95,6 +96,12 @@ func newOTelCacheTraceHarness(t *testing.T, ipACL config.IPACLConfig) *otelCache
 
 	var upstreamCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The registry's background connectivity check GETs /v1/models; only
+		// chat completions count as upstream model calls.
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
 		upstreamCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"chatcmpl-otel-cache","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"cached hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150}}`)
@@ -152,6 +159,11 @@ func newOTelCacheTraceHarness(t *testing.T, ipACL config.IPACLConfig) *otelCache
 		TracePropagation: true,
 	}
 
+	tenantStore := tenant.NewStore()
+	tenantStore.Set("org-otel-cache", &tenant.OrgConfig{
+		Cache: &tenant.CacheConfig{Enabled: true},
+	})
+
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("providers.NewRegistry: %v", err)
@@ -175,7 +187,7 @@ func newOTelCacheTraceHarness(t *testing.T, ipACL config.IPACLConfig) *otelCache
 	}
 	engine := pipeline.NewEngine(plugins...)
 
-	srv := New(cfg, "", registry, engine, keys, nil, nil, nil, modelDBPtr, nil, nil)
+	srv := New(cfg, "", registry, engine, keys, nil, nil, nil, modelDBPtr, tenantStore, nil)
 	srv.ready.Store(true)
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 
