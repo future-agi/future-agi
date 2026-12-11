@@ -166,6 +166,7 @@ def retention_env():
             "ee.usage.views.retention_policy.get_org_membership",
             side_effect=_get_membership,
         ),
+        patch.object(svc, "_retention_deletion_worker_available", return_value=True),
         patch.object(Entitlements, "invalidate_cache", side_effect=_invalidate),
     ):
         yield SimpleNamespace(
@@ -618,3 +619,46 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         resp_store = RetentionPolicyUpdateView.as_view()(req_store)
         assert resp_store.status_code == 200
         assert resp_store.data["result"]["gateway_log_storage_mode"] == "raw_050"
+
+    def test_self_hosted_without_deletion_worker_refuses_all_retention_window_mutations(
+        self, retention_env
+    ):
+        org = _make_org("org-no-worker", "No Worker Org", plan_key="team")
+        admin, mem = _make_user(
+            "u-no-worker", "admin@noworker.test", org, level=Level.ADMIN
+        )
+        retention_env.memberships["u-no-worker"] = mem
+        factory = APIRequestFactory()
+
+        with patch.object(
+            svc, "_retention_deletion_worker_available", return_value=False
+        ):
+            # GET honestly reports enforcement_available=False and read_only rows
+            req_get = factory.get("/usage/retention-policy/")
+            force_authenticate(req_get, user=admin)
+            resp_get = RetentionPolicyView.as_view()(req_get)
+            assert resp_get.status_code == 200
+            assert resp_get.data["result"]["enforcement_available"] is False
+            assert resp_get.data["result"]["policies"]["traces"]["read_only"] is True
+
+            # PATCH /usage/retention-policy/ refuses even an extension with 409
+            req_patch = factory.patch(
+                "/usage/retention-policy/",
+                {"data_type": "traces", "days": 90},
+                format="json",
+            )
+            force_authenticate(req_patch, user=admin)
+            resp_patch = RetentionPolicyView.as_view()(req_patch)
+            assert resp_patch.status_code == 409
+            assert resp_patch.data["code"] == "retention_enforcement_unavailable"
+
+            # POST /usage/v2/retention/update/ refuses both extend and shorten with 409
+            req_update = factory.post(
+                "/usage/v2/retention/update/",
+                {"data_type": "traces", "days": 90},
+                format="json",
+            )
+            force_authenticate(req_update, user=admin)
+            resp_update = RetentionPolicyUpdateView.as_view()(req_update)
+            assert resp_update.status_code == 409
+            assert resp_update.data["code"] == "retention_enforcement_unavailable"

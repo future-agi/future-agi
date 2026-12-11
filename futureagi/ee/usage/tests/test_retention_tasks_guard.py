@@ -102,3 +102,31 @@ def test_temporal_schedule_activities_skip_safely_with_guarded_module(
 
     assert schedule_retention.soft_delete_expired_data_activity._original_func() == {}
     assert schedule_retention.hard_delete_expired_data_activity._original_func() == {}
+
+
+@pytest.mark.parametrize(
+    "command_name",
+    [
+        "analyze_billing_liability",
+        "backfill_payg_metered_subscriptions",
+        "switch_stripe_collection_method",
+    ],
+)
+def test_stripe_commands_raise_cloud_only_command_error_without_ee_cloud(
+    monkeypatch: pytest.MonkeyPatch,
+    command_name: str,
+) -> None:
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    real_import = builtins.__import__
+
+    def import_without_cloud(name, *args, **kwargs):
+        if name == "ee.cloud" or name.startswith("ee.cloud."):
+            raise ModuleNotFoundError(f"No module named {name!r}", name="ee.cloud")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_without_cloud)
+
+    with pytest.raises(CommandError, match="Cloud-only"):
+        call_command(command_name)

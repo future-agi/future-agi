@@ -783,6 +783,101 @@ class ScopedCreditLedgerEntryInline(admin.TabularInline):
         return False
 
 
+def _sync_contract_entitlements_bulk(orgs_or_contracts) -> dict[str, int]:
+    """Sync V2 contract entitlements/retention overrides after bulk contract changes.
+
+    Calls ``ee.cloud.billing.entitlements_v2.sync_contract_entitlements_bulk``
+    when the cloud overlay is installed; on self-hosted/OSS builds without
+    ``ee.cloud``, falls back to invalidating local entitlement caches.
+    """
+    items = list(orgs_or_contracts)
+    if not items:
+        return {"synced": 0, "errors": 0, "org_count": 0}
+    try:
+        from ee.cloud.billing.entitlements_v2 import sync_contract_entitlements_bulk
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        sync_contract_entitlements_bulk = None
+
+    if callable(sync_contract_entitlements_bulk):
+        raw_stats = sync_contract_entitlements_bulk(items) or {}
+        return {
+            "synced": int(raw_stats.get("synced", 0)),
+            "errors": int(raw_stats.get("errors", 0)),
+            "org_count": int(raw_stats.get("org_count", 0)),
+        }
+
+    from .services.entitlements import Entitlements
+
+    seen: set[str] = set()
+    for item in items:
+        org_id = (
+            item.strip()
+            if isinstance(item, str)
+            else str(
+                getattr(item, "organization_id", None)
+                or getattr(item, "id", getattr(item, "pk", ""))
+                or ""
+            ).strip()
+        )
+        if org_id and org_id not in seen:
+            seen.add(org_id)
+            Entitlements.invalidate_cache(org_id)
+    return {"synced": len(seen), "errors": 0, "org_count": len(seen)}
+
+
+def _bulk_update_contracts_status(
+    queryset,
+    *,
+    status: str,
+    updated_by,
+    updated_at,
+) -> int:
+    """Update contract statuses in bulk AND sync V2 entitlements / retention TTLs.
+
+    Django's ``queryset.update()`` bypasses ``post_save`` signals, so Cloud
+    deployments delegate to ``bulk_update_contracts_and_sync`` while
+    self-hosted/OSS builds update and invalidate local entitlement caches.
+    """
+    try:
+        from ee.cloud.billing.entitlements_v2 import bulk_update_contracts_and_sync
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        bulk_update_contracts_and_sync = None
+
+    if callable(bulk_update_contracts_and_sync):
+        stats = bulk_update_contracts_and_sync(
+            queryset,
+            status=status,
+            updated_by=updated_by,
+            updated_at=updated_at,
+        )
+        return int(stats.get("updated", 0))
+
+    org_ids = list(queryset.values_list("organization_id", flat=True).distinct())
+    updated = int(
+        queryset.update(
+            status=status,
+            updated_by=updated_by,
+            updated_at=updated_at,
+        )
+        or 0
+    )
+    if org_ids:
+        from .services.entitlements import Entitlements
+
+        for org_id in org_ids:
+            if org_id:
+                Entitlements.invalidate_cache(str(org_id))
+    return updated
+
+
 @admin.register(OrganizationBillingContract)
 class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     list_display = (
@@ -984,9 +1079,12 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         from .services.scoped_credits import apply_startup_plan_preset
 
         count = 0
+        updated_contracts = []
         for contract in queryset.select_related("organization"):
             apply_startup_plan_preset(contract.organization, actor=request.user)
+            updated_contracts.append(contract)
             count += 1
+        _sync_contract_entitlements_bulk(updated_contracts)
         logger.info(
             "admin_billing_action",
             action="action_apply_startup_preset",
@@ -1037,7 +1135,8 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
     )
     def action_pause_contracts(self, request, queryset):
         self._assert_finance_action_permission(request, "action_pause_contracts")
-        updated = queryset.update(
+        updated = _bulk_update_contracts_status(
+            queryset,
             status=ContractStatusChoices.PAUSED,
             updated_by=request.user,
             updated_at=timezone.now(),
@@ -1061,7 +1160,8 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
     )
     def action_activate_contracts(self, request, queryset):
         self._assert_finance_action_permission(request, "action_activate_contracts")
-        updated = queryset.update(
+        updated = _bulk_update_contracts_status(
+            queryset,
             status=ContractStatusChoices.ACTIVE,
             updated_by=request.user,
             updated_at=timezone.now(),
@@ -1227,9 +1327,13 @@ class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin
         from .services.scoped_credits import mark_contract_invoice_paid
 
         marked = 0
+        activated_contracts = []
         for inv in queryset.select_related("contract", "organization"):
             mark_contract_invoice_paid(inv, actor=request.user)
+            if inv.contract is not None:
+                activated_contracts.append(inv.contract)
             marked += 1
+        _sync_contract_entitlements_bulk(activated_contracts)
         logger.info(
             "admin_billing_action",
             action="action_mark_paid_and_activate",

@@ -4,7 +4,7 @@ card display fields (network logo, last 4). Orgs whose Stripe customer
 has no default payment method are skipped and keep send_invoice."""
 
 import stripe
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 try:
     from tfc.stripe_client import configure_stripe_module
@@ -25,7 +25,17 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **options):
-        from ee.cloud.billing.stripe_service import StripeService
+        try:
+            from ee.cloud.billing.stripe_service import StripeService
+        except ModuleNotFoundError as exc:
+            if not exc.name or not (
+                exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+            ):
+                raise
+            raise CommandError(
+                "switch_stripe_collection_method is a Cloud-only billing "
+                "command and requires the ee.cloud package."
+            ) from exc
         from ee.usage.models.usage import OrganizationSubscription
 
         configure_stripe_module()

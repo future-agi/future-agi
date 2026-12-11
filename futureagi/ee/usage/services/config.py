@@ -204,11 +204,11 @@ class BillingConfig:
         resolved = self._resolve_plan_alias(plan, feature_map)
         return feature_map.get(resolved)
 
-    def get_free_allowance(self, dimension: str, plan: str) -> Decimal:
-        """Get free allowance for a dimension in display units.
+    def get_free_allowance_or_none(self, dimension: str, plan: str) -> Decimal | None:
+        """Get configured free allowance for a dimension in display units, or None.
 
-        Looks up `free_{dimension}_{display_unit}` or `free_{dimension}` in entitlements.
-        Returns 0 if not configured.
+        Distinguishes an explicit ``0`` allowance (strict zero cap) from a
+        missing/unconfigured entitlement (``None``).
         """
         # Try dimension-specific key: free_storage_gb, free_ai_credits, etc.
         dim_config = self._schema.dimensions.get(dimension)
@@ -224,7 +224,16 @@ class BillingConfig:
         if val is not None:
             return Decimal(str(val))
 
-        return Decimal("0")
+        return None
+
+    def get_free_allowance(self, dimension: str, plan: str) -> Decimal:
+        """Get free allowance for a dimension in display units.
+
+        Looks up `free_{dimension}_{display_unit}` or `free_{dimension}` in entitlements.
+        Returns 0 if not configured.
+        """
+        val = self.get_free_allowance_or_none(dimension, plan)
+        return val if val is not None else Decimal("0")
 
     # ── API call type accessors ─────────────────────────────────────────
 

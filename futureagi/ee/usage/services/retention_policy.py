@@ -562,9 +562,13 @@ def get_org_retention_summary(
 
         row_options = sorted(set(plan_cfg.allowed_windows) | {active_days})
         pending = _serialize_pending_change(pol, now=now)
-        row_read_only = (not is_admin) or (
-            plan_cfg.plan_key == "developer"
-            and dt != RetentionDataTypeChoices.GATEWAY_LOGS
+        row_read_only = (
+            (not is_admin)
+            or (not enforcement_available)
+            or (
+                plan_cfg.plan_key == "developer"
+                and dt != RetentionDataTypeChoices.GATEWAY_LOGS
+            )
         )
 
         row_payload: dict[str, Any] = {
@@ -959,13 +963,9 @@ def apply_retention_change(
             if target_days < cur_days:
                 shortening_targets.append(target_days)
 
-        if (
-            shortening_targets
-            and self_hosted
-            and not _retention_deletion_worker_available()
-        ):
+        if updates and self_hosted and not _retention_deletion_worker_available():
             raise RetentionPolicyError(
-                "Shortening retention windows is not supported on self-hosted "
+                "Configuring data retention windows is not supported on self-hosted "
                 "deployments without a scheduled retention deletion worker.",
                 code="retention_enforcement_unavailable",
                 status_code=409,
