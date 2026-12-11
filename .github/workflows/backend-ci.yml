@@ -810,6 +810,9 @@ jobs:
     # every shard, for the full list of failures.
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
+      # Cap per-PR shard fan-out via vars.PR_MATRIX_MAX_PARALLEL without dropping
+      # legs or capping merge-group, push, dispatch, base=main, or release-PR runs.
+      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:

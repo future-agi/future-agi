@@ -10,6 +10,11 @@ on:
       - "scripts/test_verify_platform_image_tags.py"
 permissions:
   contents: read
+
+concurrency:
+  group: worker-release-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
