@@ -665,6 +665,33 @@ async def mcp_streamable_with_auth(scope, receive, send):
             await sync_to_async(close_old_connections)()
 
 
+# The only request headers authentication reads. No other header is decoded,
+# so bytes in an unrelated header cannot fail the request.
+_AUTH_HEADER_NAMES = (
+    b"authorization",
+    b"x-api-key",
+    b"x-secret-key",
+    b"x-workspace-id",
+)
+
+
+def _read_auth_headers(scope) -> dict[str, str] | None:
+    """The headers authentication reads, or None if one is not valid UTF-8.
+
+    A value that does not decode is refused as sent, never re-encoded or read
+    another way, so it cannot come to match a different key or token.
+    """
+    raw: dict[bytes, bytes] = {}
+    for name, value in scope.get("headers", []):
+        if name in _AUTH_HEADER_NAMES:
+            # A repeated header keeps its last value.
+            raw[name] = value
+    try:
+        return {name.decode(): value.decode() for name, value in raw.items()}
+    except UnicodeDecodeError:
+        return None
+
+
 async def _mcp_streamable_with_auth(scope, receive, send):
     """ASGI middleware that authenticates every request before delegating to MCP.
 
@@ -675,9 +702,6 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     """
     from starlette.responses import Response as StarletteResponse
 
-    headers = dict(scope.get("headers", []))
-    headers_str = {k.decode(): v.decode() for k, v in headers.items()}
-
     method = scope.get("method", "GET")
 
     # Build WWW-Authenticate header for 401 responses (RFC 9728). Without an
@@ -687,6 +711,21 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     if public_url:
         resource_metadata = f"{public_url}/.well-known/oauth-protected-resource/mcp"
         www_auth = f'Bearer resource_metadata="{resource_metadata}"'
+
+    # A malformed auth header gets the wrong-key answer before any lookup, and
+    # never falls through to another auth method.
+    headers_str = _read_auth_headers(scope)
+    if headers_str is None:
+        response = StarletteResponse(
+            content='{"error":"invalid_token","error_description":"Invalid credentials"}',
+            status_code=401,
+            headers={
+                "Content-Type": "application/json",
+                "WWW-Authenticate": www_auth,
+            },
+        )
+        await response(scope, receive, send)
+        return
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None
