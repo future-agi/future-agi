@@ -367,7 +367,8 @@ def logical_length_sql(side: LogicalSide, alias: str = "") -> str:
 def _span_scope_suffix(span_scope_sql: str) -> str:
     """An extra row filter in the PREWHERE of the relation's span reads ('' keeps
     the SQL): a span outside the scope is rejected before its envelope and hash
-    arrays are read, parsed or array-joined."""
+    arrays are parsed or array-joined, and they are read only in a granule
+    that also holds an in-scope span."""
     return f"\n              AND ({span_scope_sql})" if span_scope_sql else ""
 
 
@@ -493,8 +494,8 @@ def logical_content_relation_sql(
     so the rebuild is bounded by them; the enclosing predicate must then
     pass the same rows as its ``row_scope_sql`` (``logical_text_predicate``).
     The scope and the referenced-items set are both PREWHERE filters, so
-    the rest of the project's spans and items are rejected on their key
-    columns, never read in full.
+    the rest of the project's spans and items are rejected on their filter
+    columns and read in full only in a granule shared with a row in scope.
     """
     slots = _slot_rows_sql(
         side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql

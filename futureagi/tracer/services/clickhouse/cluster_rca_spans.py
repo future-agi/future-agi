@@ -279,8 +279,9 @@ def list_spans_in_traces(
 _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_trace_id)"
 # The logical statements, and the relation they embed, filter on the trace
 # scope in an explicit PREWHERE rather than relying on the automatic move:
-# the project's other spans are rejected on their key columns, so their
-# content, envelopes and hash arrays are never read.
+# the project's other spans are rejected on their filter columns, so their
+# content, envelopes and hash arrays are read only in a granule that also
+# holds a searched span.
 _RCA_TRACE_SCOPE = "toString(trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
 _RCA_ROW_SCOPE = f"project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
 

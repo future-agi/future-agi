@@ -941,6 +941,22 @@ def _rows_read_past_prewhere(native, query_ids):
     pytest.fail(f"no query-log row for every RCA statement: {sorted(expected)}")
 
 
+def _merge_items(native):
+    """Merge each trajectory_items partition into one part, and check it: an
+    OPTIMIZE that merged nothing would leave the granule layout to chance."""
+    for _attempt in range(20):
+        native.execute("OPTIMIZE TABLE trajectory_items FINAL")
+        (parts,) = native.execute(
+            "SELECT max(n) FROM (SELECT count() AS n FROM system.parts "
+            "WHERE database = currentDatabase() AND table = 'trajectory_items' "
+            "AND active GROUP BY partition_id)"
+        )
+        if parts[0] == 1:
+            return
+        sleep(0.1)
+    pytest.fail("trajectory_items did not merge to one part per partition")
+
+
 def _grown_rows(batch):
     """``GROWN_SPANS`` compacted llm spans of GROWN outside the searched
     traces, two days later (another partition), each with ``GROWN_ITEMS``
@@ -1043,7 +1059,7 @@ def test_rca_search_reads_no_other_trace_past_prewhere(ch, monkeypatch):
         _insert(ch.http, "spans", grown_spans)
         # One items layout per measurement, whatever merges ran in between:
         # the searched items' granule holds the first batch's items.
-        ch.native.execute("OPTIMIZE TABLE trajectory_items FINAL")
+        _merge_items(ch.native)
         analytics.query_ids.clear()
         assert search(GROWN, READY) == expected
         read.append(_rows_read_past_prewhere(ch.native, analytics.query_ids))
