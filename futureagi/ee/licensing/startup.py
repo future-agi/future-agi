@@ -8,8 +8,8 @@ logger = structlog.get_logger(__name__)
 
 def validate_on_startup() -> None:
     from ee.licensing.keyring import load_keyring_from_settings
-    from ee.licensing.validator import validate
     from ee.licensing.state import set_snapshot
+    from ee.licensing.validator import validate
 
     load_keyring_from_settings()
 
@@ -23,9 +23,7 @@ def validate_on_startup() -> None:
         logger.warning(
             "license_startup_invalid",
             state=snapshot.state.value,
-            denial_reason=snapshot.denial_reason.value
-            if snapshot.denial_reason
-            else None,
+            denial_reason=snapshot.denial_reason.value if snapshot.denial_reason else None,
         )
     elif snapshot.is_usable:
         logger.info(

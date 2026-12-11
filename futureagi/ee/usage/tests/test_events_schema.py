@@ -7,7 +7,9 @@ Tests that the core billing data contracts validate correctly.
 from datetime import datetime
 
 import pytest
+from pydantic import ValidationError
 
+from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import CheckResult, UpgradeCTA, UsageEvent
 from ee.usage.utils.event_properties import (
     llm_usage_properties,
@@ -46,19 +48,19 @@ class TestUsageEvent:
         assert event.properties["source"] == "tracer"
 
     def test_rejects_empty_org_id(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             UsageEvent(org_id="", event_type="test")
 
     def test_rejects_empty_event_type(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             UsageEvent(org_id="org-1", event_type="")
 
     def test_rejects_long_event_type(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             UsageEvent(org_id="org-1", event_type="x" * 51)
 
     def test_rejects_negative_amount(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             UsageEvent(org_id="org-1", event_type="test", amount=-1)
 
     def test_zero_amount_is_valid(self):
@@ -83,9 +85,40 @@ class TestUsageEvent:
         assert len(event.event_type) == 50
 
 
+class TestGatewayManagedSpendEventType:
+    def test_value_is_the_billing_yaml_key(self):
+        assert BillingEventType.GATEWAY_MANAGED_SPEND.value == "gateway_managed_spend"
+        assert BillingEventType("gateway_managed_spend") is (
+            BillingEventType.GATEWAY_MANAGED_SPEND
+        )
+
+    def test_usage_event_carries_it_as_a_plain_string(self):
+        event = UsageEvent(
+            org_id="org-1",
+            event_type=BillingEventType.GATEWAY_MANAGED_SPEND,
+            amount=12_345_678,
+        )
+        dumped = event.model_dump(mode="json")
+        assert dumped["event_type"] == "gateway_managed_spend"
+        assert dumped["amount"] == 12_345_678
+
+    def test_every_event_type_fits_usage_event(self):
+        for member in BillingEventType:
+            event = UsageEvent(org_id="org-1", event_type=member)
+            assert event.event_type == member.value
+
+    def test_event_type_values_are_unique(self):
+        # A duplicate value would silently turn the new member into an alias
+        # of an existing one, emitting under the wrong billing key.
+        values = [m.value for m in BillingEventType.__members__.values()]
+        assert len(values) == len(set(values))
+
+
 class TestUsageEventTokenProperties:
     def test_token_usage_properties_normalizes_input_output_tokens(self):
-        assert token_usage_properties({"input_tokens": "10", "output_tokens": 5}) == {
+        assert token_usage_properties(
+            {"input_tokens": "10", "output_tokens": 5}
+        ) == {
             "prompt_tokens": 10,
             "completion_tokens": 5,
             "total_tokens": 15,
@@ -176,7 +209,7 @@ class TestCheckResult:
 
     def test_immutable(self):
         result = CheckResult(allowed=True)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             result.allowed = False  # type: ignore
 
 
@@ -188,5 +221,5 @@ class TestCheckResult:
 class TestUpgradeCTA:
     def test_immutable(self):
         cta = UpgradeCTA(text="Upgrade", plan="payg")
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             cta.plan = "boost"  # type: ignore

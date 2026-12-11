@@ -7,13 +7,18 @@ Invalid config = fail fast with a clear error message.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Annotated, Any, Literal, Optional, Union
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
 # All valid plan keys — must match PlanChoices enum
-VALID_PLANS = frozenset({"free", "payg", "boost", "scale", "enterprise", "custom"})
+VALID_PLANS = frozenset({"free", "payg", "boost", "scale", "startup", "enterprise", "custom"})
 ALL_PLANS_SHORTHAND = "_all"
+
+# How a dimension's usage is paid. "metered" usage is charged on the invoice
+# and reported to Stripe. "prepaid" usage was already paid from prepaid
+# credits, so invoicing and Stripe reporting must not charge it again.
+DimensionSettlement = Literal["metered", "prepaid"]
 
 
 class PlanConfig(BaseModel):
@@ -36,6 +41,7 @@ class DimensionConfig(BaseModel):
     display_unit: str = Field(..., min_length=1)
     native_to_display_divisor: Annotated[int, Field(gt=0)]
     aggregation: Literal["sum", "count", "max"]
+    settlement: DimensionSettlement = "metered"
 
 
 class PricingTier(BaseModel):
@@ -43,7 +49,7 @@ class PricingTier(BaseModel):
 
     model_config = {"frozen": True}
 
-    up_to: Optional[Annotated[Decimal, Field(gt=0)]] = (
+    up_to: Annotated[Decimal, Field(gt=0)] | None = (
         None  # None = unlimited (last tier)
     )
     price_per_unit: Annotated[Decimal, Field(ge=0)]
@@ -55,11 +61,11 @@ class ApiCallTypeConfig(BaseModel):
     model_config = {"frozen": True}
 
     dimension: str = Field(..., min_length=1)
-    per_call: Optional[Annotated[int, Field(ge=0)]] = None
-    amount_from: Optional[str] = None
+    per_call: Annotated[int, Field(ge=0)] | None = None
+    amount_from: str | None = None
 
     @model_validator(mode="after")
-    def validate_has_amount_source(self) -> "ApiCallTypeConfig":
+    def validate_has_amount_source(self) -> ApiCallTypeConfig:
         """At least one of per_call or amount_from must be set."""
         if self.per_call is None and self.amount_from is None:
             raise ValueError(
@@ -100,7 +106,7 @@ class AICreditModelConfig(BaseModel):
 
 
 # Entitlement value: either int (-1 = unlimited) or bool (feature flag)
-EntitlementValue = Union[int, bool]
+EntitlementValue = int | bool
 # Per-plan entitlement map: {plan_key: value} or {_all: value}
 EntitlementMap = dict[str, EntitlementValue]
 
@@ -109,7 +115,7 @@ def expand_all_shorthand(raw: dict[str, Any]) -> dict[str, EntitlementValue]:
     """Expand `_all` shorthand into per-plan values."""
     if ALL_PLANS_SHORTHAND in raw:
         value = raw[ALL_PLANS_SHORTHAND]
-        return {plan: value for plan in VALID_PLANS}
+        return dict.fromkeys(VALID_PLANS, value)
     return raw
 
 
@@ -147,7 +153,7 @@ class BillingConfigSchema(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def validate_cross_references(self) -> "BillingConfigSchema":
+    def validate_cross_references(self) -> BillingConfigSchema:
         """Validate cross-references between sections."""
         errors: list[str] = []
 
@@ -197,7 +203,7 @@ class BillingConfigSchema(BaseModel):
 
         if errors:
             raise ValueError(
-                f"Billing config validation failed:\n"
+                "Billing config validation failed:\n"
                 + "\n".join(f"  - {e}" for e in errors)
             )
 

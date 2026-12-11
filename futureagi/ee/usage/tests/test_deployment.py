@@ -7,15 +7,16 @@ from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
+from tfc.capabilities.registry import PAID_FEATURES
 
 from ee.usage.deployment import EE_FEATURES, DeploymentMode, _detect_mode
-from tfc.capabilities.registry import PAID_FEATURES
 
 _TEST_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 
 
 @pytest.mark.unit
 class TestDeploymentMode:
+
     def setup_method(self):
         _detect_mode.cache_clear()
 
@@ -148,6 +149,7 @@ class TestCloudSecretValidation:
 
 @pytest.mark.unit
 class TestEEFeatures:
+
     def test_ee_features_set_exists(self):
         assert len(EE_FEATURES) > 0
 

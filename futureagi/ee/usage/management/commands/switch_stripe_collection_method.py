@@ -6,6 +6,12 @@ has no default payment method are skipped and keep send_invoice."""
 import stripe
 from django.core.management.base import BaseCommand
 
+try:
+    from tfc.stripe_client import configure_stripe_module
+except ImportError:
+    def configure_stripe_module() -> None:
+        return None
+
 
 class Command(BaseCommand):
     help = (
@@ -21,6 +27,7 @@ class Command(BaseCommand):
         from ee.cloud.billing.stripe_service import StripeService
         from ee.usage.models.usage import OrganizationSubscription
 
+        configure_stripe_module()
         qs = (
             OrganizationSubscription.objects.filter(deleted=False)
             .exclude(stripe_subscription_id__isnull=True)

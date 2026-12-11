@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 from decimal import Decimal
-from typing import Optional, Union
 
 import structlog
 import yaml
@@ -23,6 +22,7 @@ from ee.usage.schemas.billing_config import (
     ApiCallTypeConfig,
     BillingConfigSchema,
     DimensionConfig,
+    DimensionSettlement,
     EEBandConfig,
     PlanConfig,
     PricingTier,
@@ -44,7 +44,7 @@ class BillingConfig:
     Thread-safe (Python GIL handles reference swap on reload).
     """
 
-    _instance: Optional[BillingConfig] = None
+    _instance: BillingConfig | None = None
     _schema: BillingConfigSchema
 
     def __init__(self, schema: BillingConfigSchema) -> None:
@@ -139,14 +139,25 @@ class BillingConfig:
 
     # ── Plan accessors ──────────────────────────────────────────────────
 
+    def _resolve_plan_alias(self, plan_key: str, available: dict | set) -> str:
+        """Resolve Startup Plan to its catalog base when billing.yaml omits 'startup'."""
+        if plan_key in available:
+            return plan_key
+        if plan_key == "startup":
+            for fallback in ("payg", "free"):
+                if fallback in available:
+                    return fallback
+        return plan_key
+
     def get_plan(self, plan_key: str) -> PlanConfig:
         """Get plan configuration by key. Raises KeyError if not found."""
-        if plan_key not in self._schema.plans:
+        resolved = self._resolve_plan_alias(plan_key, self._schema.plans)
+        if resolved not in self._schema.plans:
             raise KeyError(
                 f"Plan '{plan_key}' not found. "
                 f"Valid plans: {list(self._schema.plans.keys())}"
             )
-        return self._schema.plans[plan_key]
+        return self._schema.plans[resolved]
 
     def get_all_plans(self) -> dict[str, PlanConfig]:
         """Get all plan configurations."""
@@ -167,6 +178,13 @@ class BillingConfig:
         """Get all dimension configurations."""
         return dict(self._schema.dimensions)
 
+    def dimension_settlement(self, dim_key: str) -> DimensionSettlement:
+        """How a dimension is paid: "metered" or "prepaid".
+
+        Raises KeyError for an unknown dimension, like get_dimension.
+        """
+        return self.get_dimension(dim_key).settlement
+
     # ── Pricing accessors ───────────────────────────────────────────────
 
     def get_pricing_tiers(self, dim_key: str) -> list[PricingTier]:
@@ -177,7 +195,7 @@ class BillingConfig:
 
     def get_entitlement_default(
         self, feature: str, plan: str
-    ) -> Union[int, bool, None]:
+    ) -> int | bool | None:
         """Get default entitlement value for a feature+plan combo.
 
         Returns None if the feature or plan is not configured.
@@ -185,7 +203,8 @@ class BillingConfig:
         feature_map = self._schema.entitlements.get(feature)
         if feature_map is None:
             return None
-        return feature_map.get(plan)
+        resolved = self._resolve_plan_alias(plan, feature_map)
+        return feature_map.get(resolved)
 
     def get_free_allowance(self, dimension: str, plan: str) -> Decimal:
         """Get free allowance for a dimension in display units.
@@ -224,6 +243,30 @@ class BillingConfig:
         """Get all API call type configurations."""
         return dict(self._schema.api_call_types)
 
+    @classmethod
+    def event_type_dimension(cls, event_type: str) -> str | None:
+        """Dimension the loaded billing.yaml maps an event type to, or None.
+
+        None when `api_call_types` has no mapping for the event type or the
+        config cannot load, for any reason (a file that is not UTF-8 raises
+        UnicodeDecodeError, deeply nested YAML RecursionError); never raises.
+        The usage consumer acknowledges and drops an event it cannot map, so an
+        emitter that must not lose usage asks this first and holds the event
+        back until the mapping ships.
+        """
+        try:
+            config = cls.get()
+        except Exception as e:
+            logger.warning(
+                "billing_config_unavailable_for_event_type",
+                event_type=getattr(event_type, "value", event_type),
+                error=str(e),
+                exc_info=True,
+            )
+            return None
+        call_type = config._schema.api_call_types.get(event_type)
+        return call_type.dimension if call_type else None
+
     # ── EE band accessors ───────────────────────────────────────────────
 
     def get_ee_band(self, band_key: str) -> EEBandConfig:
@@ -241,7 +284,7 @@ class BillingConfig:
 
     # ── AI credit model accessors ───────────────────────────────────────
 
-    def get_ai_credit_model(self, model_name: str) -> Optional[AICreditModelConfig]:
+    def get_ai_credit_model(self, model_name: str) -> AICreditModelConfig | None:
         """Get AI credit calculation config for a model. Returns None if unknown."""
         return self._schema.ai_credit_models.get(model_name)
 
@@ -269,7 +312,7 @@ class BillingConfig:
         return float(self._schema.eval_per_run_fee)
 
     def calculate_ai_credits(
-        self, actual_cost_usd: Union[Decimal, float, int]
+        self, actual_cost_usd: Decimal | float | int
     ) -> float:
         """Convert actual LLM cost (USD) to AI credits.
 

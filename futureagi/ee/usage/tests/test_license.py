@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
-
 from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
 from tfc.licensing.types import (
@@ -20,7 +19,6 @@ from tfc.licensing.types import (
 from ee.licensing import state
 from ee.usage import deployment
 from ee.usage.services.license import LicenseResult, LicenseValidator
-
 
 check_capability_isolation = capability_testing.check_capability_isolation
 preserve_capability_service = capability_testing.preserve_capability_service
@@ -147,6 +145,7 @@ class TestUnifiedFeatureCheck:
 
 @pytest.mark.unit
 class TestPhoneHome:
+
     @override_settings(CLOUD_DEPLOYMENT="US", EE_LICENSE_KEY="")
     @patch("ee.usage.deployment._validate_cloud_secret", return_value=True)
     def test_phone_home_skips_on_cloud(self, _mock_secret):

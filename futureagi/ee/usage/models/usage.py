@@ -39,6 +39,7 @@ class PlanChoices(models.TextChoices):
     PAYG = "payg", "Pay-as-you-go"
     BOOST = "boost", "Boost"
     SCALE = "scale", "Scale"
+    STARTUP = "startup", "Startup"
     ENTERPRISE = "enterprise", "Enterprise"
     CUSTOM = "custom", "Custom"
 
@@ -50,6 +51,7 @@ class BillingMethodChoices(models.TextChoices):
     INVOICE_30 = "invoice_30", "Invoice Net-30"
     INVOICE_60 = "invoice_60", "Invoice Net-60"
     WIRE = "wire", "Wire Transfer"
+    MERCURY_BANK_TRANSFER = "mercury_bank_transfer", "Direct Bank Transfer (Mercury)"
     AWS_MARKETPLACE = "aws_marketplace", "AWS Marketplace"
     GCP_MARKETPLACE = "gcp_marketplace", "GCP Marketplace"
 
@@ -76,10 +78,13 @@ class TracingBillingModeChoices(models.TextChoices):
 
 
 class BillingIntervalChoices(models.TextChoices):
-    """Billing cycle for add-on subscriptions."""
+    """Billing cycle for subscriptions and custom contracts."""
 
     MONTHLY = "monthly", "Monthly"
+    QUARTERLY = "quarterly", "Quarterly (3 months)"
+    SEMI_ANNUAL = "semi_annual", "Semi-Annual (6 months)"
     ANNUAL = "annual", "Annual"
+    CUSTOM = "custom", "Custom"
 
 
 class SubscriptionTier(BaseModel):
@@ -217,16 +222,16 @@ class OrganizationSubscription(BaseModel):
         db_index=True,
     )
     billing_method = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=BillingMethodChoices.choices,
         default=BillingMethodChoices.CARD,
-        help_text="How this organization pays (card, invoice, wire, marketplace).",
+        help_text="How this organization pays (card, invoice, wire, Mercury bank transfer, marketplace).",
     )
     billing_interval = models.CharField(
-        max_length=10,
+        max_length=20,
         choices=BillingIntervalChoices.choices,
         default=BillingIntervalChoices.MONTHLY,
-        help_text="Billing cycle for add-on subscriptions (monthly or annual).",
+        help_text="Billing cycle for subscriptions (monthly, quarterly, semi-annual, annual, custom).",
     )
     stripe_subscription_id = models.CharField(
         max_length=100,
@@ -337,7 +342,7 @@ class OrganizationSubscription(BaseModel):
 
 # Canonical definitions live in tfc.constants.api_calls (OSS).
 # Re-exported here for backward compatibility within the ee module.
-from tfc.constants.api_calls import APICallTypeChoices  # noqa: F401
+from tfc.constants.api_calls import APICallTypeChoices  # noqa: E402, F401
 
 
 class APICallType(BaseModel):
@@ -445,7 +450,7 @@ class RateLimit(BaseModel):
         return f"{self.subscription_tier.name} - {self.api_call_type.name}: Rate Limits"
 
 
-from tfc.constants.api_calls import APICallStatusChoices  # noqa: F401
+from tfc.constants.api_calls import APICallStatusChoices  # noqa: E402, F401
 
 
 class OrganizationBilling(BaseModel):
@@ -1034,7 +1039,7 @@ class UsageBudget(BaseModel):
     threshold_value = models.DecimalField(
         max_digits=16,
         decimal_places=4,
-        help_text="In display units (credits, GB) or cents for total_spend.",
+        help_text="In display units (credits, GB) or US dollars for total_spend.",
     )
     action = models.CharField(
         max_length=20,

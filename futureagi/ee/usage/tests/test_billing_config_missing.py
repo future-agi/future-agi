@@ -27,10 +27,10 @@ class TestMissingBillingYaml:
 
     def test_missing_file_non_cloud_returns_empty_config(self):
         BillingConfig._instance = None
-        with (
-            _missing_path(),
-            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=False),
-            patch("ee.usage.deployment.DeploymentMode.get_mode", return_value="oss"),
+        with _missing_path(), patch(
+            "ee.usage.deployment.DeploymentMode.is_cloud", return_value=False
+        ), patch(
+            "ee.usage.deployment.DeploymentMode.get_mode", return_value="oss"
         ):
             config = BillingConfig.get()
 
@@ -43,11 +43,16 @@ class TestMissingBillingYaml:
         assert config.get_ai_cost_markup() == Decimal("1.0")
 
     def test_missing_file_non_cloud_metering_fails_open(self):
+        from unittest.mock import MagicMock
+
         BillingConfig._instance = None
+        fake_redis = MagicMock()
+        fake_redis.get.return_value = None
         with (
             _missing_path(),
             patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=False),
             patch("ee.usage.deployment.DeploymentMode.get_mode", return_value="ee"),
+            patch("ee.usage.services.metering.get_redis", return_value=fake_redis),
         ):
             from ee.usage.services.metering import check_usage
 
@@ -57,9 +62,8 @@ class TestMissingBillingYaml:
 
     def test_missing_file_on_cloud_raises(self):
         BillingConfig._instance = None
-        with (
-            _missing_path(),
-            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+        with _missing_path(), patch(
+            "ee.usage.deployment.DeploymentMode.is_cloud", return_value=True
         ):
             with pytest.raises(BillingConfigError, match="not found"):
                 BillingConfig.get()

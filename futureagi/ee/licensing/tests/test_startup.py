@@ -25,9 +25,10 @@ def test_startup_without_license_key_resets_missing_snapshot(settings):
 
 
 def test_startup_with_invalid_license_sets_invalid_snapshot(settings, monkeypatch):
+    from tfc.licensing.types import MISSING_LICENSE
+
     from ee.licensing import state
     from ee.licensing.startup import validate_on_startup
-    from tfc.licensing.types import MISSING_LICENSE
 
     state.set_snapshot(MISSING_LICENSE)
     settings.EE_LICENSE_KEY = "bad-license"
@@ -36,9 +37,7 @@ def test_startup_with_invalid_license_sets_invalid_snapshot(settings, monkeypatc
         validated_at=datetime.now(UTC),
     )
     monkeypatch.setattr("ee.licensing.keyring.load_keyring_from_settings", lambda: None)
-    monkeypatch.setattr(
-        "ee.licensing.validator.validate", lambda license_key: invalid_snapshot
-    )
+    monkeypatch.setattr("ee.licensing.validator.validate", lambda license_key: invalid_snapshot)
 
     validate_on_startup()
 

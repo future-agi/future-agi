@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import jwt
@@ -17,9 +16,10 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.test import override_settings
+from tfc.licensing.types import LicenseState, LicenseType
+
 from ee.licensing import keyring, validator
 from ee.licensing.keyring import PublicKeyEntry
-from tfc.licensing.types import LicenseState, LicenseType
 
 
 @pytest.fixture(autouse=True)
@@ -500,9 +500,9 @@ class TestSelfSignedLicenseRejected:
                 )
                 result = validator.validate(forged)
 
-        assert result.state == LicenseState.INVALID, (
-            "self-signed license validated against a self-provided env kid"
-        )
+        assert (
+            result.state == LicenseState.INVALID
+        ), "self-signed license validated against a self-provided env kid"
 
     def test_default_kid_env_key_rejected_when_bundled_present(self):
         # EE_LICENSE_PUBLIC_KEY claims the "default" kid — also must not enter
