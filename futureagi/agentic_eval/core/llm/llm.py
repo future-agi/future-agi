@@ -2303,10 +2303,10 @@ class LLM:
                             "Base64 string decoded but no common audio signature identified"
                         )
                         return candidate_bytes
-                except Exception:
+                except (ValueError, TypeError) as exc:
                     raise ValueError(
                         "Audio input is not a valid file path, URL, or Base64 encoded audio string"
-                    )
+                    ) from exc
 
         elif isinstance(audio_input, bytes):
             logger.info("Processing raw audio bytes")
