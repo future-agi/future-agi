@@ -174,18 +174,22 @@ def _get_request_workspace_id(request):
 BOUND_KEY_OTHER_WORKSPACE = "This API key can act only in its own workspace."
 
 
-def _is_workspace_bound_key(request) -> bool:
-    """Whether the request authenticated with a workspace-bound API key.
+def is_workspace_bound_org_key(org_api_key) -> bool:
+    """Whether ``org_api_key`` acts only in the workspace it carries.
 
     The organization's system key acts for the whole organization and is not
-    treated as bound.
+    treated as bound, whatever workspace id it holds.
     """
-    org_api_key = getattr(request, "org_api_key", None)
     return (
         org_api_key is not None
         and org_api_key.workspace_id is not None
         and org_api_key.type != "system"
     )
+
+
+def _is_workspace_bound_key(request) -> bool:
+    """Whether the request authenticated with a workspace-bound API key."""
+    return is_workspace_bound_org_key(getattr(request, "org_api_key", None))
 
 
 def bound_key_names_other_workspace(request, workspace_id) -> bool:

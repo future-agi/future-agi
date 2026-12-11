@@ -1326,4 +1326,32 @@ describe("LaunchFixDialog", () => {
       ]);
     });
   });
+
+  it("explains failed scenarios without a failing sub-goal when excluded_without_sub_goal_count > 0", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    pinOptions({ ...base, excluded_without_sub_goal_count: 0 });
+    const { unmount } = renderDialog();
+    await screen.findByRole("button", { name: "Run Epoch" });
+    expect(
+      screen.queryByTestId("epoch-excluded-without-subgoal-note"),
+    ).toBeNull();
+    unmount();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 1 });
+    const { unmount: unmountOne } = renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "1 failed scenario has no failing sub-goal and can't be targeted by Epoch.",
+    );
+    unmountOne();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 2 });
+    renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "2 failed scenarios have no failing sub-goal and can't be targeted by Epoch.",
+    );
+  });
 });

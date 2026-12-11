@@ -54,7 +54,13 @@ from simulate.models.harness_versioning import (
 from simulate.pydantic_schemas.agent_fix import (
     EngineReport,
     FixRequest,
+    LaunchDefaults,
+    LaunchEnvironment,
+    LaunchLimits,
+    LaunchOptions,
     LaunchScenario,
+    LaunchSourceRun,
+    LaunchSuggested,
     Surface,
 )
 from simulate.selectors import agent_fix as fix_selectors
@@ -69,6 +75,7 @@ from simulate.selectors.agent_fix import (
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
     attempts_used,
+    hidden_launch_options,
     outside_attempt_request,
     readable_cases,
 )
@@ -2746,6 +2753,70 @@ class TestNoHeldBackCaseInAnyRead:
         options = reads["launch-options"].json()
         assert [one["key"] for one in options["scenarios"]] == [SEEN]
         assert options["suggested"]["target_scenario_keys"] == [SEEN]
+
+    def test_hidden_launch_options_recomputes_excluded_without_sub_goal_count(self):
+        options = LaunchOptions(
+            source_run=LaunchSourceRun(
+                id="run-1", number=1, state="completed", finished_at=None
+            ),
+            environment=LaunchEnvironment(id="env-1", name="Support", version=1),
+            agent=None,
+            scenarios=[
+                LaunchScenario(
+                    key="seen-eval-fail",
+                    name="Seen eval fail",
+                    passed=False,
+                    failing_sub_goals=[],
+                ),
+                LaunchScenario(
+                    key="held-eval-fail",
+                    name="Held eval fail",
+                    passed=False,
+                    failing_sub_goals=[],
+                ),
+                LaunchScenario(
+                    key="seen-subgoal-fail",
+                    name="Seen subgoal fail",
+                    passed=False,
+                    failing_sub_goals=["refunded"],
+                ),
+            ],
+            suggested=LaunchSuggested(
+                target_scenario_keys=["seen-subgoal-fail"],
+                protected_scenario_keys=[],
+            ),
+            surfaces=[],
+            defaults=LaunchDefaults(
+                surfaces=["prompt"],
+                budget_credits=100,
+                max_minutes=30,
+                allowed_models=[],
+                agent_cost_metered=False,
+                agent_calls_unmeasured=False,
+                reply_latency_margin_pct=0,
+                cost_margin_pct=0,
+            ),
+            limits=LaunchLimits(
+                budget_credits_max=1000,
+                max_minutes_max=120,
+                scenarios_min=1,
+                cases_min=1,
+                variations_per_case=3,
+                verified_cases_min=1,
+                scenarios_max=50,
+            ),
+            held_back_scenario_keys=["held-eval-fail"],
+            ship=None,
+            excluded_without_sub_goal_count=2,
+        )
+
+        hidden = hidden_launch_options(options, {"held-eval-fail"})
+
+        assert [one.key for one in hidden.scenarios] == [
+            "seen-eval-fail",
+            "seen-subgoal-fail",
+        ]
+        assert hidden.excluded_without_sub_goal_count == 1
 
     def test_a_coding_agent_key_reads_its_loop_without_a_held_back_case(
         self, coding_client, held_everywhere

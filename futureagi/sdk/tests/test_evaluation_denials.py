@@ -156,7 +156,9 @@ def test_background_runner_preserves_denial_ledger(
             )
     if kind == "internal":
         assert ledger.status == "error"
-        logger.exception.assert_called()
+        events = [c.args[0] for c in logger.error.call_args_list]
+        assert "evaluation_run_failed" in events
+        logger.exception.assert_not_called()
     else:
         assert ledger.status == "rate_limited"
         ledger.save.assert_not_called()

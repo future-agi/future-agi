@@ -493,7 +493,7 @@ export function endingText(fix) {
     if (ranVariations(fix)) {
       return fix.failure?.message
         ? sentence(fix.failure.message)
-        : "Variations were written and checked on the current version, but fewer than 12 scenarios failed. Pick more failing scenarios and run a new epoch.";
+        : "The epoch wrote variations and still found too few failing scenarios to fix. Add more failing scenarios to the environment or run again.";
     }
     return "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.";
   }
@@ -1192,9 +1192,10 @@ const keptVariations = (fix) =>
 
 export const ranVariations = (fix) =>
   Boolean(
-    fix?.check_runs?.some((r) => r.label === "variations") ||
+    fix?.failure?.code === "fix_variations_none" ||
+      fix?.check_runs?.some((r) => r.label === "variations") ||
       keptVariations(fix) > 0 ||
-      /wrote \d+ variation/.test(fix?.failure?.message || ""),
+      /wrote (?:no usable|\d+) variation/i.test(fix?.failure?.message || ""),
   );
 
 export function checkRunHref(fix, label) {

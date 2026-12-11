@@ -194,6 +194,220 @@ def test_oversized_notes_keep_the_service_error_code(
     assert_contract(response)
 
 
+@cache
+def live_push_contract():
+    """The publish operation as the generator documents it from current code.
+
+    The committed swagger.json is regenerated separately; this pins the
+    response shapes before regeneration so the artifact can be checked against it.
+    """
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views import skills_hub as views
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Skills push", default_version="v1"),
+        patterns=[path("model-hub/skills/publish/", views.SkillPushView.as_view())],
+    ).get_schema(request=None, public=True)
+    return json.loads(json.dumps(schema))
+
+
+def assert_live_push_contract(response):
+    contract = live_push_contract()
+    # The generator moves the common route prefix into basePath.
+    (item,) = contract["paths"].values()
+    operation = item["post"]
+    schema = operation["responses"][str(response.status_code)]["schema"]
+    Draft7Validator(
+        json_schema({**schema, "definitions": contract["definitions"]})
+    ).validate(json.loads(response.content))
+    return response.json()
+
+
+def live_outer_shape(name):
+    """A Swagger 2 union's closed outer object, x-anyOf aside.
+
+    json_schema() validates only the x-anyOf alternatives when they are present,
+    so the closed optional properties are checked on their own.
+    """
+    definitions = live_push_contract()["definitions"]
+    union = definitions[name]
+    outer = {key: value for key, value in union.items() if key != "x-anyOf"}
+    return Draft7Validator(json_schema({**outer, "definitions": definitions}))
+
+
+def assert_live_unprocessable_outer_shape(response):
+    """The Swagger 2 outer 422 detail object, x-anyOf aside, also fits the body."""
+    live_outer_shape("SkillsHubUnprocessableDetail").validate(
+        json.loads(response.content)["detail"]
+    )
+
+
+def assert_live_push_outcome_outer_shape(body):
+    """The Swagger 2 outer 200 result object, x-anyOf aside, also fits the body."""
+    live_outer_shape("SkillsHubPushOutcome").validate(body["result"])
+
+
+def test_push_dry_run_conflict_and_refusal_bodies_match_the_live_contract(
+    client, make_skill_files
+):
+    from model_hub.models.skills_hub import HubSkillVersion
+    from model_hub.models.skills_hub_v12 import HubSkillContextQuarantine
+
+    def post(body):
+        return client.post(BASE + "publish/", body, format="json")
+
+    files = make_skill_files()
+    dry = assert_live_push_contract(post({"files": files, "dry_run": True}))
+    assert dry["result"]["dry_run"] is True
+    assert_live_push_outcome_outer_shape(dry)
+    created = assert_live_push_contract(post({"files": files}))["result"]
+    head = created["version"]
+    unchanged = assert_live_push_contract(post({"files": files}))  # 200 unchanged
+    assert unchanged["result"]["unchanged"] is True
+    assert_live_push_outcome_outer_shape(unchanged)
+    assert_live_push_outcome_outer_shape(
+        assert_live_push_contract(post({"files": files, "dry_run": True}))
+    )
+    # The outer object is closed: an undocumented field does not fit it.
+    outcome = live_outer_shape("SkillsHubPushOutcome")
+    for result in (dry["result"], unchanged["result"]):
+        assert not outcome.is_valid({**result, "undocumented": True})
+    changed = make_skill_files(body="A changed instruction.")
+    stale = post({"files": changed, "expected_head_version": 2})
+    assert stale.status_code == 409 and stale.data["code"] == "stale_base"
+    assert_live_push_contract(stale)
+    labelled = assert_live_push_contract(
+        post(
+            {
+                "files": changed,
+                "labels": ["production"],
+                "expected_release_revision": created["release_revision"],
+            }
+        )
+    )["result"]
+    conflict = post(
+        {
+            "files": make_skill_files(body="A stale edit."),
+            "labels": ["production"],
+            "expected_release_revision": created["release_revision"],
+            "expected_head_version": head["number"],
+            "expected_head_digest": head["digest"],
+        }
+    )
+    assert conflict.status_code == 409 and conflict.data["code"] == "release_conflict"
+    assert conflict.data["detail"]["latest_version"] == labelled["version"]["number"]
+    assert_live_push_contract(conflict)
+    checks_failed = post({"files": [], "dry_run": True})
+    assert checks_failed.status_code == 422
+    assert_live_push_contract(checks_failed)
+    assert_live_unprocessable_outer_shape(checks_failed)
+    version = HubSkillVersion.objects.select_related("skill").get(
+        pk=labelled["version"]["id"]
+    )
+    HubSkillContextQuarantine.objects.create(
+        organization_id=version.skill.organization_id,
+        workspace_id=version.skill.workspace_id,
+        version=version,
+        revision=1,
+        active=True,
+        reason="Synthetic safety control",
+    )
+    for dry_run in (True, False):
+        refused = post({"files": changed, "dry_run": dry_run})
+        assert refused.status_code == 422, refused.data
+        assert refused.data["code"] == "context_quarantined"
+        assert_live_push_contract(refused)
+        assert_live_unprocessable_outer_shape(refused)
+    quarantined_dry = assert_live_push_contract(
+        post({"files": make_skill_files(body="A replacement."), "dry_run": True})
+    )
+    assert quarantined_dry["result"]["changes"] is None
+    assert_live_push_outcome_outer_shape(quarantined_dry)
+
+
+def test_push_outcome_runtime_validation_checks_the_actual_result(
+    client, make_skill_files
+):
+    """The declared 200 serializer validates real results, not its outer fields.
+
+    Its optional outer fields only document the Swagger 2 shape. Runtime
+    response checks run only in DEBUG or strict mode, so the declared
+    serializer is exercised directly in strict mode.
+    """
+    from rest_framework.exceptions import ValidationError
+    from rest_framework.response import Response
+
+    from model_hub.serializers import skills_hub as s
+    from tfc.utils.api_contracts import _validate_response
+
+    declared = s.envelope(s.PushOutcome)  # The 200 the push view declares.
+
+    def check(body):
+        _validate_response("post", declared, Response(body), strict=True)
+
+    def post(body, status):
+        response = client.post(BASE + "publish/", body, format="json")
+        assert response.status_code == status, response.data
+        return response.json()
+
+    files = make_skill_files()
+    preview = post({"files": files, "dry_run": True}, 200)
+    post({"files": files}, 201)
+    unchanged = post({"files": files}, 200)
+    assert preview["result"]["dry_run"] is True and unchanged["result"]["unchanged"]
+    check(preview)
+    check(unchanged)
+    for invalid in (
+        {},
+        {"dry_run": True},
+        {k: v for k, v in preview["result"].items() if k != "candidate_digest"},
+        {**preview["result"], "action": "rename"},
+        {k: v for k, v in unchanged["result"].items() if k != "version"},
+        # Fits the optional outer union, but is neither complete variant.
+        {**preview["result"], "dry_run": False},
+        {"dry_run": False, "unchanged": True},
+        # The former placeholder field names are not a valid result either.
+        {"unchanged_push": unchanged["result"]},
+        {"dry_run_preview": preview["result"]},
+    ):
+        with pytest.raises(ValidationError):
+            check({"status": True, "result": invalid})
+
+
+def test_unprocessable_runtime_validation_takes_a_full_result_or_empty_only(client):
+    """The declared 422 serializer still checks the actual detail.
+
+    Its optional outer fields only document the Swagger 2 shape: a partial
+    check result, an unknown field or a non-object detail is still rejected.
+    """
+    from model_hub.serializers import skills_hub as s
+
+    failed = client.post(
+        BASE + "publish/", {"files": [], "dry_run": True}, format="json"
+    )
+    assert failed.status_code == 422 and failed.data["code"] == "checks_failed"
+    body = failed.json()
+    full = body["detail"]
+
+    def valid(detail):
+        return s.SkillsUnprocessableError(data={**body, "detail": detail}).is_valid()
+
+    assert valid(full)
+    assert valid({})
+    for invalid in (
+        {"items": []},
+        {k: v for k, v in full.items() if k != "summary"},
+        {**full, "undocumented": True},
+        [],
+        "Checks failed.",
+        None,
+    ):
+        assert not valid(invalid), invalid
+
+
 def test_generated_error_union_validates_structured_details_without_broad_fallback():
     contract = swagger_contract()
     validator = Draft7Validator(

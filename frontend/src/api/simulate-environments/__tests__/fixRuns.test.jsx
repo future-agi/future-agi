@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { renderHook, waitFor } from "@testing-library/react";
 import {
@@ -41,8 +41,12 @@ const {
   WORKSPACE_FIX_RUNS_KEY,
   fixRunsKey,
   FIX_RUNS_PAGE_SIZE,
+  useFixRun,
+  fixRunKey,
   fixPollInterval,
   FIX_POLL_MS,
+  FIX_POLL_FALLBACK_MS,
+  FIX_POLL_DISCONNECTED_MS,
   fixErrorOf,
   collectAllCalls,
   checkRunsForScenarios,
@@ -342,11 +346,16 @@ describe("fix-run list", () => {
     expect(result.current.count).toBe(0);
   });
 
-  it("polls only while the fix is live", () => {
-    ["queued", "running", "stopping"].forEach((state) =>
-      expect(fixPollInterval({ state })).toBe(FIX_POLL_MS),
-    );
-    expect(FIX_POLL_MS).toBe(5000);
+  it("polls only while the fix is live and backs off when WS is connected", () => {
+    expect(FIX_POLL_DISCONNECTED_MS).toBe(15000);
+    expect(FIX_POLL_FALLBACK_MS).toBe(60000);
+    expect(FIX_POLL_MS).toBe(FIX_POLL_FALLBACK_MS);
+    ["queued", "running", "stopping"].forEach((state) => {
+      expect(fixPollInterval({ state })).toBe(FIX_POLL_DISCONNECTED_MS);
+      expect(fixPollInterval({ state }, { socketConnected: true })).toBe(
+        FIX_POLL_FALLBACK_MS,
+      );
+    });
     [
       "ready",
       "no_improvement",
@@ -354,13 +363,22 @@ describe("fix-run list", () => {
       "out_of_budget",
       "stopped",
       "failed",
-    ].forEach((state) => expect(fixPollInterval({ state })).toBe(false));
+    ].forEach((state) => {
+      expect(fixPollInterval({ state })).toBe(false);
+      expect(fixPollInterval({ state }, { socketConnected: true })).toBe(false);
+    });
   });
 
   it("polls a finished fix while its winner's evals are grading", () => {
     expect(fixPollInterval({ state: "ready", eval_grading: "pending" })).toBe(
-      FIX_POLL_MS,
+      FIX_POLL_DISCONNECTED_MS,
     );
+    expect(
+      fixPollInterval(
+        { state: "ready", eval_grading: "pending" },
+        { socketConnected: true },
+      ),
+    ).toBe(FIX_POLL_FALLBACK_MS);
     ["done", "incomplete", "none"].forEach((grading) =>
       expect(fixPollInterval({ state: "ready", eval_grading: grading })).toBe(
         false,
@@ -446,6 +464,84 @@ describe("fixErrorOf", () => {
       offerPatch: false,
     });
   });
+
+  it("falls back to usage or entitlement when 402 error is human prose", () => {
+    expect(
+      fixErrorOf({
+        statusCode: 402,
+        error: "Insufficient credits to run this epoch.",
+        message: "Insufficient credits to run this epoch.",
+      }),
+    ).toEqual({
+      code: "usage",
+      message: "Insufficient credits to run this epoch.",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        statusCode: 402,
+        upgrade_required: true,
+        error: "Run Epoch is not included on your current plan.",
+        message: "Run Epoch is not included on your current plan.",
+      }),
+    ).toEqual({
+      code: "entitlement",
+      message: "Run Epoch is not included on your current plan.",
+      offerPatch: false,
+    });
+  });
+
+  it("preserves specific 402 and 429 quota and rate-limit error codes", () => {
+    expect(
+      fixErrorOf({
+        statusCode: 402,
+        error: "fix_org_monthly_quota_exceeded",
+        upgrade_required: true,
+        message: "Your plan includes 3 epochs per month (3 used).",
+      }),
+    ).toEqual({
+      code: "fix_org_monthly_quota_exceeded",
+      message: "Your plan includes 3 epochs per month (3 used).",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        response: {
+          status: 402,
+          data: {
+            error: "fix_org_spend_cap_exceeded",
+            message: "Spend cap exceeded.",
+          },
+        },
+      }),
+    ).toEqual({
+      code: "fix_org_spend_cap_exceeded",
+      message: "Spend cap exceeded.",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        statusCode: 429,
+        error: "fix_org_queue_limit_exceeded",
+        message: "Too many queued epochs.",
+      }),
+    ).toEqual({
+      code: "fix_org_queue_limit_exceeded",
+      message: "Too many queued epochs.",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        statusCode: 429,
+        error: "fix_start_rate_limited",
+        message: "Too many epochs started this hour (3/hr).",
+      }),
+    ).toEqual({
+      code: "fix_start_rate_limited",
+      message: "Too many epochs started this hour (3/hr).",
+      offerPatch: false,
+    });
+  });
 });
 
 describe("Scenarios tab data", () => {
@@ -470,5 +566,289 @@ describe("Scenarios tab data", () => {
     }));
     expect(await collectAllCalls(fetchPage, 200)).toHaveLength(437);
     expect(fetchPage).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Epoch WebSocket integration", () => {
+  class FakeSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    static instances = [];
+
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = FakeSocket.CONNECTING;
+      this.onopen = null;
+      this.onmessage = null;
+      this.onerror = null;
+      this.onclose = null;
+      FakeSocket.instances.push(this);
+    }
+
+    send() {}
+
+    close() {
+      this.readyState = FakeSocket.CLOSED;
+    }
+
+    open() {
+      this.readyState = FakeSocket.OPEN;
+      this.onopen?.({});
+    }
+
+    emitMessage(payload) {
+      this.onmessage?.({ data: JSON.stringify(payload) });
+    }
+
+    emitClose(code) {
+      this.readyState = FakeSocket.CLOSED;
+      this.onclose?.({ code });
+    }
+  }
+
+  let originalWebSocket;
+
+  beforeEach(() => {
+    axios.get.mockClear();
+    resetFixRunFixtures();
+    capability.allowed = true;
+    originalWebSocket = globalThis.WebSocket;
+    globalThis.WebSocket = FakeSocket;
+    FakeSocket.instances = [];
+    localStorage.setItem("accessToken", "ws-test-token");
+  });
+
+  afterEach(async () => {
+    const { __resetEpochSocketForTests } = await import(
+      "src/hooks/useEpochSocket"
+    );
+    __resetEpochSocketForTests();
+    globalThis.WebSocket = originalWebSocket;
+    localStorage.clear();
+    vi.useRealTimers();
+  });
+
+  it("drops poll cadence from 15s to 60s when socket connects and invalidates on epoch_update and reconnect", async () => {
+    const { act } = await import("@testing-library/react");
+    vi.useFakeTimers();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useFixRun("fix-search"), {
+      wrapper: Wrapper,
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(result.current.fix?.state).toBe("running");
+    expect(FakeSocket.instances).toHaveLength(1);
+
+    // While disconnected, polling runs every 15s
+    const callsDisconnected = axios.get.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_100);
+    });
+    expect(axios.get.mock.calls.length).toBeGreaterThan(callsDisconnected);
+
+    // Once WS connects, polling backs off to 60s
+    const ws = FakeSocket.instances[0];
+    act(() => ws.open());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    const callsBefore = axios.get.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(axios.get.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40_500);
+    });
+    expect(axios.get.mock.calls.length).toBeGreaterThan(callsBefore);
+
+    // Unrelated fix_run_id does not invalidate
+    invalidateSpy.mockClear();
+    act(() => {
+      ws.emitMessage({
+        type: "epoch_update",
+        data: {
+          event: "stage_changed",
+          fix_run_id: "other-fix",
+          environment_id: "env-1",
+          workspace_id: null,
+          state: "running",
+          stage: "diagnose",
+          step: "diagnose",
+        },
+      });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    // Matching fix_run_id invalidates fixRunKey
+    act(() => {
+      ws.emitMessage({
+        type: "epoch_update",
+        data: {
+          event: "stage_changed",
+          fix_run_id: "fix-search",
+          environment_id: "env-1",
+          workspace_id: null,
+          state: "running",
+          stage: "diagnose",
+          step: "diagnose",
+        },
+      });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: fixRunKey("fix-search"),
+    });
+
+    // Transient disconnect + reconnect triggers one catch-up invalidation
+    invalidateSpy.mockClear();
+    act(() => ws.emitClose(1006));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(FakeSocket.instances).toHaveLength(2);
+    act(() => FakeSocket.instances[1].open());
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: fixRunKey("fix-search"),
+    });
+  });
+
+  it("invalidates queued fix on epoch_queue_changed after jitter", async () => {
+    const { act } = await import("@testing-library/react");
+    vi.useFakeTimers();
+    updateFixtureFixRun("fix-search", (f) => ({ ...f, state: "queued" }));
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useFixRun("fix-search"), {
+      wrapper: Wrapper,
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(result.current.fix?.state).toBe("queued");
+    expect(FakeSocket.instances).toHaveLength(1);
+
+    const ws = FakeSocket.instances[0];
+    act(() => ws.open());
+    invalidateSpy.mockClear();
+
+    act(() => {
+      ws.emitMessage({
+        type: "epoch_queue_changed",
+        data: { affected_fix_run_ids: ["fix-search"] },
+      });
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: fixRunKey("fix-search"),
+    });
+  });
+
+  it("debounces list refresh in useWorkspaceFixRuns and drops poll cadence to 60s", async () => {
+    const { act } = await import("@testing-library/react");
+    vi.useFakeTimers();
+    updateFixtureFixRun("fix-search", (f) => ({ ...f, state: "running" }));
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(
+      () => useWorkspaceFixRuns({ page: 0, states: [] }),
+      { wrapper: Wrapper },
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(result.current.fixes.length).toBeGreaterThan(0);
+    expect(FakeSocket.instances).toHaveLength(1);
+
+    const ws = FakeSocket.instances[0];
+    act(() => ws.open());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    const callsBefore = axios.get.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(axios.get.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40_500);
+    });
+    expect(axios.get.mock.calls.length).toBeGreaterThan(callsBefore);
+
+    invalidateSpy.mockClear();
+    act(() => {
+      ws.emitMessage({
+        type: "epoch_update",
+        data: {
+          event: "stage_changed",
+          fix_run_id: "fix-search",
+          environment_id: "env-1",
+          workspace_id: null,
+          state: "running",
+          stage: "diagnose",
+          step: "diagnose",
+        },
+      });
+      ws.emitMessage({
+        type: "epoch_update",
+        data: {
+          event: "stage_changed",
+          fix_run_id: "fix-search",
+          environment_id: "env-1",
+          workspace_id: null,
+          state: "running",
+          stage: "fix",
+          step: "fix",
+        },
+      });
+    });
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(450);
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: WORKSPACE_FIX_RUNS_KEY,
+    });
   });
 });
