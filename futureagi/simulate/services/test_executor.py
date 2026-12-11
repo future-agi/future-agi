@@ -3230,46 +3230,54 @@ class TestExecutor:
             transcript_data = transcript_object.get("transcripts")
 
             if transcript_data:
-                # Delete existing transcripts to avoid duplicates
-                CallTranscript.all_objects.filter(
-                    call_execution=call_execution
-                ).delete()
+                # Delete and recreate in one transaction so a concurrent
+                # reader sees the old transcript or the complete new one.
+                with transaction.atomic():
+                    # Delete existing transcripts to avoid duplicates
+                    CallTranscript.all_objects.filter(
+                        call_execution=call_execution
+                    ).delete()
 
-                # Store new transcripts
-                for item in transcript_data:
-                    try:
-                        # Use the actual timing data from Vapi
-                        start_time_ms = item.get("start_time_ms", 0)
-                        end_time_ms = item.get("end_time_ms", 0)
+                    # Store new transcripts
+                    for item in transcript_data:
+                        try:
+                            # Use the actual timing data from Vapi
+                            start_time_ms = item.get("start_time_ms", 0)
+                            end_time_ms = item.get("end_time_ms", 0)
 
-                        # Map speaker role to our choices
-                        speaker_role = item.get("speaker_role", "unknown")
-                        if speaker_role == "user":
-                            speaker_role = CallTranscript.SpeakerRole.USER
-                        elif speaker_role == "bot":
-                            speaker_role = CallTranscript.SpeakerRole.ASSISTANT
-                        elif speaker_role == "system":
-                            speaker_role = CallTranscript.SpeakerRole.SYSTEM
-                        elif speaker_role == "tool_calls":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
-                        elif speaker_role == "tool_call_result":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALL_RESULT
-                        else:
-                            speaker_role = CallTranscript.SpeakerRole.UNKNOWN
+                            # Map speaker role to our choices
+                            speaker_role = item.get("speaker_role", "unknown")
+                            if speaker_role == "user":
+                                speaker_role = CallTranscript.SpeakerRole.USER
+                            elif speaker_role == "bot":
+                                speaker_role = CallTranscript.SpeakerRole.ASSISTANT
+                            elif speaker_role == "system":
+                                speaker_role = CallTranscript.SpeakerRole.SYSTEM
+                            elif speaker_role == "tool_calls":
+                                speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
+                            elif speaker_role == "tool_call_result":
+                                speaker_role = (
+                                    CallTranscript.SpeakerRole.TOOL_CALL_RESULT
+                                )
+                            else:
+                                speaker_role = CallTranscript.SpeakerRole.UNKNOWN
 
-                        CallTranscript.objects.create(
-                            call_execution=call_execution,
-                            speaker_role=speaker_role,
-                            content=item.get("content", ""),
-                            start_time_ms=start_time_ms,
-                            end_time_ms=end_time_ms,
-                            confidence_score=item.get("confidence_score", 1.0),
-                        )
-                    except Exception as e:
-                        logger.error(f"Error creating transcript record: {str(e)}")
-                        traceback.print_exc()
+                            # Savepoint: a failed row must not abort the
+                            # outer transaction.
+                            with transaction.atomic():
+                                CallTranscript.objects.create(
+                                    call_execution=call_execution,
+                                    speaker_role=speaker_role,
+                                    content=item.get("content", ""),
+                                    start_time_ms=start_time_ms,
+                                    end_time_ms=end_time_ms,
+                                    confidence_score=item.get("confidence_score", 1.0),
+                                )
+                        except Exception as e:  # noqa: BLE001 - row skipped
+                            logger.error(f"Error creating transcript record: {str(e)}")
+                            traceback.print_exc()
 
-                # Perform branch analysis
+                # Perform branch analysis on the committed transcript
                 analyzer = BranchDeviationAnalyzer()
                 analysis = analyzer.analyze_call_execution_branch(call_execution)
 

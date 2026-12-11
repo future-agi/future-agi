@@ -132,6 +132,8 @@ from model_hub.services.bulk_selection import (
 )
 from model_hub.utils.annotation_queue_helpers import (
     CollectorSourceCache,
+    SourceRecordingGate,
+    SourceRecordingsUnavailable,
     assign_items_to_all_annotators,
     auto_assign_items,
     calculate_agreement,
@@ -1779,12 +1781,18 @@ def _serialize_score_for_export(score):
     }
 
 
-def _serialize_item_review(item):
+def _serialize_item_review(item, recording_gate=None):
+    """The review of ``item`` as an export writes it; with ``recording_gate``,
+    its notes (free text that may quote the item's content) are served as the
+    item's content is (``SourceRecordingGate.served_text``)."""
     reviewer = getattr(item, "reviewed_by", None)
+    notes = item.review_notes
+    if recording_gate is not None:
+        notes = recording_gate.served_text(item, notes)
     return {
         "requires_review": bool(getattr(item.queue, "requires_review", False)),
         "status": item.review_status,
-        "notes": item.review_notes,
+        "notes": notes,
         "reviewed_at": item.reviewed_at.isoformat() if item.reviewed_at else None,
         "reviewed_by_id": str(item.reviewed_by_id) if item.reviewed_by_id else None,
         "reviewed_by_name": reviewer.name if reviewer else None,
@@ -2293,7 +2301,9 @@ def _base_export_field_defs():
     ]
 
 
-def _build_annotation_queue_export_fields(queue, sample_items=None):
+def _build_annotation_queue_export_fields(
+    queue, sample_items=None, recording_gate=None
+):
     fields = []
     used_columns = set()
 
@@ -2441,8 +2451,20 @@ def _build_annotation_queue_export_fields(queue, sample_items=None):
         "customer_latency_metrics",
     )
     ch_cache = CollectorSourceCache.for_items(sample_items)
+    # The samples only name the attribute paths: an item whose recording verdict
+    # is not reached is read withheld, so the field list is still built.
+    if recording_gate is None:
+        recording_gate = SourceRecordingGate(unavailable="withhold")
+        # The samples' traces are read once for the samples, not per sample.
+        recording_gate.prime(sample_items, ch_cache)
     sample_contents = [
-        (item, resolve_source_content(item, ch_cache=ch_cache)) for item in sample_items
+        (
+            item,
+            resolve_source_content(
+                item, ch_cache=ch_cache, recording_gate=recording_gate
+            ),
+        )
+        for item in sample_items
     ]
     source_types = {
         content.get("type") or item.source_type
@@ -2540,21 +2562,32 @@ def _build_annotation_queue_export_fields(queue, sample_items=None):
     }
 
 
-def _infer_attribute_field_data_type(field_id, sample_items, ch_cache=None):
+def _infer_attribute_field_data_type(
+    field_id, sample_items, ch_cache=None, recording_gate=None
+):
     source_type, path = _parse_attribute_field_id(field_id)
     if not path:
         return DataTypeChoices.TEXT.value
 
+    if recording_gate is None:
+        recording_gate = SourceRecordingGate(unavailable="withhold")
     for item in sample_items or []:
         if source_type and item.source_type != source_type:
             continue
-        value = _nested_get(resolve_source_content(item, ch_cache=ch_cache), path)
+        value = _nested_get(
+            resolve_source_content(
+                item, ch_cache=ch_cache, recording_gate=recording_gate
+            ),
+            path,
+        )
         if value not in (None, ""):
             return _infer_dataset_type(value)
     return DataTypeChoices.TEXT.value
 
 
-def _custom_attribute_export_field(field_id, sample_items=None, ch_cache=None):
+def _custom_attribute_export_field(
+    field_id, sample_items=None, ch_cache=None, recording_gate=None
+):
     if not field_id.startswith("attr:"):
         return None
     source_type, path = _parse_attribute_field_id(field_id)
@@ -2564,7 +2597,9 @@ def _custom_attribute_export_field(field_id, sample_items=None, ch_cache=None):
         field_id,
         path.replace("_", " "),
         path,
-        _infer_attribute_field_data_type(field_id, sample_items, ch_cache=ch_cache),
+        _infer_attribute_field_data_type(
+            field_id, sample_items, ch_cache=ch_cache, recording_gate=recording_gate
+        ),
         f"From {_source_export_label(source_type)}" if source_type else "Attributes",
         False,
         path=path,
@@ -2603,6 +2638,8 @@ def _resolve_export_field_value(item, content, runtime, mapping):
         return content.get("duration_seconds")
     if field_id == "item_notes":
         return runtime["item_notes"]
+    if field_id == "review_notes":
+        return runtime["review_notes"]
     if field_id == "queue_requires_review":
         return bool(getattr(item.queue, "requires_review", False))
     if field_id == "review_status":
@@ -2617,8 +2654,6 @@ def _resolve_export_field_value(item, content, runtime, mapping):
         return str(item.reviewed_by_id) if item.reviewed_by_id else ""
     if field_id == "reviewed_at":
         return item.reviewed_at
-    if field_id == "review_notes":
-        return item.review_notes or ""
     if field_id == "annotation_metrics":
         return _annotation_metrics_for_scores(runtime["scores"])
     if field_id == "eval_metrics":
@@ -3598,6 +3633,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         responses={
             200: QueueExportAnnotationsResponseSerializer,
             413: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
             **ERROR_RESPONSES,
         },
     )
@@ -3652,17 +3688,36 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
         ch_source_cache = CollectorSourceCache.for_items(items_list)
         cell_cache = dataset_cells_by_row(items_list)
+        # The evidence of the traces the items name is read once, not per item.
+        recording_gate = SourceRecordingGate()
+        recording_gate.prime(items_list, ch_source_cache)
 
         result = []
         for item in items_list:
-            content = resolve_source_content(
-                item, ch_cache=ch_source_cache, cell_cache=cell_cache
+            try:
+                content = resolve_source_content(
+                    item,
+                    ch_cache=ch_source_cache,
+                    cell_cache=cell_cache,
+                    recording_gate=recording_gate,
+                )
+            except SourceRecordingsUnavailable:
+                # No recording verdict was reached for an item's span or trace:
+                # the export is unavailable, as the span export is, never
+                # served with that item's recordings.
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Export is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+            # The scores' notes and values, the item notes and the review notes
+            # quote what the annotator read, as eval text does: served as the
+            # item's content is.
+            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
+            annotations = [_serialize_score_for_export(score) for score in scores]
+            evals = recording_gate.evals(
+                item, _eval_metrics_export_value(eval_metrics_by_item.get(item.id, {}))
             )
-            annotations = [
-                _serialize_score_for_export(score)
-                for score in scores_by_item.get(item.id, [])
-            ]
-            evals = _eval_metrics_export_value(eval_metrics_by_item.get(item.id, {}))
             result.append(
                 {
                     "item_id": str(item.id),
@@ -3670,12 +3725,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "source_id": _source_id_for_queue_item(item),
                     "status": item.status,
                     "order": item.order,
-                    "review": _serialize_item_review(item),
-                    "item_notes": item_notes_by_id.get(item.id, ""),
-                    "annotations": annotations,
-                    "annotation_metrics": _annotation_metrics_for_scores(
-                        scores_by_item.get(item.id, [])
+                    "review": _serialize_item_review(item, recording_gate),
+                    "item_notes": recording_gate.served_text(
+                        item, item_notes_by_id.get(item.id, "")
                     ),
+                    "annotations": annotations,
+                    "annotation_metrics": _annotation_metrics_for_scores(scores),
                     "evals": evals,
                     "source": content,
                 }
@@ -3955,9 +4010,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         items_list = list(items_qs.order_by("order", "created_at"))
         ch_source_cache = CollectorSourceCache.for_items(items_list)
         cell_cache = dataset_cells_by_row(items_list)
+        # The dataset and its columns are written before the items are read, so
+        # an item whose recording verdict is not reached is exported withheld
+        # rather than stopping the export half way.
+        recording_gate = SourceRecordingGate(unavailable="withhold")
+        recording_gate.prime(items_list, ch_source_cache)
 
         export_field_defs = _build_annotation_queue_export_fields(
-            queue, sample_items=items_list[:100]
+            queue, sample_items=items_list[:100], recording_gate=recording_gate
         )
         fields_by_id = {field["id"]: field for field in export_field_defs["fields"]}
         requested_mapping = data.get("column_mapping") or []
@@ -3971,7 +4031,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 continue
             field_id = entry.get("field") or entry.get("id")
             field_def = fields_by_id.get(field_id) or _custom_attribute_export_field(
-                field_id or "", items_list[:100], ch_cache=ch_source_cache
+                field_id or "",
+                items_list[:100],
+                ch_cache=ch_source_cache,
+                recording_gate=recording_gate,
             )
             if not field_def:
                 continue
@@ -4061,9 +4124,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
         for i, item in enumerate(items_list):
             content = resolve_source_content(
-                item, ch_cache=ch_source_cache, cell_cache=cell_cache
+                item,
+                ch_cache=ch_source_cache,
+                cell_cache=cell_cache,
+                recording_gate=recording_gate,
             )
-            scores = scores_by_item.get(item.id, [])
+            # The scores' notes and values, the item notes and the review notes
+            # quote what the annotator read, as eval text does: written as the
+            # item's content is.
+            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
             annotations_metadata = {}
             for score in scores:
                 label_id = str(score.label_id)
@@ -4081,15 +4150,23 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                         "source_type": item.source_type,
                         "source_id": _source_id_for_queue_item(item),
                         "annotations": annotations_metadata,
-                        "review": _serialize_item_review(item),
+                        "review": _serialize_item_review(item, recording_gate),
                     },
                 )
             )
             item_runtime[item.id] = {
                 "content": content,
                 "scores": scores,
-                "item_notes": item_notes_by_id.get(item.id, ""),
-                "eval_metrics": eval_metrics_by_item.get(item.id, {}),
+                "item_notes": recording_gate.served_text(
+                    item, item_notes_by_id.get(item.id, "")
+                ),
+                "review_notes": recording_gate.served_text(
+                    item, item.review_notes or ""
+                ),
+                # Eval text quotes what it read: written as the content is.
+                "eval_metrics": recording_gate.evals(
+                    item, eval_metrics_by_item.get(item.id, {})
+                ),
             }
 
         if rows_to_create:
@@ -6515,7 +6592,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
     @validated_request(
         query_serializer=QueueItemAnnotateDetailQuerySerializer,
-        responses={200: QueueAnnotateDetailResponseSerializer, **ERROR_RESPONSES},
+        responses={
+            200: QueueAnnotateDetailResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
     )
     @action(detail=True, methods=["get"], url_path="annotate-detail")
     def annotate_detail(self, request, queue_id=None, pk=None):
@@ -6788,9 +6869,24 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         }
 
         serializer = AnnotateDetailSerializer(
-            data, context={"request": request, "ch_source_cache": ch_cache}
+            data,
+            context={
+                "request": request,
+                "ch_source_cache": ch_cache,
+                "recording_gate": SourceRecordingGate(),
+            },
         )
-        return self._gm.success_response(serializer.data)
+        try:
+            payload = serializer.data
+        except SourceRecordingsUnavailable:
+            # No recording verdict was reached for the item's span or trace:
+            # it is unavailable, not served without one.
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Item details are temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        return self._gm.success_response(payload)
 
     @validated_request(
         request_serializer=AssignItemsSerializer,
