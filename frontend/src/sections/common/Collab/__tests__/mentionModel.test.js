@@ -33,14 +33,14 @@ import {
 const meera = {
   id: "u-meera",
   name: "Meera Iyer",
-  email: "meera.iyer@acme.ai",
+  email: "meera.iyer@example.com",
 };
 const alice = {
   id: "u-alice",
   name: "Alice Park",
-  email: "alice.park@acme.ai",
+  email: "alice.park@example.com",
 };
-const asha = { id: "u-asha", name: "Asha Rao", email: "asha.rao@acme.ai" };
+const asha = { id: "u-asha", name: "Asha Rao", email: "asha.rao@example.com" };
 
 describe("mentionModel", () => {
   it("finds the @query at the caret, only at a word start", () => {
