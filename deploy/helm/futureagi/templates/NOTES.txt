@@ -206,10 +206,13 @@ NOTE     Embedding-based evals and knowledge bases (and, with an Enterprise
 
 NOTE     Deployment telemetry is on: an instance id, the version, the emails of
          owners, admins and staff/superuser accounts, usage counts every
-         6 hours, and content-free journey events (after each authenticated API,
-         CLI or MCP request: route template, method, status, duration, a
-         pseudonymous actor id, organization and workspace ids; flushed about
-         every 60 seconds); never traces, prompts or other content.
+         6 hours, and content-free journey events, such as sign-ins, API key
+         creation and one per request made with a sign-in, an API key, or an
+         agent or MCP client header (including the route template, method,
+         status, duration, auth method, a pseudonymous actor id, and
+         organization and workspace ids). Recording an event starts a
+         best-effort send; events not yet sent are retried every 60 seconds
+         by default. Never traces, prompts or other content.
          Opt out with config.telemetry=false.
 {{- end }}
 {{- if not $v.secrets.existingSecret }}

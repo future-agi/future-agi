@@ -313,10 +313,13 @@ def telemetry_summary() -> str:
     return (
         "on: owner, admin and staff emails once, then usage counts every "
         f"{config.get_telemetry_interval_hours()} h and content-free journey "
-        "events (a request's route, method, status and duration, with a "
-        "pseudonymous actor id and organization and workspace ids; flushed "
-        f"about every {config.get_event_flush_seconds()} s), "
-        f"never content, to {host}. "
+        "events, such as sign-ins, API key creation and one per request made "
+        "with a sign-in, an API key, or an agent or MCP client header "
+        "(including its route template, method, status, duration and auth "
+        "method, a pseudonymous actor id, and organization and workspace ids), "
+        f"never content, to {host}. Recording an event starts a best-effort "
+        "send; events not yet sent are retried every "
+        f"{config.get_event_flush_seconds()} s. "
         "FUTURE_AGI_TELEMETRY_DISABLED=true turns it off"
     )
 

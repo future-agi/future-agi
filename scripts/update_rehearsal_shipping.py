@@ -53,7 +53,7 @@ SHIPPING_TRANSACTION_INTEGRATED = False
 PREFIX = 'fagi-upd-e2e-release-'
 
 
-# Opt-out still sends a minimal registration. Never send it off the test stack.
+# An opted-out install sends nothing; the loopback URL keeps any send local anyway.
 REHEARSAL_TELEMETRY = {
     'FUTURE_AGI_TELEMETRY_DISABLED': 'true',
     'FUTURE_AGI_TELEMETRY_URL': 'http://127.0.0.1:9',
