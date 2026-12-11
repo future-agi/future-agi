@@ -25,6 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
+from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.models import CallExecution, TestExecution
 from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors.call_detail import (
@@ -43,7 +44,7 @@ from simulate.selectors.debug_failures import connected_call_count
 from simulate.selectors.failing_case_evidence import enrich_reliability_rows
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.run_cost import run_cost_summary
-from simulate.selectors.run_resume import ResumeState, resume_state
+from simulate.selectors.run_resume import ResumeState, resume_state, status_reasons
 from simulate.selectors.runs import run_agent_version, user_executions
 from simulate.serializers.call_detail_v3 import (
     CallCallActorSerializer,
@@ -456,6 +457,13 @@ class RunExecutionSerializer(serializers.Serializer):
         required=False,
         help_text="The run's Stop and how far it got confirmed; null for a run never"
         " stopped.",
+    )
+    status_reason = serializers.ChoiceField(
+        choices=RUN_STATUS_REASON_CHOICES,
+        allow_null=True,
+        required=False,
+        help_text="Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, "
+        "could_not_start); null for live, completed, or unclassified runs.",
     )
     selected_scenario_keys = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
@@ -1207,6 +1215,7 @@ def _execution_payload(
         "fix_run": fix_run,
         "must_pass_failed": must_pass_failures(execution),
         "stop": stop_summary(job) if job is not None else None,
+        "status_reason": status_reasons([execution])[execution.id],
         # Said when the run replayed a build without its environment's actors.
         "build_notice": (
             ((job.payload or {}).get("metadata") or {}).get("assembly") or {}
@@ -1357,7 +1366,7 @@ class RunCallsV3View(APIView):
             version = execution.completed_at or execution.updated_at
             # A deleted call moves the run's total and nothing else in this key.
             facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v5:{execution.id}:{version.timestamp()}"
+                f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}"
                 f":{calls_page['execution_summary']['total']}"
             )
         facets = run_call_facets(

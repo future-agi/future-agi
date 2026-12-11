@@ -3,6 +3,7 @@ import { Box, Stack, TableCell, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import ScenarioResult from "../../ScenarioResult";
 import TrialDots from "../../TrialDots";
@@ -11,9 +12,11 @@ import {
   TruncTooltip,
 } from "../../../scenarios/ScenarioTableCells";
 import {
+  CALL_DETAILS_COL_WIDTH,
   REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
+  callDetailsWidthSx,
   callRowOutcome,
   isCallLive,
   isCallNotStarted,
@@ -194,6 +197,9 @@ function OutcomeLine({ task: t }) {
 }
 OutcomeLine.propTypes = { task: PropTypes.object.isRequired };
 
+// 360px cell minus pl: 5 (40px), pr (12px) and the 1px left divider.
+const CALL_DETAILS_INNER_WIDTH = CALL_DETAILS_COL_WIDTH - 53;
+
 function CallDetailsBody({ task: t, durationAdornment }) {
   const notStarted = isRowNotStarted(t);
   // A scenario row's cause stands where a call shows its outcome reason.
@@ -205,31 +211,32 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         ? t.outcomeReason
         : null;
   return (
-    <Box minWidth={0}>
+    <Box sx={{ minWidth: 0, maxWidth: CALL_DETAILS_INNER_WIDTH }}>
       <Stack
         direction="row"
         alignItems="center"
         spacing={0.75}
-        sx={{ mb: 0.125 }}
+        sx={{ mb: 0.125, minWidth: 0 }}
       >
-        <Typography
-          noWrap
-          sx={{
-            typography: "s2",
-            fontWeight: "fontWeightSemiBold",
-            maxWidth: 300,
-          }}
-          title={t.scenario}
-        >
-          {t.scenario}
-        </Typography>
+        <OverflowTooltip title={t.scenario || ""}>
+          <Typography
+            noWrap
+            sx={{
+              typography: "s2",
+              fontWeight: "fontWeightSemiBold",
+              minWidth: 0,
+            }}
+          >
+            {t.scenario}
+          </Typography>
+        </OverflowTooltip>
         {t.critical && (
           <CustomTooltip
             show
             arrow
             title="Critical: a failure here is a release blocker"
           >
-            <Box sx={{ display: "flex" }}>
+            <Box sx={{ display: "flex", flexShrink: 0 }}>
               <Iconify
                 icon="solar:danger-triangle-bold"
                 width={12}
@@ -239,7 +246,14 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           </CustomTooltip>
         )}
       </Stack>
-      <Stack direction="row" alignItems="center" spacing={0.75}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        flexWrap="wrap"
+        useFlexGap
+        columnGap={0.75}
+        rowGap={0.25}
+      >
         <OutcomeLine task={t} />
         {!notStarted && t.durationMs != null && (
           <>
@@ -249,6 +263,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
                 height: 3,
                 borderRadius: "50%",
                 bgcolor: "text.disabled",
+                flexShrink: 0,
               }}
             />
             <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
@@ -275,13 +290,25 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           arrow
           title={`${t.requiredEvalsFailed.join(", ")}. ${REQUIRED_EVAL_COPY.tip}`}
         >
-          <Stack direction="row" alignItems="center" spacing={0.5}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
+            sx={{ minWidth: 0 }}
+          >
             <Iconify
               icon="solar:danger-circle-linear"
               width={12}
               sx={{ color: "status.warning.fg", flexShrink: 0 }}
             />
-            <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "status.warning.fg",
+                minWidth: 0,
+                wordBreak: "break-word",
+              }}
+            >
               {REQUIRED_EVAL_COPY.flag(t.requiredEvalsFailed)}
             </Typography>
           </Stack>
@@ -321,6 +348,7 @@ export function TraceCell({
   onOpen,
   adornment = null,
   numSx = null,
+  cellSx = null,
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
   // A figure cell can be styled by its table (compare right-aligns them).
@@ -330,7 +358,15 @@ export function TraceCell({
       // Indented past the group row's chevron so a call reads as nested
       // under its group, lined up with the group name.
       return (
-        <TableCell sx={{ ...bodyCellSx, pl: 5 }} onClick={open}>
+        <TableCell
+          sx={{
+            ...bodyCellSx,
+            ...callDetailsWidthSx,
+            pl: 5,
+            ...cellSx,
+          }}
+          onClick={open}
+        >
           <CallDetailsBody task={t} durationAdornment={adornment} />
         </TableCell>
       );
@@ -440,6 +476,7 @@ TraceCell.propTypes = {
   onOpen: PropTypes.func,
   adornment: PropTypes.node,
   numSx: PropTypes.object,
+  cellSx: PropTypes.object,
 };
 
 function matchingSubGoal(task, column, result) {

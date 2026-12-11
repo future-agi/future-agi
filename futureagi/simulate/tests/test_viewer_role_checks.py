@@ -35,6 +35,7 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/runs/", "start a paid run"),
     ("post", f"/simulate/run-tests/{ID}/execute/", "start a paid run"),
     ("post", f"/simulate/test-executions/{ID}/cancel/", "cancel a run"),
+    ("post", f"/simulate/test-executions/{ID}/rerun-calls/", "rerun calls"),
     (
         "post",
         f"/simulate/v3/test-executions/{ID}/asks/check/",

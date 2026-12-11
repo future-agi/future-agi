@@ -314,6 +314,7 @@ def _collector_row(readable: Any, *, project_id: str) -> dict:
         "trace_session_id": None,
         "metadata_json": "{}",
         "recording_resource_json": "{}",
+        "has_superseded_rows": 0,
         "attrs_string": attrs_string,
         "attrs_number": attrs_number,
         "attrs_bool": attrs_bool,
@@ -463,6 +464,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
         "start_time": row["start_time"],
         "latest_is_deleted": 0,
         "latest_version": ROW_VERSION,
+        "has_superseded_rows": 0,
     }
     answers = {
         identity_query: ("detail identity row", identity_row),
@@ -591,6 +593,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         "attrs_bool": dict(row["attrs_bool"]),
         # The span metadata, as JSON text, read for the simulation call link.
         "metadata": row["metadata_json"],
+        # One flag per row from the resource paths (never the values): 0 here,
+        # as the recorded call's resource carries no simulation mark or link key.
+        "has_resource_mark": 0,
     }
     page = BoundedFilterPage(
         rows=[page_row],
@@ -701,6 +706,8 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         _select_names(f"SELECT {item} FROM t").pop()
         for item in replay._root_replay_content_extra_select()
     }
+    # The resource-mark flag the content statement ends with.
+    content_only.add("has_resource_mark")
     # Not the page statement's identity, which the replaced page read never
     # issues: the identity the content statement carries beside the content.
     _assert_columns(

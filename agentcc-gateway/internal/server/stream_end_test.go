@@ -13,13 +13,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
@@ -484,7 +489,9 @@ func TestStreamCutByTheUpstreamEndsWithAnErrorEvent(t *testing.T) {
 }
 
 // assertMappedStreamError checks the entire client stream, including bytes a
-// client would discard after the last complete event.
+// client would discard after the last complete event. The Responses route
+// reports the gateway's mapped provider rejection; the other native routes
+// report the generic stream failure message.
 func assertMappedStreamError(t *testing.T, body, head, event, code, providerText string) {
 	t.Helper()
 	if strings.Contains(body, providerText) || !strings.HasPrefix(body, head) {
@@ -495,18 +502,37 @@ func assertMappedStreamError(t *testing.T, body, head, event, code, providerText
 	if len(frames) != 1 || frames[0].event != event || !strings.HasSuffix(rest, "\n\n") {
 		t.Fatalf("want one %q error frame after the relayed events, got %q", event, rest)
 	}
-	if got, message := streamError(t, rest); got != code || message != "upstream reported an error in the stream" {
-		t.Errorf("mapped error = %q %q, want %q and the stream failure message", got, message, code)
+	wantMessage := "upstream reported an error in the stream"
+	if code == "provider_502" {
+		wantMessage = models.UpstreamRejection(http.StatusBadGateway).Message
+	}
+	var got, message string
+	if event == "response.failed" {
+		var failed struct {
+			Response struct {
+				Error models.ErrorDetail `json:"error"`
+			} `json:"response"`
+		}
+		if err := json.Unmarshal([]byte(frames[0].data), &failed); err != nil {
+			t.Fatalf("unreadable response.failed event %q: %v", frames[0].data, err)
+		}
+		got, message = failed.Response.Error.Code, failed.Response.Error.Message
+	} else {
+		got, message = streamError(t, rest)
+	}
+	if got != code || message != wantMessage {
+		t.Errorf("mapped error = %q %q, want %q and %q", got, message, code, wantMessage)
 	}
 }
 
+// A native relay records the failure reported by the upstream event.
 func TestUpstreamErrorEventIsRecorded(t *testing.T) {
 	for _, tc := range []struct {
 		route                     streamRoute
 		event, code, providerText string
 	}{
 		{nativeRoute, "error", "upstream_error", "Overloaded"},
-		{responsesRoute, "error", "upstream_error", "upstream exploded"},
+		{responsesRoute, "error", "provider_502", "upstream exploded"},
 		{genaiNativeRoute, "", "INTERNAL", "backend exploded"},
 	} {
 		t.Run(tc.route.name, func(t *testing.T) {
@@ -524,6 +550,281 @@ func TestUpstreamErrorEventIsRecorded(t *testing.T) {
 	}
 }
 
+func relayResponsesStream(t *testing.T, stream string, headers map[string]string, plugins ...pipeline.Plugin) (*httptest.ResponseRecorder, *capturePlugin) {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != responsesRoute.path {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, stream)
+	}))
+	t.Cleanup(upstream.Close)
+	capture := &capturePlugin{}
+	srv := streamingServer(t, upstream.URL, append(plugins, capture)...)
+	shutdownOnCleanup(t, srv)
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", responsesRoute, headers))
+	return w, capture
+}
+
+const responsesDiagnosticMarker = "provider diagnostic text"
+const responsesRateLimitDiagnostic = `{"code":"rate_limit_exceeded","message":"` + responsesDiagnosticMarker + `"}`
+const responsesMessageDiagnostic = `{"message":"` + responsesDiagnosticMarker + `"}`
+const responsesTaggedDiagnostic = `{"object":"error","output":[],"message":"` + responsesDiagnosticMarker + `"}`
+const responsesFailedEnvelope = `{"type":"response.failed","sequence_number":2,` +
+	`"response":{"id":"resp_1","status":"failed","model":"` + responsesDiagnosticMarker + `",` +
+	`"error":{"type":"permission_error","message":"` + responsesDiagnosticMarker + `"},` +
+	`"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18,"provider_detail":"` + responsesDiagnosticMarker + `",` +
+	`"input_tokens_details":{"cached_tokens":3,"note":"` + responsesDiagnosticMarker + `"},` +
+	`"cost":{"currency":"USD","total_cost":0.01,"note":"` + responsesDiagnosticMarker + `"}}}}`
+
+func TestResponsesStreamFailureMapping(t *testing.T) {
+	const marker = responsesDiagnosticMarker
+	for _, tc := range []struct {
+		name        string
+		frame       string
+		wantStatus  int32
+		wantCode    string
+		wantMessage string
+	}{
+		{"error", "event: error\ndata: " + `{"type":"error","sequence_number":2,"code":"rate_limit_exceeded","message":"` + marker + `"}`, 429,
+			"provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"response.failed", "data: " + responsesFailedEnvelope, 403,
+			"provider_403", "The provider refused permission for this request."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := upstreamStreamFor(responsesRoute)
+			w, capture := relayResponsesStream(t, stream.head+tc.frame+"\n\n"+stream.tail, map[string]string{"x-agentcc-include-metadata": "true"})
+
+			body := w.Body.String()
+			if w.Code != http.StatusOK || !strings.HasPrefix(body, stream.head) || strings.Contains(body, marker) {
+				t.Fatalf("unexpected stream: %d %s", w.Code, body)
+			}
+			frames := sseFrames(strings.TrimPrefix(body, stream.head))
+			if len(frames) != 1 || frames[0].event != tc.name {
+				t.Fatalf("want one %s event after the deltas, got %+v", tc.name, frames)
+			}
+			var event struct {
+				Type           string                        `json:"type"`
+				SequenceNumber int                           `json:"sequence_number"`
+				Code           string                        `json:"code"`
+				Message        string                        `json:"message"`
+				Error          models.ErrorDetail            `json:"error"`
+				Metadata       *models.AgentccStreamMetadata `json:"agentcc_metadata"`
+				Response       struct {
+					ID     string             `json:"id"`
+					Status string             `json:"status"`
+					Error  models.ErrorDetail `json:"error"`
+					Usage  struct {
+						InputTokens  int `json:"input_tokens"`
+						OutputTokens int `json:"output_tokens"`
+						TotalTokens  int `json:"total_tokens"`
+					} `json:"usage"`
+				} `json:"response"`
+			}
+			if err := json.Unmarshal([]byte(frames[0].data), &event); err != nil || event.Type != tc.name || event.SequenceNumber != 2 {
+				t.Fatalf("unexpected event payload: %s", frames[0].data)
+			}
+			detail := event.Error
+			if tc.name == "response.failed" {
+				detail = event.Response.Error
+				if event.Response.ID != "resp_1" || event.Response.Status != "failed" || event.Metadata == nil {
+					t.Errorf("want failed resp_1 with terminal metadata: %s", frames[0].data)
+				}
+				if usage := event.Response.Usage; usage.InputTokens != 11 || usage.OutputTokens != 7 || usage.TotalTokens != 18 {
+					t.Errorf("client usage = %+v, want 11 input, 7 output and 18 total tokens", usage)
+				}
+			} else if event.Code != tc.wantCode || event.Message != tc.wantMessage {
+				t.Errorf("top-level error = %s %q", event.Code, event.Message)
+			}
+			if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+				t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
+			}
+			if detail.Code != tc.wantCode || detail.Message != tc.wantMessage {
+				t.Errorf("error = %+v, want %s %q", detail, tc.wantCode, tc.wantMessage)
+			}
+			if capture.runs.Load() != 1 || capture.status.Load() != tc.wantStatus {
+				t.Errorf("post-plugins ran %d times with status %d, want once with %d", capture.runs.Load(), capture.status.Load(), tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestResponsesFailureRequestLogCarriesAccounting(t *testing.T) {
+	const alias, target = "responses-alias", "gpt-4o"
+	const failed = "data: " + responsesFailedEnvelope + "\n\n"
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		target: {Pricing: modeldb.PricingInfo{InputPerToken: 0.001, OutputPerToken: 0.002}},
+	}, nil)
+	for _, tc := range []struct {
+		name, upstream, wantBody string
+		stream                   bool
+		status                   int
+	}{
+		{"failed JSON response", responsesFailedEnvelope, "provider_403", false, http.StatusForbidden},
+		{"failed event", failed, "event: response.failed", true, http.StatusOK},
+		{"trailing usage", "event: permission_error\ndata: " + responsesMessageDiagnostic + "\n\n" + failed, "event: error", true, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != responsesRoute.path {
+					io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				var req models.ResponsesRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != target {
+					t.Errorf("upstream model = %q, want %q; decode error = %v", req.Model, target, err)
+				}
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+				} else {
+					w.Header().Set("Content-Type", "application/json")
+				}
+				io.WriteString(w, tc.upstream)
+			}))
+			t.Cleanup(upstream.Close)
+			var received safeBuffer
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(&received, r.Body)
+			}))
+			t.Cleanup(hook.Close)
+			logs := logging.New(config.RequestLoggingConfig{Enabled: true, IncludeBodies: true}, nil)
+			logs.SetFlusher(logging.NewLogFlusher(hook.URL, "", time.Hour, 10))
+			const key = "sk-test-responses-accounting"
+			keys := auth.NewKeyStore(config.AuthConfig{Keys: []config.AuthKeyConfig{{Key: key, KeyType: "managed"}}})
+			capture := &capturePlugin{}
+			price := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+			srv := streamingServer(t, upstream.URL, authplugin.New(keys, true), price, logs, capture)
+			shutdownOnCleanup(t, srv)
+			if err := srv.handlers.registry.ReloadRouter(config.RoutingConfig{Targets: map[string][]config.RoutingTargetConfig{
+				alias: {{Provider: "openai", ModelOverride: target}},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			route := responsesRoute
+			route.body = fmt.Sprintf(`{"model":%q,"input":"hi","stream":%t}`, alias, tc.stream)
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", route, map[string]string{"Authorization": "Bearer " + key}))
+			logs.Close()
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.wantBody) || strings.Contains(w.Body.String(), responsesDiagnosticMarker) {
+				t.Fatalf("expected a mapped failure, got %d %s", w.Code, w.Body.String())
+			}
+			u := capture.usage.Load()
+			if u == nil || u.CachedTokens() != 3 {
+				t.Fatalf("accounting usage = %+v, want 3 cached tokens", u)
+			}
+			var reported struct {
+				Currency string  `json:"currency"`
+				Total    float64 `json:"total_cost"`
+			}
+			encoded, err := json.Marshal(u)
+			if err != nil || strings.Contains(string(encoded), responsesDiagnosticMarker) || json.Unmarshal(u.Extra["cost"], &reported) != nil || reported.Currency != "USD" || reported.Total != 0.01 {
+				t.Fatalf("expected accounting fields and a USD price, got %s", encoded)
+			}
+
+			raw := received.String()
+			var batch struct {
+				Logs []logging.TraceRecord `json:"logs"`
+			}
+			if err := json.Unmarshal([]byte(raw), &batch); err != nil || len(batch.Logs) != 1 || strings.Contains(raw, responsesDiagnosticMarker) {
+				t.Fatalf("expected one request log without provider diagnostics, got %q", raw)
+			}
+			row := batch.Logs[0]
+			if row.Metadata["key_type"] != "managed" || row.StatusCode != http.StatusForbidden || row.PromptTokens != 11 || row.CompletionTokens != 7 || row.TotalTokens != 18 || row.ResponseBody != nil {
+				t.Fatalf("expected a managed-key failure with counts 11/7/18 and no response body, got %s", raw)
+			}
+			if row.Model != alias || row.ResolvedModel != target || row.Metadata["cost"] != "0.025000" {
+				t.Errorf("expected %q routed to %q to cost 0.025 USD, got %s", alias, target, raw)
+			}
+		})
+	}
+}
+
+type responsesTransportResult struct {
+	status int
+	err    error
+	body   io.ReadCloser
+}
+
+func (p responsesTransportResult) CreateResponse(context.Context, []byte) ([]byte, int, error) {
+	return nil, p.status, p.err
+}
+
+func (p responsesTransportResult) StreamResponse(context.Context, []byte) (io.ReadCloser, int, error) {
+	return p.body, p.status, p.err
+}
+
+func TestResponsesTransportFailureMapping(t *testing.T) {
+	const marker = "synthetic transport diagnostic"
+	head := upstreamStreamFor(responsesRoute).head
+	beforeHeaders := responsesTransportResult{err: models.ErrUpstreamProvider(0, marker)}
+	readErr := errors.New(marker)
+	afterHead := func(err error) responsesTransportResult {
+		body := io.MultiReader(strings.NewReader(head), iotest.ErrReader(err))
+		return responsesTransportResult{status: 200, body: io.NopCloser(body)}
+	}
+	badGateway := models.UpstreamRejection(http.StatusBadGateway)
+	timeout := models.ErrGatewayTimeout("responses request timed out")
+	for _, tc := range []struct {
+		name    string
+		stream  bool
+		result  responsesTransportResult
+		relayed bool
+		want    *models.APIError
+	}{
+		{"non-stream before headers", false, beforeHeaders, false, badGateway},
+		{"non-stream body read", false, responsesTransportResult{status: 200, err: models.ErrUpstreamProvider(200, marker)}, false, badGateway},
+		{"stream before headers", true, beforeHeaders, false, badGateway},
+		{"stream probe", true, responsesTransportResult{status: 200, body: io.NopCloser(iotest.ErrReader(readErr))}, false, badGateway},
+		{"stream read", true, afterHead(readErr), true, badGateway},
+		{"stream startup timeout", true, responsesTransportResult{err: models.ErrGatewayTimeout(marker)}, false, timeout},
+		{"stream read timeout", true, afterHead(fmt.Errorf("%s: %w", marker, context.DeadlineExceeded)), true, timeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &capturePlugin{}
+			h := &Handlers{engine: pipeline.NewEngine(capture)}
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.EndpointType = "responses"
+			rc.IsStream = tc.stream
+			w := httptest.NewRecorder()
+			if tc.stream {
+				h.handleResponseStream(context.Background(), w, rc, tc.result, nil, "")
+			} else {
+				h.handleResponseNonStream(context.Background(), w, rc, tc.result, nil, "")
+			}
+
+			body := w.Body.String()
+			if strings.Contains(body, marker) {
+				t.Fatalf("client body contains the transport diagnostic: %q", body)
+			}
+			var code, message string
+			if tc.relayed {
+				tail, ok := strings.CutPrefix(body, head)
+				frames := sseFrames(tail)
+				if w.Code != http.StatusOK || !ok || len(frames) != 1 || frames[0].event != "error" {
+					t.Fatalf("want one terminal error after the deltas, got %d %q", w.Code, body)
+				}
+				code, message = streamError(t, tail)
+			} else {
+				var got models.ErrorResponse
+				if w.Code != tc.want.Status || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+					t.Fatalf("want HTTP %d with a JSON error, got %d %q", tc.want.Status, w.Code, body)
+				}
+				code, message = got.Error.Code, got.Error.Message
+			}
+			if code != tc.want.Code || message != tc.want.Message {
+				t.Errorf("error = %s %q, want %s %q", code, message, tc.want.Code, tc.want.Message)
+			}
+			if capture.runs.Load() != 1 || int(capture.status.Load()) != tc.want.Status {
+				t.Errorf("post-plugins ran %d times with status %d, want once with %d", capture.runs.Load(), capture.status.Load(), tc.want.Status)
+			}
+		})
+	}
+}
+
 func gatewayForEventStream(t *testing.T, stream string, plugins ...pipeline.Plugin) string {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -536,6 +837,39 @@ func gatewayForEventStream(t *testing.T, stream string, plugins ...pipeline.Plug
 	}))
 	t.Cleanup(upstream.Close)
 	return streamingGateway(t, upstream.URL, plugins...)
+}
+
+// A Responses error on a native relay ends the client stream with one error
+// event that carries the gateway's mapped status and text. The provider's own
+// text and any later error events stay out, and the provider's final usage is
+// still accounted.
+func TestResponsesNativeRelayErrorIsOneMappedEvent(t *testing.T) {
+	const detail = "provider-only detail"
+	stream := upstreamStreams["/responses"]
+	failure := "event: error\ndata: " + `{"type":"error","code":"rate_limit_exceeded","message":"` + detail + `"}` + "\n\n"
+	later := "event: error\ndata: " + `{"type":"error","code":"server_error","message":"` + detail + ` again"}` + "\n\n"
+	capture := &capturePlugin{}
+	gateway := gatewayForEventStream(t, stream.head+failure+later+stream.tail, capture)
+
+	resp, body := postStream(t, gateway, responsesRoute, nil)
+
+	rest, relayed := strings.CutPrefix(body, stream.head)
+	if resp.StatusCode != http.StatusOK || !relayed || strings.Contains(body, detail) {
+		t.Fatalf("unexpected stream: %d %q", resp.StatusCode, body)
+	}
+	if frames := sseFrames(rest); len(frames) != 1 || frames[0].event != "error" {
+		t.Fatalf("want exactly one error event after the relayed deltas, got %q", rest)
+	}
+	want := models.UpstreamRejection(http.StatusTooManyRequests)
+	if code, message := streamError(t, rest); code != want.Code || message != want.Message {
+		t.Errorf("error = %s %q, want %s %q", code, message, want.Code, want.Message)
+	}
+	if capture.runs.Load() != 1 || capture.status.Load() != http.StatusTooManyRequests {
+		t.Errorf("post-plugins ran %d times with status %d, want once with 429", capture.runs.Load(), capture.status.Load())
+	}
+	if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+		t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
+	}
 }
 
 func TestNativeStreamErrorEnvelopes(t *testing.T) {
@@ -566,17 +900,17 @@ func TestNativeStreamErrorEnvelopes(t *testing.T) {
 		{"case variant on message stop", nativeRoute, "",
 			"event: message_stop\ndata: " + `{"type":"message_stop","Error":["provider-only detail"]}` + "\n\n", "error", "upstream_error", 0},
 		{"failed response type", responsesRoute, "",
-			`data: {"type":"response.failed","message":"provider-only detail","response":{"error":null}}` + "\n\n", "error", "upstream_error", 0},
+			`data: {"type":"response.failed","message":"provider-only detail","response":{"error":null}}` + "\n\n", "response.failed", "provider_502", 0},
 		{"output item error distinct from tool argument", responsesRoute,
 			`data: {"type":"response.output_item.done","item":{"type":"function_call","arguments":{"error":"expected argument"}}}` + "\n\n",
-			`data: {"type":"response.output_item.done","item":{"type":"function_call","error":{"message":"provider-only detail"}}}` + "\n\n", "error", "upstream_error", 0},
+			`data: {"type":"response.output_item.done","item":{"type":"function_call","error":{"message":"provider-only detail"}}}` + "\n\n", "error", "provider_502", 0},
 		{"item error on terminal response", responsesRoute, upstreamStreams["/responses"].head,
-			`data: {"type":"response.completed","response":{"output":[{"type":"message","content":[]},{"type":"function_call","error":{"message":"provider-only detail"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n", "error", "upstream_error", 6},
+			`data: {"type":"response.completed","response":{"output":[{"type":"message","content":[]},{"type":"function_call","error":{"message":"provider-only detail"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n", "error", "provider_502", 6},
 		{"terminal usage after a standalone error", responsesRoute, upstreamStreams["/responses"].head,
 			upstreamStreams["/responses"].errorEvent + `data: {"type":"response.output_text.delta","delta":"provider-only detail"}` + "\n\n" +
-				`data: {"type":"response.failed","response":{"status":"failed","error":{"message":"provider-only detail"},"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}}}` + "\n\n", "error", "upstream_error", 18},
+				`data: {"type":"response.failed","response":{"status":"failed","error":{"message":"provider-only detail"},"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}}}` + "\n\n", "error", "provider_502", 18},
 		{"nested on terminal response", responsesRoute, "",
-			`data: {"type":"response.completed","response":{"details":[{"error":{"message":"provider-only detail"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n", "error", "upstream_error", 6},
+			`data: {"type":"response.completed","response":{"details":[{"error":{"message":"provider-only detail"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n", "error", "provider_502", 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			capture := &capturePlugin{}
@@ -596,6 +930,249 @@ func TestNativeStreamErrorEnvelopes(t *testing.T) {
 				if got := capture.usage.Load(); got == nil || got.TotalTokens != tc.tokens {
 					t.Errorf("usage = %+v, want %d tokens", got, tc.tokens)
 				}
+			}
+		})
+	}
+}
+
+type pendingResponsesBody struct {
+	ctx    context.Context
+	closes int
+}
+
+func (b *pendingResponsesBody) Read([]byte) (int, error) {
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (b *pendingResponsesBody) Close() error {
+	b.closes++
+	return nil
+}
+
+func TestResponsesStreamWaitingForFirstField(t *testing.T) {
+	for _, name := range []string{"client cancellation", "request deadline"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if name == "client cancellation" {
+					time.AfterFunc(time.Millisecond, cancel)
+				}
+				body := &pendingResponsesBody{ctx: ctx}
+				upstream := responsesTransportResult{status: http.StatusOK, body: body}
+				capture := &capturePlugin{}
+				h := &Handlers{engine: pipeline.NewEngine(capture)}
+				rc := models.AcquireRequestContext()
+				defer rc.Release()
+				rc.EndpointType, rc.IsStream = "responses", true
+				w := httptest.NewRecorder()
+				w.Code = 0 // Distinguish an untouched recorder from a committed 200.
+				h.handleResponseStream(ctx, w, rc, upstream, nil, "")
+
+				if body.closes != 1 || capture.runs.Load() != 1 {
+					t.Errorf("upstream closes = %d, post-plugin calls = %d; want one each", body.closes, capture.runs.Load())
+				}
+				if name == "client cancellation" {
+					if w.Code != 0 || w.Body.Len() != 0 || w.Flushed || len(rc.Errors) != 0 {
+						t.Errorf("client left: status=%d body=%q errors=%v", w.Code, w.Body.String(), rc.Errors)
+					}
+					return
+				}
+				var got models.ErrorResponse
+				if w.Code != http.StatusGatewayTimeout || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Error.Code != "gateway_timeout" || capture.status.Load() != http.StatusGatewayTimeout {
+					t.Errorf("deadline: status=%d body=%q recorded=%d", w.Code, w.Body.String(), capture.status.Load())
+				}
+			})
+		})
+	}
+}
+
+func TestResponsesStartupReadLimit(t *testing.T) {
+	const size = 2 * maxResponsesStartupBody
+	body := strings.NewReader("<html>" + strings.Repeat("x", size))
+	upstream := responsesTransportResult{status: http.StatusOK, body: io.NopCloser(body)}
+	capture := &capturePlugin{}
+	h := &Handlers{engine: pipeline.NewEngine(capture)}
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.EndpointType, rc.IsStream = "responses", true
+	w := httptest.NewRecorder()
+	h.handleResponseStream(t.Context(), w, rc, upstream, nil, "")
+
+	if read := body.Size() - int64(body.Len()); read == 0 || read > maxResponsesStartupBody {
+		t.Errorf("startup consumed %d bytes, want at most %d", read, maxResponsesStartupBody)
+	}
+	var got models.ErrorResponse
+	if w.Code != http.StatusBadGateway || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Error.Code != "provider_502" {
+		t.Errorf("want a mapped HTTP 502, got %d %q", w.Code, w.Body.String())
+	}
+	if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+		t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+	}
+}
+
+func TestResponsesNamedFailureWithoutDetails(t *testing.T) {
+	const marker = "provider diagnostic text"
+	for _, tc := range []struct{ name, data string }{
+		{"no data", ""},
+		{"empty data", "data:\n"},
+		{"text", "data: " + marker + "\n"},
+		{"sentinel", "data: [DONE]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := "event: response.failed\n" + tc.data + "\n"
+			w, capture := relayResponsesStream(t, frame+upstreamStreamFor(responsesRoute).tail, nil)
+			body := w.Body.String()
+			frames := sseFrames(body)
+			if w.Code != http.StatusOK || len(frames) != 1 || frames[0].event != "response.failed" || strings.Contains(body, marker) {
+				t.Fatalf("want one response.failed event, got %d %q", w.Code, body)
+			}
+			var event struct {
+				Type     string `json:"type"`
+				Response struct {
+					Status string             `json:"status"`
+					Error  models.ErrorDetail `json:"error"`
+				} `json:"response"`
+			}
+			want := models.UpstreamRejection(http.StatusOK)
+			if json.Unmarshal([]byte(frames[0].data), &event) != nil || event.Type != "response.failed" || event.Response.Status != "failed" ||
+				event.Response.Error.Code != want.Code || event.Response.Error.Message != want.Message {
+				t.Errorf("want a mapped failed response, got %s", frames[0].data)
+			}
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+			}
+		})
+	}
+}
+
+func TestResponsesStreamMessageDiagnostic(t *testing.T) {
+	stream := upstreamStreamFor(responsesRoute)
+	const nullCompleted = `{"type":"response.completed","response":null,"message":"` + responsesDiagnosticMarker + `"}`
+	const nullIncomplete = `{"type":"response.incomplete","response":null,"message":"` + responsesDiagnosticMarker + `"}`
+	for _, tc := range []struct{ name, prefix, data string }{
+		{"data only", "", responsesMessageDiagnostic},
+		{"default event", "event: message\n", responsesMessageDiagnostic},
+		{"completed event", "event: response.completed\n", responsesMessageDiagnostic},
+		{"incomplete event", "event: response.incomplete\n", responsesMessageDiagnostic},
+		{"null response completed", "", nullCompleted},
+		{"null response incomplete", "", nullIncomplete},
+		{"null response under completed event", "event: response.completed\n", nullCompleted},
+		{"null response under incomplete event", "event: response.incomplete\n", nullIncomplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := tc.prefix + "data: " + tc.data + "\n\n"
+			w, capture := relayResponsesStream(t, stream.head+frame+stream.tail, nil)
+			tail, ok := strings.CutPrefix(w.Body.String(), stream.head)
+			frames := sseFrames(tail)
+			if w.Code != http.StatusOK || !ok || len(frames) != 1 || frames[0].event != "error" || strings.Contains(tail, responsesDiagnosticMarker) {
+				t.Fatalf("want deltas followed by one gateway error, got %d %q", w.Code, w.Body.String())
+			}
+			want := models.UpstreamRejection(http.StatusBadGateway)
+			if code, message := streamError(t, tail); code != want.Code || message != want.Message {
+				t.Errorf("error = %s %q, want %s %q", code, message, want.Code, want.Message)
+			}
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+			}
+			if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+				t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
+			}
+		})
+	}
+}
+
+// A terminal payload returned together with a clean end of stream, without a
+// final blank line, still reports the usage after a generic error.
+func TestResponsesTrailingUsageAtEndOfStream(t *testing.T) {
+	stream := upstreamStreamFor(responsesRoute)
+	frame := "event: permission_error\ndata: " + responsesMessageDiagnostic + "\n\n"
+	w, capture := relayResponsesStream(t, stream.head+frame+"data: "+responsesFailedEnvelope, nil)
+	tail, ok := strings.CutPrefix(w.Body.String(), stream.head)
+	frames := sseFrames(tail)
+	if w.Code != http.StatusOK || !ok || len(frames) != 1 || frames[0].event != "error" || strings.Contains(w.Body.String(), responsesDiagnosticMarker) {
+		t.Fatalf("want deltas followed by one gateway error, got %d %q", w.Code, w.Body.String())
+	}
+	if capture.runs.Load() != 1 || capture.status.Load() != http.StatusForbidden {
+		t.Errorf("post-plugins ran %d times with status %d, want once with 403", capture.runs.Load(), capture.status.Load())
+	}
+	if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+		t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
+	}
+}
+
+func TestResponsesStreamFraming(t *testing.T) {
+	const marker = responsesDiagnosticMarker
+	const partial = `data: {"type":"error","code":429,"message":"` + marker + `"`
+	const controls = ": keep-alive\r\nid: 1\r\nretry: 1000\r\n\r\ndata: [DONE]\n\n"
+	stream := upstreamStreamFor(responsesRoute)
+	complete := stream.head + stream.tail
+	blanks := strings.Repeat("\r\n", 4096)
+	extension := "x-padding: " + strings.Repeat("x", 8192) + "\n\n"
+	for _, tc := range []struct {
+		name, upstream, wantRelay string
+		wantStatus                int32
+	}{
+		{"malformed data frame", stream.head + partial + "\n\n" + stream.tail, stream.head, 502},
+		{"partial data at EOF", stream.head + partial, stream.head, 502},
+		{"empty data field", "data:\n\n", "", 502},
+		{"named error with bare data", "event: error\ndata\n\n" + stream.tail, "", 502},
+		{"data-only rate limit", `data: {"type":"rate_limit_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
+		{"named rate limit", "event: rate_limit_error\ndata: " + `{"message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
+		{"named rate limit with generic type", "event: rate_limit_error\ndata: " + `{"type":"error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 429},
+		{"named rate limit with permission type", "event: rate_limit_error\ndata: " + `{"type":"permission_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"named rate limit with permission code", "event: rate_limit_error\ndata: " + `{"code":403,"message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"named rate limit with permission code and generic type", "event: rate_limit_error\ndata: " + `{"type":"error","code":403,"message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"default event with error object", "event: message\ndata: " + responsesTaggedDiagnostic + "\n\n", "", 502},
+		{"delta event with error object", "event: response.output_text.delta\ndata: " + responsesTaggedDiagnostic + "\n\n", "", 502},
+		{"data-only server error", `data: {"type":"server_error","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"repeated event type", `data: {"type":"error","TYPE":"response.completed","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"repeated response status", `data: {"type":"response.completed","response":{"status":"failed","status":"completed","message":"` + marker + `"}}` + "\n\n" + stream.tail, "", 502},
+		{"leading blank lines", blanks + complete, blanks + complete, 200},
+		{"long leading extension", extension + complete, extension + complete, 200},
+		{"padding beyond startup limit", strings.Repeat("\n", maxResponsesStartupBody+1) + complete, complete, 200},
+		{"untyped diagnostic", `data: {"code":429,"message":"` + marker + `"}` + "\n\n", "", 502},
+		{"data-only rate limit code", "data: " + responsesRateLimitDiagnostic + "\n\n" + stream.tail, "", 429},
+		{"message event with rate limit code", "event: message\ndata: " + responsesRateLimitDiagnostic + "\n\n" + stream.tail, "", 429},
+		{"message event with unknown code", "event: message\ndata: " + `{"code":"other","message":"` + marker + `"}` + "\n\n" + stream.tail, "", 502},
+		{"terminal event with rate limit code", "event: response.completed\ndata: " + responsesRateLimitDiagnostic + "\n\n" + stream.tail, "", 429},
+		{"controls and sentinel", controls, controls, 200},
+		{"bare id before response", "id\r\n" + stream.head + stream.tail, "id\r\n" + stream.head + stream.tail, 200},
+		{"extension before response", "x-stream: 1\n\n" + stream.head + stream.tail, "x-stream: 1\n\n" + stream.head + stream.tail, 200},
+		{"BOM before response", "\xef\xbb\xbf" + stream.head + stream.tail, stream.head + stream.tail, 200},
+		{"BOM before data-only error", "\xef\xbb\xbf" + partial + "}\n\n", "", 429},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, capture := relayResponsesStream(t, tc.upstream, nil)
+			if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/event-stream" {
+				t.Fatalf("expected an SSE response, got %d %q", w.Code, w.Header().Get("Content-Type"))
+			}
+			if capture.runs.Load() != 1 || capture.status.Load() != tc.wantStatus {
+				t.Errorf("post-plugins ran %d times with status %d, want once with %d", capture.runs.Load(), capture.status.Load(), tc.wantStatus)
+			}
+			if tc.name == "malformed data frame" {
+				// The terminal event after the malformed frame still reports usage.
+				if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 18 || capture.estimated.Load() {
+					t.Errorf("recorded usage = %+v, want the provider's 18 tokens", usage)
+				}
+			}
+			tail, ok := strings.CutPrefix(w.Body.String(), tc.wantRelay)
+			if !ok || strings.Contains(w.Body.String(), marker) {
+				t.Fatalf("unexpected relayed data: %q", w.Body.String())
+			}
+			if tc.wantStatus == http.StatusOK {
+				if tail != "" {
+					t.Errorf("unexpected trailing data: %q", tail)
+				}
+				return
+			}
+			if frames := sseFrames(tail); len(frames) != 1 || frames[0].event != "error" {
+				t.Fatalf("want one error event, got %q", tail)
+			}
+			want := models.UpstreamRejection(int(tc.wantStatus))
+			if code, message := streamError(t, tail); code != want.Code || message != want.Message {
+				t.Errorf("error = %s %q, want %s %q", code, message, want.Code, want.Message)
 			}
 		})
 	}
@@ -809,6 +1386,170 @@ func TestCompletionsStreamThatCannotStartKeepsItsStatus(t *testing.T) {
 	})
 }
 
+func TestNativeRelayRejectsProviderRedirect(t *testing.T) {
+	genaiModel := strings.TrimSuffix(genaiNativeRoute.path, ":streamGenerateContent")
+	routes := []streamRoute{
+		nonStreaming(nativeRoute), nativeRoute,
+		{"count_tokens", nativeRoute.path + "/count_tokens", `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`},
+		genaiNativeRoute,
+		{"generateContent", genaiModel + ":generateContent", genaiNativeRoute.body},
+		{"countTokens", genaiModel + ":countTokens", genaiNativeRoute.body},
+		{"embedContent", genaiModel + ":embedContent", `{"content":{"parts":[{"text":"hi"}]}}`},
+	}
+	for _, tc := range []struct {
+		name, location string
+		holdBody       bool
+	}{
+		{"without Location", "", false},
+		{"with same-origin Location", "/redirect-result", false},
+		{"with malformed Location", "/provider-location-detail/%zz", false},
+		{"with unfinished body", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testNativeProviderRejection(t, routes, http.StatusFound, tc.location, tc.holdBody)
+		})
+	}
+}
+
+// nativeSlotProbe makes a second call on the same provider during post-processing.
+type nativeSlotProbe struct {
+	status int
+	err    error
+}
+
+func (*nativeSlotProbe) Name() string  { return "native_slot_probe" }
+func (*nativeSlotProbe) Priority() int { return 100 }
+func (*nativeSlotProbe) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (p *nativeSlotProbe) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	switch provider := rc.ServedBy.(type) {
+	case providers.AnthropicNativeProvider:
+		_, p.status, p.err = provider.CountAnthropicTokens(ctx, []byte(`{}`), nil)
+	case providers.GenAINativeProvider:
+		_, p.status, p.err = provider.GenAICountTokens(ctx, rc.Model, []byte(`{}`), nil)
+	default:
+		p.err = fmt.Errorf("expected a native provider, got %T", provider)
+	}
+	return pipeline.ResultContinue()
+}
+
+func TestNativeStreamReleasesProviderSlotBeforeRejectionPostPlugins(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/messages") || strings.HasSuffix(r.URL.Path, ":streamGenerateContent") {
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(upstream.Close)
+
+	for _, tc := range []struct {
+		route           streamRoute
+		provider, model string
+	}{
+		{nativeRoute, "anthropic", "claude-sonnet-5-5"},
+		{genaiNativeRoute, "gemini", "gemini-3.7-flash"},
+	} {
+		t.Run(tc.route.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Providers[tc.provider] = config.ProviderConfig{
+				BaseURL: upstream.URL, APIKey: "test-key", APIFormat: tc.provider,
+				Models: []string{tc.model}, MaxConcurrent: 1,
+			}
+			probe := &nativeSlotProbe{}
+			srv, _ := adaptiveServer(t, cfg, probe)
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", tc.route, nil))
+			if w.Code != http.StatusBadGateway {
+				t.Errorf("stream status = %d, want 502: %s", w.Code, w.Body.String())
+			}
+			if probe.status != http.StatusOK || probe.err != nil {
+				t.Errorf("post-plugin token count = %d, %v; want 200 on the same provider", probe.status, probe.err)
+			}
+		})
+	}
+}
+
+func TestNativeStreamMapsRateLimitBeforeProviderBodyEnds(t *testing.T) {
+	routes := []streamRoute{nativeRoute, genaiNativeRoute}
+	testNativeProviderRejection(t, routes, http.StatusTooManyRequests, "", true)
+}
+
+func testNativeProviderRejection(t *testing.T, routes []streamRoute, status int, location string, holdBody bool) {
+	t.Helper()
+	const marker = "provider-response-detail"
+	releaseBody := make(chan struct{})
+	defer close(releaseBody) // after the clients receive their mapped errors
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if location != "" && r.URL.Path == location {
+			t.Error("redirect destination received a request")
+			io.WriteString(w, `{}`)
+			return
+		}
+		if r.Method != http.MethodPost {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		if location != "" {
+			w.Header().Set("Location", location)
+		}
+		w.WriteHeader(status)
+		io.WriteString(w, marker)
+		if holdBody {
+			w.(http.Flusher).Flush()
+			<-releaseBody
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	gateway := streamingGateway(t, upstream.URL)
+	client := &http.Client{Timeout: 5 * time.Second}
+	wantCode := fmt.Sprintf("provider_%d", status)
+	wantMessage := models.UpstreamRejectionMessage(status)
+	for _, route := range routes {
+		t.Run(route.name, func(t *testing.T) {
+			resp, err := client.Do(streamRequest(t, gateway, route, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := string(data)
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("status = %d, want 502: %s", resp.StatusCode, body)
+			}
+			if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+			if strings.Contains(body, marker) {
+				t.Errorf("response contains the provider body: %s", body)
+			}
+			if resp.Header.Get("Location") != "" || (location != "" && strings.Contains(body, location)) {
+				t.Error("mapped response contains the provider Location")
+			}
+			if strings.HasPrefix(route.path, nativeRoute.path) {
+				e := decodeAnthropicError(t, body).Error
+				if e.Type != "api_error" || e.Code == nil || *e.Code != wantCode || e.Message != wantMessage {
+					t.Errorf("want an Anthropic %s error, got %s", wantCode, body)
+				}
+			} else {
+				var payload genaiErrorBody
+				if err := json.Unmarshal(data, &payload); err != nil {
+					t.Fatal(err)
+				}
+				if e := payload.Error; e.Code != http.StatusBadGateway || e.Status != "INTERNAL" || e.Message != wantMessage {
+					t.Errorf("want a GenAI INTERNAL error, got %s", body)
+				}
+			}
+		})
+	}
+}
+
 // A GenAI stream holds its latest chunk back to carry the cost. A stream that
 // fails must still send that chunk, ahead of the error.
 func TestGenAIHeldChunkIsSentBeforeAnError(t *testing.T) {
@@ -834,14 +1575,30 @@ func TestGenAIHeldChunkIsSentBeforeAnError(t *testing.T) {
 // slowPostPlugin stands in for a post-stage plugin that makes a network call.
 type slowPostPlugin struct{}
 
+const slowPostDuration = 400 * time.Millisecond
+
 func (slowPostPlugin) Name() string  { return "slow_post" }
 func (slowPostPlugin) Priority() int { return 100 }
 func (slowPostPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
 }
+
 func (slowPostPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(slowPostDuration)
 	return pipeline.ResultContinue()
+}
+
+func TestNativeRejectionLatencyIncludesPostPlugins(t *testing.T) {
+	upstream, _ := streamingUpstream(t, upstreamRejects)
+	gateway := streamingGateway(t, upstream.URL, slowPostPlugin{})
+	resp, body := postStream(t, gateway, nonStreaming(nativeRoute), nil)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429: %s", resp.StatusCode, body)
+	}
+	value := resp.Header.Get("x-agentcc-latency-ms")
+	if latency, err := time.ParseDuration(value + "ms"); err != nil || latency < slowPostDuration {
+		t.Errorf("latency = %q ms, want at least %v", value, slowPostDuration)
+	}
 }
 
 // The terminal event waits for the post-plugins only when it carries their
@@ -948,12 +1705,57 @@ func TestResponsesTerminalErrorKeepsTheUpstreamConnection(t *testing.T) {
 	gateway := streamingGateway(t, upstream.URL, capture)
 	for range 2 {
 		_, body := postStream(t, gateway, responsesRoute, nil)
-		assertMappedStreamError(t, body, "", "error", "upstream_error", "provider-only detail")
+		assertMappedStreamError(t, body, "", "response.failed", "provider_502", "provider-only detail")
 	}
 	count := 0
 	peers.Range(func(any, any) bool { count++; return true })
 	if count != 1 || capture.runs.Load() != 2 {
 		t.Errorf("two streams used %d connections and ran post-plugins %d times, want 1 and 2", count, capture.runs.Load())
+	}
+}
+
+func TestResponsesNestedErrorKeepsTheUpstreamConnection(t *testing.T) {
+	const nested = `data: {"type":"response.output_item.done","item":{"type":"function_call","error":{"message":"provider-only detail"}}}` + "\n\n"
+	// Keep more bytes after the error than the relay reads ahead.
+	tail := ": " + strings.Repeat("x", 64<<10) + "\n\n"
+	var peers sync.Map
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/responses") {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		peers.Store(r.RemoteAddr, true)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, nested+tail)
+	}))
+	t.Cleanup(upstream.Close)
+	capture := &capturePlugin{}
+	gateway := streamingGateway(t, upstream.URL, capture)
+	for range 2 {
+		_, body := postStream(t, gateway, responsesRoute, nil)
+		assertMappedStreamError(t, body, "", "error", "provider_502", "provider-only detail")
+	}
+	count := 0
+	peers.Range(func(any, any) bool { count++; return true })
+	if count != 1 || capture.runs.Load() != 2 {
+		t.Errorf("two streams used %d connections and ran post-plugins %d times, want 1 and 2", count, capture.runs.Load())
+	}
+}
+
+func TestResponsesCapitalizedErrorEventWithoutDataIsMapped(t *testing.T) {
+	for _, tc := range []struct{ name, frame string }{
+		{"no data", "event: Error\n\n"},
+		{"sentinel", "event: Error\ndata: [DONE]\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &capturePlugin{}
+			gateway := gatewayForEventStream(t, tc.frame, capture)
+			_, body := postStream(t, gateway, responsesRoute, nil)
+			assertMappedStreamError(t, body, "", "error", "provider_502", "Error")
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+			}
+		})
 	}
 }
 

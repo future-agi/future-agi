@@ -26,6 +26,8 @@ import urllib3
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
+from structlog.processors import format_exc_info
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -767,6 +769,59 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
 @pytest.mark.django_db
 class TestConditionalColumnView(DynamicColumnsBaseTestCase):
     """Tests for ConditionalColumnView."""
+
+    def test_conditional_rerun_records_render_failure_without_calling_provider(self):
+        dataset, _, (row,) = self.create_test_dataset(num_rows=1)
+        marker = "conditional_rerun_template_marker"
+        branches = [
+            {
+                "branch_type": "else",
+                "branch_node_config": {
+                    "type": "run_prompt",
+                    "config": {
+                        "model": "example-model",
+                        "configuration": {"template_format": "f-string"},
+                        "messages": [{"role": "user", "content": "{" + marker + "}"}],
+                    },
+                },
+            }
+        ]
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional prompt",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+        )
+        cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="old")
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch("model_hub.views.dynamic_columns.RunPrompt") as provider,
+            capture_logs(processors=[format_exc_info]) as logs,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        provider.assert_not_called()
+        cell.refresh_from_db()
+        assert cell.status == CellStatus.ERROR.value
+        assert cell.value is None
+        assert json.loads(cell.value_infos) == {
+            "reason": "Template rendering failed: KeyError."
+        }
+        [failure] = [r for r in logs if r["event"] == "template_render_failed"]
+        assert failure["log_level"] == "error"
+        assert failure["category"] == "KeyError"
+        assert failure["dataset_id"] == str(dataset.id)
+        assert failure["row_id"] == str(row.id)
+        assert failure["column_id"] == str(column.id)
+        assert {r["event"] for r in logs if r["log_level"] == "debug"} >= {
+            "conditional_row_processing",
+            "conditional_branch_processing",
+        }
+        assert all(marker not in str(record) for record in logs)
 
     def test_conditional_missing_config(self):
         """Test that missing config returns bad request."""
@@ -3181,6 +3236,40 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         manager.get_embeddings.assert_not_called()
         resolve.assert_not_called()
         load_extra.assert_not_called()
+
+    def test_conditional_rerun_stores_retrieval_result_for_new_cell(self):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        branches = self._retrieval_branches("https://vectors.example.com", source.id)
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional retrieval",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            metadata={"config": branches, "concurrency": 1},
+        )
+        Cell.objects.create(dataset=dataset, column=column, row=rows[0], value="stale")
+        assert not Cell.objects.filter(column=column, row=rows[1]).exists()
+        hits = ["first match", "second match"]
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch.object(
+                AddVectorDBColumnView, "_query_vector_db", return_value=hits
+            ) as query,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        assert query.call_count == len(rows)
+        for row in rows:
+            cell = Cell.objects.get(column=column, row=row)
+            assert cell.value == str(hits)
+            assert cell.status == CellStatus.PASS.value
+            assert json.loads(cell.value_infos) == {}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
 
     def test_conditional_preview_with_internal_retrieval_branch_is_refused(self):
         dataset, columns, _ = self.create_test_dataset()

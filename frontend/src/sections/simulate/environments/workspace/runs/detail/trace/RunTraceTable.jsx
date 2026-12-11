@@ -1085,7 +1085,8 @@ export default function RunTraceTable({
             flexWrap="wrap"
             useFlexGap
             justifyContent="space-between"
-            sx={{ columnGap: 2, rowGap: 1.25 }}
+            // The run's tabs above already leave a gap; no top padding on top of it.
+            sx={{ columnGap: 2, rowGap: 1.25, pt: 0 }}
           >
             {title}
             {action}

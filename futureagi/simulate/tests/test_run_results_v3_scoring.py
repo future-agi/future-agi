@@ -178,6 +178,82 @@ def test_an_errored_required_eval_leaves_a_passed_call_inconclusive(
 
 
 @pytest.mark.parametrize(
+    ("required_rule", "required", "harness_status", "eval_status", "expected"),
+    [
+        (True, True, "passed", "skipped", "inconclusive"),
+        (True, True, "passed", " Skipped ", "inconclusive"),
+        (True, True, None, "skipped", "inconclusive"),
+        (True, False, "passed", "skipped", "passed"),
+        (False, True, "passed", "skipped", "passed"),
+        (True, True, "passed", "pending", "passed"),
+        (True, True, "failed", "skipped", "failed"),
+        (True, True, "no_score", "skipped", "no_score"),
+    ],
+)
+def test_skipped_eval_outcome_respects_required_rule(
+    settings, required_rule, required, harness_status, eval_status, expected
+):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+    call = SimpleNamespace(
+        call_metadata=(
+            {
+                "harness_outcome_status": harness_status,
+                "processing_skipped": eval_status.strip().lower() == "skipped",
+                "processing_skip_reason": (
+                    "Call transcript is unavailable, so processing was skipped."
+                    if eval_status.strip().lower() == "skipped"
+                    else ""
+                ),
+            }
+            if harness_status is not None
+            else {"processing_skipped": True}
+        ),
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "eval-1": {
+                "status": eval_status,
+                "skipped": eval_status.strip().lower() == "skipped",
+                "output_type": None,
+                "output": None,
+            },
+            "opt-1": {
+                "status": "completed",
+                "output_type": "Pass/Fail",
+                "output": "Passed",
+            },
+        },
+    )
+    configs = {
+        "eval-1": _config("pass_fail", required=required),
+        "opt-1": _config("pass_fail", required=False),
+    }
+
+    assert call_outcome(call, configs) == expected
+
+
+def test_failed_required_eval_beats_skipped_required_eval(settings):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "passed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "req-skipped": {"status": "skipped", "skipped": True, "output": None},
+            "req-failed": {
+                "status": "completed",
+                "output_type": "Pass/Fail",
+                "output": "Failed",
+            },
+        },
+    )
+    configs = {
+        "req-skipped": _config("pass_fail", required=True),
+        "req-failed": _config("pass_fail", required=True),
+    }
+
+    assert call_outcome(call, configs) == "failed"
+
+
+@pytest.mark.parametrize(
     ("raw_score", "expected"),
     [(0.9, "failed"), (0.1, "passed")],
 )

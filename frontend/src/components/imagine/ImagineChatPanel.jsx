@@ -21,7 +21,14 @@ import useImagineStore from "./useImagineStore";
  * Creates a dedicated conversation with trace context.
  */
 const ImagineChatPanel = forwardRef(function ImagineChatPanel(
-  { viewKey, traceId, projectId, entityType = "trace", onWidgetRender },
+  {
+    viewKey,
+    requestOwner,
+    traceId,
+    projectId,
+    entityType = "trace",
+    onWidgetRender,
+  },
   ref,
 ) {
   const currentConversationId = useFalconStore((s) => s.currentConversationId);
@@ -44,8 +51,15 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       // arrive after the drawer has moved to another trace, or are replayed
       // to the socket of a chat hidden and shown again.
       const request = useImagineStore.getState().getRequest(viewKey);
-      // Only replies to a request this view's chat sent.
-      if (!request || data?.conversation_id !== request.conversationId) return;
+      // Only replies to a request this tab's chat sent: another drawer showing
+      // the same unsaved view hears the same conversation, but not its replies.
+      if (
+        !request ||
+        !requestOwner ||
+        request.owner !== requestOwner ||
+        data?.conversation_id !== request.conversationId
+      )
+        return;
       onWidgetRender?.(data, {
         traceId: request.traceId,
         projectId: request.projectId,
@@ -88,6 +102,14 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
           "Falcon is still answering. Wait for it to finish or stop it.",
           { variant: "info" },
         );
+        return;
+      }
+      // Replies are shown only in their trace's project, so a request sent
+      // before the host has loaded that project could never show its replies.
+      if (!projectId) {
+        enqueueSnackbar("This trace is still loading. Try again in a moment.", {
+          variant: "info",
+        });
         return;
       }
 
@@ -203,7 +225,12 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       };
       const { getRequest, setRequest } = useImagineStore.getState();
       const previousRequest = getRequest(viewKey);
-      setRequest(viewKey, { conversationId: convId, traceId, projectId });
+      setRequest(viewKey, {
+        conversationId: convId,
+        traceId,
+        projectId,
+        owner: requestOwner,
+      });
       if (sendChat(text, convId, context) === false) {
         // The socket is not open, so nothing went out and no reply is this
         // request's: frames the reopened socket replays keep the request that
@@ -220,6 +247,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
     },
     [
       viewKey,
+      requestOwner,
       imagineConversationId,
       traceId,
       projectId,
@@ -290,6 +318,8 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 
 ImagineChatPanel.propTypes = {
   viewKey: PropTypes.string.isRequired,
+  // This tab's token for its view's requests; see useImagineStore.viewOwners.
+  requestOwner: PropTypes.string,
   traceId: PropTypes.string,
   projectId: PropTypes.string,
   entityType: PropTypes.oneOf(["trace", "voice"]),
