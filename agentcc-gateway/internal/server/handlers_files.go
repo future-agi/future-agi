@@ -20,6 +20,11 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Admitted before the body is read, so a refused upload is never buffered.
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	// Parse multipart form (max 512MB).
 	const maxFileSize = 512 << 20
 	if err := r.ParseMultipartForm(maxFileSize); err != nil {
@@ -76,6 +81,10 @@ func (h *Handlers) ListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	orgID := extractOrgID(r, h)
 	purpose := r.URL.Query().Get("purpose")
 
@@ -101,6 +110,10 @@ func (h *Handlers) GetFile(w http.ResponseWriter, r *http.Request) {
 			Code:    "not_configured",
 			Message: "File storage is not configured",
 		})
+		return
+	}
+
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
 		return
 	}
 
@@ -135,6 +148,10 @@ func (h *Handlers) GetFileContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	fileID := r.URL.Query().Get("file_id")
 	if fileID == "" {
 		models.WriteError(w, models.ErrBadRequest("missing_file_id", "file_id is required"))
@@ -164,6 +181,10 @@ func (h *Handlers) DeleteFile(w http.ResponseWriter, r *http.Request) {
 			Code:    "not_configured",
 			Message: "File storage is not configured",
 		})
+		return
+	}
+
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
 		return
 	}
 
