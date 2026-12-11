@@ -346,6 +346,96 @@ def test_usage_bounds_the_stored_publish_file_path(mcp_session):
     assert stored == "a" * MAX_STORED_PATH_CHARS
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("note", "PRIVATE-SKILL-TEXT-MARKER" + "x" * 2001),
+        ("labels", ["Not A Label PRIVATE-SKILL-TEXT-MARKER"]),
+        ("expected_digest", "PRIVATE-SKILL-TEXT-MARKER"),
+        ("expected_head_digest", "sha256:PRIVATE-SKILL-TEXT-MARKER"),
+        ("dry_run", "PRIVATE-SKILL-TEXT-MARKER"),
+        ("evidence_run_id", "PRIVATE-SKILL-TEXT-MARKER"),
+    ],
+)
+def test_usage_redacts_publish_values_that_fail_their_schema(mcp_session, key, value):
+    from mcp_server.usage_helpers import record_usage
+
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"files": [{"path": "SKILL.md", "content": "x"}], key: value},
+        "error",
+        "Invalid arguments",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    assert stored[key] == "[Filtered]"
+    assert "PRIVATE-SKILL-TEXT-MARKER" not in json.dumps(stored)
+
+
+@pytest.mark.django_db
+def test_usage_redacts_publish_values_when_the_schema_cannot_be_evaluated(
+    mcp_session, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from mcp_server.usage_helpers import record_usage
+
+    broken = SimpleNamespace(
+        input_schema={
+            "properties": {
+                "note": {"$ref": "#/definitions/missing"},
+                "labels": {"type": 5},
+            }
+        }
+    )
+    monkeypatch.setattr(registry, "get", lambda name: broken)
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"note": "PRIVATE-SKILL-TEXT-MARKER", "labels": ["x"]},
+        "error",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    assert stored == {"note": "[Filtered]", "labels": "[Filtered]"}
+
+
+@pytest.mark.django_db
+def test_usage_keeps_publish_values_that_fit_their_schema(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    digest = "sha256:" + "a" * 64
+    sent = {
+        "note": "n" * 2000,
+        "labels": ["prod", "stable-1"],
+        "tags": ["a.b"],
+        "dry_run": False,
+        "acknowledge_warnings": True,
+        "expected_digest": digest,
+        "expected_release_revision": 3,
+        "evidence_run_id": str(uuid.uuid4()),
+        "expected_head_version": 2,
+        "expected_head_digest": digest,
+    }
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {**sent, "files": [{"path": "SKILL.md", "content": "x"}]},
+        "success",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    for key, value in sent.items():
+        assert stored[key] == value
+
+
 def test_minimal_dataset_request_has_a_valid_model_type():
     serializer = CreateEmptyDatasetRequestSerializer(
         data={"new_dataset_name": "MCP dataset"}

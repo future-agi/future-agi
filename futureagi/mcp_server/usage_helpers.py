@@ -264,6 +264,40 @@ def _file_text_tool_keys(tool_name: str) -> frozenset[str]:
     return frozenset(name for name in properties if name != "files")
 
 
+def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
+    """Whether a value is valid for the tool's own schema of that argument."""
+    from jsonschema import Draft7Validator
+    from jsonschema.exceptions import SchemaError
+    from referencing.exceptions import Unresolvable
+
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return False
+    schema = tool.input_schema
+    prop = (schema.get("properties") or {}).get(key)
+    if not isinstance(prop, dict):
+        return False
+    single = {
+        "type": "object",
+        "properties": {key: prop},
+        "definitions": schema.get("definitions", {}),
+    }
+    try:
+        # check_schema turns a malformed keyword into SchemaError before any
+        # value is evaluated; a dangling $ref is Unresolvable during validation.
+        Draft7Validator.check_schema(single)
+        valid = Draft7Validator(single).is_valid({key: value})
+    except (SchemaError, Unresolvable):
+        # A schema that cannot be evaluated accepts nothing.
+        return False
+    if not valid:
+        return False
+    # Format keywords are not enforced by the validator, so check uuids here.
+    return prop.get("format") != "uuid" or _is_uuid_string(value)
+
+
 def _file_summary(item: object) -> object:
     """A file argument reduced to its path, size and sha256."""
     if not isinstance(item, dict):
@@ -287,7 +321,8 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     secret warning flagged would otherwise be stored verbatim. Dry runs send the
     same files, so they are covered too. Neither transport validates the
     arguments before recording, so only the tool's own argument names keep
-    their values; any other key is stored with its value redacted.
+    their values, and only when the value fits that argument's schema; any
+    other key or value is stored redacted.
     """
     if tool_name not in FILE_TEXT_TOOLS:
         return params
@@ -302,7 +337,7 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
                 if isinstance(value, list)
                 else REDACTED
             )
-        elif key in allowed:
+        elif key in allowed and _schema_accepts(tool_name, key, value):
             kept[key] = value
         else:
             kept[key] = REDACTED
