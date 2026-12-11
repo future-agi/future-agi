@@ -42,7 +42,7 @@ class TestLangfuseCompatProjectsEndpoint:
         assert response.status_code in (401, 403)
 
     def test_returns_scoped_projects_for_langfuse_basic_auth(
-        self, api_client, organization, workspace
+        self, api_client, user, organization, workspace
     ):
         own_project = Project.no_workspace_objects.create(
             name="Observe Alpha",
@@ -62,6 +62,7 @@ class TestLangfuseCompatProjectsEndpoint:
         other_ws = Workspace.objects.create(
             name=f"Other WS {uuid.uuid4().hex[:6]}",
             organization=organization,
+            created_by=user,
         )
         Project.no_workspace_objects.create(
             name="Other Workspace Project",
@@ -285,7 +286,10 @@ class TestLangfuseDropInIngestion:
                 {
                     "id": "evt-noproj",
                     "type": "trace-create",
-                    "body": {"id": f"lf-noproj-{uuid.uuid4().hex[:8]}", "name": "no-proj"},
+                    "body": {
+                        "id": f"lf-noproj-{uuid.uuid4().hex[:8]}",
+                        "name": "no-proj",
+                    },
                 }
             ]
         }
