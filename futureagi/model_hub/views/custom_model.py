@@ -735,15 +735,11 @@ class EditCustomModel(APIView):
                 if key:
                     validation_params = {"api_key": key}
                 else:
-                    validation_config = (
+                    # Validate the same flat config shape that is saved below.
+                    validation_params = (
                         config_json.copy()
                         if isinstance(config_json, dict)
                         else config_json
-                    )
-                    validation_params = (
-                        {"config_json": validation_config}
-                        if model.provider in ["vertex_ai", "custom"]
-                        else validation_config
                     )
                 # Check both what is validated now and what is saved below:
                 # with key and config_json both sent, config_json is saved.

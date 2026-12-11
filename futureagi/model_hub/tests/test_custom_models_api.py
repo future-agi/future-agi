@@ -1382,8 +1382,8 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
 
         def mutate_validation_config(model_name, api_key, provider):
             del model_name, provider
-            api_key["config_json"].pop("api_base")
-            api_key["config_json"].pop("headers")
+            api_key.pop("api_base")
+            api_key.pop("headers")
             return "ok"
 
         mock_validate.side_effect = mutate_validation_config

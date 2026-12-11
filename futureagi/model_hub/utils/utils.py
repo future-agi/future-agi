@@ -409,7 +409,9 @@ def validate_model_working(model_name, api_key, provider):
                     for name, value in api_key.items()
                     if name not in ("key", "api_key")
                 }
-        if "key" in api_key.keys():
+        if "key" in api_key.keys() and not (
+            provider == "custom" or provider.startswith("custom_")
+        ):
             # The saved provider is pinned so the model name cannot pick a
             # provider that ignores this key (such as SageMaker) and signs
             # with the environment's credentials instead.
@@ -473,7 +475,12 @@ def validate_model_working(model_name, api_key, provider):
                 response = _validated_completion(provider, **payload)
             else:
                 try:
-                    config = api_key["config_json"]
+                    wrapped = (
+                        api_key.get("config_json")
+                        if isinstance(api_key, dict)
+                        else None
+                    )
+                    config = wrapped if isinstance(wrapped, dict) else api_key
                     url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
                         raise Exception("Please provide the API Base.")
