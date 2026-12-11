@@ -129,7 +129,11 @@ _NON_SECRET_TOKEN_PREFIXES = frozenset(
     }
 )
 _SENSITIVE_FIELD_ERROR = "This value is sensitive; submit it as a secret value."
+_AGENT_VERIFICATION_FIELD_ERROR = (
+    "Update and verify this field on the Agents page before rebuilding."
+)
 _AGENT_CONFIG_VALUE_TYPES = (str, int, float, bool)
+_UNSET: Any = object()
 
 
 @dataclass(frozen=True)
@@ -157,6 +161,7 @@ class ProbedBuildInputs:
     validated: ValidatedBuildInputs
     probes: list[dict[str, Any]]
     fully_probed: bool
+    unprobed_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -425,13 +430,13 @@ def _run_live_probes(
     secret_values: Mapping[str, str],
     touched_aliases: set[str],
     touched_config_keys: set[str],
-) -> tuple[dict[str, str], list[dict[str, Any]], set[str]]:
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """Execute read-only provider/target probes via ``harness_provider``'s canonical helper.
 
-    Returns ``(field_errors, serialized_probe_results, probed_config_keys)``. Hard
-    rejections (401/403, bad URL, missing assistant/agent ID, routing mismatch) populate
-    ``field_errors``; transient network errors are preserved in ``probes`` without falsely
-    blaming valid keys.
+    Returns ``(field_errors, serialized_probe_results)``. Hard rejections (401/403, bad
+    URL, missing assistant/agent ID, routing mismatch) populate ``field_errors``;
+    transient network errors are preserved in ``probes`` without falsely blaming valid
+    keys.
     """
     from simulate.services.harness_provider import (
         credential_probe_results,
@@ -446,12 +451,6 @@ def _run_live_probes(
         touched_aliases=touched_aliases,
         touched_config_keys=touched_config_keys,
     )
-
-    probed_config_keys: set[str] = set()
-    for res in results:
-        cfg_field = probe_result_config_field(res.provider)
-        if cfg_field is not None:
-            probed_config_keys.add(cfg_field)
 
     upper_touched = {alias.upper() for alias in touched_aliases}
     field_errors: dict[str, str] = {}
@@ -481,7 +480,155 @@ def _run_live_probes(
         else:
             field_errors.setdefault(res.provider, res.message)
 
-    return field_errors, [res.as_dict() for res in results], probed_config_keys
+    return field_errors, [res.as_dict() for res in results]
+
+
+def _probe_verified(probe: Mapping[str, Any]) -> bool:
+    """Whether a single probe result conclusively passed live verification."""
+    return bool(
+        probe.get("ok") and not probe.get("retryable") and not probe.get("unverified")
+    )
+
+
+def _has_agent_changes(validated: ValidatedBuildInputs) -> bool:
+    return bool(
+        validated.secret_values
+        or validated.env_values
+        or validated.resolved_files
+        or validated.agent_config
+    )
+
+
+def _requires_live_preflight(
+    job: HostedHarnessJob,
+    *,
+    parent_runtime: Any = _UNSET,
+) -> bool:
+    """Whether a new ``AgentVersion`` created for ``job`` would be a LiveKit/phone
+    configured runtime that ``refuse_unready_pin`` blocks while ``PENDING``."""
+    if getattr(job, "agent_version_id", None) is None:
+        return False
+    from simulate.services.connected_agent_config import (
+        CONFIGURED_CONNECTORS,
+        configured_runtime,
+    )
+    from simulate.services.harness_agent_versions import version_runtime
+    from simulate.services.harness_versioning.backfill import (
+        effective_runtime,
+        legacy_source,
+    )
+
+    runtime = (
+        version_runtime(job.agent_version_id)
+        if parent_runtime is _UNSET
+        else parent_runtime
+    )
+    if runtime is not None and getattr(runtime, "source_kind", None) is not None:
+        facts = (
+            effective_runtime(job, runtime)
+            if hasattr(runtime, "preflight_status")
+            else runtime
+        )
+        return bool(facts is not None and configured_runtime(facts))
+    source_kind, source_facts = legacy_source(job.payload or {})
+    if source_kind == "provider":
+        return str(source_facts.get("provider") or "") in CONFIGURED_CONNECTORS
+    return source_kind in CONFIGURED_CONNECTORS
+
+
+def _unverified_probe_message(
+    key: str,
+    probes: list[dict[str, Any]],
+) -> str | None:
+    from simulate.services.harness_provider import probe_result_config_field
+
+    upper_key = key.upper()
+    for probe in probes:
+        if _probe_verified(probe):
+            continue
+        aliases = {str(alias).upper() for alias in probe.get("aliases") or []}
+        cfg_field = probe_result_config_field(str(probe.get("provider") or ""))
+        matched = (
+            upper_key in aliases
+            or key == cfg_field
+            or (key in {"livekit_url", "LIVEKIT_URL"} and "LIVEKIT_URL" in aliases)
+        )
+        if matched:
+            msg = str(probe.get("message") or "").strip()
+            return msg or (
+                "Could not verify this field right now; retry in a moment or "
+                "verify this agent on the Agents page."
+            )
+    return None
+
+
+def require_live_preflight_coverage(
+    job: HostedHarnessJob,
+    probed: ProbedBuildInputs,
+    *,
+    parent_runtime: Any = _UNSET,
+) -> None:
+    """Refuse unprobed agent changes on LiveKit/phone builds before mutating DB state.
+
+    LiveKit and phone versions cannot resume a build while their preflight status is
+    ``PENDING`` (``refuse_unready_pin`` rejects them with 409). When live probes did
+    not verify every changed secret, env var, file, or ``agent_config`` key, refuse up
+    front with HTTP 422 directing the user to the Agents page rather than creating and
+    rolling back a deadlocked ``PENDING`` version.
+    """
+    validated = probed.validated
+    if probed.fully_probed or not _has_agent_changes(validated):
+        return
+    if not _requires_live_preflight(job, parent_runtime=parent_runtime):
+        return
+
+    keys = probed.unprobed_keys or tuple(
+        sorted(
+            {
+                *validated.secret_values,
+                *validated.env_values,
+                *(alias for alias, _, _ in validated.resolved_files),
+                *validated.agent_config,
+            }
+        )
+    )
+    field_errors: dict[str, str] = {}
+    truly_unprobed: list[str] = []
+    for key in keys:
+        probe_msg = _unverified_probe_message(key, probed.probes)
+        if probe_msg is not None:
+            field_errors[key] = probe_msg
+        else:
+            field_errors[key] = _AGENT_VERIFICATION_FIELD_ERROR
+            truly_unprobed.append(key)
+
+    if not truly_unprobed:
+        message = (
+            "Could not verify these LiveKit or phone agent changes right now. "
+            "Try again in a moment, or update and check the agent on the Agents "
+            "page before rebuilding."
+        )
+    elif len(truly_unprobed) == 1:
+        message = (
+            f"Updating {truly_unprobed[0]} on a LiveKit or phone agent requires "
+            "running a live agent check on the Agents page before rebuilding."
+        )
+    else:
+        message = (
+            "Updating these fields on a LiveKit or phone agent requires running "
+            "a live agent check on the Agents page before rebuilding."
+        )
+
+    raise HostedHarnessError(
+        "build_resume_requires_agent_verification",
+        message,
+        status_code=422,
+        details={
+            "field_errors": field_errors,
+            "probes": probed.probes,
+            "unprobed_fields": list(keys),
+        },
+    )
 
 
 def validate_build_inputs(
@@ -705,22 +852,25 @@ def probe_build_inputs(
     validate_live: bool = True,
 ) -> ProbedBuildInputs:
     """Phase 2: run live read-only credential/target probes outside any DB transaction."""
+    from simulate.services.harness_provider import probe_result_config_field
+
     merged_secrets = {
         **validated.existing_secrets,
         **validated.env_values,
         **validated.secret_values,
         **validated.decoded_file_values,
     }
+    touched_file_aliases = {alias for alias, _, _ in validated.resolved_files}
     touched_aliases = (
         set(validated.secret_values)
         | set(validated.env_values)
         | set(validated.decoded_file_values)
+        | touched_file_aliases
     )
     touched_config_keys = set(validated.agent_config)
     probes: list[dict[str, Any]] = []
-    probed_config_keys: set[str] = set()
     if validate_live and (touched_aliases or touched_config_keys):
-        probe_errors, probes, probed_config_keys = _run_live_probes(
+        probe_errors, probes = _run_live_probes(
             agent_block=validated.agent_block,
             merged_config=validated.merged_config,
             secret_values=merged_secrets,
@@ -735,28 +885,56 @@ def probe_build_inputs(
                 details={"field_errors": probe_errors, "probes": probes},
             )
 
-    probed_aliases = {
-        str(alias).upper() for probe in probes for alias in probe.get("aliases") or []
+    failed_probe_aliases = {
+        str(alias).upper()
+        for probe in probes
+        if not _probe_verified(probe)
+        for alias in probe.get("aliases") or []
     }
-    upper_touched = {alias.upper() for alias in touched_aliases}
-    effective_probed_config = set(probed_config_keys)
-    if "LIVEKIT_URL" in probed_aliases:
-        effective_probed_config |= {"livekit_url", "LIVEKIT_URL"}
+    failed_probe_config = {
+        cfg
+        for probe in probes
+        if not _probe_verified(probe)
+        for cfg in (probe_result_config_field(str(probe.get("provider") or "")),)
+        if cfg is not None
+    }
+    if "LIVEKIT_URL" in failed_probe_aliases:
+        failed_probe_config |= {"livekit_url", "LIVEKIT_URL"}
+
+    verified_aliases = {
+        str(alias).upper()
+        for probe in probes
+        if _probe_verified(probe)
+        for alias in probe.get("aliases") or []
+    } - failed_probe_aliases
+    verified_config_keys = {
+        cfg
+        for probe in probes
+        if _probe_verified(probe)
+        for cfg in (probe_result_config_field(str(probe.get("provider") or "")),)
+        if cfg is not None
+    }
+    if "LIVEKIT_URL" in verified_aliases:
+        verified_config_keys |= {"livekit_url", "LIVEKIT_URL"}
+    verified_config_keys -= failed_probe_config
+
+    unprobed_alias_keys = [
+        key for key in sorted(touched_aliases) if key.upper() not in verified_aliases
+    ]
+    unprobed_config_keys = [
+        key for key in sorted(touched_config_keys) if key not in verified_config_keys
+    ]
+    unprobed_keys = tuple(dict.fromkeys([*unprobed_alias_keys, *unprobed_config_keys]))
     fully_probed = (
         bool(probes)
-        and all(
-            probe.get("ok")
-            and not probe.get("retryable")
-            and not probe.get("unverified")
-            for probe in probes
-        )
-        and upper_touched <= probed_aliases
-        and touched_config_keys <= effective_probed_config
+        and all(_probe_verified(probe) for probe in probes)
+        and not unprobed_keys
     )
     return ProbedBuildInputs(
         validated=validated,
         probes=probes,
         fully_probed=fully_probed,
+        unprobed_keys=unprobed_keys,
     )
 
 
@@ -807,6 +985,7 @@ def persist_build_inputs(
             )
         definition = parent_version.agent_definition
         parent_runtime = version_runtime(parent_version.id)
+        require_live_preflight_coverage(locked, probed, parent_runtime=parent_runtime)
         next_agent_payload = (
             dict(parent_runtime.agent_payload or {})
             if parent_runtime is not None

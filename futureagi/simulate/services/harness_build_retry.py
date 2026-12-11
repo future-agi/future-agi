@@ -532,25 +532,29 @@ def resume_build_with_inputs(
     validate_live: bool = True,
 ) -> tuple[HostedHarnessJob, ResumePoint, AppliedBuildInputs]:
     """Validate user inputs (including live credential probes outside any DB tx),
-    then persist (creating a new ``AgentVersion`` when agent credentials/config changed)
+    refuse unprobed changes on LiveKit/phone agents before mutating DB state, then
+    persist (creating a new ``AgentVersion`` when agent credentials/config changed)
     and resume the build from the exact stopped stage in one atomic transaction."""
     from simulate.services.harness_agent_versions import browser_gate, version_runtime
     from simulate.services.harness_build_inputs import (
         probe_build_inputs,
+        require_live_preflight_coverage,
         validate_build_inputs,
     )
     from simulate.services.harness_usage import require_harness_authoring
 
     require_harness_authoring(str(job.organization_id))
-    browser_gate(
+    parent_runtime = (
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
+    browser_gate(parent_runtime)
     fail_stale_reading(job)
     _require_retryable_job(job, for_resume=True, start_over=start_over)
     _refuse_while_workflow_exits(job)
 
     validated = validate_build_inputs(job, inputs=inputs)
     probed = probe_build_inputs(validated, validate_live=validate_live)
+    require_live_preflight_coverage(job, probed, parent_runtime=parent_runtime)
     locked, point, applied = _queue_and_start(
         job,
         user=user,

@@ -1016,6 +1016,18 @@ def _public_failure(failure):
     return {**failure, "details": details}
 
 
+def _is_environment_build(job: HostedHarnessJob) -> bool:
+    metadata = (job.payload or {}).get("metadata")
+    return (
+        job.environment_id is None
+        and getattr(job, "verify_of_id", None) is None
+        and getattr(job, "fix_run_id", None) is None
+        and not (
+            isinstance(metadata, Mapping) and bool(metadata.get("simulation_only"))
+        )
+    )
+
+
 def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
     metadata = _public_metadata(job.payload.get("metadata", {}))
     if (
@@ -1278,6 +1290,14 @@ def serialize_job(
             job, conversation
         )
     consumption = harness_consumption(job, turn_totals=turn_totals)
+    public_failure = _public_failure(job.failure)
+    failure_summary = (
+        diagnose_build_failure(
+            public_failure, attempt_id=attempt.id if attempt else None
+        )
+        if _is_environment_build(job)
+        else None
+    )
     return {
         "job": {
             "job_id": str(job.id),
@@ -1326,10 +1346,8 @@ def serialize_job(
             ),
             "cancel_confirmed_by": job.cancel_confirmed_by or None,
             "cancel_status": cancel_status(job),
-            "failure": _public_failure(job.failure),
-            "failure_summary": diagnose_build_failure(
-                job.failure, attempt_id=attempt.id if attempt else None
-            ),
+            "failure": public_failure,
+            "failure_summary": failure_summary,
             "input_request": build_input_request_of(job),
             "checkpoint": _public_build_checkpoint(job),
             "retry_from": _retry_from(job),

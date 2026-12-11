@@ -33,6 +33,7 @@ from simulate.services.harness_build_inputs import (
     _SENSITIVE_FIELD_ERROR,
     _is_sensitive_key,
     probe_build_inputs,
+    require_live_preflight_coverage,
     validate_and_apply_build_inputs,
     validate_build_inputs,
 )
@@ -1097,6 +1098,645 @@ class TestPhoneRoutingResumeProbeAndCanonicalPreflight:
         assert "must not be stored" not in json.dumps(report)
 
 
+class TestLivePreflightCoverageGuard:
+    @pytest.mark.parametrize("connector", ["livekit", "phone"])
+    def test_refuses_unprobed_secret_on_livekit_and_phone_agents_with_422_up_front(
+        self, connector
+    ):
+        agent_cfg = (
+            {"agent_name": "front-desk", "target_system_prompt": "Help callers."}
+            if connector == "livekit"
+            else {
+                "phone_number": "+14155550100",
+                "target_system_prompt": "Help callers.",
+            }
+        )
+        job = _stub_job(
+            agent_version_id=uuid.uuid4(),
+            payload={
+                "agent": {
+                    "connector": connector,
+                    "mode": "connect_only",
+                    "config": agent_cfg,
+                    "secret_refs": {},
+                },
+                "metadata": {
+                    BUILD_CHECKPOINT_KEY: {
+                        "object_key": "cp.tar.gz",
+                        "resume_stage": "validation",
+                        "input_request": {
+                            "reason_code": "target_runtime_configuration_missing",
+                            "summary": "Missing CUSTOM_UNPROBED_TOKEN",
+                            "fields": [
+                                {
+                                    "key": "CUSTOM_UNPROBED_TOKEN",
+                                    "kind": "secret",
+                                    "label": "Custom token",
+                                    "required": True,
+                                    "sensitive": True,
+                                }
+                            ],
+                        },
+                    }
+                },
+            },
+        )
+        parent_runtime = SimpleNamespace(
+            source_kind=connector,
+            source={"provider": connector},
+            preflight_status="passed",
+        )
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch("simulate.services.harness_agent_versions.browser_gate"),
+            patch(
+                "simulate.services.harness_agent_versions.version_runtime",
+                return_value=parent_runtime,
+            ),
+            patch(
+                "simulate.services.harness_build_retry.parked_build_attempt_stopping",
+                return_value=False,
+            ),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+            patch(
+                "simulate.services.harness_build_retry._queue_and_start"
+            ) as mock_queue_start,
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"CUSTOM_UNPROBED_TOKEN": "tok-secret-123"}},
+                user=SimpleNamespace(pk=1),
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        err = exc_info.value
+        assert err.status_code == 422
+        assert err.code == "build_resume_requires_agent_verification"
+        assert "Agents page" in err.message
+        assert "CUSTOM_UNPROBED_TOKEN" in err.message
+        assert err.details["unprobed_fields"] == ["CUSTOM_UNPROBED_TOKEN"]
+        assert "Agents page" in err.details["field_errors"]["CUSTOM_UNPROBED_TOKEN"]
+        assert "tok-secret-123" not in err.message
+        assert "tok-secret-123" not in json.dumps(err.details)
+        mock_queue_start.assert_not_called()
+
+    @pytest.mark.parametrize("connector", ["livekit", "phone"])
+    def test_refuses_unprobed_agent_config_key_on_livekit_and_phone_agents_with_422(
+        self, connector
+    ):
+        agent_cfg = (
+            {"agent_name": "front-desk", "target_system_prompt": "Help callers."}
+            if connector == "livekit"
+            else {
+                "phone_number": "+14155550100",
+                "target_system_prompt": "Help callers.",
+            }
+        )
+        job = _stub_job(
+            agent_version_id=uuid.uuid4(),
+            payload={
+                "agent": {
+                    "connector": connector,
+                    "mode": "connect_only",
+                    "config": agent_cfg,
+                    "secret_refs": {},
+                },
+                "metadata": {
+                    BUILD_CHECKPOINT_KEY: {
+                        "object_key": "cp.tar.gz",
+                        "resume_stage": "validation",
+                        "input_request": {
+                            "reason_code": "clarification_needed",
+                            "summary": "Update target system prompt",
+                            "fields": [
+                                {
+                                    "key": "target_system_prompt",
+                                    "kind": "agent_config",
+                                    "label": "Target system prompt",
+                                    "required": True,
+                                    "sensitive": False,
+                                }
+                            ],
+                        },
+                    }
+                },
+            },
+        )
+        parent_runtime = SimpleNamespace(
+            source_kind=connector,
+            source={"provider": connector},
+            preflight_status="passed",
+        )
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch("simulate.services.harness_agent_versions.browser_gate"),
+            patch(
+                "simulate.services.harness_agent_versions.version_runtime",
+                return_value=parent_runtime,
+            ),
+            patch(
+                "simulate.services.harness_build_retry.parked_build_attempt_stopping",
+                return_value=False,
+            ),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_build_retry._queue_and_start"
+            ) as mock_queue_start,
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={
+                    "agent_config": {
+                        "target_system_prompt": "Answer billing questions concisely."
+                    }
+                },
+                user=SimpleNamespace(pk=1),
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        err = exc_info.value
+        assert err.status_code == 422
+        assert err.code == "build_resume_requires_agent_verification"
+        assert "target_system_prompt" in err.message
+        assert "Agents page" in err.message
+        assert err.details["unprobed_fields"] == ["target_system_prompt"]
+        assert "target_system_prompt" in err.details["field_errors"]
+        mock_queue_start.assert_not_called()
+
+    def test_refuses_mixed_probed_and_unprobed_inputs_blaming_only_unprobed_keys(self):
+        job = _stub_job(
+            agent_version_id=uuid.uuid4(),
+            payload={
+                "agent": {
+                    "connector": "livekit",
+                    "mode": "connect_only",
+                    "config": {
+                        "agent_name": "front-desk",
+                        "target_system_prompt": "Help callers.",
+                    },
+                    "secret_refs": {},
+                },
+                "metadata": {},
+            },
+        )
+        parent_runtime = SimpleNamespace(
+            source_kind="livekit",
+            source={"provider": "livekit", "agent_name": "front-desk"},
+            preflight_status="passed",
+        )
+        ok_lk = ProbeResult(
+            provider="livekit",
+            label="LiveKit",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit accepted credentials.",
+        )
+        ok_target = ProbeResult(
+            provider="livekit_target",
+            label="LiveKit agent",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit agent front-desk joined.",
+        )
+        with (
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[ok_lk],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_provider_target",
+                return_value=ok_target,
+            ),
+        ):
+            validated = validate_build_inputs(
+                job,
+                inputs={
+                    "secret_values": {
+                        "LIVEKIT_URL": "wss://demo.livekit.cloud",
+                        "LIVEKIT_API_KEY": "APIdemo",
+                        "LIVEKIT_API_SECRET": "s" * 32,
+                        "CUSTOM_UNPROBED_TOKEN": "tok-123",
+                    }
+                },
+            )
+            probed = probe_build_inputs(validated, validate_live=True)
+
+        assert probed.fully_probed is False
+        assert probed.unprobed_keys == ("CUSTOM_UNPROBED_TOKEN",)
+        with pytest.raises(HostedHarnessError) as exc_info:
+            require_live_preflight_coverage(job, probed, parent_runtime=parent_runtime)
+        err = exc_info.value
+        assert err.status_code == 422
+        assert err.code == "build_resume_requires_agent_verification"
+        assert set(err.details["field_errors"]) == {"CUSTOM_UNPROBED_TOKEN"}
+        assert len(err.details["probes"]) == 2
+
+    def test_refuses_retryable_livekit_probe_without_entering_persist_tx(self):
+        job = _stub_job(
+            agent_version_id=uuid.uuid4(),
+            payload={
+                "agent": {
+                    "connector": "livekit",
+                    "mode": "connect_only",
+                    "config": {
+                        "agent_name": "front-desk",
+                        "target_system_prompt": "Help callers.",
+                    },
+                    "secret_refs": {},
+                },
+                "metadata": {},
+            },
+        )
+        parent_runtime = SimpleNamespace(
+            source_kind="livekit",
+            source={"provider": "livekit", "agent_name": "front-desk"},
+            preflight_status="passed",
+        )
+        ok_lk = ProbeResult(
+            provider="livekit",
+            label="LiveKit",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit accepted credentials.",
+        )
+        retryable_target = ProbeResult(
+            provider="livekit_target",
+            label="LiveKit agent",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=False,
+            message="LiveKit server is temporarily unreachable.",
+            retryable=True,
+        )
+        with (
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[ok_lk],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_provider_target",
+                return_value=retryable_target,
+            ),
+        ):
+            validated = validate_build_inputs(
+                job,
+                inputs={
+                    "secret_values": {
+                        "LIVEKIT_URL": "wss://demo.livekit.cloud",
+                        "LIVEKIT_API_KEY": "APIdemo",
+                        "LIVEKIT_API_SECRET": "s" * 32,
+                    }
+                },
+            )
+            probed = probe_build_inputs(validated, validate_live=True)
+
+        assert probed.fully_probed is False
+        assert probed.unprobed_keys == (
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "LIVEKIT_URL",
+        )
+        with pytest.raises(HostedHarnessError) as exc_info:
+            require_live_preflight_coverage(job, probed, parent_runtime=parent_runtime)
+        err = exc_info.value
+        assert err.status_code == 422
+        assert err.code == "build_resume_requires_agent_verification"
+        assert "Agents page" in err.message
+        assert (
+            err.details["field_errors"]["LIVEKIT_API_KEY"]
+            == "LiveKit server is temporarily unreachable."
+        )
+
+    def test_allows_fully_probed_livekit_phone_and_answers_only_resume(self):
+        lk_job = _stub_job(
+            agent_version_id=uuid.uuid4(),
+            payload={
+                "agent": {
+                    "connector": "livekit",
+                    "mode": "connect_only",
+                    "config": {
+                        "agent_name": "front-desk",
+                        "target_system_prompt": "Help callers.",
+                    },
+                    "secret_refs": {},
+                },
+                "metadata": {},
+            },
+        )
+        lk_runtime = SimpleNamespace(
+            source_kind="livekit",
+            source={"provider": "livekit", "agent_name": "front-desk"},
+            preflight_status="passed",
+        )
+        ok_lk = ProbeResult(
+            provider="livekit",
+            label="LiveKit",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit accepted credentials.",
+        )
+        ok_target = ProbeResult(
+            provider="livekit_target",
+            label="LiveKit agent",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit agent front-desk joined.",
+        )
+        with (
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[ok_lk],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_provider_target",
+                return_value=ok_target,
+            ),
+        ):
+            validated = validate_build_inputs(
+                lk_job,
+                inputs={
+                    "secret_values": {
+                        "LIVEKIT_URL": "wss://demo.livekit.cloud",
+                        "LIVEKIT_API_KEY": "APIdemo",
+                        "LIVEKIT_API_SECRET": "s" * 32,
+                    }
+                },
+            )
+            probed = probe_build_inputs(validated, validate_live=True)
+        assert probed.fully_probed is True
+        assert probed.unprobed_keys == ()
+        require_live_preflight_coverage(lk_job, probed, parent_runtime=lk_runtime)
+
+        # Answers-only resume on LiveKit creates no new AgentVersion -> allowed.
+        with patch(
+            "simulate.services.harness_build_inputs._existing_credential_values",
+            return_value={},
+        ):
+            ans_validated = validate_build_inputs(
+                lk_job, inputs={"answers": {"clarification": "Use US flow"}}
+            )
+            ans_probed = probe_build_inputs(ans_validated, validate_live=True)
+        require_live_preflight_coverage(lk_job, ans_probed, parent_runtime=lk_runtime)
+
+        # Phone routing fully probed with SIP_OUTBOUND_FROM_NUMBER -> allowed.
+        phone_job = _stub_job(
+            agent_version_id=uuid.uuid4(),
+            payload={
+                "agent": {
+                    "connector": "phone",
+                    "mode": "connect_only",
+                    "config": {
+                        "phone_number": "+14155550000",
+                        "target_system_prompt": "Help callers.",
+                    },
+                    "secret_refs": {},
+                },
+                "metadata": {
+                    BUILD_CHECKPOINT_KEY: {
+                        "object_key": "cp.tar.gz",
+                        "resume_stage": "validation",
+                        "input_request": {
+                            "reason_code": "phone_number_invalid",
+                            "summary": "Fix phone number",
+                            "fields": [
+                                {
+                                    "key": "phone_number",
+                                    "kind": "agent_config",
+                                    "label": "Phone number",
+                                    "required": True,
+                                    "sensitive": False,
+                                }
+                            ],
+                        },
+                    }
+                },
+            },
+        )
+        phone_runtime = SimpleNamespace(
+            source_kind="phone",
+            source={"phone_number": "+14155550000"},
+            preflight_status="passed",
+        )
+        ok_routing = ProbeResult(
+            provider="livekit_routing",
+            label="LiveKit phone routing",
+            aliases=(
+                "LIVEKIT_URL",
+                "LIVEKIT_API_KEY",
+                "LIVEKIT_API_SECRET",
+                "LIVEKIT_AGENT_NAME",
+            ),
+            ok=True,
+            message="SIP inbound trunk routes calls cleanly.",
+        )
+        with (
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={
+                    "LIVEKIT_URL": "wss://demo.livekit.cloud",
+                    "LIVEKIT_API_KEY": "APIdemo",
+                    "LIVEKIT_API_SECRET": "s" * 32,
+                    "LIVEKIT_AGENT_NAME": "support-bot",
+                },
+            ),
+            patch(
+                "simulate.services.phone_telephony.platform_phone_telephony",
+                return_value={"SIP_OUTBOUND_FROM_NUMBER": "+14155550199"},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_livekit_phone_routing",
+                return_value=ok_routing,
+            ),
+        ):
+            phone_validated = validate_build_inputs(
+                phone_job, inputs={"agent_config": {"phone_number": "+14155550100"}}
+            )
+            phone_probed = probe_build_inputs(phone_validated, validate_live=True)
+        assert phone_probed.fully_probed is True
+        assert phone_probed.unprobed_keys == ()
+        require_live_preflight_coverage(
+            phone_job, phone_probed, parent_runtime=phone_runtime
+        )
+
+    @pytest.mark.parametrize(
+        ("source_kind", "connector"),
+        [
+            ("github", "http"),
+            ("archive", "http"),
+            ("provider", "vapi"),
+            ("provider", "retell"),
+        ],
+    )
+    def test_allows_unprobed_secrets_and_config_on_non_livekit_agents(
+        self, source_kind, connector
+    ):
+        job = _stub_job(
+            agent_version_id=uuid.uuid4(),
+            payload={
+                "agent": {"connector": connector, "config": {}, "secret_refs": {}},
+                "metadata": {
+                    BUILD_CHECKPOINT_KEY: {
+                        "object_key": "cp.tar.gz",
+                        "resume_stage": "validation",
+                        "input_request": {
+                            "reason_code": "target_runtime_configuration_missing",
+                            "summary": "Missing custom settings",
+                            "fields": [
+                                {
+                                    "key": "MERCHANT_ID",
+                                    "kind": "secret",
+                                    "label": "Merchant ID",
+                                    "required": True,
+                                    "sensitive": True,
+                                },
+                                {
+                                    "key": "max_tokens",
+                                    "kind": "agent_config",
+                                    "label": "Max tokens",
+                                    "required": False,
+                                    "sensitive": False,
+                                },
+                            ],
+                        },
+                    }
+                },
+            },
+        )
+        parent_runtime = SimpleNamespace(
+            source_kind=source_kind,
+            source={"provider": connector} if source_kind == "provider" else {},
+            preflight_status="passed",
+        )
+        with (
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+        ):
+            validated = validate_build_inputs(
+                job,
+                inputs={
+                    "secret_values": {
+                        "MERCHANT_ID": "m-42",
+                        "CUSTOM_TOKEN": "tok-abc",
+                    },
+                    "agent_config": {"max_tokens": 512},
+                },
+            )
+            probed = probe_build_inputs(validated, validate_live=True)
+
+        assert probed.fully_probed is False
+        assert probed.unprobed_keys == ("CUSTOM_TOKEN", "MERCHANT_ID", "max_tokens")
+        require_live_preflight_coverage(job, probed, parent_runtime=parent_runtime)
+
+    def test_validate_and_apply_also_refuses_unprobed_livekit_before_creating_version(
+        self,
+    ):
+        parent_ver_id = uuid.uuid4()
+        definition = SimpleNamespace(id=uuid.uuid4())
+        parent_version = SimpleNamespace(
+            id=parent_ver_id,
+            agent_definition=definition,
+            version_number=1,
+        )
+        parent_runtime = SimpleNamespace(
+            source_kind="livekit",
+            source={"provider": "livekit", "agent_name": "front-desk"},
+            preflight_status="passed",
+            agent_payload={},
+        )
+        locked_job = _stub_job(
+            agent_version_id=parent_ver_id,
+            agent_version=parent_version,
+            payload={
+                "agent": {
+                    "connector": "livekit",
+                    "mode": "connect_only",
+                    "config": {
+                        "agent_name": "front-desk",
+                        "target_system_prompt": "Help callers.",
+                    },
+                    "secret_refs": {},
+                },
+                "metadata": {},
+            },
+        )
+        mock_qs = MagicMock()
+        mock_qs.select_for_update.return_value.select_related.return_value.get.return_value = locked_job
+
+        with (
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+            patch("simulate.services.harness_build_inputs.transaction.atomic"),
+            patch.object(HostedHarnessJob, "no_workspace_objects", mock_qs),
+            patch(
+                "simulate.services.harness_agent_versions.version_runtime",
+                return_value=parent_runtime,
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.create_agent_version"
+            ) as mock_create,
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            validate_and_apply_build_inputs(
+                locked_job,
+                inputs={"secret_values": {"CUSTOM_UNPROBED_TOKEN": "tok-123"}},
+                user=SimpleNamespace(pk=1),
+                validate_live=True,
+            )
+
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.code == "build_resume_requires_agent_verification"
+        mock_create.assert_not_called()
+
+
 def _create_parked_db_job(
     user,
     workspace,
@@ -1218,6 +1858,244 @@ def _create_parked_db_job(
 
 @pytest.mark.django_db
 class TestAtomicResumeTransactionsConflictsAndReverts:
+    @pytest.mark.parametrize("connector", ["livekit", "phone"])
+    def test_livekit_and_phone_unprobed_secret_refused_with_422_up_front(
+        self, user, workspace, connector
+    ):
+        from simulate.models import (
+            AgentDefinition,
+            AgentVersion,
+            HarnessAgentVersionRuntime,
+        )
+        from simulate.services.harness_agent_versions import Status
+
+        definition = AgentDefinition.objects.create(
+            agent_name=f"{connector.title()} Voice Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        v1 = definition.create_version(
+            description="Help callers.", commit_message="v1", status="active"
+        )
+        is_livekit = connector == "livekit"
+        agent_cfg = (
+            {"agent_name": "front-desk", "target_system_prompt": "Help callers."}
+            if is_livekit
+            else {
+                "phone_number": "+14155550100",
+                "target_system_prompt": "Help callers.",
+            }
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=v1,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + ("a" if is_livekit else "c") * 64,
+            source_kind=(
+                HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+                if is_livekit
+                else HarnessAgentVersionRuntime.SourceKind.PHONE
+            ),
+            source=(
+                {"provider": "livekit", "agent_name": "front-desk"}
+                if is_livekit
+                else {"phone_number": "+14155550100"}
+            ),
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=Status.PASSED,
+            agent_payload={
+                "definition_owner": "connected",
+                "connector": connector,
+                "mode": "connect_only",
+                "config": agent_cfg,
+            },
+        )
+        job = _create_parked_db_job(
+            user,
+            workspace,
+            connector=connector,
+            mode="connect_only",
+            agent_config=agent_cfg,
+            agent_version=v1,
+            fields=[
+                {
+                    "key": "CUSTOM_UNPROBED_TOKEN",
+                    "kind": "secret",
+                    "label": "Custom token",
+                    "description": "",
+                    "required": True,
+                    "sensitive": True,
+                    "process": None,
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                }
+            ],
+        )
+
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.create_agent_version"
+            ) as mock_create,
+            patch("simulate.services.harness_agent_versions.queue_check") as mock_queue,
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"CUSTOM_UNPROBED_TOKEN": "tok-123"}},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        err = exc_info.value
+        assert err.status_code == 422
+        assert err.code == "build_resume_requires_agent_verification"
+        assert "Agents page" in err.message
+        assert "CUSTOM_UNPROBED_TOKEN" in err.details["field_errors"]
+        assert err.details["unprobed_fields"] == ["CUSTOM_UNPROBED_TOKEN"]
+        assert "tok-123" not in err.message
+        assert "tok-123" not in json.dumps(err.details)
+        mock_create.assert_not_called()
+        mock_queue.assert_not_called()
+        mock_start.assert_not_called()
+        assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+        job.refresh_from_db()
+        assert job.agent_version_id == v1.id
+        assert job.state == HostedHarnessJob.State.PARKED
+        assert BUILD_USER_INPUTS_KEY not in (job.payload.get("metadata") or {})
+        assert build_input_request_of(job) is not None
+
+    @pytest.mark.parametrize("connector", ["livekit", "phone"])
+    def test_livekit_and_phone_unprobed_agent_config_refused_with_422_up_front(
+        self, user, workspace, connector
+    ):
+        from simulate.models import (
+            AgentDefinition,
+            AgentVersion,
+            HarnessAgentVersionRuntime,
+        )
+        from simulate.services.harness_agent_versions import Status
+
+        definition = AgentDefinition.objects.create(
+            agent_name=f"{connector.title()} Config Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        v1 = definition.create_version(
+            description="Help callers.", commit_message="v1", status="active"
+        )
+        is_livekit = connector == "livekit"
+        agent_cfg = (
+            {"agent_name": "front-desk", "target_system_prompt": "Help callers."}
+            if is_livekit
+            else {
+                "phone_number": "+14155550100",
+                "target_system_prompt": "Help callers.",
+            }
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=v1,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + ("d" if is_livekit else "e") * 64,
+            source_kind=(
+                HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+                if is_livekit
+                else HarnessAgentVersionRuntime.SourceKind.PHONE
+            ),
+            source=(
+                {"provider": "livekit", "agent_name": "front-desk"}
+                if is_livekit
+                else {"phone_number": "+14155550100"}
+            ),
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=Status.PASSED,
+            agent_payload={
+                "definition_owner": "connected",
+                "connector": connector,
+                "mode": "connect_only",
+                "config": agent_cfg,
+            },
+        )
+        job = _create_parked_db_job(
+            user,
+            workspace,
+            connector=connector,
+            mode="connect_only",
+            agent_config=agent_cfg,
+            agent_version=v1,
+            fields=[
+                {
+                    "key": "target_system_prompt",
+                    "kind": "agent_config",
+                    "label": "Target system prompt",
+                    "description": "",
+                    "required": True,
+                    "sensitive": False,
+                    "process": None,
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                }
+            ],
+        )
+
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.create_agent_version"
+            ) as mock_create,
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={
+                    "agent_config": {"target_system_prompt": "Updated system prompt."}
+                },
+                user=user,
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        err = exc_info.value
+        assert err.status_code == 422
+        assert err.code == "build_resume_requires_agent_verification"
+        assert "Agents page" in err.message
+        assert "target_system_prompt" in err.details["field_errors"]
+        assert err.details["unprobed_fields"] == ["target_system_prompt"]
+        mock_create.assert_not_called()
+        mock_start.assert_not_called()
+        assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+        job.refresh_from_db()
+        assert job.agent_version_id == v1.id
+        assert job.state == HostedHarnessJob.State.PARKED
+
     def test_version_not_ready_409_rolls_back_new_agent_version_and_repin(
         self, user, workspace
     ):
@@ -1270,9 +2148,9 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
             agent_version=v1,
             fields=[
                 {
-                    "key": "CUSTOM_UNPROBED_TOKEN",
+                    "key": key,
                     "kind": "secret",
-                    "label": "Custom token",
+                    "label": key,
                     "description": "",
                     "required": True,
                     "sensitive": True,
@@ -1281,6 +2159,388 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
                     "options": [],
                     "validation": {},
                 }
+                for key in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+            ],
+        )
+        ok_lk = ProbeResult(
+            provider="livekit",
+            label="LiveKit",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit accepted credentials.",
+        )
+        ok_target = ProbeResult(
+            provider="livekit_target",
+            label="LiveKit agent",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit agent front-desk joined.",
+        )
+
+        # Simulate a version whose preflight did not transition to PASSED inside the tx
+        # (pass_from_probes returning None leaves v2 PENDING), proving the single
+        # transaction.atomic() still rolls back v2 + re-pin when refuse_unready_pin raises 409.
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[ok_lk],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_provider_target",
+                return_value=ok_target,
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.pass_from_probes",
+                return_value=None,
+            ),
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={
+                    "secret_values": {
+                        "LIVEKIT_URL": "wss://demo.livekit.cloud",
+                        "LIVEKIT_API_KEY": "APIdemo",
+                        "LIVEKIT_API_SECRET": "s" * 32,
+                    }
+                },
+                user=user,
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.code == "version_not_ready"
+        mock_start.assert_not_called()
+        # Single atomic tx rolled back the newly created v2 and re-pin!
+        assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+        job.refresh_from_db()
+        assert job.agent_version_id == v1.id
+        assert job.state == HostedHarnessJob.State.PARKED
+        assert BUILD_USER_INPUTS_KEY not in (job.payload.get("metadata") or {})
+        assert build_input_request_of(job) is not None
+
+    def test_livekit_fully_probed_credentials_pass_from_probes_and_queue(
+        self, user, workspace
+    ):
+        from simulate.models import (
+            AgentDefinition,
+            HarnessAgentVersionRuntime,
+        )
+        from simulate.services.harness_agent_versions import Status
+
+        definition = AgentDefinition.objects.create(
+            agent_name="LiveKit Fully Probed Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        v1 = definition.create_version(
+            description="Help callers.", commit_message="v1", status="active"
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=v1,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "f" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            source={"provider": "livekit", "agent_name": "front-desk"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=Status.PASSED,
+            agent_payload={
+                "definition_owner": "connected",
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {
+                    "agent_name": "front-desk",
+                    "target_system_prompt": "Help callers.",
+                },
+            },
+        )
+        job = _create_parked_db_job(
+            user,
+            workspace,
+            connector="livekit",
+            mode="connect_only",
+            agent_config={
+                "agent_name": "front-desk",
+                "target_system_prompt": "Help callers.",
+            },
+            agent_version=v1,
+            fields=[
+                {
+                    "key": key,
+                    "kind": "secret",
+                    "label": key,
+                    "description": "",
+                    "required": True,
+                    "sensitive": True,
+                    "process": None,
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                }
+                for key in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+            ],
+        )
+        ok_lk = ProbeResult(
+            provider="livekit",
+            label="LiveKit",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit accepted credentials.",
+        )
+        ok_target = ProbeResult(
+            provider="livekit_target",
+            label="LiveKit agent",
+            aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+            ok=True,
+            message="LiveKit agent front-desk joined.",
+        )
+
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[ok_lk],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_provider_target",
+                return_value=ok_target,
+            ),
+            patch("simulate.services.harness_agent_versions.queue_check") as mock_queue,
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+        ):
+            resumed, point, applied = resume_build_with_inputs(
+                job,
+                inputs={
+                    "secret_values": {
+                        "LIVEKIT_URL": "wss://demo.livekit.cloud",
+                        "LIVEKIT_API_KEY": "APIdemo",
+                        "LIVEKIT_API_SECRET": "s" * 32,
+                    }
+                },
+                user=user,
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        assert point == "validation"
+        assert resumed.state == HostedHarnessJob.State.QUEUED
+        assert applied.new_agent_version_id is not None
+        assert applied.new_agent_version_number == 2
+        mock_queue.assert_not_called()
+        mock_start.assert_called_once()
+        new_rt = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=applied.new_agent_version_id
+        )
+        assert new_rt.preflight_status == Status.PASSED
+        assert new_rt.preflighted_at is not None
+
+    def test_phone_fully_probed_routing_passes_from_probes_and_queues(
+        self, user, workspace
+    ):
+        from simulate.models import (
+            AgentDefinition,
+            HarnessAgentVersionRuntime,
+        )
+        from simulate.services.harness_agent_versions import Status
+
+        definition = AgentDefinition.objects.create(
+            agent_name="Phone Routing Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        v1 = definition.create_version(
+            description="Help callers.", commit_message="v1", status="active"
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=v1,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "9" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PHONE,
+            source={"phone_number": "+14155550000"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=Status.PASSED,
+            agent_payload={
+                "definition_owner": "connected",
+                "connector": "phone",
+                "mode": "connect_only",
+                "config": {
+                    "phone_number": "+14155550000",
+                    "target_system_prompt": "Help callers.",
+                },
+            },
+        )
+        job = _create_parked_db_job(
+            user,
+            workspace,
+            connector="phone",
+            mode="connect_only",
+            agent_config={
+                "phone_number": "+14155550000",
+                "target_system_prompt": "Help callers.",
+            },
+            agent_version=v1,
+            fields=[
+                {
+                    "key": "phone_number",
+                    "kind": "agent_config",
+                    "label": "Phone number",
+                    "description": "",
+                    "required": True,
+                    "sensitive": False,
+                    "process": None,
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                }
+            ],
+        )
+        ok_routing = ProbeResult(
+            provider="livekit_routing",
+            label="LiveKit phone routing",
+            aliases=(
+                "LIVEKIT_URL",
+                "LIVEKIT_API_KEY",
+                "LIVEKIT_API_SECRET",
+                "LIVEKIT_AGENT_NAME",
+            ),
+            ok=True,
+            message="SIP inbound trunk routes calls cleanly.",
+        )
+
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value={
+                    "LIVEKIT_URL": "wss://demo.livekit.cloud",
+                    "LIVEKIT_API_KEY": "APIdemo",
+                    "LIVEKIT_API_SECRET": "s" * 32,
+                    "LIVEKIT_AGENT_NAME": "support-bot",
+                },
+            ),
+            patch(
+                "simulate.services.phone_telephony.platform_phone_telephony",
+                return_value={"SIP_OUTBOUND_FROM_NUMBER": "+14155550199"},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_livekit_phone_routing",
+                return_value=ok_routing,
+            ),
+            patch("simulate.services.harness_agent_versions.queue_check") as mock_queue,
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+        ):
+            resumed, point, applied = resume_build_with_inputs(
+                job,
+                inputs={"agent_config": {"phone_number": "+14155550100"}},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        assert point == "validation"
+        assert resumed.state == HostedHarnessJob.State.QUEUED
+        assert applied.new_agent_version_id is not None
+        assert applied.new_agent_version_number == 2
+        assert applied.updated_config_keys == ("phone_number",)
+        mock_queue.assert_not_called()
+        mock_start.assert_called_once()
+        new_rt = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=applied.new_agent_version_id
+        )
+        assert new_rt.preflight_status == Status.PASSED
+        assert new_rt.preflighted_at is not None
+
+    def test_chat_code_agent_accepts_unprobed_secret_and_queues(self, user, workspace):
+        from simulate.models import (
+            AgentDefinition,
+            HarnessAgentVersionRuntime,
+        )
+        from simulate.services.harness_agent_versions import Status
+
+        definition = AgentDefinition.objects.create(
+            agent_name="Chat Unprobed Secret Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=False,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        v1 = definition.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=v1,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "8" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/support-agent", "ref": "main"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+            preflight_status=Status.PASSED,
+            agent_payload={"connector": "http", "config": {}},
+        )
+        job = _create_parked_db_job(
+            user,
+            workspace,
+            agent_version=v1,
+            fields=[
+                {
+                    "key": "MERCHANT_ID",
+                    "kind": "secret",
+                    "label": "Merchant ID",
+                    "description": "",
+                    "required": True,
+                    "sensitive": True,
+                    "process": "agent",
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                },
+                {
+                    "key": "CUSTOM_TOKEN",
+                    "kind": "secret",
+                    "label": "Custom token",
+                    "description": "",
+                    "required": True,
+                    "sensitive": True,
+                    "process": "agent",
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                },
             ],
         )
 
@@ -1298,27 +2558,27 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
             patch(
                 "simulate.temporal.client.start_hosted_harness_gateway_workflow"
             ) as mock_start,
-            pytest.raises(HostedHarnessError) as exc_info,
         ):
-            resume_build_with_inputs(
+            resumed, point, applied = resume_build_with_inputs(
                 job,
-                inputs={"secret_values": {"CUSTOM_UNPROBED_TOKEN": "tok-123"}},
+                inputs={
+                    "secret_values": {
+                        "MERCHANT_ID": "m-42",
+                        "CUSTOM_TOKEN": "tok-abc",
+                    }
+                },
                 user=user,
                 base_url="https://platform.example",
                 validate_live=True,
             )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "version_not_ready"
-        mock_start.assert_not_called()
-        # Single atomic tx rolled back the newly created v2 and re-pin!
-        assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
-        job.refresh_from_db()
-        assert job.agent_version_id == v1.id
-        assert job.state == HostedHarnessJob.State.PARKED
-        assert BUILD_USER_INPUTS_KEY not in (job.payload.get("metadata") or {})
-        assert build_input_request_of(job) is not None
-        assert mock_queue.called
+        assert point == "validation"
+        assert resumed.state == HostedHarnessJob.State.QUEUED
+        assert applied.new_agent_version_id is not None
+        assert applied.new_agent_version_number == 2
+        assert applied.configured_env_names == ("CUSTOM_TOKEN", "MERCHANT_ID")
+        mock_queue.assert_called_once()
+        mock_start.assert_called_once()
 
     def test_409_when_stop_workflow_still_running_or_attempt_cleanup_unverified(
         self, user, workspace
