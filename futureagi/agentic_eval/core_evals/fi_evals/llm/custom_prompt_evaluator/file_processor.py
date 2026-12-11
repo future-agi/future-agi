@@ -7,9 +7,10 @@ For PDF/doc URLs: text extracted and injected into the prompt
 """
 
 import mimetypes
-import structlog
 from typing import Optional
 from urllib.parse import urlparse
+
+import structlog
 
 from tfc.utils.ssrf_guard import safe_fetch
 

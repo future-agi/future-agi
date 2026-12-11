@@ -171,9 +171,11 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
                     {"inputs": "Composite eval has no children."}
                 )
             if not accepts_any:
-                extra_keys = sorted(set(inputs.keys()) - set(accepted))
-                if extra_keys:
-                    provided = f"Unexpected keys provided: {', '.join(extra_keys)}."
+                unexpected_keys = sorted(set(inputs.keys()) - set(accepted))
+                if unexpected_keys:
+                    provided = (
+                        f"Unexpected keys provided: {', '.join(unexpected_keys)}."
+                    )
                     if named:
                         msg = f"{provided} Accepted keys are: {', '.join(named)}"
                     else:

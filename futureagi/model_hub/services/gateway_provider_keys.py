@@ -165,7 +165,7 @@ def _decrypt_gateway_credentials(cred) -> dict[str, Any] | None:
         from integrations.services.credentials import CredentialManager
 
         decrypted = CredentialManager().decrypt(bytes(raw))
-    except Exception:
+    except (ImportError, ValueError, TypeError, RuntimeError):
         logger.warning(
             "gateway_provider_credential_decrypt_failed",
             credential_id=str(getattr(cred, "id", "")),

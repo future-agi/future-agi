@@ -224,7 +224,7 @@ class LLM:
         api_key: Optional[Union[str, Dict[str, Any]]] = None,
         optimizer: bool = False,
         org_id: Optional[str] = None,
-        workspace_id: Optional[str] = None,
+        workspace_id: str | None = None,
         *,
         is_judge: bool = False,
     ):

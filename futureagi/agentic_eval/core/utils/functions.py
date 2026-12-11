@@ -593,9 +593,7 @@ def detect_input_type(input_item: Any) -> dict:
                         truncate_at_max_bytes=True,
                     )
                 except SsrfBlocked:
-                    logger.warning(
-                        "detect_input_type_ssrf_blocked", url=item[:120]
-                    )
+                    logger.warning("detect_input_type_ssrf_blocked", url=item[:120])
                     return "text"
                 if response.status_code in (200, 206):
                     content = response.content[:_URL_SNIFF_BYTES]

@@ -845,7 +845,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             FROM {self.TABLE}
             PREWHERE {scope_sql}
             GROUP BY {group_by_sql}
-        ) AS {alias}"""
+        ) AS {alias}"""  # noqa: S608
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)

@@ -42,7 +42,7 @@ def prior_score_value(cell) -> str | None:
     if raw is not None:
         text = str(raw).strip()
         if text and text.upper() not in _NON_SCORE_VALUES:
-            return raw
+            return str(raw)
     existing_info = _parse_value_infos(getattr(cell, "value_infos", None))
     preserved = existing_info.get("preserved_value")
     if preserved is not None:

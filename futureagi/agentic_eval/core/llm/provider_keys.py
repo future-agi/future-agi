@@ -50,7 +50,7 @@ def _lookup_gateway_byok_key(
             and not is_platform_secret_value(plain_key)
         ):
             return plain_key.strip()
-    except Exception:
+    except (ImportError, LookupError, ValueError, TypeError, RuntimeError):
         return None
     return None
 
@@ -78,7 +78,7 @@ def _lookup_org_byok_key(
             and not is_platform_secret_value(plain_key)
         ):
             return plain_key.strip()
-    except Exception:
+    except (ImportError, LookupError, ValueError, TypeError, RuntimeError):
         return None
     return None
 
