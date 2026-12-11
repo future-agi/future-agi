@@ -2,12 +2,73 @@
 
 import base64
 import hashlib
+import hmac
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from django.conf import settings
+from django.contrib.auth.hashers import check_password, make_password
+
+# Private-use URI schemes (RFC 8252 section 7.1) that MCP clients register as
+# OAuth redirect URIs. Any other non-http(s) scheme is refused. Compared in
+# lower case.
+ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES = frozenset(
+    {
+        "cursor",
+        "vscode",
+        "vscode-insiders",
+        "claude",
+        "windsurf",
+    }
+)
+
+# Hosts for which a plain http redirect URI is accepted (RFC 8252 section 7.3,
+# loopback interface redirection; any port). urlsplit() gives the IPv6 host
+# without brackets.
+LOOPBACK_REDIRECT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _has_control_or_space(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _port_is_valid(parts) -> bool:
+    # Reading .port raises ValueError for a malformed or out-of-range port.
+    try:
+        return bool(parts.port != 0)
+    except ValueError:
+        return False
+
+
+def is_allowed_redirect_uri(uri) -> bool:
+    """Whether ``uri`` may be used as an OAuth redirect URI.
+
+    Allowed: https with a host; http with a loopback host; a private-use
+    scheme from ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES. Refused: every other
+    scheme, a missing scheme or host, user information, a fragment (RFC 6749
+    section 3.1.2), backslashes, and whitespace or control characters.
+    """
+    if not isinstance(uri, str) or not uri:
+        return False
+    if _has_control_or_space(uri) or "\\" in uri or "#" in uri:
+        return False
+    try:
+        parts = urlsplit(uri)
+    except ValueError:
+        return False
+    scheme = parts.scheme.lower()
+    if not scheme or "@" in parts.netloc or not _port_is_valid(parts):
+        return False
+    if scheme in ("https", "http"):
+        host = parts.hostname
+        if not host:
+            return False
+        return scheme == "https" or host in LOOPBACK_REDIRECT_HOSTS
+    return scheme in ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES
 
 
 def _get_fernet():
@@ -45,13 +106,19 @@ def generate_oauth_token(
     return encrypted.decode(), expires_at
 
 
-def generate_refresh_token(user_id, org_id, client_id):
-    """Generate encrypted refresh token (no expiry)."""
+# Workers that accept "mcp_refresh" ignore the scope claim. A distinct wire
+# type makes those workers reject a scoped grant during a rollout or rollback.
+SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
+
+
+def generate_refresh_token(user_id, org_id, client_id, scope):
+    """Generate an encrypted refresh token bound to the original grant."""
     payload = {
-        "type": "mcp_refresh",
+        "type": SCOPED_REFRESH_TOKEN_TYPE,
         "user_id": str(user_id),
         "org_id": str(org_id),
         "client_id": client_id,
+        "scope": scope,
         "issued_at": datetime.now(timezone.utc).isoformat(),
     }
     f = _get_fernet()
@@ -66,7 +133,7 @@ def decrypt_oauth_token(token):
         decrypted = f.decrypt(token.encode())
         payload = json.loads(decrypted)
 
-        if payload.get("type") not in ("mcp_oauth", "mcp_refresh"):
+        if payload.get("type") not in ("mcp_oauth", SCOPED_REFRESH_TOKEN_TYPE):
             return None
 
         # Check expiry for access tokens
@@ -80,11 +147,42 @@ def decrypt_oauth_token(token):
         return None
 
 
+_LEGACY_SHA256_HEX_RE = re.compile(
+    r"[0-9a-f]{64}"
+)  # bare unsalted SHA-256 hex digest (pre-salting format)
+
+
 def hash_client_secret(secret):
-    """Hash a client secret using SHA-256."""
-    return hashlib.sha256(secret.encode()).hexdigest()
+    """Hash a client secret with Django's salted, work-factored password KDF.
+
+    Client secrets are authentication credentials, not integrity digests, so
+    they get the same treatment as passwords and recovery codes
+    (accounts/services/recovery_service.py).
+    """
+    return make_password(secret)
 
 
 def verify_client_secret(secret, stored_hash):
-    """Verify a client secret against a stored hash."""
-    return hashlib.sha256(secret.encode()).hexdigest() == stored_hash
+    """Verify a client secret against a stored hash (constant-time).
+
+    Hashes stored before salting was introduced (bare unsalted SHA-256 hex)
+    are still accepted so existing clients keep working; newly stored hashes
+    always use the salted format.
+
+    Returns False, never raises, for a non-string secret, a secret that
+    cannot be encoded as UTF-8, or a stored hash that names a known hasher
+    but has a malformed body.
+    """
+    if not isinstance(secret, str):
+        return False
+    try:
+        if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(
+            stored_hash
+        ):
+            return hmac.compare_digest(
+                hashlib.sha256(secret.encode()).hexdigest(), stored_hash
+            )
+        return check_password(secret, stored_hash)
+    except (ValueError, TypeError, IndexError, OverflowError):
+        # UnicodeEncodeError (a lone surrogate) is a ValueError.
+        return False

@@ -3,6 +3,16 @@ import React from "react";
 import Iconify from "../iconify";
 import PropTypes from "prop-types";
 
+/**
+ * Other props go to the MUI TextField.
+ * @param {{
+ *   searchQuery?: string,
+ *   onChange?: import("react").ChangeEventHandler<HTMLInputElement>,
+ *   sx?: object,
+ *   InputProps?: object,
+ *   [key: string]: any,
+ * }} props
+ */
 const FormSearchField = ({
   searchQuery,
   onChange,
@@ -13,7 +23,11 @@ const FormSearchField = ({
   const defaultInputProps = {
     startAdornment: (
       <InputAdornment position="start">
-        <Iconify icon="eva:search-fill" sx={{ color: "text.secondary" }} />
+        <Iconify
+          icon="solar:magnifer-linear"
+          width={16}
+          sx={{ color: "text.secondary" }}
+        />
       </InputAdornment>
     ),
   };
@@ -30,23 +44,7 @@ const FormSearchField = ({
       placeholder="Search"
       value={searchQuery}
       onChange={onChange}
-      sx={{
-        "& .MuiOutlinedInput-root": {
-          "& input": {
-            // typography: "s2"
-          },
-          "& fieldset": {
-            borderColor: "text.disabled",
-          },
-          "&:hover fieldset": {
-            borderColor: "action.hover",
-          },
-          "&.Mui-focused fieldset": {
-            borderColor: "text.secondary",
-          },
-        },
-        ...sx,
-      }}
+      sx={sx}
       InputProps={mergedInputProps}
       {...rest}
     />

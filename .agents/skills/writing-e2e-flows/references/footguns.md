@@ -18,13 +18,13 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
    equals the `flows/<area>/` directory; only the five fields' presence and id uniqueness are checked
    → keep them equal yourself.
 5. **`yarn catalog` exits 1 with `duplicate flow id`** → two specs claim the same id → take the next
-   free one for that area from `FLOWS.md`.
-6. **CI fails at "Flow catalog is current", before any container starts** → a title, tag or
-   annotation changed without regenerating → `cd e2e && yarn catalog` and commit `FLOWS.md` in the
-   same commit as the spec.
-7. **`catalog:check` disagrees between two machines** → `FLOWS.md` was hand-edited, or annotation
-   strings carry trailing whitespace or markdown the repo's prettier reflows → regenerate, never
-   hand-write; keep annotation strings plain.
+   free one for that area from `FLOWS.md` (after `yarn catalog`).
+6. **CI fails at "Flow catalog is current", before any container starts** → an annotation is
+   malformed, or a flow id is not a quoted string literal (or an area not an `area:` literal), so
+   the spec-text reading disagrees with Playwright → run `cd e2e && yarn catalog:check` and fix the
+   spec it names.
+7. **`E2E: new <ID>` blocks although the spec exists** → the id was already declared at the merge
+   base, or is built from a template string → take the next free id and write it as a literal.
 8. **`yarn catalog` fails on `Map.groupBy`** → Node older than 21 → the workspace requires Node
    ≥ 22.18. The catalog needs `node_modules` but not a running stack.
 
@@ -45,9 +45,10 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 
 ## ClickHouse and Postgres
 
-13. **A ClickHouse read returns a stale row** → no `FINAL` → add it. `spans`, `traces` and every
-    CDC-fed table are ReplacingMergeTree, and a row updated through a lifecycle lands as several
-    versions.
+13. **A replacing source/CDC read returns a stale row** → no `FINAL` → add it.
+    A lifecycle update can leave several physical versions. This does not apply
+    to observed catalog AggregatingMergeTree indexes: group their logical identity
+    and aggregate `min(first_seen)` / `max(last_seen)` instead of using `FINAL`.
 14. **A `spans` lookup by trace matches nothing** → `spans.trace_id` bound as a UUID → bind
     `{t:String}`; it is the dashed UUID as a string.
 15. **A curated-trace lookup fails on an unknown column** → `traces` has no `trace_id` column → it is
@@ -97,12 +98,14 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
     published `:latest` images → `bin/e2e build backend|frontend|collector` and boot with the printed
     version variable. CI is not the same: it always builds the frontend from source, but a backend,
     collector or gateway your PR does not touch still runs as the released image — so an `e2e/`-only
-    PR exercises your frontend against a released backend. The `docker-compose.dev.yml` overlay is
+    PR exercises your frontend against a released backend. The `docker-compose.distributed.dev.yml` overlay is
     not a substitute — it hardcodes `FAST_STARTUP`, which skips migrations.
-27. **Annotation-score or simulate assertions never see a row** → `model_hub_score` and
-    `simulate_agent_definition` mirrors cannot be created on a fresh stack (known drift, allow-listed
-    as a warning in `bin/e2e`) → do not assert on those surfaces, and do not assert on unfiltered
-    eval graphs, which read a dropped table.
+27. **Annotation-score or simulate assertions never see a row** → inspect the active mirror
+    schema and actual CDC state before assuming arrival. `harness/native-cdc.spec.ts` exercises
+    score and simulation-definition create/update/soft-delete on the managed stack. Its mirrors
+    represent absent deletion timestamps as epoch zero, unlike PG NULL. Compare deletion state,
+    not nullable representation. Fresh-bootstrap drift and unfiltered eval graphs remain separate
+    qualification gates; an allow-listed startup warning is not evidence that replication works.
 28. **A harness self-test fails and takes your PR with it** → `harness/**` runs in every
     `bin/e2e test` and in CI alongside the flows → run `bin/e2e test harness/` first after a boot to
     separate "the stack is wrong" from "my flow is wrong".
@@ -121,3 +124,35 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 32. **`bin/e2e test` fails before Playwright starts** → `yarn install` or
     `npx playwright install chromium` was never run in `e2e/` → do both once. CI installs with
     `--frozen-lockfile`, so never bump `package.json` and the lockfile independently.
+
+## The journey
+
+1. **`journey-check` lists a `goto` in a test that only ever opens one page** → the test jumps to the
+   page under test → open `/auth/jwt/login`, sign in through the form, and click through the sidebar
+   and lists.
+2. **The step to reach the feature times out on a click** → the list the click needs is still
+   loading, or the seeded row is on a later page → wait for the list's response with `UI_READY`, and
+   search or filter for the minted name instead of paging.
+3. **`journey-check` points at a line in `e2e/lib/` the change never touched** → a touched test calls
+   that helper, and the helper jumps or runs script in the page → write or use a helper that clicks
+   through. The check follows functions called or passed by name, and methods by name in the e2e
+   files the spec imports; a value built at run time is not followed, so open those yourself.
+4. **`journey-check` says `injected session` on a test that opens the sign-in page** → the test's
+   `test` comes from `lib/fixtures` (or a fixture built on it), which injects the tokens with
+   `addInitScript`, a `storageState` (or other context-option) fixture or `test.use` value sets the
+   session, or its context comes from `scopeActors.openContext` → import `test` from
+   `lib/page-sign-in` and sign in with `signInThroughPage(page, actor)`. A multi-actor test waits for
+   KS-83.
+5. **The sign-in page redirects straight to the dashboard and the form is never filled** → the test
+   still uses the fixture that injects the tokens, so the app already sees a session → use `test`
+   from `lib/page-sign-in`.
+6. **`journey-check` says `no sign-in through the page` on a test that calls a page object's
+   `signIn`** → methods are matched by name, not type, so the check never credits one with the
+   sign-in → call `signInThroughPage` (or a function of yours, by name) in the test or its
+   `beforeEach`.
+7. **`journey-check` lists a test the change didn't touch** → the change touched a hook,
+   `test.use`, fixture or in-file helper that test runs with, or deleted a hook it ran with → the test
+   is touched; bring it onto the journey.
+8. **`journey-check` exits 2 with "no test the check recognises"** → the spec builds its test
+   function in a way the check cannot follow (a factory, a value built at run time) → import `test`
+   from a harness module, or build it with `extend` or `mergeTests` from one.

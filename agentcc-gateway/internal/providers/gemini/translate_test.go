@@ -2,10 +2,13 @@ package gemini
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 )
 
 // ---------------------------------------------------------------------------
@@ -14,6 +17,28 @@ import (
 
 func ptrFloat64(v float64) *float64 { return &v }
 func ptrInt(v int) *int             { return &v }
+
+func TestCachedContentPricingMatchesBetweenResponseModes(t *testing.T) {
+	const wire = `{"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":800,"candidatesTokenCount":5,"totalTokenCount":1005}}`
+	var resp geminiResponse
+	if err := json.Unmarshal([]byte(wire), &resp); err != nil {
+		t.Fatal(err)
+	}
+	const model = "priced-model"
+	chunk, err := newStreamState(model).parseStreamData(wire)
+	if err != nil || chunk == nil {
+		t.Fatalf("chunk=%v err=%v", chunk, err)
+	}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{model: {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, OutputPerToken: 2e-6, CachedInputPerToken: 0.5e-6}}}, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, u := range []*models.Usage{translateResponse(&resp, model).Usage, chunk.Usage} {
+		rc := &models.RequestContext{Model: model, Response: &models.ChatCompletionResponse{Usage: u}, Metadata: map[string]string{}}
+		plugin.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != "0.000610" {
+			t.Errorf("cost=%s, want 0.000610", got)
+		}
+	}
+}
 
 func mustJSON(v interface{}) json.RawMessage {
 	b, err := json.Marshal(v)
@@ -261,8 +286,213 @@ func TestTranslateRequest_Tools(t *testing.T) {
 	if decl.Description != "Get current weather" {
 		t.Errorf("Description = %q, want %q", decl.Description, "Get current weather")
 	}
-	if string(decl.Parameters) != string(params) {
-		t.Errorf("Parameters = %s, want %s", decl.Parameters, params)
+	if string(decl.ParametersJSONSchema) != string(params) {
+		t.Errorf("ParametersJSONSchema = %s, want %s", decl.ParametersJSONSchema, params)
+	}
+}
+
+func TestTranslateRequest_AllowedToolsRestrictsDeclarations(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		toolType string
+		wantMode string
+	}{
+		{name: "auto", mode: "auto", toolType: "function", wantMode: "AUTO"},
+		{name: "required", mode: "required", toolType: "function", wantMode: "ANY"},
+		{name: "implicit_function", mode: "required", toolType: "", wantMode: "ANY"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "gemini-1.5-pro",
+				Messages: []models.Message{{Role: "user", Content: mustJSON("Hi")}},
+				Tools: []models.Tool{
+					{Type: "function", Function: models.ToolFunction{Name: "tool_a"}},
+					{Type: tc.toolType, Function: models.ToolFunction{Name: "tool_b"}},
+				},
+				ToolChoice: json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"` + tc.mode + `","tools":[{"type":"function","function":{"name":"tool_b"}}]}}`),
+			}
+			prepared, err := prepareToolRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gr, _ := translateRequest(prepared)
+			if len(gr.Tools) != 1 || len(gr.Tools[0].FunctionDeclarations) != 1 || gr.Tools[0].FunctionDeclarations[0].Name != "tool_b" {
+				t.Fatalf("forwarded tools = %+v, want only tool_b", gr.Tools)
+			}
+			if gr.ToolConfig == nil || gr.ToolConfig.FunctionCallingConfig == nil || gr.ToolConfig.FunctionCallingConfig.Mode != tc.wantMode {
+				t.Fatalf("toolConfig = %+v, want %s", gr.ToolConfig, tc.wantMode)
+			}
+		})
+	}
+}
+
+func TestTranslateRequest_ToolStrictMode(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	fn := func(name, toolType string, strict *bool) models.Tool {
+		return models.Tool{Type: toolType, Function: models.ToolFunction{
+			Name:       name,
+			Parameters: json.RawMessage(`{"type":"object"}`),
+			Strict:     strict,
+		}}
+	}
+	for _, tc := range []struct {
+		name        string
+		tools       []models.Tool
+		toolChoice  string
+		wantMode    string // "" when no toolConfig is sent
+		wantAllowed []string
+		wantDecls   int
+	}{
+		{
+			name:      "strict without tool_choice",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "", &strictTrue)},
+			wantMode:  "VALIDATED",
+			wantDecls: 2,
+		},
+		{
+			name:       "strict with auto",
+			tools:      []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice: `"auto"`,
+			wantMode:   "VALIDATED",
+			wantDecls:  1,
+		},
+		{
+			name:       "strict with required",
+			tools:      []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice: `"required"`,
+			wantMode:   "ANY",
+			wantDecls:  1,
+		},
+		{
+			name:       "strict with none",
+			tools:      []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice: `"none"`,
+			wantMode:   "NONE",
+			wantDecls:  1,
+		},
+		{
+			name:        "strict with a named function",
+			tools:       []models.Tool{fn("a", "function", &strictTrue)},
+			toolChoice:  `{"type":"function","function":{"name":"a"}}`,
+			wantMode:    "ANY",
+			wantAllowed: []string{"a"},
+			wantDecls:   1,
+		},
+		{
+			name:       "allowed_tools auto keeps only strict tools",
+			tools:      []models.Tool{fn("a", "function", nil), fn("b", "function", &strictTrue)},
+			toolChoice: `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"b"}}]}}`,
+			wantMode:   "VALIDATED",
+			wantDecls:  1,
+		},
+		{
+			name:      "strict false without tool_choice",
+			tools:     []models.Tool{fn("a", "function", &strictFalse)},
+			wantDecls: 1,
+		},
+		{
+			name:       "strict unset with auto",
+			tools:      []models.Tool{fn("a", "function", nil)},
+			toolChoice: `"auto"`,
+			wantMode:   "AUTO",
+			wantDecls:  1,
+		},
+		// A mixed set is forwarded as before: no error, no enforcement.
+		{
+			name:      "mixed true and false",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed true and unset",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", nil)},
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed true and untyped unset",
+			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "", nil)},
+			wantDecls: 2,
+		},
+		{
+			name:       "mixed with auto",
+			tools:      []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
+			toolChoice: `"auto"`,
+			wantMode:   "AUTO",
+			wantDecls:  2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "gemini-2.5-flash",
+				Messages: []models.Message{{Role: "user", Content: mustJSON("hi")}},
+				Tools:    tc.tools,
+			}
+			if tc.toolChoice != "" {
+				req.ToolChoice = json.RawMessage(tc.toolChoice)
+			}
+			prepared, err := prepareToolRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gr, _ := translateRequest(prepared)
+			if len(gr.Tools) != 1 || len(gr.Tools[0].FunctionDeclarations) != tc.wantDecls {
+				t.Fatalf("forwarded tools = %+v, want %d declarations", gr.Tools, tc.wantDecls)
+			}
+			if tc.wantMode == "" {
+				if gr.ToolConfig != nil {
+					t.Fatalf("toolConfig = %+v, want none", gr.ToolConfig.FunctionCallingConfig)
+				}
+				return
+			}
+			if gr.ToolConfig == nil || gr.ToolConfig.FunctionCallingConfig == nil {
+				t.Fatalf("toolConfig missing, want mode %s", tc.wantMode)
+			}
+			fc := gr.ToolConfig.FunctionCallingConfig
+			if fc.Mode != tc.wantMode || !slices.Equal(fc.AllowedFunctionNames, tc.wantAllowed) {
+				t.Fatalf("functionCallingConfig = %+v, want mode %s names %v", fc, tc.wantMode, tc.wantAllowed)
+			}
+		})
+	}
+}
+
+func TestTranslateRequest_NormalizesJSONToolSchemaForGemini(t *testing.T) {
+	params := json.RawMessage(`{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"properties": {
+			"name": {"type": ["string", "null"]},
+			"options": {
+				"type": ["object", "null"],
+				"propertyNames": {"pattern": "^[a-z]+$"},
+				"properties": {
+					"limit": {"type": ["integer", "null"], "exclusiveMinimum": 0},
+					"labels": {
+						"type": ["array", "null"],
+						"items": {"type": ["string", "null"]}
+					}
+				}
+			}
+		}
+	}`)
+	req := &models.ChatCompletionRequest{
+		Model:    "gemini-3.7-flash",
+		Messages: []models.Message{{Role: "user", Content: mustJSON("Inspect the agent")}},
+		Tools: []models.Tool{{
+			Type: "function",
+			Function: models.ToolFunction{
+				Name:       "inspect_agent",
+				Parameters: params,
+			},
+		}},
+	}
+
+	gr, _ := translateRequest(req)
+
+	got := string(gr.Tools[0].FunctionDeclarations[0].ParametersJSONSchema)
+	want := string(normalizeToolSchema(params))
+	if got != want {
+		t.Errorf("ParametersJSONSchema = %s, want %s", got, want)
 	}
 }
 
@@ -297,6 +527,29 @@ func TestTranslateRequest_ToolsSkipNonFunction(t *testing.T) {
 	}
 	if gr.Tools[0].FunctionDeclarations[0].Name != "real_func" {
 		t.Errorf("Name = %q, want %q", gr.Tools[0].FunctionDeclarations[0].Name, "real_func")
+	}
+}
+
+func TestTranslateRequest_ToolsRemoveUnsupportedVertexSchemaKeywords(t *testing.T) {
+	params := json.RawMessage(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"count":{"type":"integer","exclusiveMinimum":0},"labels":{"type":"object","propertyNames":{"type":"string"}}}}`)
+	req := &models.ChatCompletionRequest{
+		Model:    "gemini-3.7-flash",
+		Messages: []models.Message{{Role: "user", Content: mustJSON("Use a tool")}},
+		Tools: []models.Tool{{
+			Type:     "function",
+			Function: models.ToolFunction{Name: "claude_builtin", Parameters: params},
+		}},
+	}
+
+	gr, _ := translateRequest(req)
+	got := string(gr.Tools[0].FunctionDeclarations[0].ParametersJSONSchema)
+	for _, unsupported := range []string{"$schema", "exclusiveMinimum", "propertyNames"} {
+		if strings.Contains(got, unsupported) {
+			t.Errorf("Parameters still contain unsupported keyword %q: %s", unsupported, got)
+		}
+	}
+	if !strings.Contains(got, `"count"`) || !strings.Contains(got, `"labels"`) {
+		t.Errorf("Parameters lost supported properties: %s", got)
 	}
 }
 
@@ -800,9 +1053,9 @@ func TestTranslateVisionContent_Gemini_HTTPUrl(t *testing.T) {
 	}
 }
 
-// The ``file`` content block used to only accept ``file_id`` (a URL).
+// The “file“ content block used to only accept “file_id“ (a URL).
 // Callers (OpenAI-format chat completion with inline PDFs) send a
-// ``file_data`` data URI instead, which must be translated into a Gemini
+// “file_data“ data URI instead, which must be translated into a Gemini
 // inlineData part rather than silently dropped.
 func TestTranslateVisionContent_Gemini_FileDataInlinePdf(t *testing.T) {
 	content := json.RawMessage(`[
@@ -828,8 +1081,8 @@ func TestTranslateVisionContent_Gemini_FileDataInlinePdf(t *testing.T) {
 	}
 }
 
-// Remote files via ``file_id`` should still be forwarded as a fileData
-// part (with default MIME type fallback when ``format`` is absent).
+// Remote files via “file_id“ should still be forwarded as a fileData
+// part (with default MIME type fallback when “format“ is absent).
 func TestTranslateVisionContent_Gemini_FileIDWithDefaultMime(t *testing.T) {
 	content := json.RawMessage(`[
 		{"type":"file","file":{"file_id":"https://example.com/doc.pdf"}}
@@ -1204,8 +1457,8 @@ func TestTranslateResponse_FunctionCallResponse(t *testing.T) {
 		t.Fatalf("ToolCalls length = %d, want 1", len(msg.ToolCalls))
 	}
 	tc := msg.ToolCalls[0]
-	if tc.ID != "call_0" {
-		t.Errorf("ToolCall.ID = %q, want %q", tc.ID, "call_0")
+	if !strings.HasPrefix(tc.ID, "call_") {
+		t.Errorf("ToolCall.ID = %q, want call_ prefix", tc.ID)
 	}
 	if tc.Type != "function" {
 		t.Errorf("ToolCall.Type = %q, want %q", tc.Type, "function")
@@ -1248,17 +1501,88 @@ func TestTranslateResponse_MultipleFunctionCalls(t *testing.T) {
 	if len(result.Choices[0].Message.ToolCalls) != 2 {
 		t.Fatalf("ToolCalls length = %d, want 2", len(result.Choices[0].Message.ToolCalls))
 	}
-	if result.Choices[0].Message.ToolCalls[0].ID != "call_0" {
-		t.Errorf("ToolCall[0].ID = %q, want %q", result.Choices[0].Message.ToolCalls[0].ID, "call_0")
-	}
-	if result.Choices[0].Message.ToolCalls[1].ID != "call_1" {
-		t.Errorf("ToolCall[1].ID = %q, want %q", result.Choices[0].Message.ToolCalls[1].ID, "call_1")
+	if a, b := result.Choices[0].Message.ToolCalls[0].ID, result.Choices[0].Message.ToolCalls[1].ID; a == b {
+		t.Errorf("ToolCall ids both %q, want distinct", a)
 	}
 	if result.Choices[0].Message.ToolCalls[0].Function.Name != "func_a" {
 		t.Errorf("ToolCall[0].Function.Name = %q, want %q", result.Choices[0].Message.ToolCalls[0].Function.Name, "func_a")
 	}
 	if result.Choices[0].Message.ToolCalls[1].Function.Name != "func_b" {
 		t.Errorf("ToolCall[1].Function.Name = %q, want %q", result.Choices[0].Message.ToolCalls[1].Function.Name, "func_b")
+	}
+}
+
+// twoCallResponse is one Gemini turn with two parallel function calls. Only
+// the first part carries a thoughtSignature, the way Gemini 3 returns them.
+func twoCallResponse(sig, nameA, nameB string) *geminiResponse {
+	return &geminiResponse{
+		Candidates: []geminiCandidate{{
+			Content: geminiContent{Parts: []geminiPart{
+				{ThoughtSignature: sig, FunctionCall: &geminiFunctionCall{Name: nameA, Args: json.RawMessage(`{}`)}},
+				{FunctionCall: &geminiFunctionCall{Name: nameB, Args: json.RawMessage(`{}`)}},
+			}},
+			FinishReason: "STOP",
+		}},
+	}
+}
+
+// Clients keep tool call ids across rounds, so an id must not repeat in a
+// later response.
+func TestTranslateResponse_ToolCallIDsUniqueAcrossResponses(t *testing.T) {
+	seen := map[string]bool{}
+	for _, sig := range []string{"sig-a", "sig-b"} {
+		calls := translateResponse(twoCallResponse(sig, "f1", "f2"), "gemini-3").Choices[0].Message.ToolCalls
+		if len(calls) != 2 {
+			t.Fatalf("ToolCalls length = %d, want 2", len(calls))
+		}
+		if got := toolCallIDSignature(calls[0].ID); got != sig {
+			t.Errorf("signature of %q = %q, want %q", calls[0].ID, got, sig)
+		}
+		if got := toolCallIDSignature(calls[1].ID); got != "" {
+			t.Errorf("signature of %q = %q, want none", calls[1].ID, got)
+		}
+		for _, tc := range calls {
+			if seen[tc.ID] {
+				t.Errorf("tool call id %q repeats across responses", tc.ID)
+			}
+			seen[tc.ID] = true
+		}
+	}
+}
+
+// Ids from two rounds, echoed back as tool_call_id without a name, still
+// restore each call's thoughtSignature and functionResponse name.
+func TestTranslateRequest_ToolCallIDsRoundTripAcrossRounds(t *testing.T) {
+	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"go"`)}}
+	for _, resp := range []*geminiResponse{
+		twoCallResponse("sig-1", "get_weather", "get_time"),
+		twoCallResponse("sig-2", "get_stock", "get_news"),
+	} {
+		turn := translateResponse(resp, "gemini-3").Choices[0].Message
+		msgs = append(msgs, turn)
+		for _, tc := range turn.ToolCalls {
+			msgs = append(msgs, models.Message{Role: "tool", ToolCallID: tc.ID, Content: json.RawMessage(`"ok"`)})
+		}
+	}
+
+	gr, _ := translateRequest(&models.ChatCompletionRequest{Model: "gemini-3", Messages: msgs})
+
+	var sigs, names []string
+	for _, c := range gr.Contents {
+		for _, p := range c.Parts {
+			if p.FunctionCall != nil {
+				sigs = append(sigs, p.ThoughtSignature)
+			}
+			if p.FunctionResponse != nil {
+				names = append(names, p.FunctionResponse.Name)
+			}
+		}
+	}
+	if want := []string{"sig-1", "", "sig-2", ""}; !slices.Equal(sigs, want) {
+		t.Errorf("functionCall signatures = %q, want %q", sigs, want)
+	}
+	if want := []string{"get_weather", "get_time", "get_stock", "get_news"}; !slices.Equal(names, want) {
+		t.Errorf("functionResponse names = %q, want %q", names, want)
 	}
 }
 
@@ -1333,6 +1657,10 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"MAX_TOKENS", "length"},
 		{"SAFETY", "content_filter"},
 		{"RECITATION", "content_filter"},
+		{"BLOCKLIST", "content_filter"},
+		{"PROHIBITED_CONTENT", "content_filter"},
+		{"SPII", "content_filter"},
+		{"IMAGE_SAFETY", "content_filter"},
 		{"OTHER", "stop"},
 		{"UNKNOWN_VALUE", "stop"},
 		{"", "stop"},
@@ -1354,6 +1682,70 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 					tt.gemini, result.Choices[0].FinishReason, tt.openai)
 			}
 		})
+	}
+}
+
+func TestParseStreamData_FinishReasonMapping(t *testing.T) {
+	tests := []struct {
+		gemini string
+		openai string
+	}{
+		{"STOP", "stop"},
+		{"MAX_TOKENS", "length"},
+		{"SAFETY", "content_filter"},
+		{"RECITATION", "content_filter"},
+		{"BLOCKLIST", "content_filter"},
+		{"PROHIBITED_CONTENT", "content_filter"},
+		{"SPII", "content_filter"},
+		{"IMAGE_SAFETY", "content_filter"},
+		{"OTHER", "stop"},
+		{"UNKNOWN_VALUE", "stop"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.gemini, func(t *testing.T) {
+			state := newStreamState("test-model")
+			data := `{"candidates":[{"content":{"role":"model","parts":[{"text":"test"}]},"finishReason":"` + tt.gemini + `"}]}`
+			chunk, err := state.parseStreamData(data)
+			if err != nil {
+				t.Fatalf("parseStreamData: %v", err)
+			}
+			got := chunk.Choices[0].FinishReason
+			if got == nil || *got != tt.openai {
+				t.Errorf("stream finish reason for %q = %v, want %q", tt.gemini, got, tt.openai)
+			}
+		})
+	}
+}
+
+// A tool call still wins over a safety finish reason, in both paths. This
+// pins the current behaviour; it is not changed here.
+func TestFinishReason_ToolCallWinsOverSafety(t *testing.T) {
+	resp := &geminiResponse{
+		Candidates: []geminiCandidate{
+			{
+				Content: geminiContent{Parts: []geminiPart{
+					{FunctionCall: &geminiFunctionCall{Name: "f", Args: json.RawMessage(`{}`)}},
+				}},
+				FinishReason: "SAFETY",
+			},
+		},
+	}
+	result := translateResponse(resp, "test-model")
+	if got := result.Choices[0].FinishReason; got != "tool_calls" {
+		t.Errorf("non-stream finish reason = %q, want tool_calls", got)
+	}
+
+	state := newStreamState("test-model")
+	if _, err := state.parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]}}]}`); err != nil {
+		t.Fatalf("parseStreamData: %v", err)
+	}
+	chunk, err := state.parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"SAFETY"}]}`)
+	if err != nil {
+		t.Fatalf("parseStreamData: %v", err)
+	}
+	if got := chunk.Choices[0].FinishReason; got == nil || *got != "tool_calls" {
+		t.Errorf("stream finish reason = %v, want tool_calls", got)
 	}
 }
 
@@ -1475,6 +1867,13 @@ func TestIsVertexAI(t *testing.T) {
 		{"Vertex AI URL with path", "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/my-proj/locations/us-central1", true},
 		{"Custom non-Vertex URL", "https://example.com", false},
 		{"Vertex AI europe region", "https://europe-west4-aiplatform.googleapis.com", true},
+		{"Vertex AI global", "https://aiplatform.googleapis.com/v1beta1/projects/my-proj/locations/global", true},
+		{"Vertex AI eu multi-region", "https://aiplatform.eu.rep.googleapis.com", true},
+		{"Vertex AI us multi-region with path", "https://aiplatform.us.rep.googleapis.com/v1beta1/projects/my-proj/locations/us", true},
+		{"Multi-region look-alike host", "https://aiplatform.eu.rep.googleapis.com.example.invalid", false},
+		{"Multi-region host only in path", "https://example.com/aiplatform.eu.rep.googleapis.com", false},
+		{"Other rep.googleapis.com service", "https://storage.eu.rep.googleapis.com", false},
+		{"Multi-region host with extra label", "https://aiplatform.eu.x.rep.googleapis.com", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1554,6 +1953,24 @@ func TestBuildURL_VertexAI_Streaming(t *testing.T) {
 	want := "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/my-project/locations/us-central1/publishers/google/models/gemini-1.5-pro:streamGenerateContent?alt=sse"
 	if got != want {
 		t.Errorf("buildURL() =\n  %q\nwant:\n  %q", got, want)
+	}
+}
+
+func TestBuildURL_VertexAI_MultiRegion(t *testing.T) {
+	// eu/us multi-region hosts carry no "aiplatform.googleapis.com" substring,
+	// but must still take the Vertex publisher path, not AI Studio's /v1beta.
+	for _, loc := range []string{"eu", "us"} {
+		baseURL := "https://aiplatform." + loc + ".rep.googleapis.com/v1beta1/projects/my-project/locations/" + loc
+		got := buildURL(baseURL, "gemini-1.5-pro", false)
+		want := baseURL + "/publishers/google/models/gemini-1.5-pro:generateContent"
+		if got != want {
+			t.Errorf("buildURL(%s) =\n  %q\nwant:\n  %q", loc, got, want)
+		}
+		got = buildURL(baseURL, "gemini-1.5-pro", true)
+		want = baseURL + "/publishers/google/models/gemini-1.5-pro:streamGenerateContent?alt=sse"
+		if got != want {
+			t.Errorf("buildURL(%s, stream) =\n  %q\nwant:\n  %q", loc, got, want)
+		}
 	}
 }
 
@@ -1670,6 +2087,54 @@ func TestParseStreamData_FunctionCallChunk(t *testing.T) {
 	}
 	if delta.ToolCalls[0].Type != "function" {
 		t.Errorf("Type = %q, want %q", delta.ToolCalls[0].Type, "function")
+	}
+}
+
+// Ids must not repeat across streams, while each delta Index stays the
+// per-stream position clients key chunks by. The first stream sends both
+// parallel calls in one chunk, the second sends one call per chunk.
+func TestParseStreamData_ToolCallIDsUniqueAcrossStreams(t *testing.T) {
+	streams := []struct {
+		sig    string
+		chunks []string
+	}{
+		{"sig-a", []string{
+			`{"candidates":[{"content":{"role":"model","parts":[{"thoughtSignature":"sig-a","functionCall":{"name":"f1","args":{}}},{"functionCall":{"name":"f2","args":{}}}]}}]}`,
+		}},
+		{"sig-b", []string{
+			`{"candidates":[{"content":{"role":"model","parts":[{"thoughtSignature":"sig-b","functionCall":{"name":"f1","args":{}}}]}}]}`,
+			`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f2","args":{}}}]}}]}`,
+		}},
+	}
+	seen := map[string]bool{}
+	for _, s := range streams {
+		state := newStreamState("gemini-3")
+		var deltas []models.ToolCallDelta
+		for _, data := range s.chunks {
+			chunk, err := state.parseStreamData(data)
+			if err != nil {
+				t.Fatalf("parseStreamData: %v", err)
+			}
+			deltas = append(deltas, chunk.Choices[0].Delta.ToolCalls...)
+		}
+		if len(deltas) != 2 {
+			t.Fatalf("tool call deltas = %d, want 2", len(deltas))
+		}
+		if got := toolCallIDSignature(deltas[0].ID); got != s.sig {
+			t.Errorf("signature of %q = %q, want %q", deltas[0].ID, got, s.sig)
+		}
+		if got := toolCallIDSignature(deltas[1].ID); got != "" {
+			t.Errorf("signature of %q = %q, want none", deltas[1].ID, got)
+		}
+		for i, d := range deltas {
+			if d.Index != i {
+				t.Errorf("delta %q Index = %d, want %d", d.ID, d.Index, i)
+			}
+			if seen[d.ID] {
+				t.Errorf("tool call id %q repeats across streams", d.ID)
+			}
+			seen[d.ID] = true
+		}
 	}
 }
 
@@ -2060,5 +2525,25 @@ func TestTranslateResponse_FoldsThinkingTokensIntoCompletion(t *testing.T) {
 	}
 	if got, want := out.Usage.PromptTokens, 100; got != want {
 		t.Fatalf("PromptTokens = %d, want %d", got, want)
+	}
+}
+
+func TestTranslateResponse_PreservesCachedTokensWithoutInventingCacheHits(t *testing.T) {
+	for _, value := range []*int{nil, new(int)} {
+		resp := &geminiResponse{UsageMetadata: &geminiUsageMetadata{PromptTokenCount: 100,
+			CachedContentTokenCount: value}}
+		out := translateResponse(resp, "gemini-3.8-flash")
+		if value == nil && out.Usage.PromptTokensDetails != nil {
+			t.Fatal("absent provider cache usage must remain unknown")
+		}
+		if value != nil && (out.Usage.PromptTokensDetails == nil || string(*out.Usage.PromptTokensDetails) != `{"cached_tokens":0}`) {
+			t.Fatal("explicit zero cache usage must be preserved")
+		}
+	}
+	cached := 75
+	out := translateResponse(&geminiResponse{UsageMetadata: &geminiUsageMetadata{
+		PromptTokenCount: 100, CachedContentTokenCount: &cached}}, "gemini-3.8-flash")
+	if out.Usage.PromptTokens != 100 || string(*out.Usage.PromptTokensDetails) != `{"cached_tokens":75}` {
+		t.Fatal("cached tokens must be retained without subtracting input context")
 	}
 }

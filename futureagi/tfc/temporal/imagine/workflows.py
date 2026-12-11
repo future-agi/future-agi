@@ -35,13 +35,31 @@ class ImagineAnalysisWorkflow:
 
     @workflow.run
     async def run(self, input: ImagineAnalysisInput) -> ImagineAnalysisOutput:
-        # 1. Fetch trace data
-        trace_ctx = await workflow.execute_activity(
-            "fetch_trace_data",
-            FetchTraceInput(trace_id=input.trace_id, org_id=input.org_id),
-            start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(maximum_attempts=2),
-        )
+        # 1. Fetch trace data (only from the saved view's project)
+        try:
+            trace_ctx = await workflow.execute_activity(
+                "fetch_trace_data",
+                FetchTraceInput(
+                    trace_id=input.trace_id,
+                    org_id=input.org_id,
+                    project_id=input.project_id,
+                ),
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=2),
+            )
+        except Exception:
+            # Trace missing or outside the project: record a failure, no analysis
+            await workflow.execute_activity(
+                "save_analysis_result",
+                SaveResultInput(
+                    analysis_id=input.analysis_id,
+                    content="",
+                    status="failed",
+                    error="Trace could not be loaded",
+                ),
+                start_to_close_timeout=timedelta(seconds=10),
+            )
+            raise
 
         # 2. Run LLM analysis (with retry for rate limits)
         try:

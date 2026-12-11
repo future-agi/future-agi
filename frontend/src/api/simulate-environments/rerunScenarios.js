@@ -1,0 +1,143 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+import axios, { endpoints } from "src/utils/axios";
+
+import { serverCallFilters, toScenarioRows } from "./runCalls";
+import {
+  callDetailKeyPrefix,
+  runAnalyticsKey,
+  runResultsKey,
+} from "./runEvals";
+import { runCostDetailKey } from "./runCost";
+
+// The largest scenario page the calls endpoint serves.
+const PAGE_SIZE = 50;
+
+/**
+ * The scenarios behind a set of calls, once each. A re-run works per scenario
+ * and repeats it `trials` times, so two trial rows of one scenario are one key.
+ */
+export const uniqueScenarioKeys = (rows) => [
+  ...new Set(rows.map((row) => row?.sourceScenarioKey).filter(Boolean)),
+];
+
+/**
+ * The calls a re-run inside the run makes again: every trial of each row (a
+ * scenario row is all its trials), or the row itself when it has no trials.
+ */
+export const trialCallIds = (rows) =>
+  rows.flatMap((row) => (row.trialIds?.length ? row.trialIds : [row.id]));
+
+/**
+ * Every re-runnable row matching `filters`, less the rows in `excludedIds`,
+ * as `{ id, sourceScenarioKey, trialIds }`. "Select all matching" never loads those rows,
+ * so they are read here, flat (no grouping) and a page at a time, one per
+ * scenario as the table lists them. A call with no scenario can't be re-run
+ * either way, so it is left out.
+ */
+export async function listMatchingCalls(
+  executionId,
+  filters = {},
+  excludedIds = [],
+) {
+  const excluded = new Set(excludedIds);
+  const calls = [];
+  let page = 1;
+  let totalPages = 1;
+  do {
+    // eslint-disable-next-line no-await-in-loop
+    const response = await axios.get(
+      endpoints.runResultsV3.calls(executionId),
+      {
+        params: {
+          page,
+          page_size: PAGE_SIZE,
+          search: "",
+          filters: JSON.stringify(serverCallFilters(filters)),
+          rows: "scenarios",
+        },
+      },
+    );
+    const data = toScenarioRows(response.data);
+    (data?.results ?? []).forEach((row) => {
+      if (!excluded.has(row.id) && row.source_scenario_key)
+        calls.push({
+          id: row.id,
+          sourceScenarioKey: row.source_scenario_key,
+          trialIds: (row.trials ?? []).map((t) => t.call_id).filter(Boolean),
+        });
+    });
+    totalPages = data?.total_pages || 1;
+    page += 1;
+  } while (page <= totalPages);
+  return calls;
+}
+
+/**
+ * Makes chosen calls again inside their own run: each row is refilled with the
+ * new result, and the backend keeps the earlier attempt. The run is running
+ * again afterwards, so its header and table are refreshed to resume polling.
+ */
+export function useRerunCallsInRun(executionId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (callIds) =>
+      axios.post(endpoints.testExecutions.rerunExecution(executionId), {
+        rerun_type: "call_and_eval",
+        call_execution_ids: callIds,
+      }),
+    // The global handler toasts only `{ result }` errors; a run's refusal arrives
+    // as `{ error, message }`, and the menu has already closed.
+    onError: (error) => {
+      if (error?.result) return;
+      enqueueSnackbar(error?.message || "Couldn't re-run the selected calls", {
+        variant: "error",
+      });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+    },
+  });
+}
+
+/**
+ * Resumes an interrupted run: only the calls it did not finish run again, inside
+ * that same run. Finished calls keep their results and are not charged again.
+ * Pass `{ maxCredits }` to raise a run's credit limit and continue.
+ * @param {string} executionId
+ * @param {{ suppressToast?: boolean }} [options]
+ */
+export function useResumeRun(executionId, { suppressToast = false } = {}) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    /** @param {{ maxCredits?: number } | undefined} [opts] */
+    mutationFn: (opts = undefined) =>
+      axios.post(endpoints.testExecutions.rerunExecution(executionId), {
+        rerun_type: "call_and_eval",
+        unfinished_only: true,
+        ...(opts?.maxCredits != null ? { max_credits: opts.maxCredits } : {}),
+      }),
+    // A refusal arrives as `{ error, message }`, which the global handler skips.
+    onError: (error) => {
+      if (suppressToast || error?.result) return;
+      enqueueSnackbar(error?.message || "Couldn't resume this run", {
+        variant: "error",
+      });
+    },
+    // Returned, so the mutation stays pending until the run's read has refetched:
+    // the button can't be clicked again while the run still reads as interrupted.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) }),
+        queryClient.invalidateQueries({
+          queryKey: runAnalyticsKey(executionId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: runCostDetailKey(executionId),
+        }),
+        queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix }),
+      ]),
+  });
+}

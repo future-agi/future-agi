@@ -1,14 +1,11 @@
 # Import eval_activities to trigger @temporal_activity registration
 import tfc.temporal.agent_prompt_optimiser.eval_activities  # noqa: F401
 from tfc.temporal.agent_prompt_optimiser.activities import ALL_ACTIVITIES
-from tfc.temporal.agent_prompt_optimiser.workflows import (
-    AgentPromptOptimiserWorkflow,
-    EvaluateTrialWorkflow,
-)
+from tfc.temporal.agent_prompt_optimiser.workflows import AgentPromptOptimiserWorkflow
 
 
 def get_workflows():
-    return [AgentPromptOptimiserWorkflow, EvaluateTrialWorkflow]
+    return [AgentPromptOptimiserWorkflow]
 
 
 def get_activities():
@@ -19,5 +16,4 @@ __all__ = [
     "get_workflows",
     "get_activities",
     "AgentPromptOptimiserWorkflow",
-    "EvaluateTrialWorkflow",
 ]

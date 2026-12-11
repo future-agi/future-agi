@@ -3,27 +3,46 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
+import re
 import tempfile
-from datetime import timedelta
-from typing import Any, BinaryIO
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+from typing import Any, BinaryIO, cast
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from minio.error import S3Error
 
+from simulate.constants.hosted_harness import (
+    SCENARIO_FAILURE_CODES,
+    SCENARIO_KEY,
+    TRIAL_STATE_KEY,
+)
 from simulate.models import (
     AgentDefinition,
     CallExecution,
     CallTranscript,
+    HarnessSuiteValidation,
     HostedHarnessArtifact,
     HostedHarnessAttempt,
     HostedHarnessEvent,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessManifest,
     HostedHarnessReceipt,
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.services.call_provider import record_harness_target
+from simulate.services.call_transcripts import SpokenTurn, store_transcript
+from simulate.services.harness_storage import (
+    TRIAL_MEDIA_PREFIX,
+    presigned_private_url,
+)
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
@@ -31,10 +50,54 @@ from simulate.services.hosted_harness import (
     canonical_json_bytes,
     update_execution_counts,
 )
+from simulate.services.hosted_harness_validation import (
+    jsonb_keys_storable,
+    receipt_call_times,
+    storable_jsonb_strings,
+    validate_jsonb_strings,
+)
+from simulate.services.public_benchmark_runtime.grading import (
+    _sanitize_verdict_value,
+    sanitize_benchmark_verdict_payload,
+)
+from simulate.tasks.alk_sim import dispatch_worker_read
+from simulate.types import CallCallActors, is_worker_subject
+from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import get_object_url, get_storage_client
+from tfc.utils.storage_client import (
+    DEFAULT_PRESIGN_EXPIRY,
+    PRIVATE_PREFIXES,
+    get_object_url,
+    get_storage_client,
+)
 
 logger = logging.getLogger(__name__)
+
+# The actor limits a trial reports (agent-learning-kit's actor `Limits`); anything else the sandbox sends is dropped.
+_ACTOR_LIMIT_KEYS = (
+    "max_active",
+    "caller_takes_back_after_turns",
+    "actor_seconds_per_call",
+    "max_messages",
+    "live_turns_per_actor",
+    "live_turns_per_trial",
+    "model",
+)
+
+
+def _actor_limits(limits: dict) -> dict:
+    """The known actor limits, each a number, a short model name or unset."""
+    kept: dict[str, Any] = {}
+    for key in _ACTOR_LIMIT_KEYS:
+        value = limits.get(key)
+        if value is None or (
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+        ):
+            kept[key] = value
+        elif isinstance(value, str) and len(value) <= 120:
+            kept[key] = value
+    return {key: value for key, value in kept.items() if key in limits}
+
 
 _EVENT_TYPES = {
     "stage_changed",
@@ -44,17 +107,67 @@ _EVENT_TYPES = {
     "world_unhealthy",
     "scenario_started",
     "scenario_retried",
+    "call_connected",
     "log",
     "terminal",
 }
+# Closed parallelism-degrade enum, exactly C4 §2's FIVE members (v1.3, FROZEN).
+# ``port_not_consumable`` is deliberately NOT here — it is a TERMINAL JOB FAILURE
+# (decision D28 / C1 v1.3 §4), surfaced via failure.code, never a degrade event.
+_DEGRADE_REASONS = {
+    "resource_limited",
+    "literal_local_endpoint",
+    "world_start_failed",
+    "fixed_port",
+    "conformance_gate_failed",
+}
 _TERMINAL_STAGES = {"completed", "failed", "canceled"}
+_NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_grading"})
+_TRIAL_FAILURE_COPY = {
+    "agent_exited_before_ready": "The agent stopped before it was ready.",
+    "target_agent_stalled": "The agent stopped responding during the trial.",
+}
+
+
+def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
+    """User-facing grading error when a scenario's sub-goal check itself is broken."""
+    if not isinstance(failure, Mapping) or failure.get("code") != "check_broken":
+        return None
+    detail = str(failure.get("message") or "").strip()
+    if detail:
+        return f"This scenario can't be graded: {detail}. Fix the scenario's sub-goals."
+    return "This scenario can't be graded. Fix the scenario's sub-goals."
+
+
+def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
+    """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
+    failure = body.get("failure")
+    if (
+        isinstance(failure, dict)
+        and failure.get("code") == "check_broken"
+        and failure.get("domain") != "grading"
+    ):
+        return {**body, "failure": {**failure, "domain": "grading"}}
+    return body
+
+
 _ARTIFACT_KINDS = {
     "recording_combined",
     "recording_stereo",
     "recording_customer",
     "recording_assistant",
+    "recording_video",
+    "visual_timeline",
+    "screenshot",
+    "cua_guards",
+    "rlds_trajectory",
     "transcript",
     "tool_trace",
+    # The world's records at a trial's end with its action log, kept so a fixed check can grade it again.
+    "world_state",
+    # Visual media from browser/desktop trials (screenshots & replay videos). Kept under a
+    # private storage prefix and served only via short-lived presigned URLs.
+    "video",
     "result",
     "build",
     "trace",
@@ -63,19 +176,59 @@ _ARTIFACT_KINDS = {
 }
 _ALLOWED_ARTIFACTS = {
     "metadata-only": {"build", "result", "log"},
-    "traces": {"build", "result", "log", "trace", "tool_trace", "transcript"},
+    "traces": {
+        "build",
+        "result",
+        "log",
+        "trace",
+        "tool_trace",
+        "transcript",
+        "world_state",
+    },
     "traces-and-recordings": _ARTIFACT_KINDS - {"other"},
     "full": _ARTIFACT_KINDS,
 }
 _GAP_TIMEOUT = timedelta(seconds=60)
 
 
-_RECORDING_ARTIFACT_KINDS = {
+_AUDIO_RECORDING_ARTIFACT_KINDS = {
     "recording_combined",
     "recording_stereo",
     "recording_customer",
     "recording_assistant",
 }
+_VISUAL_ARTIFACT_KINDS = (
+    "recording_video",
+    "video",
+    "visual_timeline",
+    "cua_guards",
+    "rlds_trajectory",
+    "screenshot",
+)
+_RECORDING_ARTIFACT_KINDS = _AUDIO_RECORDING_ARTIFACT_KINDS | {"recording_video"}
+_PRIVATE_MEDIA_ARTIFACT_KINDS = frozenset(
+    {
+        "screenshot",
+        "video",
+        "recording_video",
+        "visual_timeline",
+        "cua_guards",
+        "rlds_trajectory",
+    }
+)
+
+
+def artifact_read_url(
+    object_key: str, *, expires: timedelta = DEFAULT_PRESIGN_EXPIRY
+) -> str:
+    """Return a browser-reachable read URL for a stored harness artifact.
+
+    Objects under ``PRIVATE_PREFIXES`` (such as trial screenshots and replay videos)
+    receive a short-lived presigned URL instead of a permanent unsigned object URL.
+    """
+    if object_key.startswith(PRIVATE_PREFIXES):
+        return presigned_private_url(object_key, expires=expires)
+    return get_object_url(UPLOAD_BUCKET_NAME, object_key)
 
 
 def _normalized_artifact_content_type(
@@ -89,10 +242,30 @@ def _normalized_artifact_content_type(
     Only normalize recognizable media signatures; otherwise retain the
     sender-provided value for forward compatibility.
     """
+    if kind == "screenshot":
+        if header.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+            return "image/webp"
+        if header.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        raise HostedHarnessError(
+            "invalid_screenshot_type",
+            "screenshot artifacts must be PNG, WebP, or JPEG raster images",
+            status_code=422,
+        )
+    if kind in ("visual_timeline", "cua_guards"):
+        return "application/json"
+    if kind == "rlds_trajectory":
+        if header.startswith(b"PAR1") or "parquet" in supplied.lower():
+            return "application/vnd.apache.parquet"
+        return "application/x-ndjson"
     if kind not in _RECORDING_ARTIFACT_KINDS:
         return supplied
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE":
         return "audio/wav"
+    if header.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video/webm" if kind == "recording_video" else "audio/webm"
     if len(header) >= 12 and header[4:8] == b"ftyp":
         return "video/mp4"
     return supplied
@@ -101,6 +274,17 @@ def _normalized_artifact_content_type(
 def ingest_event_batch(
     attempt: HostedHarnessAttempt, events: list[dict[str, Any]]
 ) -> dict[str, Any]:
+    # Validate the entire raw batch before digest encoding or any event, watermark
+    # or heartbeat write, matching the conversation event channel. Payload text is
+    # the exception: one NUL, such as in an agent's crash output, must not refuse
+    # the batch, so it is checked per event and stored cleaned (_store_event).
+    validate_jsonb_strings(
+        [
+            {**event, "payload": storable_jsonb_strings(event.get("payload"))}
+            for event in events
+        ],
+        field="events",
+    )
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
         attempt = (
@@ -141,7 +325,11 @@ def ingest_result_receipt(
     body: dict[str, Any],
     *,
     digest_body: dict[str, Any] | None = None,
+    recovered_artifact_ids: list[str] | None = None,
+    replay_usage: bool = True,
 ) -> tuple[HostedHarnessReceipt, bool]:
+    from simulate.services.harness_usage import replay_harness_usage
+
     # The guest signs the JSON object it transmits. Verify that wire object, not
     # DRF's validated representation: serializers legitimately coerce UUIDs and
     # datetimes and trim strings, which must not turn a valid signed request into
@@ -154,6 +342,10 @@ def ingest_result_receipt(
             "digest_mismatch", "result receipt digest did not match", status_code=422
         )
     _assert_body_binding(attempt, body)
+    # Offline spool replay bypasses DRF's datetime conversion. Reject malformed
+    # call timestamps before receipt writes, while retaining the original wire body.
+    if body.get("call") is not None:
+        receipt_call_times(body["call"])
     with transaction.atomic():
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
@@ -161,28 +353,49 @@ def ingest_result_receipt(
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
-        try:
-            registration = (
-                HostedHarnessScenario.no_workspace_objects.select_related(
-                    "call_execution"
-                )
-                .select_for_update(of=("self",))
-                .get(job=attempt.job, scenario_key=body["scenario_key"])
+        execution = (
+            HostedHarnessExecution.no_workspace_objects.select_related(
+                "source_scenario", "call_execution"
             )
-        except HostedHarnessScenario.DoesNotExist as exc:
-            raise HostedHarnessError(
-                "scenario_unknown", "scenario_key is not registered", status_code=404
-            ) from exc
+            .select_for_update(of=("self",))
+            .filter(job=attempt.job, execution_key=body["scenario_key"])
+            .first()
+        )
+        if execution is not None:
+            allocation = execution
+            registration = execution.source_scenario
+        else:
+            try:
+                registration = (
+                    HostedHarnessScenario.no_workspace_objects.select_related(
+                        "call_execution"
+                    )
+                    .select_for_update(of=("self",))
+                    .get(job=attempt.job, scenario_key=body["scenario_key"])
+                )
+            except HostedHarnessScenario.DoesNotExist as exc:
+                raise HostedHarnessError(
+                    "scenario_unknown",
+                    "scenario execution key is not registered",
+                    status_code=404,
+                ) from exc
+            allocation = registration
         if str(registration.scenario_id) != str(body["scenario_id"]):
             raise HostedHarnessError(
                 "scenario_mismatch",
-                "scenario_id does not match scenario_key",
+                "scenario_id does not match scenario execution",
                 status_code=403,
             )
         _assert_receipt_artifacts(attempt.job, body)
+        receipt_filter = {"job": attempt.job}
+        if execution is not None:
+            receipt_filter["execution"] = execution
+        else:
+            receipt_filter["scenario"] = registration
+            receipt_filter["execution__isnull"] = True
         existing = (
             HostedHarnessReceipt.no_workspace_objects.select_for_update()
-            .filter(job=attempt.job, scenario=registration)
+            .filter(**receipt_filter)
             .first()
         )
         if existing:
@@ -192,8 +405,12 @@ def ingest_result_receipt(
                 # contract modality) was synchronized.  Re-applying the same
                 # sealed receipt is safe and repairs that derived state without
                 # requiring another customer call.
-                _apply_receipt_to_call(registration, body)
+                _apply_receipt_to_call(
+                    allocation, body, recovered_artifact_ids=recovered_artifact_ids
+                )
                 update_execution_counts(attempt.job)
+                if replay_usage:
+                    transaction.on_commit(lambda: replay_harness_usage(attempt))
                 return existing, False
             if existing.attempt_number >= attempt.attempt_number:
                 raise HostedHarnessError(
@@ -201,6 +418,27 @@ def ingest_result_receipt(
                     "a different receipt is already accepted for this scenario",
                     status_code=409,
                 )
+            # Keep the prior attempt's sealed receipt facts on that attempt before the
+            # latest projection is reassigned.  Usage reports are immutable per attempt,
+            # so dropping this snapshot would make an already-measured call disappear
+            # from billing after a retry.
+            previous_attempt = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                    id=existing.attempt_id
+                )
+            )
+            receipt_history = dict(previous_attempt.receipt_history or {})
+            receipt_history.setdefault(
+                body["scenario_key"],
+                {
+                    "status": existing.status,
+                    "body": existing.body,
+                    "attempt_number": existing.attempt_number,
+                    "digest": existing.digest,
+                },
+            )
+            previous_attempt.receipt_history = receipt_history
+            previous_attempt.save(update_fields=["receipt_history", "updated_at"])
             # BaseModel.delete() is a soft delete, so delete-then-create still violates the
             # one-latest-receipt-per-job/scenario database constraint. Replace the older attempt
             # atomically in place instead.
@@ -208,7 +446,7 @@ def ingest_result_receipt(
             existing.attempt_number = attempt.attempt_number
             existing.digest = supplied_digest
             existing.status = body["status"]
-            existing.body = _json_ready(body)
+            existing.body = _sanitize_receipt_for_storage(body)
             existing.save(
                 update_fields=[
                     "attempt",
@@ -225,14 +463,33 @@ def ingest_result_receipt(
                 job=attempt.job,
                 attempt=attempt,
                 scenario=registration,
+                execution=execution,
                 attempt_number=attempt.attempt_number,
                 digest=supplied_digest,
                 status=body["status"],
-                body=_json_ready(body),
+                body=_sanitize_receipt_for_storage(body),
             )
-        _apply_receipt_to_call(registration, body)
+        _apply_receipt_to_call(
+            allocation, body, recovered_artifact_ids=recovered_artifact_ids
+        )
         update_execution_counts(attempt.job)
-        return receipt, True
+        if replay_usage:
+            transaction.on_commit(lambda: replay_harness_usage(attempt))
+        job = attempt.job
+    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+
+    fail_fast_if_policy_not_routed(job)
+    return receipt, True
+
+
+def _artifact_object_exists(object_key: str) -> bool:
+    try:
+        get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return False
+        raise
+    return True
 
 
 def ingest_artifact(
@@ -256,6 +513,7 @@ def ingest_artifact(
         raise HostedHarnessError(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
+    stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
@@ -282,14 +540,19 @@ def ingest_artifact(
                     "artifact digest already exists with different metadata",
                     status_code=409,
                 )
-            return existing, False
-        absolute_budget = int(job.max_artifact_bytes * 1.1)
-        if job.uploaded_artifact_bytes + size > absolute_budget:
-            raise HostedHarnessError(
-                "artifact_budget_exceeded",
-                "artifact exceeds the remaining job upload budget",
-                status_code=413,
-            )
+            stored = existing
+        else:
+            absolute_budget = int(job.max_artifact_bytes * 1.1)
+            if job.uploaded_artifact_bytes + size > absolute_budget:
+                raise HostedHarnessError(
+                    "artifact_budget_exceeded",
+                    "artifact exceeds the remaining job upload budget",
+                    status_code=413,
+                )
+
+    # Checked outside the transaction so row locks are not held over storage I/O.
+    if stored is not None and _artifact_object_exists(stored.object_key):
+        return stored, False
 
     temporary = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     actual_size = 0
@@ -322,38 +585,77 @@ def ingest_artifact(
         kind=kind, supplied=content_type, header=temporary.read(12)
     )
     temporary.seek(0)
-    object_key = f"alk-harness/{attempt.job.organization_id}/{attempt.job_id}/{digest}"
-    get_storage_client().put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=temporary,
-        length=size,
-        content_type=content_type,
+    prefix = (
+        TRIAL_MEDIA_PREFIX if kind in _PRIVATE_MEDIA_ARTIFACT_KINDS else "alk-harness/"
     )
-    temporary.close()
-
-    with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
+    object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
+    if stored is not None:
+        # Restoring a missing object: keep the row's own key and type, and leave the job's
+        # byte accounting alone because the row was already counted when it was created.
+        object_key = stored.object_key
+        content_type = stored.content_type
+    try:
+        get_storage_client().put_object(
+            bucket_name=UPLOAD_BUCKET_NAME,
+            object_name=object_key,
+            data=temporary,
+            length=size,
+            content_type=content_type,
         )
-        try:
-            artifact = HostedHarnessArtifact.no_workspace_objects.create(
-                job=job,
-                sha256=digest,
-                kind=kind,
-                size=size,
-                content_type=content_type,
-                object_key=object_key,
-                scenario_key=scenario_key,
+    finally:
+        # Every scenario can upload artifacts concurrently; do not retain a spooled file when
+        # storage is unavailable or rejects the object.
+        temporary.close()
+    if stored is not None:
+        return stored, False
+
+    try:
+        with transaction.atomic():
+            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=attempt.job_id
             )
-        except IntegrityError:
-            artifact = HostedHarnessArtifact.no_workspace_objects.get(
-                job=job, sha256=digest
-            )
-            return artifact, False
-        job.uploaded_artifact_bytes += size
-        job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-        return artifact, True
+            try:
+                with transaction.atomic():
+                    artifact = HostedHarnessArtifact.no_workspace_objects.create(
+                        job=job,
+                        sha256=digest,
+                        kind=kind,
+                        size=size,
+                        content_type=content_type,
+                        object_key=object_key,
+                        scenario_key=scenario_key,
+                    )
+            except IntegrityError:
+                artifact = HostedHarnessArtifact.no_workspace_objects.get(
+                    job=job, sha256=digest
+                )
+                return artifact, False
+            # The first budget check is only an early rejection. Other scenario uploads can finish
+            # while this artifact is being streamed to object storage, so repeat the decision while
+            # holding the job row lock immediately before accounting bytes. Raise inside the atomic
+            # block so the artifact row is rolled back and never left dangling on budget overflow.
+            absolute_budget = int(job.max_artifact_bytes * 1.1)
+            if job.uploaded_artifact_bytes + size > absolute_budget:
+                raise HostedHarnessError(
+                    "artifact_budget_exceeded",
+                    "artifact exceeds the remaining job upload budget",
+                    status_code=413,
+                )
+            job.uploaded_artifact_bytes += size
+            job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+            return artifact, True
+    except HostedHarnessError as exc:
+        if exc.code == "artifact_budget_exceeded":
+            # The object was uploaded before the final accounting lock. Remove a rejected unique
+            # object so a losing concurrent upload does not leave untracked storage behind.
+            # Cleanup is best effort because the budget rejection itself must remain authoritative.
+            try:
+                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "failed to remove over-budget harness artifact", exc_info=True
+                )
+        raise
 
 
 def ingest_manifest(
@@ -428,6 +730,13 @@ def ingest_manifest(
             body=_json_ready(body),
         )
         attempt.manifest_acked = True
+        if attempt.cleanup_verified_at is not None:
+            # The sandbox is verified gone and cleanup already decided from the results in
+            # then: the Run settled, or its retry was narrowed to the calls without one. A
+            # manifest arriving after that is kept on record and reopens neither, nor does
+            # it mark the missing calls skipped.
+            attempt.save(update_fields=["manifest_acked", "updated_at"])
+            return manifest, True
         attempt.state = HostedHarnessAttempt.State.CLEANING_UP
         attempt.save(update_fields=["manifest_acked", "state", "updated_at"])
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -456,17 +765,51 @@ def _validate_event(
         _assert_body_binding(attempt, event)
     except HostedHarnessError as exc:
         return reject(exc.code, exc.message)
-    if len(canonical_json_bytes(event["payload"])) > 32 * 1024:
+    try:
+        payload_bytes = canonical_json_bytes(event["payload"])
+    except UnicodeEncodeError:
+        # A lone surrogate has no UTF-8 form, so no digest can cover the payload.
+        return reject(
+            "invalid_jsonb_string",
+            "event payload contains an invalid Unicode surrogate",
+        )
+    if len(payload_bytes) > 32 * 1024:
         return reject("event_payload_too_large", "event payload exceeds 32 KB")
     if event["type"] not in _EVENT_TYPES:
         return reject("event_type_unknown", f"unknown event type: {event['type']}")
     if canonical_digest(event["payload"]) != event["digest"]:
         return reject("digest_mismatch", "event payload digest did not match")
+    if event["type"] in ("scenario_started", "call_connected") and (
+        storable_jsonb_strings(event["payload"]) != event["payload"]
+    ):
+        # Keys are looked up and stored as sent; never match a cleaned one.
+        return reject(
+            "event_payload_invalid", "scenario events must contain storable text"
+        )
+    if not jsonb_keys_storable(event["payload"]):
+        # Cleaning a key could merge it with another one the checks below read.
+        return reject(
+            "event_payload_invalid", "event payload keys must contain storable text"
+        )
+    # Check the copy that is stored and acted on (_store_event), not the text sent.
     payload_error = _event_payload_error(
-        event["type"], event["stage"], event["payload"]
+        event["type"], event["stage"], storable_jsonb_strings(event["payload"])
     )
     if payload_error:
         return reject("event_payload_invalid", payload_error)
+    if event["type"] in ("scenario_started", "call_connected"):
+        scenario_key = event["payload"]["scenario_key"]
+        if not (
+            HostedHarnessExecution.no_workspace_objects.filter(
+                job_id=attempt.job_id, execution_key=scenario_key
+            ).exists()
+            or HostedHarnessScenario.no_workspace_objects.filter(
+                job_id=attempt.job_id, scenario_key=scenario_key
+            ).exists()
+        ):
+            return reject(
+                "scenario_unknown", "scenario key is not registered for this job"
+            )
     existing_id = HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).first()
@@ -498,6 +841,10 @@ def _store_event(
         event_id=event["event_id"]
     ).exists():
         return
+    if rejection is None:
+        # The digest was checked against the payload as sent. Store, and act on
+        # (a terminal failure included), a copy JSONB can hold: NUL dropped.
+        event = {**event, "payload": storable_jsonb_strings(event["payload"])}
     HostedHarnessEvent.no_workspace_objects.create(
         event_id=event["event_id"],
         attempt=attempt,
@@ -513,30 +860,99 @@ def _store_event(
     )
     if rejection is None and event["type"] == "stage_changed":
         attempt.job.current_stage = event["payload"]["to"]
-        attempt.job.save(update_fields=["current_stage", "updated_at"])
-    if rejection is None and event["type"] == "scenario_started":
-        # Registrations and their CallExecution rows are allocated before the guest starts.
-        # Project the guest's lifecycle event into the existing platform row so the simulation
-        # UI shows an active call instead of leaving it PENDING until the terminal receipt.  The
-        # receipt remains authoritative for the provider's exact started_at/ended_at timestamps.
-        registration = (
-            HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
-            .filter(
-                job=attempt.job,
-                scenario_key=event["payload"]["scenario_key"],
-            )
-            .first()
+        attempt.job.content_updated_at = timezone.now()
+        attempt.job.save(
+            update_fields=["current_stage", "content_updated_at", "updated_at"]
         )
-        if registration and registration.call_execution_id:
-            CallExecution.objects.filter(
-                id=registration.call_execution_id,
-                status=CallExecution.CallStatus.PENDING,
-            ).update(status=CallExecution.CallStatus.ONGOING)
+    if rejection is None and event["type"] == "scenario_started":
+        scenario_key = event["payload"]["scenario_key"]
+        execution = HostedHarnessExecution.no_workspace_objects.filter(
+            job=attempt.job, execution_key=scenario_key
+        ).first()
+        if execution is not None:
+            call_id = execution.call_execution_id
+            receipt_filter = {"execution": execution}
+        else:
+            registration = HostedHarnessScenario.no_workspace_objects.filter(
+                job=attempt.job, scenario_key=scenario_key
+            ).first()
+            call_id = registration.call_execution_id if registration else None
+            receipt_filter = {"scenario": registration, "execution__isnull": True}
+        if (
+            call_id
+            and not HostedHarnessReceipt.no_workspace_objects.filter(
+                job=attempt.job,
+                attempt_number=attempt.attempt_number,
+                **receipt_filter,
+            ).exists()
+        ):
+            CallExecution.objects.filter(id=call_id).update(
+                status=CallExecution.CallStatus.ONGOING,
+                completed_at=None,
+                error_message="",
+            )
+    if rejection is None and event["type"] == "parallelism_degraded":
+        # Attempt-level degrade projection (C4 §6, decision D26). We reach here
+        # only on the FIRST store of the event — the event_id dedup guard at the
+        # top of _store_event returns early for a redelivered duplicate — so a
+        # redelivery can never double-append a reason. Effective parallelism is
+        # min-monotone (an out-of-order duplicate carrying a HIGHER effective can
+        # never raise it) and the reason is appended only if absent.
+        payload = event["payload"]
+        effective = payload["effective"]
+        reason = payload["reason"]
+        current = attempt.effective_parallelism
+        reasons = list(attempt.degrade_reasons or [])
+        # C4 §8 per-attempt cross-event invariant check. The two invariants —
+        # effective STRICTLY DECREASING across accepted degrade events, and <=1
+        # event per reason — are WARNING-ONLY: a violation is logged but never
+        # rejects and never changes the projection (still min-monotone below +
+        # append-if-absent), so an out-of-order or duplicate delivery is absorbed.
+        if current is not None and effective >= current:
+            logger.warning(
+                "harness degrade event violates strictly-decreasing effective "
+                "parallelism invariant (C4 §8)",
+                extra={
+                    "job_id": str(attempt.job_id),
+                    "attempt_id": str(attempt.id),
+                    "reason": reason,
+                    "incoming_effective": effective,
+                    "recorded_effective": current,
+                },
+            )
+        if reason in reasons:
+            logger.warning(
+                "harness degrade event repeats a reason already recorded for "
+                "the attempt (C4 §8)",
+                extra={
+                    "job_id": str(attempt.job_id),
+                    "attempt_id": str(attempt.id),
+                    "reason": reason,
+                    "incoming_effective": effective,
+                    "recorded_effective": current,
+                },
+            )
+        attempt.effective_parallelism = (
+            effective if current is None else min(current, effective)
+        )
+        if reason not in reasons:
+            reasons.append(reason)
+        attempt.degrade_reasons = reasons
+        attempt.save(
+            update_fields=[
+                "effective_parallelism",
+                "degrade_reasons",
+                "updated_at",
+            ]
+        )
     if rejection is None and event["type"] == "terminal":
         payload = event["payload"]
-        attempt.terminal_stage = payload["stage"]
+        from simulate.services.hosted_harness import platform_set_failure
+
+        kept = platform_set_failure(attempt)
+        attempt.terminal_stage = "failed" if kept else payload["stage"]
         attempt.terminal_reason = payload.get("reason")
-        attempt.terminal_failure = payload.get("failure")
+        attempt.terminal_failure = kept or payload.get("failure")
         attempt.terminal_event_received = True
         attempt.state = HostedHarnessAttempt.State.FINALIZING
 
@@ -590,10 +1006,20 @@ def _event_payload_error(event_type: str, stage: str, payload: object) -> str | 
     if event_type == "stage_changed":
         if set(payload) != {"from", "to"} or payload["to"] != stage:
             return "stage_changed requires exactly from/to and stage == to"
+    elif event_type == "scenario_started":
+        key = payload.get("scenario_key")
+        if not isinstance(key, str) or not key.strip() or len(key) > 255:
+            return "scenario_started requires a nonempty scenario key"
+    elif event_type == "call_connected":
+        if set(payload) != {"scenario_key", "provider_call_id"} or not all(
+            isinstance(value, str) and value.strip() and len(value) <= 255
+            for value in payload.values()
+        ):
+            return "call_connected requires a scenario key and a provider call id"
     elif event_type == "parallelism_degraded":
         if set(payload) != {"requested", "effective", "reason"}:
             return "parallelism_degraded requires requested/effective/reason"
-        if payload["reason"] not in {"conformance_gate_failed", "fixed_port"}:
+        if payload["reason"] not in _DEGRADE_REASONS:
             return "invalid parallelism degradation reason"
         if not (
             isinstance(payload["requested"], int)
@@ -664,48 +1090,151 @@ def _assert_receipt_artifacts(job: HostedHarnessJob, body: dict[str, Any]) -> No
         )
 
 
+def _merge_recovered_call_artifacts(artifacts, recovered):
+    """Fill missing media kinds only when the attempt spool is unambiguous."""
+    result = list(artifacts)
+    present = {artifact.kind for artifact in result}
+    allowed = {
+        "transcript",
+        "recording_combined",
+        "recording_stereo",
+        "recording_customer",
+        "recording_assistant",
+    }
+    for kind in sorted(allowed - present):
+        candidates = {item.sha256: item for item in recovered if item.kind == kind}
+        if len(candidates) == 1:
+            result.append(next(iter(candidates.values())))
+    return result
+
+
+def _sanitize_receipt_for_storage(body: dict[str, Any]) -> Any:
+    """Return a JSON-safe receipt copy with held-out benchmark ground truth scrubbed."""
+    ready = _json_ready(_normalized_receipt_for_storage(body))
+    if not isinstance(ready, dict):
+        return ready
+    needs_copy = isinstance(ready.get("benchmark_verdict"), dict) or any(
+        isinstance(ready.get(k), (dict, list, tuple))
+        for k in ("benchmark_artifacts", "benchmark_trial_artifacts")
+    )
+    if not needs_copy:
+        return ready
+    sanitized = dict(ready)
+    if isinstance(sanitized.get("benchmark_verdict"), dict):
+        sanitized["benchmark_verdict"] = sanitize_benchmark_verdict_payload(
+            sanitized["benchmark_verdict"]
+        )
+    for artifacts_key in ("benchmark_artifacts", "benchmark_trial_artifacts"):
+        if isinstance(sanitized.get(artifacts_key), (dict, list, tuple)):
+            sanitized[artifacts_key] = _sanitize_verdict_value(sanitized[artifacts_key])
+    return sanitized
+
+
 def _apply_receipt_to_call(
-    registration: HostedHarnessScenario, body: dict[str, Any]
+    allocation: Any,
+    body: dict[str, Any],
+    *,
+    recovered_artifact_ids: list[str] | None = None,
 ) -> None:
-    call = registration.call_execution
+    call = allocation.call_execution
     if call is None:
         raise HostedHarnessError(
             "scenario_not_begun",
             "scenario has no pre-allocated execution",
             status_code=409,
         )
+    job = allocation.job
+    scenario_key = getattr(allocation, "execution_key", None) or allocation.scenario_key
     call.status = _call_lifecycle_status(body)
     call_data = body.get("call")
-    resolved_modality = _resolve_scenario_modality(registration.job, body)
+    call.ended_reason = (call_data or {}).get("stop_reason") or ""
+    resolved_modality = _resolve_scenario_modality(job, body)
     if call_data and call_data.get("recording_artifacts"):
-        # A persisted audio recording is definitive evidence of a voice call,
-        # even if scenario provisioning raced ahead of contract synchronization.
-        resolved_modality = CallExecution.SimulationCallType.VOICE
+        rec_digests = [
+            str(item).removeprefix("sha256:")
+            for item in call_data.get("recording_artifacts") or []
+        ]
+        has_audio_recording = HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job,
+            sha256__in=rec_digests,
+            kind__in=_AUDIO_RECORDING_ARTIFACT_KINDS,
+        ).exists()
+        if has_audio_recording:
+            # A persisted audio recording is definitive evidence of a voice call,
+            # even if scenario provisioning raced ahead of contract synchronization.
+            resolved_modality = CallExecution.SimulationCallType.VOICE
     call.simulation_call_type = resolved_modality
     if call_data:
-        call.started_at = call_data["started_at"]
-        call.ended_at = call_data["ended_at"]
-        call.completed_at = call_data["ended_at"]
-        call.duration_seconds = round(call_data["duration_ms"] / 1000)
-        call.ended_reason = call_data.get("stop_reason") or ""
-    elif body["status"] == "skipped":
+        call.started_at, call.ended_at = receipt_call_times(call_data)
+        call.completed_at = call.ended_at
+        if _call_never_connected(body):
+            call.duration_seconds = 0
+        elif call_data.get("duration_ms") is not None:
+            call.duration_seconds = round(call_data["duration_ms"] / 1000)
+        elif call.started_at and call.ended_at:
+            call.duration_seconds = round(
+                max(0.0, (call.ended_at - call.started_at).total_seconds())
+            )
+    elif body["status"] == "skipped" or call.completed_at is None:
+        # Every receipt ends its trial: one with no call data still gets its end, so its worker read is due.
         call.completed_at = timezone.now()
+        started_at = getattr(call, "started_at", None)
+        if getattr(call, "duration_seconds", None) is None and started_at is not None:
+            end_ts = getattr(call, "ended_at", None) or call.completed_at
+            if end_ts is not None:
+                call.duration_seconds = round(
+                    max(0.0, (end_ts - started_at).total_seconds())
+                )
     metadata = dict(call.call_metadata or {})
-    metadata["hosted_harness_receipt"] = _json_ready(body)
-    metadata["harness_evaluations"] = _receipt_evaluations(body)
-    metadata["harness_outcome_status"] = body["status"]
-    coverage = _receipt_evaluation_coverage(body)
+    record_harness_target(metadata, call, job=job)
+    previous_receipt = metadata.get("hosted_harness_receipt") or {}
+    if previous_receipt.get("digest") != body.get("digest"):
+        metadata.pop("hosted_harness_recovered_artifact_ids", None)
+    if recovered_artifact_ids is not None:
+        metadata["hosted_harness_recovered_artifact_ids"] = recovered_artifact_ids
+    else:
+        recovered_artifact_ids = metadata.get("hosted_harness_recovered_artifact_ids")
+    metadata["hosted_harness_receipt"] = _sanitize_receipt_for_storage(body)
+    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
+    # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
+    metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
+    unverified = unverified_checks(job, metadata[SCENARIO_KEY])
+    if unverified:
+        metadata[UNVERIFIED_KEY] = unverified
+    else:
+        metadata.pop(UNVERIFIED_KEY, None)
+    graded = graded_receipt(body, unverified)
+    metadata["harness_evaluations"] = _receipt_evaluations(graded)
+    metadata["harness_outcome_status"] = receipt_outcome_status(graded)
+    coverage = _receipt_evaluation_coverage(graded)
     metadata["harness_eval_coverage"] = coverage
-    if coverage["complete"]:
+    check_broken_message = format_check_broken_message(body.get("failure"))
+    if check_broken_message is not None:
+        metadata["harness_grading_status"] = "failed"
+        metadata["harness_grading_error"] = check_broken_message
+    elif coverage["complete"]:
         metadata["harness_grading_status"] = "completed"
         metadata.pop("harness_grading_error", None)
     else:
         metadata["harness_grading_status"] = "failed"
+        failure = body.get("failure") or {}
+        ending = "This is a grading failure, not an agent failure."
+        if failure:
+            ending = "The trial ended before grading could finish."
+            code = failure.get("code")
+            if isinstance(code, str):
+                ending = _TRIAL_FAILURE_COPY.get(code, ending)
         metadata["harness_grading_error"] = (
             "Required evaluation coverage was incomplete "
-            f"({coverage['executed']}/{coverage['expected']} executed). "
-            "This is a grading failure, not an agent failure."
+            f"({coverage['executed']}/{coverage['expected']} executed"
+            + (
+                f", {coverage['unmeasured']} not measured"
+                if coverage.get("unmeasured")
+                else ""
+            )
+            + f"). {ending}"
         )
+    chat_stored = False
     update_fields = [
         "status",
         "simulation_call_type",
@@ -725,14 +1254,28 @@ def _apply_receipt_to_call(
             artifact_ids.append(transcript_id)
         artifacts = list(
             HostedHarnessArtifact.no_workspace_objects.filter(
-                job=registration.job,
+                job=job,
                 sha256__in=[item.removeprefix("sha256:") for item in artifact_ids],
             )
         )
+        # Offline recovery can persist files whose original upload was never
+        # acknowledged. Enrich only the projection, never the signed receipt.
+        # Use the current attempt's spool IDs, not all historical scenario files.
+        if recovered_artifact_ids:
+            recovered = list(
+                HostedHarnessArtifact.no_workspace_objects.filter(
+                    job=job,
+                    scenario_key=scenario_key,
+                    sha256__in=[
+                        item.removeprefix("sha256:") for item in recovered_artifact_ids
+                    ],
+                )
+            )
+            artifacts = _merge_recovered_call_artifacts(artifacts, recovered)
         tool_trace = (
             HostedHarnessArtifact.no_workspace_objects.filter(
-                job=registration.job,
-                scenario_key=registration.scenario_key,
+                job=job,
+                scenario_key=scenario_key,
                 kind="tool_trace",
             )
             .order_by("created_at")
@@ -742,14 +1285,46 @@ def _apply_receipt_to_call(
             artifact.id != tool_trace.id for artifact in artifacts
         ):
             artifacts.append(tool_trace)
-        metadata["hosted_harness_artifacts"] = {
-            artifact.kind: {
+        visual_rows = list(
+            HostedHarnessArtifact.no_workspace_objects.filter(
+                job=job,
+                scenario_key=scenario_key,
+                kind__in=_VISUAL_ARTIFACT_KINDS,
+            ).order_by("created_at")
+        )
+        seen_ids = {artifact.id for artifact in artifacts}
+        latest_single: dict[str, HostedHarnessArtifact] = {}
+        for row in visual_rows:
+            if row.kind == "screenshot":
+                if row.id not in seen_ids:
+                    artifacts.append(row)
+                    seen_ids.add(row.id)
+            else:
+                latest_single[row.kind] = row
+        for row in latest_single.values():
+            if row.id not in seen_ids:
+                artifacts.append(row)
+                seen_ids.add(row.id)
+
+        def _artifact_entry(artifact: HostedHarnessArtifact) -> dict[str, Any]:
+            entry: dict[str, Any] = {
                 "sha256": artifact.sha256,
                 "object_key": artifact.object_key,
                 "content_type": artifact.content_type,
-                "url": get_object_url(UPLOAD_BUCKET_NAME, artifact.object_key),
             }
-            for artifact in artifacts
+            if (
+                artifact.object_key.startswith(PRIVATE_PREFIXES)
+                or artifact.kind in _PRIVATE_MEDIA_ARTIFACT_KINDS
+            ):
+                # Never persist a permanent unsigned URL for private visual media;
+                # authenticated read paths mint a short-lived presigned URL via artifact_read_url().
+                entry["private"] = True
+            else:
+                entry["url"] = get_object_url(UPLOAD_BUCKET_NAME, artifact.object_key)
+            return entry
+
+        metadata["hosted_harness_artifacts"] = {
+            artifact.kind: _artifact_entry(artifact) for artifact in artifacts
         }
         combined = next(
             (item for item in artifacts if item.kind == "recording_combined"), None
@@ -766,31 +1341,104 @@ def _apply_receipt_to_call(
             )
             update_fields.append("stereo_recording_url")
         if combined is not None or stereo is not None:
+            call.simulation_call_type = CallExecution.SimulationCallType.VOICE
             call.recording_available = True
             update_fields.append("recording_available")
 
         transcript = next(
             (item for item in artifacts if item.kind == "transcript"), None
         )
+        base_time = None
         if transcript is not None:
-            _ingest_hosted_transcript(call, transcript)
+            base_time = _ingest_hosted_transcript(call, transcript, metadata)
+            chat_stored = (
+                call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+            )
             call.transcript_available = True
             update_fields.append("transcript_available")
         if tool_trace is not None:
             provider_data = dict(call.provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})
-            livekit_data["tool_calls"] = _read_hosted_tool_trace(tool_trace)
+            livekit_data["tool_calls"] = _read_hosted_tool_trace(tool_trace, base_time)
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
+        _ingest_hosted_visual_artifacts(artifacts, metadata)
+        record_harness_target(metadata, call, job=job)
+        if (
+            call.status == CallExecution.CallStatus.COMPLETED
+            and transcript is None
+            and not metadata.get("alk_visual_artifacts")
+            and body.get("status") not in {"skipped", "errored"}
+            and isinstance(call_data.get("turns"), int)
+            and not isinstance(call_data.get("turns"), bool)
+            and call_data["turns"] > 0
+        ):
+            logger.warning(
+                "hosted receipt completed with turns but no transcript artifact",
+                extra={
+                    "job_id": str(job.id),
+                    "call_execution_id": str(call.id),
+                    "scenario_key": scenario_key,
+                    "modality": call.simulation_call_type,
+                    "turns": call_data["turns"],
+                    "receipt_status": body.get("status"),
+                },
+            )
     call.call_metadata = metadata
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    benchmark_env = job.environment if getattr(job, "environment_id", None) else job
+    if (
+        is_public_benchmark_environment(benchmark_env)
+        and body.get("status") != "skipped"
+    ):
+        benchmark_verdict = (
+            body.get("benchmark_verdict")
+            if isinstance(body.get("benchmark_verdict"), dict)
+            else None
+        )
+        benchmark_artifacts = (
+            body.get("benchmark_artifacts")
+            if isinstance(body.get("benchmark_artifacts"), dict)
+            else (
+                body.get("benchmark_trial_artifacts")
+                if isinstance(body.get("benchmark_trial_artifacts"), dict)
+                else None
+            )
+        )
+        verdict = grade_benchmark_trial(
+            benchmark_env,
+            call,
+            verdict=benchmark_verdict,
+            artifacts=benchmark_artifacts,
+            scenario_key=metadata.get(SCENARIO_KEY),
+            save=False,
+            trusted_runner_receipt=True,
+        )
+        if verdict is not None and (
+            body.get("status") in _NEUTRAL_RECEIPT_STATUSES
+            or benchmark_verdict is not None
+        ):
+            metadata = dict(call.call_metadata or {})
+            metadata["harness_outcome_status"] = _authoritative_benchmark_status(
+                verdict
+            )
+            call.call_metadata = metadata
     from simulate.services.alk_simulate_ingestion import (
         _apply_conversation_metrics,
         _apply_harness_evaluation_outputs,
         _dispatch_csat_once,
         _dispatch_evaluations_once,
     )
-    from simulate.services.harness_evals import runnable_eval_config_ids
+    from simulate.services.harness_evals import (
+        _tool_evaluation_on,
+        runnable_eval_config_ids,
+    )
+    from simulate.services.scoring_status import locked_call_metadata_update
 
     _apply_harness_evaluation_outputs(call)
     update_fields.append("eval_outputs")
@@ -832,9 +1480,25 @@ def _apply_receipt_to_call(
                     "duration_seconds",
                 ]
             )
+    _apply_target_metrics(call, (call_data or {}).get("target_metrics"))
+    if call.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+        _apply_receipt_turn_count(call, call_data)
+        _apply_chat_metrics(call, chat_stored=chat_stored)
+    update_fields.extend(
+        [
+            "customer_call_id",
+            "customer_cost_cents",
+            "customer_latency_metrics",
+            "conversation_metrics_data",
+            "ended_reason",
+        ]
+    )
     call.save(update_fields=list(dict.fromkeys(update_fields)))
     if resolved_modality == CallExecution.SimulationCallType.VOICE:
-        _ensure_run_agent_is_voice(registration.job)
+        _ensure_run_agent_is_voice(job)
+    # Every trial that ended, however it ended: a worker's end state is what the trial's ending made it.
+    finished_id = call.id
+    transaction.on_commit(lambda: dispatch_worker_read(finished_id), robust=True)
     if call.status == CallExecution.CallStatus.COMPLETED:
         call_id = call.id
         run_test_id = getattr(call.test_execution, "run_test_id", None)
@@ -842,22 +1506,50 @@ def _apply_receipt_to_call(
             lambda: _dispatch_csat_once(CallExecution.objects.get(id=call_id))
         )
         # A hosted receipt never travels the SDK result path, so dispatch here, after commit.
+        lookup_failed = False
         try:
-            selected = (
-                runnable_eval_config_ids(run_test_id)
-                if isinstance(run_test_id, (str, UUID))
-                else []
-            )
-        except Exception:  # noqa: BLE001 - a receipt is never lost over what it schedules next
+            # A savepoint: a database error in these reads must not abort the
+            # receipt's own transaction, which still has to commit.
+            with transaction.atomic():
+                known = isinstance(run_test_id, (str, UUID))
+                selected = runnable_eval_config_ids(run_test_id) if known else []
+                tool_on = _tool_evaluation_on(run_test_id) if known else False
+                # A fix's check run starts no grading here: its fix grades the base
+                # version's and the winner's runs once it has a winner.
+                if is_fix_check_run(call.test_execution_id):
+                    selected, tool_on = [], False
+            if (body.get("failure") or {}).get("code") in SCENARIO_FAILURE_CODES:
+                selected, tool_on = [], False
+        except Exception:  # noqa: BLE001 - a receipt is never lost over scheduling
             logger.exception(
-                "harness_eval_selection_lookup_failed", call_id=str(call_id)
+                "harness_eval_selection_lookup_failed for call %s", call_id
             )
-            selected = []
-        if selected:
+            selected, tool_on = [], False
+            lookup_failed = True
+        # The tool-call judge switch is independent of the eval catalogue, so
+        # it must still dispatch when this environment has no runnable eval selected.
+        if selected or tool_on:
             transaction.on_commit(
                 lambda: _dispatch_evaluations_once(
-                    CallExecution.objects.get(id=call_id), eval_config_ids=selected
+                    CallExecution.objects.get(id=call_id),
+                    eval_config_ids=selected,  # [] stays [], never None
                 )
+            )
+        else:
+            # Nothing is dispatched, so the call must not hold its run as still
+            # scoring: close its eval side. After a failed lookup it stays open
+            # instead, so its evals read as pending and then time out visibly.
+            def _mark_eval_side(metadata: dict) -> bool:
+                if metadata.get("eval_started"):
+                    return False
+                metadata["eval_started"] = True
+                if not lookup_failed:
+                    metadata["eval_completed"] = True
+                return True
+
+            transaction.on_commit(
+                lambda: locked_call_metadata_update(call_id, _mark_eval_side),
+                robust=True,
             )
 
 
@@ -901,6 +1593,16 @@ def _ensure_run_agent_is_voice(job: HostedHarnessJob) -> None:
         CallExecution.no_workspace_objects.bulk_update(stale, ["call_metadata"])
 
 
+def _authoritative_benchmark_status(verdict: dict[str, Any]) -> str:
+    if bool(verdict.get("errored")):
+        return "errored"
+    if str(verdict.get("grading_status") or "") == "ungraded" or bool(
+        verdict.get("nl_assertions_ungraded")
+    ):
+        return "ungraded"
+    return "passed" if bool(verdict.get("passed")) else "failed"
+
+
 def _call_lifecycle_status(body: dict[str, Any]) -> str:
     """Keep call transport lifecycle separate from harness/eval outcome.
 
@@ -912,12 +1614,181 @@ def _call_lifecycle_status(body: dict[str, Any]) -> str:
     outcome = body["status"]
     if outcome == "skipped":
         return CallExecution.CallStatus.CANCELLED
+    failure = body.get("failure")
+    if isinstance(failure, dict) and failure.get("code") == "user_canceled":
+        # Stopped by the user during the call: cancelled, whatever part of the call ran.
+        return CallExecution.CallStatus.CANCELLED
+    if _call_never_connected(body):
+        return CallExecution.CallStatus.FAILED
     call = body.get("call")
     if isinstance(call, dict) and call.get("started_at") and call.get("ended_at"):
         return CallExecution.CallStatus.COMPLETED
-    if outcome in {"passed", "failed"}:
+    if outcome in {"passed", "failed"} or outcome in _NEUTRAL_RECEIPT_STATUSES:
         return CallExecution.CallStatus.COMPLETED
     return CallExecution.CallStatus.FAILED
+
+
+def _call_never_connected(body: dict[str, Any]) -> bool:
+    call = body.get("call")
+    if body["status"] != "errored" or not isinstance(call, dict):
+        return False
+    turns = call.get("turns")
+    return isinstance(turns, int) and not isinstance(turns, bool) and turns == 0
+
+
+def receipt_outcome_status(body: dict[str, Any]) -> str:
+    """The receipt's status, or no_score when no sub-goal or evaluation passed or failed; an error stays an error."""
+    # A worker's own check is reported beside the task's, never in the call's outcome.
+    goals = [one for one in body.get("sub_goals") or [] if isinstance(one, dict)]
+    results = {
+        sub_goal_result(one)
+        for one in goals
+        if not is_worker_subject(one.get("subject"))
+    }
+    # Only worker checks: nothing measured the task itself.
+    workers_only = not results and any(
+        is_worker_subject(one.get("subject")) for one in goals
+    )
+    decided = any(
+        isinstance(one, dict)
+        and isinstance(one.get("passed"), bool)
+        and not one.get("grading_error")
+        for one in body.get("evaluations") or []
+    )
+    if (
+        body["status"] == "passed"
+        and (results & {"not_applicable", "inconclusive"} or workers_only)
+        and not results & {"pass", "fail"}
+        and not decided
+    ):
+        return "no_score"
+    return str(body["status"])
+
+
+# A sub-goal's pass or fail as `passed`; any other result has no pass or fail.
+SUB_GOAL_PASSED: dict[str | None, bool] = {"pass": True, "fail": False}
+
+
+def sub_goal_result(goal: dict[str, Any]) -> str | None:
+    """pass, fail, not_applicable, inconclusive or unmeasured; a receipt from before verdicts reads from `held`."""
+    if goal.get("verdict"):
+        return str(goal["verdict"])
+    if not isinstance(goal.get("held"), bool):
+        return None
+    return "pass" if goal["held"] else "fail"
+
+
+# The checks of a trial's case its proof never verified on the run's versions, kept on the call (`unverified_checks`).
+UNVERIFIED_KEY = "harness_unverified_checks"
+UNVERIFIED_REASON = "This check was never verified for this scenario, so it does not count against the agent."
+
+
+def case_key(allocation: Any) -> str:
+    """The scenario key of the case a call ran: its execution's source scenario, else its registration's. A receipt's
+    `scenario_key` names the execution (a trial's own key), never the case."""
+    source = getattr(allocation, "source_scenario", None)
+    return str(source.scenario_key if source is not None else allocation.scenario_key)
+
+
+def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
+    """The checks the case's proof on the run's suite and environment versions could not verify (its `excused`, which a
+    step it could only assume would have decided): the run's agent version's own entry when it has one, else the
+    case's entry; none without a proof. A proof plays the reference, not the agent, so another version's still says
+    which checks it could verify."""
+    from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning.versions import OTHER_AGENTS
+
+    if not (job.suite_version_id and job.environment_version_id):
+        return []
+    proofs = (
+        HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=job.suite_version_id,
+            environment_version_id=job.environment_version_id,
+        )
+        .values_list("proofs", flat=True)
+        .first()
+    ) or {}
+    token = scenario_token(scenario_key)
+    entry = next(
+        (one for key, one in proofs.items() if scenario_token(key) == token), None
+    )
+    if not isinstance(entry, dict):
+        return []
+    own = (entry.get(OTHER_AGENTS) or {}).get(str(job.agent_version_id))
+    entry = own if isinstance(own, dict) else entry
+    return sorted(str(one) for one in entry.get("excused") or [])
+
+
+def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
+    """The sub-goals with each task and worker check the proof never verified read unmeasured, whether it held or not:
+    what the proof never showed passes right behaviour and fails wrong behaviour is never the agent's pass or failure."""
+    return [
+        (
+            {**goal, "held": None, "verdict": "unmeasured", "reason": UNVERIFIED_REASON}
+            if isinstance(goal, dict)
+            and goal.get("name") in unverified
+            and sub_goal_result(goal) in SUB_GOAL_PASSED
+            else goal
+        )
+        for goal in sub_goals
+    ]
+
+
+def graded_receipt(body: dict[str, Any], unverified: list[str]) -> dict[str, Any]:
+    """The receipt as graded: each task check the proof never verified reads unmeasured, and a trial with one is never
+    passed: it fails only on a verified check or an evaluation that failed, else it has no score. A trial that ended on
+    a failure of the agent's keeps its status; one that ended on a failure of ours (any other domain) is errored, never
+    the agent's failure."""
+    if not unverified:
+        return body
+    raw_sub_goals = list(body.get("sub_goals") or [])
+    sub_goals = graded_sub_goals(raw_sub_goals, unverified)
+    status = body.get("status")
+    failure = body.get("failure") if isinstance(body.get("failure"), dict) else None
+    found = body.get("call")
+    call: dict[str, Any] = found if isinstance(found, dict) else {}
+    task_masked = [
+        one
+        for one in sub_goals
+        if not (isinstance(one, dict) and is_worker_subject(one.get("subject")))
+    ] != [
+        one
+        for one in raw_sub_goals
+        if not (isinstance(one, dict) and is_worker_subject(one.get("subject")))
+    ]
+    if status in ("passed", "failed") and task_masked:
+        if call.get("duplicate_commits"):
+            # The world applied a write twice after the agent's answer was lost: the agent's failure.
+            status = "failed"
+        elif failure is not None:
+            status = status if failure.get("domain") == "agent" else "errored"
+        else:
+            failing = any(
+                isinstance(one, dict)
+                and not is_worker_subject(one.get("subject"))
+                and sub_goal_result(one) == "fail"
+                for one in sub_goals
+            ) or any(
+                isinstance(one, dict)
+                and one.get("passed") is False
+                and not one.get("grading_error")
+                for one in body.get("evaluations") or []
+            )
+            status = "failed" if failing else "no_score"
+    return {**body, "sub_goals": sub_goals, "status": status}
+
+
+def graded_call_receipt(metadata: Any) -> Any:
+    """A call's stored receipt as graded (`graded_receipt`), from the unverified checks kept beside it."""
+    receipt = (
+        metadata.get("hosted_harness_receipt") if isinstance(metadata, dict) else None
+    )
+    unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, dict) else None
+    return (
+        graded_receipt(receipt, unverified)
+        if isinstance(receipt, dict) and unverified
+        else receipt
+    )
 
 
 def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
@@ -926,16 +1797,24 @@ def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
     for goal in body.get("sub_goals") or []:
         if not isinstance(goal, dict) or not goal.get("name"):
             continue
-        # Nothing decided this sub-goal, which is not the same as deciding against it.
-        # Coercing it would publish a failed, reasonless eval. Coverage carries the count.
-        if goal.get("held") is None:
+        result = sub_goal_result(goal)
+        # Nothing decided this sub-goal (or nothing could measure it), which is not the same as deciding against it.
+        # Publishing it would read as a failed, reasonless eval. Coverage carries the count.
+        if result in (None, "unmeasured"):
             continue
         results.append(
             {
                 "name": str(goal["name"]),
                 "kind": "judge" if goal.get("judged") else "checkpoint",
-                "passed": bool(goal["held"]),
+                "passed": SUB_GOAL_PASSED.get(result),
                 "reason": str(goal.get("reason") or ""),
+                **({"result": result} if result not in ("pass", "fail") else {}),
+                # A worker's own check, reported beside the task's: kept apart wherever results are listed.
+                **(
+                    {"subject": str(goal["subject"])}
+                    if is_worker_subject(goal.get("subject"))
+                    else {}
+                ),
             }
         )
     for evaluation in body.get("evaluations") or []:
@@ -951,61 +1830,679 @@ def _receipt_evaluation_coverage(body: dict[str, Any]) -> dict[str, int | bool]:
         item for item in body.get("evaluations") or [] if isinstance(item, dict)
     ]
     expected = len(sub_goals) + len(evaluations)
-    executed = sum(item.get("held") is not None for item in sub_goals) + sum(
-        not bool(item.get("grading_error")) for item in evaluations
-    )
+    # An unmeasured sub-goal stays among those requested and is never counted as evaluated, passed or failed.
+    unmeasured = sum(sub_goal_result(item) == "unmeasured" for item in sub_goals)
+    executed = sum(
+        sub_goal_result(item) not in (None, "unmeasured") for item in sub_goals
+    ) + sum(not bool(item.get("grading_error")) for item in evaluations)
     return {
         "expected": expected,
         "executed": executed,
-        "failed": max(0, expected - executed),
-        "complete": executed == expected,
+        "failed": max(0, expected - executed - unmeasured),
+        "unmeasured": unmeasured,
+        "complete": executed + unmeasured == expected,
     }
 
 
-def _read_hosted_tool_trace(artifact: HostedHarnessArtifact) -> list[dict[str, Any]]:
-    """Read the sealed JSONL tool trace into the authorized call detail payload."""
+def _decode_artifact_text(data: bytes, *, field: str) -> str:
+    """Decode an uploaded artifact, refusing bytes that are not UTF-8 without echoing them."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HostedHarnessError(
+            "invalid_jsonb_string",
+            f"{field} is not valid UTF-8 text",
+            status_code=400,
+        ) from None
+
+
+def _load_artifact_json(text: str, *, field: str) -> Any:
+    """Parse artifact JSON, refusing unsupported numbers before any timing math."""
+
+    def nonfinite(_token: str) -> float:
+        raise HostedHarnessError(
+            "invalid_jsonb_number",
+            f"{field} contains a non-finite number",
+            status_code=400,
+        )
+
+    def finite_float(token: str) -> float:
+        value = float(token)
+        if not math.isfinite(value):
+            nonfinite(token)
+        return value
+
+    def bounded_int(token: str) -> int:
+        try:
+            return int(token)
+        except ValueError:
+            # Python's integer digit limit raises ValueError, not JSONDecodeError.
+            # Refuse it rather than treating it as legacy text or a skippable line.
+            raise HostedHarnessError(
+                "invalid_jsonb_number",
+                f"{field} contains an integer exceeding the digit limit",
+                status_code=400,
+            ) from None
+
+    return json.loads(
+        text,
+        parse_constant=nonfinite,
+        parse_float=finite_float,
+        parse_int=bounded_int,
+    )
+
+
+# The latest epoch second a timing value may name (9999-12-31T23:59:59Z). Bounding
+# timing inputs keeps every derived offset within float and BigInteger range.
+_MAX_TIMING_SECONDS = 253402300799
+
+
+def _timing_number(value: Any, *, field: str, scale: float = 1.0) -> float | None:
+    """A timing number from an artifact, or None when it is not a number.
+
+    ``scale`` is 1000 for millisecond values. A number beyond any plausible
+    timestamp (or too large for a float) is refused instead of overflowing the
+    offset arithmetic or the stored offset column.
+    """
+    if not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number) or abs(number) > _MAX_TIMING_SECONDS * scale:
+        raise HostedHarnessError(
+            "invalid_jsonb_number",
+            f"{field} contains a timing value out of range",
+            status_code=400,
+        )
+    return number
+
+
+def _jsonl_lines(text: str) -> list[str]:
+    """Split JSONL on newlines only; U+2028 and other separators belong to the data."""
+    return [line.removesuffix("\r") for line in text.split("\n")]
+
+
+def _rebased(
+    value: dict[str, Any], base_time: float | None, *, field: str
+) -> dict[str, Any]:
+    """A row with an epoch `at` placed on the transcript's clock as `start_time_ms`."""
+    at = _timing_number(value.get("at"), field=field)
+    if base_time is not None and at is not None and at > 0:
+        value["start_time_ms"] = int(round((at - base_time) * 1000))
+    return value
+
+
+def _read_hosted_json_artifact(artifact: HostedHarnessArtifact, *, field: str) -> Any:
     response = None
     try:
         response = get_storage_client().get_object(
             UPLOAD_BUCKET_NAME, artifact.object_key
         )
-        raw = response.read().decode("utf-8")
-        calls: list[dict[str, Any]] = []
-        for line in raw.splitlines():
-            if not line.strip():
-                continue
-            try:
-                value = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(value, dict):
-                calls.append(value)
-        return calls
+        raw = _decode_artifact_text(response.read(), field=field)
+        return _load_artifact_json(raw, field=field)
+    except Exception:  # noqa: BLE001 - best-effort visual artifact read
+        logger.warning(
+            "failed reading hosted %s artifact %s", field, artifact.id, exc_info=True
+        )
+        return None
     finally:
         if response is not None:
-            response.close()
-            response.release_conn()
+            try:
+                response.close()
+                response.release_conn()
+            except Exception:  # noqa: BLE001 - best-effort response cleanup
+                logger.debug(
+                    "failed closing hosted %s artifact response", field, exc_info=True
+                )
 
 
-def _ingest_hosted_transcript(
-    call: CallExecution, artifact: HostedHarnessArtifact
+def _ingest_hosted_visual_artifacts(
+    artifacts: list[HostedHarnessArtifact],
+    metadata: dict[str, Any],
 ) -> None:
-    """Materialize the sealed transcript artifact into the normal call transcript model.
+    """Persist uploaded Browser/CUA visual artifacts into ``call_metadata["alk_visual_artifacts"]``."""
+    video = next(
+        (item for item in artifacts if item.kind in ("recording_video", "video")), None
+    )
+    timeline_art = next(
+        (item for item in artifacts if item.kind == "visual_timeline"), None
+    )
+    guards_art = next((item for item in artifacts if item.kind == "cua_guards"), None)
+    rlds_art = next(
+        (item for item in artifacts if item.kind == "rlds_trajectory"), None
+    )
+    shots = [item for item in artifacts if item.kind == "screenshot"]
+    if not any([video, timeline_art, guards_art, rlds_art, shots]):
+        return
 
-    The v2 producer emits structured JSON.  Raw text remains supported for artifacts uploaded by
-    older guests, so upgrading the platform does not invalidate already-running attempts.
+    visual = dict(metadata.get("alk_visual_artifacts") or {})
+    if video is not None:
+        is_private_video = video.object_key.startswith(PRIVATE_PREFIXES)
+        rec_video: dict[str, Any] = {
+            "object_key": video.object_key,
+            "sha256": video.sha256,
+            "content_type": video.content_type,
+        }
+        if is_private_video:
+            rec_video["private"] = True
+            visual.pop("video_url", None)
+        else:
+            vurl = get_object_url(UPLOAD_BUCKET_NAME, video.object_key)
+            visual["video_url"] = vurl
+            rec_video["url"] = vurl
+            rec_video["recording_url"] = vurl
+        visual["recording_video"] = rec_video
+    if timeline_art is not None:
+        parsed_tl = _read_hosted_json_artifact(timeline_art, field="visual timeline")
+        if isinstance(parsed_tl, (dict, list)):
+            visual["timeline"] = parsed_tl
+            if isinstance(parsed_tl, dict):
+                if parsed_tl.get("surface"):
+                    visual["surface"] = str(parsed_tl["surface"])
+                if parsed_tl.get("works_by"):
+                    visual["works_by"] = str(parsed_tl["works_by"])
+                if parsed_tl.get("viewport"):
+                    visual["viewport"] = parsed_tl["viewport"]
+                if isinstance(parsed_tl.get("site_changes"), list):
+                    visual["site_changes"] = parsed_tl["site_changes"]
+                if isinstance(parsed_tl.get("allowed_sites"), list):
+                    visual["allowed_sites"] = parsed_tl["allowed_sites"]
+    if guards_art is not None:
+        parsed_guards = _read_hosted_json_artifact(guards_art, field="cua guards")
+        if isinstance(parsed_guards, dict):
+            visual["cua_guards"] = parsed_guards
+    if rlds_art is not None:
+        is_parquet = "parquet" in str(rlds_art.content_type or "").lower()
+        rlds_meta: dict[str, Any] = {
+            "schema_version": "alk.rlds-verl.v1",
+            "object_key": rlds_art.object_key,
+            "sha256": rlds_art.sha256,
+            "format": "parquet" if is_parquet else "jsonl",
+        }
+        visual["rlds_trajectory"] = rlds_meta
+    timeline_steps = (
+        visual.get("timeline", {}).get("steps")
+        if isinstance(visual.get("timeline"), dict)
+        else (
+            visual.get("timeline") if isinstance(visual.get("timeline"), list) else []
+        )
+    )
+    frame_meta_map: dict[str, dict[str, Any]] = {}
+    if isinstance(timeline_steps, list):
+        for step_idx, step_obj in enumerate(timeline_steps):
+            if not isinstance(step_obj, dict):
+                continue
+            raw_step = step_obj.get("step")
+            step_num = (
+                raw_step
+                if isinstance(raw_step, int) and not isinstance(raw_step, bool)
+                else None
+            )
+            raw_at = step_obj.get("at")
+            if raw_at is None:
+                raw_at = step_obj.get("t_s")
+            at_val = (
+                raw_at
+                if isinstance(raw_at, (int, float)) and not isinstance(raw_at, bool)
+                else None
+            )
+            raw_frame_kind = step_obj.get("frame_kind")
+            frame_kind = (
+                raw_frame_kind.strip()
+                if isinstance(raw_frame_kind, str) and raw_frame_kind.strip()
+                else None
+            )
+            for role_order, (ref_key, frame_role) in enumerate(
+                (("before_frame", "before"), ("after_frame", "after"))
+            ):
+                ref = step_obj.get(ref_key)
+                if isinstance(ref, str) and ref.startswith("frames/"):
+                    prefix = ref.removeprefix("frames/").split(".", 1)[0].lower()
+                    if len(prefix) >= 8 and prefix not in frame_meta_map:
+                        frame_meta_map[prefix] = {
+                            "order": (step_idx, role_order),
+                            "step": step_num,
+                            "frame_ref": ref,
+                            "frame_role": frame_role,
+                            "frame_kind": frame_kind,
+                            "at": at_val,
+                        }
+
+    def _lookup_frame_meta(sha256: str | None) -> dict[str, Any] | None:
+        full = str(sha256 or "").lower()
+        if not full:
+            return None
+        hit = frame_meta_map.get(full[:16])
+        if hit is not None:
+            return hit
+        for prefix, meta in frame_meta_map.items():
+            if full.startswith(prefix):
+                return meta
+        return None
+
+    # Content-addressed dedupe on (job, sha256) can attach a shared PNG to an earlier scenario;
+    # resolve any timeline-referenced screenshot prefixes across the same job.
+    known_shas = [str(shot.sha256 or "").lower() for shot in shots]
+    missing_prefixes = [
+        p for p in frame_meta_map if not any(sha.startswith(p) for sha in known_shas)
+    ]
+    if missing_prefixes and artifacts:
+        job_id = getattr(artifacts[0], "job_id", None)
+        if job_id is not None:
+            for prefix in missing_prefixes:
+                shared = (
+                    HostedHarnessArtifact.no_workspace_objects.filter(
+                        job_id=job_id,
+                        kind="screenshot",
+                        sha256__startswith=prefix,
+                    )
+                    .order_by("created_at")
+                    .first()
+                )
+                if shared is not None and all(s.id != shared.id for s in shots):
+                    shots.append(shared)
+                    known_shas.append(str(shared.sha256 or "").lower())
+    if shots:
+
+        def _shot_sort_key(shot: HostedHarnessArtifact) -> tuple[int, int, int]:
+            meta = _lookup_frame_meta(shot.sha256)
+            if meta is None:
+                return (1, 0, 0)
+            step_idx, role_order = meta["order"]
+            return (0, step_idx, role_order)
+
+        ordered_shots = sorted(shots, key=_shot_sort_key)
+        built_shots = []
+        for idx, shot in enumerate(ordered_shots):
+            frame_meta = _lookup_frame_meta(shot.sha256) or {}
+            is_private_shot = shot.object_key.startswith(PRIVATE_PREFIXES)
+            entry: dict[str, Any] = {
+                "index": idx,
+                "object_key": shot.object_key,
+                "sha256": shot.sha256,
+                "content_type": shot.content_type,
+            }
+            if is_private_shot:
+                entry["private"] = True
+            else:
+                entry["url"] = get_object_url(UPLOAD_BUCKET_NAME, shot.object_key)
+            if frame_meta.get("step") is not None:
+                entry["step"] = frame_meta["step"]
+            if frame_meta.get("frame_ref") is not None:
+                entry["frame_ref"] = frame_meta["frame_ref"]
+            if frame_meta.get("frame_role") is not None:
+                entry["frame_role"] = frame_meta["frame_role"]
+            if frame_meta.get("frame_kind") is not None:
+                entry["frame_kind"] = frame_meta["frame_kind"]
+            if frame_meta.get("at") is not None:
+                entry["at"] = frame_meta["at"]
+            built_shots.append(entry)
+        visual["screenshots"] = built_shots
+    visual.setdefault("surface", "browser")
+    metadata["alk_visual_artifacts"] = visual
+
+
+def _read_hosted_tool_trace(
+    artifact: HostedHarnessArtifact, base_time: float | None
+) -> list[dict[str, Any]]:
+    """Read the sealed JSONL tool trace into the authorized call detail payload.
+
+    A call's epoch ``at`` is rebased onto the transcript's clock, so the call
+    sits at its turn in the transcript and playback reaches it.
     """
     response = None
     try:
         response = get_storage_client().get_object(
             UPLOAD_BUCKET_NAME, artifact.object_key
         )
-        raw = response.read().decode("utf-8")
+        raw = _decode_artifact_text(response.read(), field="tool trace artifact")
+        calls: list[dict[str, Any]] = []
+        for line in _jsonl_lines(raw):
+            if not line.strip():
+                continue
+            try:
+                value = _load_artifact_json(line, field="tool trace artifact")
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict):
+                calls.append(_rebased(value, base_time, field="tool trace artifact"))
+        # These calls are stored in provider_call_data. Malformed lines are skipped
+        # above; text Postgres cannot store is stored cleaned, as for the transcript,
+        # so it does not refuse the graded receipt. The sealed artifact is unchanged.
+        return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
+
+
+_TARGET_TOKEN_FIELDS = {
+    "prompt_tokens": "input_tokens",
+    "completion_tokens": "output_tokens",
+    "total_tokens": "total_tokens",
+}
+
+
+def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) -> None:
+    """Store provider-reported identity, cost, latency and tokens.
+
+    These go in the customer fields the native Vapi flow fills, never in ``cost_cents`` (the
+    platform's own cost). A rerun reuses this row, so a receipt without them clears the last
+    attempt's provider ID, cost and latency instead of leaving them attached to another call.
+    """
+    target = target or {}
+    call.customer_call_id = target.get("provider_call_id")
+    call.customer_cost_cents = target.get("cost_cents")
+    latency = dict(target.get("latency") or {})
+    turns = latency.pop("turns", [])
+    call.customer_latency_metrics = (
+        {"systemMetrics": latency, "turnLatencies": turns} if latency or turns else None
+    )
+    usage = target.get("usage") or {}
+    metrics = dict(call.conversation_metrics_data or {})
+    for field in _TARGET_TOKEN_FIELDS.values():
+        metrics.pop(field, None)
+    for source, field in _TARGET_TOKEN_FIELDS.items():
+        if usage.get(source) is not None:
+            metrics[field] = usage[source]
+    call.conversation_metrics_data = metrics
+
+
+_CHAT_ASKING_ROLES = frozenset({"user", "customer", "actor", "task"})
+
+
+def _apply_chat_metrics(call: CallExecution, *, chat_stored: bool) -> None:
+    """Store a text call's tokens and agent response time from its stored chat.
+
+    Native chat calls sum these from their chat messages when the conversation ends; a hosted
+    text call never did, so its tokens and latency read as missing. Tokens the target reported
+    in its receipt win over the messages' estimate. Only a chat this receipt stored is counted:
+    a receipt without a transcript clears the last attempt's latency, and turns without timing
+    leave it missing rather than zero.
+    """
+    metrics = dict(call.conversation_metrics_data or {})
+    metrics.pop("avg_latency_ms", None)
+    if chat_stored:
+        stored = ChatMessageModel.objects.filter(call_execution=call).aggregate(
+            count=Count("id"),
+            total=Sum("tokens"),
+            simulator=Sum("tokens", filter=Q(role=ChatMessageModel.RoleChoices.USER)),
+            agent=Sum("tokens", filter=Q(role=ChatMessageModel.RoleChoices.ASSISTANT)),
+            latency=Avg("latency_ms"),
+        )
+        reported = any(
+            metrics.get(field) is not None for field in _TARGET_TOKEN_FIELDS.values()
+        )
+        if stored["count"] and not reported:
+            # The native convention: input is the simulator's side, output the agent's.
+            metrics["total_tokens"] = stored["total"] or 0
+            metrics["input_tokens"] = stored["simulator"] or 0
+            metrics["output_tokens"] = stored["agent"] or 0
+        if stored["latency"] is not None:
+            metrics["avg_latency_ms"] = int(round(stored["latency"]))
+    call.conversation_metrics_data = metrics
+
+
+def _apply_receipt_turn_count(
+    call: CallExecution, call_data: dict[str, Any] | None
+) -> None:
+    """Store a text call's turn count from its receipt.
+
+    Voice calls derive their counts from the stored transcript; a text call
+    never does, so without this its ``turn_count`` reads as missing and the
+    run's average turn count as 0. The receipt's ``turns`` counts exchanges,
+    the same meaning as a native chat call's ``turn_count``. A rerun reuses
+    the row, so a receipt without a call clears the last attempt's count.
+    """
+    metrics = dict(call.conversation_metrics_data or {})
+    turns = (call_data or {}).get("turns")
+    if isinstance(turns, int) and not isinstance(turns, bool) and turns >= 0:
+        metrics["turn_count"] = turns
+    else:
+        metrics.pop("turn_count", None)
+    call.conversation_metrics_data = metrics
+
+
+def _epoch_seconds(value: Any) -> float | None:
+    """Epoch seconds for a datetime or ISO string; None when it can't be read."""
+    if isinstance(value, str):
+        value = parse_datetime(value)
+    return value.timestamp() if isinstance(value, datetime) else None
+
+
+# Where a call keeps its world actors' actions, sealed in the transcript beside the actors.
+WORLD_ACTIONS_KEY = "harness_world_actions"
+# What started a call that no person began: the scenario's own task.
+STARTED_BY_KEY = "harness_started_by"
+STARTED_BY_TASK = "task"
+# The most entries one list from the sandbox may add to a call's metadata; the rest is dropped, not stored.
+MAX_RECORDED_ENTRIES = 500
+# Longest text one field of a record change keeps, as the harness cuts it: a document column from an older harness or
+# another producer would otherwise ride whole into the call's metadata.
+MAX_CHANGE_VALUE_CHARS = 2000
+
+
+def _entries(raw: object) -> list[dict[str, Any]]:
+    """A sandbox list's dict entries, at most MAX_RECORDED_ENTRIES of them, in their order."""
+    if not isinstance(raw, list):
+        return []
+    return [one for one in raw if isinstance(one, dict)][:MAX_RECORDED_ENTRIES]
+
+
+def _call_actor_record(raw: object) -> CallCallActors | None:
+    """The transcript's actor record, keeping only the entries of its three lists."""
+    if not isinstance(raw, dict):
+        return None
+    record = cast(
+        CallCallActors,
+        {
+            key: _entries(raw[key])
+            for key in ("resolved", "summary", "events")
+            if isinstance(raw.get(key), list)
+        },
+    )
+    return record or None
+
+
+_START_STATES = ("seeded", "differs", "unknown")
+_START_BASELINES = ("sealed_seed", "first_trial")
+
+
+def _shown_record(row: object) -> object:
+    """A record in a change with each field's text cut at MAX_CHANGE_VALUE_CHARS, saying how much was cut."""
+    if not isinstance(row, dict):
+        return row
+    shown: dict[str, Any] = {}
+    for name, value in row.items():
+        text = (
+            value
+            if isinstance(value, str)
+            else json.dumps(value, default=str)
+            if isinstance(value, (dict, list))
+            else None
+        )
+        if text is not None and len(text) > MAX_CHANGE_VALUE_CHARS:
+            value = f"{text[:MAX_CHANGE_VALUE_CHARS]}... ({len(text) - MAX_CHANGE_VALUE_CHARS} more characters)"
+        shown[str(name)] = value
+    return shown
+
+
+def _shown_change(change: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **change,
+        **{
+            side: _shown_record(change[side])
+            for side in ("before", "after")
+            if side in change
+        },
+    }
+
+
+def _world_change_fields(world: dict[str, Any]) -> dict[str, Any]:
+    """World changes beyond each participant's attempts: why they were not recorded (an agent whose tools run
+    inside it), whether they could be read, the records before and after, and whether the trial started from the
+    seeded records. Lists are capped at MAX_RECORDED_ENTRIES; what is cut is counted in `truncated`."""
+    kept: dict[str, Any] = {}
+    if world.get("recorded") is False:
+        kept["recorded"] = False
+        kept["why"] = str(world.get("why") or "")[:64]
+    elif world.get("door") is True:
+        # A door stood for these counts; a record without this is from before the harness said so.
+        kept["door"] = True
+        if world.get("worker_channels") is True:
+            # And it held each separate worker on its own channel: the only evidence a worker was held.
+            kept["worker_channels"] = True
+    if world.get("stopped_workers_unreadable") is True:
+        # Which workers the harness stopped could not be read: never read as "none was".
+        kept["stopped_workers_unreadable"] = True
+    records = world.get("records")
+    if world.get("unreadable") or (
+        isinstance(records, dict) and records.get("unreadable")
+    ):
+        kept["unreadable"] = True
+    elif isinstance(records, dict):
+        changes = [one for one in records.get("changes") or [] if isinstance(one, dict)]
         try:
-            payload = json.loads(raw)
+            truncated = max(int(records.get("truncated") or 0), 0)
+        except (TypeError, ValueError):
+            truncated = 0
+        kept["records"] = {
+            "changes": [_shown_change(one) for one in changes[:MAX_RECORDED_ENTRIES]],
+            "skipped": _entries(records.get("skipped")),
+            "truncated": truncated + max(len(changes) - MAX_RECORDED_ENTRIES, 0),
+        }
+    end_state = world.get("end_state_artifact")
+    if isinstance(end_state, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", end_state):
+        kept["end_state_artifact"] = end_state
+    start = world.get("start")
+    if isinstance(start, dict) and start.get("state") in _START_STATES:
+        kept["start"] = {
+            "state": start["state"],
+            "tables": [
+                str(one) for one in start.get("tables") or [] if isinstance(one, str)
+            ][:MAX_RECORDED_ENTRIES],
+            **(
+                {"against": start["against"]}
+                if start.get("against") in _START_BASELINES
+                else {}
+            ),
+        }
+    return kept
+
+
+def _placed_world_actions(
+    metadata: dict[str, Any] | None, base_time: float | None
+) -> float | None:
+    """The world actors' actions put on the transcript's clock; returns that clock's base."""
+    for action in (metadata or {}).get(WORLD_ACTIONS_KEY) or []:
+        _rebased(action, base_time, field="world actions")
+    return base_time
+
+
+def _ingest_hosted_transcript(
+    call: CallExecution,
+    artifact: HostedHarnessArtifact,
+    metadata: dict[str, Any] | None = None,
+) -> float | None:
+    """Materialize the sealed transcript artifact into the normal call transcript model.
+
+    The v2 producer emits structured JSON.  Raw text remains supported for artifacts uploaded by
+    older guests, so upgrading the platform does not invalidate already-running attempts.
+    Returns the epoch second the stored turn offsets are measured from, when the turns are timed.
+    """
+    base_time = None
+    response = None
+    try:
+        response = get_storage_client().get_object(
+            UPLOAD_BUCKET_NAME, artifact.object_key
+        )
+        raw = _decode_artifact_text(response.read(), field="transcript artifact")
+        try:
+            payload = _load_artifact_json(raw, field="transcript artifact")
         except json.JSONDecodeError:
             payload = {"transcript": raw, "messages": []}
+        # An agent's reply can hold U+0000 or half of an emoji. The rendered call
+        # keeps the rest of that text rather than refusing the graded receipt; the
+        # sealed artifact and the signed receipt stay as they were verified.
+        payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
+        # Who else was in the call, who took part and when; a rerun without them clears it.
+        if metadata is not None:
+            record = _call_actor_record(
+                payload.get("call_actors") if isinstance(payload, dict) else None
+            )
+            if record:
+                metadata["harness_call_actors"] = record
+            else:
+                metadata.pop("harness_call_actors", None)
+            # World actors' actions are theirs, never the agent's tool calls; placed on the clock once it is known.
+            world = payload.get("world_actors") if isinstance(payload, dict) else None
+            actions = world.get("actions") if isinstance(world, dict) else None
+            actions = _entries(actions)
+            if actions:
+                metadata[WORLD_ACTIONS_KEY] = actions
+            else:
+                metadata.pop(WORLD_ACTIONS_KEY, None)
+            trial: dict[str, Any] = {
+                key: _entries(world.get(key))
+                for key in (
+                    "state_changes",
+                    "decisions",
+                    "approvals",
+                    "usage",
+                    "duplicates",
+                    "shared_records",
+                    "stopped_workers",
+                    "unenforced_deadlines",
+                )
+                if isinstance(world, dict) and isinstance(world.get(key), list)
+            }
+            # Whether the harness cut the list of shared records, as it sealed it beside the list.
+            if isinstance(world, dict) and isinstance(
+                world.get("shared_records_truncated"), bool
+            ):
+                trial["shared_records_truncated"] = world["shared_records_truncated"]
+            # The limits the trial ran with, so the record says which applied.
+            if isinstance(world, dict) and isinstance(world.get("limits"), dict):
+                trial["limits"] = _actor_limits(world["limits"])
+            if isinstance(world, dict):
+                trial.update(_world_change_fields(world))
+            # What the person should know about how the trial ran, e.g. a fault that did not take effect.
+            notices = payload.get("notices") if isinstance(payload, dict) else None
+            notices = [
+                # A fault's notice names its action, call and mode; evidence_incomplete counts the pieces instead.
+                {
+                    **{
+                        key: one.get(key)
+                        for key in (
+                            "code",
+                            "message",
+                            "action",
+                            "on_call",
+                            "mode",
+                            "count",
+                        )
+                        if key in one
+                    },
+                    # The workers a notice names, e.g. a separate worker that bypassed its channel.
+                    **(
+                        {"workers": one["workers"]}
+                        if isinstance(one.get("workers"), list)
+                        and all(isinstance(worker, str) for worker in one["workers"])
+                        else {}
+                    ),
+                }
+                for one in _entries(notices)
+                if isinstance(one.get("message"), str)
+            ]
+            if notices:
+                trial["notices"] = notices
+            if any(trial.values()):
+                metadata[TRIAL_STATE_KEY] = trial
+            else:
+                metadata.pop(TRIAL_STATE_KEY, None)
         # Guests predating the structured transcript contract uploaded the
         # rendered `customer: ...` / `agent: ...` text. Preserve visibility for
         # those in-flight and retained runs while all new guests emit JSON.
@@ -1037,39 +2534,113 @@ def _ingest_hosted_transcript(
                 _store_alk_chat_messages,
             )
 
-            segments = [
-                {
-                    "speaker_role": str(message.get("role") or "unknown"),
-                    "content": str(message.get("content") or ""),
-                    **(
-                        {"tool_calls": message["tool_calls"]}
-                        if message.get("tool_calls")
-                        else {}
-                    ),
-                }
+            # Turns carry the epoch second they were delivered (`at`), on the tool trace's
+            # clock, so turns and tool calls are measured from one base into one timeline.
+            def sent_at(message: dict) -> float | None:
+                value = _timing_number(message.get("at"), field="transcript artifact")
+                return value if value is not None and value > 0 else None
+
+            messages = [
+                message
                 for message in messages
                 if isinstance(message, dict) and message.get("content") is not None
             ]
+            sent = [at for at in map(sent_at, messages) if at is not None]
+            if sent:
+                call_start = _epoch_seconds(call.started_at)
+                base_time = (
+                    call_start
+                    if call_start is not None and call_start <= min(sent)
+                    else min(sent)
+                )
+            segments = []
+            asked_at = None
+            for message in messages:
+                segment: dict[str, Any] = {
+                    "speaker_role": str(message.get("role") or "unknown"),
+                    "content": str(message.get("content") or ""),
+                }
+                if message.get("tool_calls"):
+                    segment["tool_calls"] = message["tool_calls"]
+                if segment["speaker_role"] == CallTranscript.SpeakerRole.ACTOR:
+                    segment["actor"] = str(message.get("actor") or "")
+                    segment["name"] = str(message.get("name") or "")
+                at = sent_at(message)
+                if base_time is not None and at is not None:
+                    segment["start_time_ms"] = int(round((at - base_time) * 1000))
+                # The agent's response time: from a turn on the person's side to the agent's
+                # first reply to it, both on the transcript's clock. Untimed turns leave it unset.
+                role = segment["speaker_role"].lower()
+                if role in _CHAT_ASKING_ROLES and segment["content"].strip():
+                    asked_at = at
+                elif (
+                    role == "assistant"
+                    and segment["content"].strip()
+                    and asked_at is not None
+                    and at is not None
+                ):
+                    segment["latency_ms"] = int(round((at - asked_at) * 1000))
+                    asked_at = None
+                segments.append(segment)
+            # Reject before replacing the stored chat, so the receipt rolls back to
+            # a stable 400 rather than a database error the runner would retry.
+            validate_jsonb_strings(segments, field="transcript artifact")
             ChatMessageModel.objects.filter(call_execution=call).delete()
             CallTranscript.objects.filter(call_execution=call).delete()
             if segments:
                 _store_alk_chat_messages(call, segments)
-            return
-        rows: list[CallTranscript] = []
+            if metadata is not None:
+                # Started by the scenario's own task, with no person: the call has no customer to show.
+                if any(one["speaker_role"] == STARTED_BY_TASK for one in segments):
+                    metadata[STARTED_BY_KEY] = STARTED_BY_TASK
+                else:
+                    metadata.pop(STARTED_BY_KEY, None)
+            return _placed_world_actions(metadata, base_time)
+        rows: list[SpokenTurn] = []
         if isinstance(messages, list):
             # The v2 transcript carries absolute speech timing
             # (``started_speaking_at`` / ``stopped_speaking_at`` in epoch
-            # seconds).  Anchor to the earliest turn so CallTranscript stores
-            # real per-turn offsets in ms: conversation metrics (talk ratio,
-            # WPM, agent latency, interruptions) are all derived from these and
-            # collapse to zero when every turn shares the row index.
+            # seconds).  Store them as per-turn offsets in ms: conversation
+            # metrics (talk ratio, WPM, agent latency, interruptions) are all
+            # derived from these and collapse to zero when every turn shares
+            # the row index.
+            #
+            # The offsets are measured from where the recording begins, so the
+            # drawer's transcript highlight follows playback. The runner reports
+            # that point as ``recording_offset_ms``: how long the recording ran
+            # before the first word. Without it, the call start is the anchor
+            # (the recorder attaches after the call starts, so this lands
+            # late), and a call start after the first word (clock skew) falls
+            # back to that word.
+            def spoken_at(message: dict, key: str) -> float | None:
+                return _timing_number(message.get(key), field="transcript artifact")
+
             speech_starts = [
-                message["started_speaking_at"]
+                start
                 for message in messages
                 if isinstance(message, dict)
-                and isinstance(message.get("started_speaking_at"), (int, float))
+                and (start := spoken_at(message, "started_speaking_at")) is not None
             ]
-            base_time = min(speech_starts) if speech_starts else None
+            first_speech = min(speech_starts) if speech_starts else None
+            recording_offset = _timing_number(
+                payload.get("recording_offset_ms")
+                if isinstance(payload, dict)
+                else None,
+                field="transcript artifact",
+                scale=1000,
+            )
+            call_start = _epoch_seconds(call.started_at)
+            if first_speech is not None and recording_offset is not None:
+                base_time = first_speech - max(0.0, recording_offset) / 1000
+            elif (
+                first_speech is not None
+                and call_start is not None
+                and call_start <= first_speech
+            ):
+                base_time = call_start
+            else:
+                base_time = first_speech
+            previous_end_ms = 0
             valid_roles = {
                 choice for choice, _label in CallTranscript.SpeakerRole.choices
             }
@@ -1080,69 +2651,153 @@ def _ingest_hosted_transcript(
                 if content is None:
                     continue
                 role = str(message.get("role") or "unknown")
-                started = message.get("started_speaking_at")
-                stopped = message.get("stopped_speaking_at")
-                if base_time is not None and isinstance(started, (int, float)):
+                started = spoken_at(message, "started_speaking_at")
+                stopped = spoken_at(message, "stopped_speaking_at")
+                if base_time is not None and started is not None:
                     start_ms = int(round((started - base_time) * 1000))
                     end_ms = (
                         int(round((stopped - base_time) * 1000))
-                        if isinstance(stopped, (int, float))
+                        if stopped is not None
                         else start_ms
                     )
+                    previous_end_ms = end_ms
+                elif base_time is not None:
+                    # An untimed message in a timed transcript (e.g. the second
+                    # half of a greeting) sits where the turn before it ended,
+                    # not at its row index near the start of the call.
+                    start_ms = previous_end_ms
+                    end_ms = previous_end_ms
                 else:
                     # Older guests emit no timing; preserve turn order only.
                     start_ms = index
                     end_ms = index
+                spoken_by_actor = role == CallTranscript.SpeakerRole.ACTOR
                 rows.append(
-                    CallTranscript(
-                        call_execution=call,
-                        speaker_role=role if role in valid_roles else "unknown",
-                        content=str(content),
-                        start_time_ms=start_ms,
-                        end_time_ms=end_ms,
+                    SpokenTurn(
+                        row=CallTranscript(
+                            call_execution=call,
+                            speaker_role=role if role in valid_roles else "unknown",
+                            content=str(content),
+                            start_time_ms=start_ms,
+                            end_time_ms=end_ms,
+                        ),
+                        speaker_name=(
+                            str(message.get("name") or "")[:255]
+                            if spoken_by_actor
+                            else ""
+                        ),
+                        actor_id=(
+                            str(message.get("actor") or "")[:255] or None
+                            if spoken_by_actor
+                            else None
+                        ),
                     )
                 )
         if not rows and isinstance(payload, dict) and payload.get("transcript"):
             rows.append(
-                CallTranscript(
-                    call_execution=call,
-                    speaker_role=CallTranscript.SpeakerRole.UNKNOWN,
-                    content=str(payload["transcript"]),
+                SpokenTurn(
+                    row=CallTranscript(
+                        call_execution=call,
+                        speaker_role=CallTranscript.SpeakerRole.UNKNOWN,
+                        content=str(payload["transcript"]),
+                    )
                 )
             )
+        # Transcript text columns reject U+0000 and lone surrogates as JSONB does.
+        validate_jsonb_strings(
+            [turn.row.content for turn in rows], field="transcript artifact"
+        )
         CallTranscript.objects.filter(call_execution=call).delete()
         if rows:
-            CallTranscript.objects.bulk_create(rows)
+            store_transcript(rows)
+        return _placed_world_actions(metadata, base_time)
     finally:
         if response is not None:
             response.close()
             response.release_conn()
 
 
+# The platform's own failure for a started call whose result it never stored.
+_RESULT_NOT_RECEIVED = {
+    "domain": "platform_sync",
+    "stage": "running",
+    "code": "result_not_received",
+    "message": "The call ran, but its result did not reach the platform.",
+}
+
+
 def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
-    existing = set(
-        HostedHarnessReceipt.no_workspace_objects.filter(job=attempt.job).values_list(
-            "scenario_id", flat=True
-        )
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=attempt.job)
+        .select_related("source_scenario", "call_execution")
+        .order_by("created_at")
     )
-    registrations = HostedHarnessScenario.no_workspace_objects.filter(job=attempt.job)
-    for registration in registrations:
-        if registration.id in existing:
-            continue
+    if executions:
+        existing = set(
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                job=attempt.job, execution__isnull=False
+            ).values_list("execution_id", flat=True)
+        )
+        allocations: list[
+            tuple[Any, HostedHarnessScenario, HostedHarnessExecution | None]
+        ] = [
+            (execution, execution.source_scenario, execution)
+            for execution in executions
+            if execution.id not in existing
+        ]
+    elif attempt.job.test_execution_id:
+        existing = set(
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                job=attempt.job, execution__isnull=True
+            ).values_list("scenario_id", flat=True)
+        )
+        allocations = [
+            (registration, registration, None)
+            for registration in HostedHarnessScenario.no_workspace_objects.filter(
+                job=attempt.job
+            )
+            if registration.id not in existing
+        ]
+    else:
+        # An authored environment has registrations but intentionally no
+        # simulation results until a user submits a Run.
+        return
+
+    # The guest ended its run completed, so a call it started yet delivered no result
+    # for was not skipped: its result was refused or never arrived. It is recorded as
+    # the platform's failure: not a delivered result, never charged, and not the
+    # agent's failure. It runs again only where a retry is already pending.
+    started: set[str] = set()
+    if attempt.terminal_stage == "completed":
+        started = {
+            str((payload or {}).get("scenario_key") or "")
+            for payload in HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt,
+                accepted=True,
+                event_type__in=("scenario_started", "call_connected"),
+            ).values_list("payload", flat=True)
+        }
+
+    for allocation, registration, execution in allocations:
+        scenario_key = (
+            getattr(allocation, "execution_key", None) or registration.scenario_key
+        )
+        lost = scenario_key in started
+        status = "errored" if lost else "skipped"
         body = {
             "schema_version": "futureagi.harness-result.v1",
             "job_id": str(attempt.job_id),
             "attempt_id": str(attempt.id),
             "attempt_number": attempt.attempt_number,
-            "scenario_key": registration.scenario_key,
+            "scenario_key": scenario_key,
             "scenario_id": str(registration.scenario_id),
             "scenario_attempt": 1,
             "world_index": None,
-            "status": "skipped",
+            "status": status,
             "sub_goals": [],
             "evaluations": [],
             "call": None,
-            "failure": None,
+            "failure": dict(_RESULT_NOT_RECEIVED) if lost else None,
         }
         digest = canonical_digest(body)
         body["digest"] = digest
@@ -1150,12 +2805,13 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             job=attempt.job,
             attempt=attempt,
             scenario=registration,
+            execution=execution,
             attempt_number=attempt.attempt_number,
             digest=digest,
-            status="skipped",
+            status=status,
             body=body,
         )
-        _apply_receipt_to_call(registration, body)
+        _apply_receipt_to_call(allocation, body)
 
 
 def _json_ready(value: object) -> object:

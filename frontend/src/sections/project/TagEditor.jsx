@@ -1,51 +1,36 @@
-import {
-  Box,
-  Button,
-  Checkbox,
-  Chip,
-  Divider,
-  IconButton,
-  Popover,
-  TextField,
-  Typography,
-} from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useState, useCallback, useMemo } from "react";
+import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import Iconify from "src/components/iconify";
+import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
-import { enqueueSnackbar } from "notistack";
+import {
+  fetchProjectDetail,
+  projectDetailQueryKey,
+} from "src/api/project/project-detail";
+import TagPicker from "src/components/tag-picker";
 
-// ── Tag colors ──
+// Tags come from the project detail response, read through the shared
+// project detail query so the page and this editor send one request.
+const projectFromResponse = (response) =>
+  response?.data?.result || response?.data;
 
-const TAG_COLORS = [
-  "#EF4444",
-  "#3B82F6",
-  "#F59E0B",
-  "#22C55E",
-  "#8B5CF6",
-  "#EC4899",
-  "#94A3B8",
-  "#06B6D4",
-];
+const selectProjectTags = (response) =>
+  projectFromResponse(response)?.tags || [];
 
-function getTagColor(tag) {
-  let hash = 0;
-  for (let i = 0; i < tag.length; i++)
-    hash = tag.charCodeAt(i) + ((hash << 5) - hash);
-  return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length];
-}
-
-// ── API ──
-
-const fetchProjectTags = async (projectId) => {
-  const { data } = await axios.get(
-    apiPath("/tracer/project/{id}/", { id: projectId }),
-  );
-  const result = data?.result || data;
-  return result?.tags || [];
+const withProjectTags = (response, tags) => {
+  if (!response?.data) return response;
+  if (response.data.result) {
+    return {
+      ...response,
+      data: {
+        ...response.data,
+        result: { ...response.data.result, tags },
+      },
+    };
+  }
+  return { ...response, data: { ...response.data, tags } };
 };
 
 const updateProjectTags = async (projectId, tags) => {
@@ -63,23 +48,63 @@ const fetchAllKnownTags = async ({ signal } = {}) => {
   return Array.from(tagSet).sort();
 };
 
-// ── Component ──
+// Put a project's saved tags into every cached Observe project page, so a grid
+// row that renders from the list shows them before the list is read again.
+const patchListPages = (queryClient, projectId, tags) => {
+  queryClient.setQueriesData({ queryKey: ["observe-projects"] }, (page) => {
+    if (!Array.isArray(page?.rows)) return page;
+    if (!page.rows.some((row) => row?.id === projectId)) return page;
+    return {
+      ...page,
+      rows: page.rows.map((row) =>
+        row?.id === projectId ? { ...row, tags } : row,
+      ),
+    };
+  });
+};
 
-const TagEditor = ({ projectId, variant = "grid" }) => {
-  const [anchorEl, setAnchorEl] = useState(null);
-  const [search, setSearch] = useState("");
-  const [newTagInput, setNewTagInput] = useState("");
+// Header only: per project, the detail the server last confirmed while saves
+// are pending, so a failed save rolls back to it even when an earlier queued
+// save failed too. Module level, so an editor remounted for the same project
+// (callers key it by project) shares it; cleared when a project's last save
+// settles.
+const confirmedByProject = new Map();
+
+// Only tag saves are counted: other mutations (e.g. annotations) also carry
+// a projectId in their variables.
+const TAG_SAVE_KEY = ["project-tags", "save"];
+
+const TagEditor = ({
+  projectId,
+  projectName,
+  tags: listTags,
+  variant,
+  listRefreshFailed = false,
+  onRetryList,
+}) => {
+  const [opened, setOpened] = useState(false);
   const queryClient = useQueryClient();
 
-  // ── Fetch this project's tags ──
-  const { data: tags = [] } = useQuery({
-    queryKey: ["project-tags", projectId],
-    queryFn: () => fetchProjectTags(projectId),
-    enabled: !!projectId,
+  const projectQueryKey = projectDetailQueryKey(projectId);
+
+  // A grid row passes the tags its list page already returned. Then this row
+  // reads nothing itself; without them (the project header) it reads the
+  // shared project detail once.
+  const hasListTags = Array.isArray(listTags);
+
+  const {
+    data: detailTags,
+    isError: isDetailError,
+    isFetching: isDetailFetching,
+    refetch: refetchDetail,
+  } = useQuery({
+    queryKey: projectQueryKey,
+    queryFn: () => fetchProjectDetail(projectId),
+    select: selectProjectTags,
+    enabled: !!projectId && !hasListTags,
     staleTime: 30_000,
   });
 
-  // ── Fetch all known tags (for the dropdown list) — only when popover is open ──
   const {
     data: allKnownTags = [],
     isError: isKnownTagsError,
@@ -88,279 +113,248 @@ const TagEditor = ({ projectId, variant = "grid" }) => {
   } = useQuery({
     queryKey: ["all-known-tags"],
     queryFn: ({ signal }) => fetchAllKnownTags({ signal }),
-    enabled: Boolean(anchorEl),
+    enabled: opened,
     staleTime: 60_000,
     retry: false,
   });
 
-  // ── Mutation ──
+  // The tags this row last saved, with the list value they replaced. While the
+  // row still gets that same list value (e.g. the grid keeps the previous
+  // page's rows on screen as placeholder data, which no cache patch reaches),
+  // the saved tags are the newer truth.
+  const [saved, setSaved] = useState(null);
+  // Every save carries the project it was made for. Options of a pending
+  // mutation follow the latest render, so reading the project from the render
+  // could send a queued save to another project after a switch. Callers key
+  // the editor by project (the header does), so the queue scope below stays
+  // per project too.
+  const scopeFor = (id) => `project-tags-${id}`;
+  // Saves for a project still pending, including the one settling now (it
+  // counts as pending until its callbacks finish). Counted by the save's own
+  // variables, which never change.
+  const countSaves = (id) =>
+    queryClient.isMutating({
+      mutationKey: TAG_SAVE_KEY,
+      predicate: (m) => m.state.variables?.projectId === id,
+    });
+
   const mutation = useMutation({
-    mutationFn: (newTags) => updateProjectTags(projectId, newTags),
-    onMutate: async (newTags) => {
-      // Cancel outgoing refetches
-      await queryClient.cancelQueries({
-        queryKey: ["project-tags", projectId],
-      });
-      // Snapshot previous
-      const prev = queryClient.getQueryData(["project-tags", projectId]);
-      // Optimistically set new tags
-      queryClient.setQueryData(["project-tags", projectId], newTags);
+    mutationKey: TAG_SAVE_KEY,
+    // Saves for one project run one after another, so they reach the server
+    // and settle in the order the user made them.
+    scope: { id: scopeFor(projectId) },
+    mutationFn: ({ projectId: id, tags: newTags }) =>
+      updateProjectTags(id, newTags),
+    onMutate: async ({ projectId: id, tags: newTags, fromList }) => {
+      const key = projectDetailQueryKey(id);
+      if (fromList) {
+        // A list-fed row shows the pending tags from the mutation itself
+        // (below). If the project's detail is cached (its header was open),
+        // show them there too, so a header edit made meanwhile builds on them.
+        if (queryClient.getQueryData(key) !== undefined) {
+          await queryClient.cancelQueries({ queryKey: key, exact: true });
+          if (countSaves(id) <= 1 || !confirmedByProject.has(id)) {
+            confirmedByProject.set(id, queryClient.getQueryData(key));
+          }
+          queryClient.setQueryData(key, (current) =>
+            withProjectTags(current, newTags),
+          );
+        }
+        return {};
+      }
+      // The header only saves once its detail has loaded (see `disabled`
+      // below), so there is a cached response to protect from a refetch.
+      if (queryClient.getQueryData(key) !== undefined) {
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
+      }
+      const prev = queryClient.getQueryData(key);
+      // The first save of a run snapshots what the server last confirmed: no
+      // other tag save pending, or none recorded yet (e.g. a grid save was
+      // already in flight).
+      if (countSaves(id) <= 1 || !confirmedByProject.has(id)) {
+        confirmedByProject.set(id, prev);
+      }
+      // Optimistically set new tags on the cached project detail
+      queryClient.setQueryData(key, (current) =>
+        withProjectTags(current, newTags),
+      );
       return { prev };
     },
-    onError: (_err, _newTags, context) => {
-      // Revert on error
-      queryClient.setQueryData(["project-tags", projectId], context?.prev);
+    onSuccess: async (savedTags, { projectId: id, fromList, base }) => {
+      if (!fromList) {
+        if (confirmedByProject.has(id)) {
+          confirmedByProject.set(
+            id,
+            withProjectTags(confirmedByProject.get(id), savedTags),
+          );
+        }
+        // The header already shows these tags (onMutate). Only the cached
+        // list pages need them.
+        patchListPages(queryClient, id, savedTags);
+        return;
+      }
+      // A list read in flight now may have started before the save and would
+      // land with the old tags (a refetch, or a new page's first read while
+      // this row is placeholder data). Stop it, patch, then run it again:
+      // started now, it reads the saved tags. A read of this project's detail
+      // (e.g. its header just opened) is stopped too; the invalidation in
+      // onSettled sends it again once this project's last save settles.
+      const interrupted = queryClient.getQueryCache().findAll({
+        queryKey: ["observe-projects"],
+        predicate: (query) => query.state.fetchStatus === "fetching",
+      });
+      if (interrupted.length > 0) {
+        await queryClient.cancelQueries({
+          queryKey: ["observe-projects"],
+          predicate: (query) => interrupted.includes(query),
+        });
+      }
+      const detailKey = projectDetailQueryKey(id);
+      const detailReadInFlight =
+        queryClient.getQueryState(detailKey)?.fetchStatus === "fetching";
+      if (detailReadInFlight) {
+        await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+      }
+      patchListPages(queryClient, id, savedTags);
+      if (confirmedByProject.has(id)) {
+        confirmedByProject.set(
+          id,
+          withProjectTags(confirmedByProject.get(id), savedTags),
+        );
+      }
+      // Keep the project header's cached detail in step with a grid save,
+      // unless a header save queued behind this one is on screen: it was
+      // built on these tags and its own result follows.
+      if (countSaves(id) <= 1) {
+        queryClient.setQueryData(detailKey, (current) =>
+          withProjectTags(current, savedTags),
+        );
+      }
+      setSaved({ base, tags: savedTags });
+      if (interrupted.length > 0) {
+        queryClient.refetchQueries({
+          queryKey: ["observe-projects"],
+          predicate: (query) => interrupted.includes(query),
+        });
+      }
+    },
+    onError: (_err, { projectId: id, fromList }, context) => {
+      // Revert on error, unless a later save for this project is queued: its
+      // tags are on screen and the last save to settle refreshes from the
+      // server. Roll back to what the server last confirmed.
+      if (countSaves(id) <= 1) {
+        // A grid save only touched the detail if it was cached (onMutate).
+        const restore = confirmedByProject.get(id) ?? context?.prev;
+        if (!fromList || restore !== undefined) {
+          queryClient.setQueryData(projectDetailQueryKey(id), restore);
+        }
+      }
       enqueueSnackbar("Failed to update tags", { variant: "error" });
     },
-    onSettled: () => {
-      // Refetch to ensure server state
-      queryClient.invalidateQueries({ queryKey: ["project-tags", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["observe-projects"] });
+    onSettled: (_data, error, { projectId: id, fromList }) => {
+      // While another save for this project is still queued, its pending tags
+      // are on screen; a refetch now would show this save's older result and
+      // a further click would build on it. The last save refreshes.
+      if (countSaves(id) > 1) return;
+      confirmedByProject.delete(id);
+      queryClient.invalidateQueries({
+        queryKey: projectDetailQueryKey(id),
+        exact: true,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["observe-projects"],
+        // A list-fed row already holds the server's saved tags (onSuccess),
+        // so this save adds no list read of its own: when list reads go to a
+        // replica, one sent right now could return the old tags. (List reads this
+        // save interrupted are re-run in onSuccess, since something else
+        // asked for them; that narrow case accepts the replica risk.)
+        ...(fromList && !error ? { refetchType: "none" } : {}),
+      });
       queryClient.invalidateQueries({ queryKey: ["all-known-tags"] });
     },
   });
 
-  const toggleTag = useCallback(
-    (tag) => {
-      const updated = tags.includes(tag)
-        ? tags.filter((t) => t !== tag)
-        : [...tags, tag];
-      mutation.mutate(updated);
-    },
-    [tags, mutation],
-  );
-
-  const handleNewTag = useCallback(() => {
-    const tag = newTagInput.trim();
-    if (!tag) return;
-    if (!tags.includes(tag)) {
-      mutation.mutate([...tags, tag]);
+  // List-fed rows show the tags being saved while the request is pending,
+  // then what this row saved while the list still shows the value it
+  // replaced, then the list's own value.
+  const pending =
+    mutation.isPending && mutation.variables?.projectId === projectId
+      ? mutation.variables.tags
+      : undefined;
+  let tags = detailTags ?? [];
+  if (hasListTags) {
+    if (pending) {
+      tags = pending;
+    } else if (saved && saved.base === listTags) {
+      tags = saved.tags;
+    } else {
+      tags = listTags;
     }
-    setNewTagInput("");
-  }, [newTagInput, tags, mutation]);
+  }
 
-  // Combine known tags + current tags for the dropdown
-  const availableTags = useMemo(() => {
-    const combined = new Set([...allKnownTags, ...tags]);
-    const q = search.toLowerCase();
-    return Array.from(combined)
-      .filter((t) => !q || t.toLowerCase().includes(q))
-      .sort();
-  }, [allKnownTags, tags, search]);
+  // The header edits the tags it read: until that read has landed its list is
+  // empty, and a save would replace the project's tags with only the new one.
+  const headerNotLoaded = !hasListTags && detailTags === undefined;
 
+  // Whether edits may build on the tags on screen. A list row whose list
+  // refresh failed keeps its last tags but pauses edits. The header keeps its
+  // earlier rule: it waits only until its tags have loaded once, and a later
+  // failed refresh leaves it editable. List cells always get an array from
+  // the list, so in practice they only reach "ready" or "stale".
+  let status = "ready";
+  if (hasListTags) {
+    if (listRefreshFailed) status = "stale";
+  } else if (headerNotLoaded) {
+    status = isDetailError ? "unavailable" : "loading";
+  }
+
+  const save = (next) => {
+    // A picker left open while the header switched to a project whose tags
+    // have not loaded must not save either, nor a list row whose list
+    // refresh failed.
+    if (status !== "ready") return;
+    mutation.mutate({
+      projectId,
+      tags: next,
+      fromList: hasListTags,
+      base: listTags,
+    });
+  };
+
+  // The list cell shows loading and failure in place and still opens its
+  // read-only view; the header keeps its disabled trigger until tags load.
   return (
-    <>
-      {/* ── Inline display — entire area is clickable ── */}
-      <Box
-        onClick={(e) => {
-          e.stopPropagation();
-          setAnchorEl(e.currentTarget);
-        }}
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: 0.5,
-          overflow: "hidden",
-          width: "100%",
-          cursor: "pointer",
-          borderRadius: "4px",
-          px: 0.5,
-          py: 0.25,
-          "&:hover": { bgcolor: "action.hover" },
-        }}
-      >
-        {tags.length > 0 ? (
-          <>
-            {tags.slice(0, 2).map((tag) => (
-              <Chip
-                key={tag}
-                label={tag}
-                size="small"
-                sx={{
-                  height: 20,
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: getTagColor(tag),
-                  bgcolor: `${getTagColor(tag)}14`,
-                  border: `1px solid ${getTagColor(tag)}30`,
-                  "& .MuiChip-label": { px: 0.75 },
-                  pointerEvents: "none",
-                }}
-              />
-            ))}
-            {tags.length > 2 && (
-              <Typography sx={{ fontSize: 10, color: "text.disabled" }}>
-                +{tags.length - 2}
-              </Typography>
-            )}
-            <Iconify
-              icon="mdi:chevron-down"
-              width={14}
-              sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
-            />
-          </>
-        ) : (
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 0.5,
-              color: "text.disabled",
-            }}
-          >
-            <Iconify icon="mdi:tag-plus-outline" width={18} />
-          </Box>
-        )}
-      </Box>
-
-      {/* ── Popover ── */}
-      <Popover
-        open={Boolean(anchorEl)}
-        anchorEl={anchorEl}
-        onClose={() => {
-          setAnchorEl(null);
-          setSearch("");
-          setNewTagInput("");
-        }}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        transformOrigin={{ vertical: "top", horizontal: "left" }}
-        slotProps={{
-          paper: {
-            sx: { width: 220, borderRadius: "10px", overflow: "hidden" },
-            onClick: (e) => e.stopPropagation(),
-          },
-        }}
-      >
-        <Box sx={{ p: 1.5, pb: 1 }}>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 1 }}>
-            Tags
-          </Typography>
-          <TextField
-            size="small"
-            fullWidth
-            placeholder="Search tags"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            autoFocus
-            InputProps={{
-              startAdornment: (
-                <Iconify
-                  icon="mdi:magnify"
-                  width={16}
-                  sx={{ color: "text.disabled", mr: 0.5 }}
-                />
-              ),
-              sx: { fontSize: 12, height: 32, borderRadius: "6px" },
-            }}
-          />
-        </Box>
-
-        <Box sx={{ maxHeight: 200, overflow: "auto", px: 0.5 }}>
-          {availableTags.map((tag) => {
-            const checked = tags.includes(tag);
-            const color = getTagColor(tag);
-            return (
-              <Box
-                key={tag}
-                onClick={() => toggleTag(tag)}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 0.5,
-                  px: 1,
-                  py: 0.25,
-                  cursor: "pointer",
-                  borderRadius: "4px",
-                  "&:hover": { bgcolor: "action.hover" },
-                }}
-              >
-                <Checkbox
-                  size="small"
-                  checked={checked}
-                  tabIndex={-1}
-                  sx={{ p: 0.25, "& .MuiSvgIcon-root": { fontSize: 16 } }}
-                />
-                <Typography sx={{ fontSize: 12, fontWeight: 500, color }}>
-                  {tag}
-                </Typography>
-              </Box>
-            );
-          })}
-          {isKnownTagsError && (
-            <Box
-              role="alert"
-              sx={{
-                px: 1,
-                py: 0.75,
-                fontSize: 11,
-                color: "warning.main",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 1,
-              }}
-            >
-              Tag suggestions unavailable.
-              <Button
-                size="small"
-                disabled={isKnownTagsFetching}
-                onClick={() => refetchKnownTags()}
-              >
-                Retry
-              </Button>
-            </Box>
-          )}
-          {availableTags.length === 0 && !isKnownTagsError && (
-            <Typography
-              sx={{
-                px: 1,
-                py: 1,
-                fontSize: 11,
-                color: "text.disabled",
-                textAlign: "center",
-              }}
-            >
-              No tags found
-            </Typography>
-          )}
-        </Box>
-
-        <Divider sx={{ mt: 0.5 }} />
-
-        <Box sx={{ p: 1 }}>
-          <TextField
-            size="small"
-            fullWidth
-            placeholder="Type new tag and press Enter"
-            value={newTagInput}
-            onChange={(e) => setNewTagInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                e.stopPropagation();
-                handleNewTag();
-              }
-            }}
-            InputProps={{
-              startAdornment: (
-                <Iconify
-                  icon="mdi:plus"
-                  width={14}
-                  sx={{ color: "primary.main", mr: 0.5 }}
-                />
-              ),
-              sx: { fontSize: 12, height: 32, borderRadius: "6px" },
-            }}
-          />
-        </Box>
-      </Popover>
-    </>
+    <TagPicker
+      tags={tags}
+      knownTags={allKnownTags}
+      onChange={save}
+      onOpen={() => setOpened(true)}
+      onEditEnd={() => setOpened(false)}
+      knownError={isKnownTagsError}
+      knownFetching={isKnownTagsFetching}
+      onRetryKnown={() => refetchKnownTags()}
+      disabled={headerNotLoaded && variant !== "list"}
+      disabledReason={
+        isDetailError ? "Tags could not be loaded" : "Loading tags"
+      }
+      variant={variant}
+      projectName={projectName}
+      status={status}
+      onRetryTags={hasListTags ? onRetryList : () => refetchDetail()}
+      tagsFetching={!hasListTags && isDetailFetching}
+    />
   );
 };
 
 TagEditor.propTypes = {
   projectId: PropTypes.string.isRequired,
-  variant: PropTypes.oneOf(["grid", "header"]),
+  projectName: PropTypes.string,
+  tags: PropTypes.arrayOf(PropTypes.string),
+  // "list" for the Observe project list cell; see TagPicker.
+  variant: PropTypes.oneOf(["picker", "list"]),
+  // The list read behind `tags` failed to refresh; its last rows are shown.
+  listRefreshFailed: PropTypes.bool,
+  onRetryList: PropTypes.func,
 };
 
 export default TagEditor;

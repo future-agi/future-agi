@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
@@ -25,18 +27,76 @@ const (
 
 var (
 	ErrUnauthenticated = errors.New("invalid or missing API key")
+	// ErrKeyExpired also matches generic unauthenticated handling.
+	ErrKeyExpired = fmt.Errorf("%w: API key has expired", ErrUnauthenticated)
+	// ErrProjectResolutionUnavailable must be retried, not acknowledged as a drop.
+	ErrProjectResolutionUnavailable = errors.New("project resolution temporarily unavailable")
 )
+
+// Match the Django API expiry error across transports.
+const (
+	ExpiredKeyMessage = "API key has expired"
+	ExpiredKeyCode    = "api_key_expired"
+)
+
+// ProjectAuthChangedError means the authenticated cache entry disappeared or
+// was replaced while project persistence was in flight. The attempt must fail
+// closed, but retry with fresh authentication rather than permanently drop data.
+type ProjectAuthChangedError struct{}
+
+func (*ProjectAuthChangedError) Error() string {
+	return "project resolution authentication cache missing or replaced; retry"
+}
+func (*ProjectAuthChangedError) Unwrap() error { return ErrProjectResolutionUnavailable }
 
 // Authenticator is the top-level auth facade. Safe for concurrent use.
 type Authenticator struct {
-	cfg      Config
-	pg       *PGResolver
+	cfg  Config
+	pg   *PGResolver
+	keys interface {
+		ValidateKey(context.Context, string, string) (*ResolveResult, error)
+	}
 	projects projectResolver
 	cache    *cache
 	rdb      *redis.Client
 	sfKey    singleflight.Group // dedup concurrent key lookups
 	sfProj   singleflight.Group // dedup concurrent project lookups
 	log      *slog.Logger
+
+	// Simulation routing. sim makes a sandbox key's hidden project; columns is
+	// the last known state of the columns routing depends on, checked through
+	// checker.
+	sim     simulationProjectResolver
+	columns *routingColumns
+	checker columnChecker
+
+	dropped             [len(dropReasons)]atomic.Int64
+	dropLog             LogLimiter
+	clock               func() time.Time // nil: time.Now
+	onProjectInvalidate func(string)
+
+	// Project PII redaction settings: the store, the reader that fills it
+	// from the primary (nil: every read fails, so callers redact), and the
+	// limiter of its failure logs.
+	pii       piiStore
+	piiReader piiSettingsReader
+	piiLog    LogLimiter
+}
+
+// OnProjectInvalidate registers a callback invoked whenever a project ID is
+// invalidated on `fi:project:invalidate` (e.g., to evict per-project trajectory
+// SeenStore LRU entries). Must be called before WatchRevocations starts.
+func (a *Authenticator) OnProjectInvalidate(fn func(string)) {
+	if a != nil {
+		a.onProjectInvalidate = fn
+	}
+}
+
+// Resolver provides key and project persistence. Authentication, caching,
+// stamping and request middleware remain owned by Authenticator.
+type Resolver interface {
+	ValidateKey(context.Context, string, string) (*ResolveResult, error)
+	projectResolver
 }
 
 type projectResolver interface {
@@ -44,7 +104,82 @@ type projectResolver interface {
 	GetOrCreateProject(context.Context, string, string, string, string) (string, error)
 }
 
-// New creates an Authenticator. If cfg.Enabled is false, returns nil
+// typedProjectResolver is a projectResolver that also reads each project's
+// trace_type (PGResolver does). With a resolver that does not, the types of
+// looked-up projects stay unknown.
+type typedProjectResolver interface {
+	ResolveProjectsWithTypes(context.Context, string, string, []string) (map[string]ResolvedProject, error)
+}
+
+// typeScopedProjectResolver is a typedProjectResolver that also returns, in
+// the same lookup, every live project of each name keyed by trace_type
+// (PGResolver does), so a resource that names its project_type reaches the
+// project of that type; an experiment resource whose name has none, on the
+// read pool and the writer, takes the name's own project. A resolver that
+// does not cannot show that no project of a type exists: a resource whose
+// project_type it leaves unanswered is retried
+// (ErrProjectResolutionUnavailable), never dropped or given the project of
+// another type.
+type typeScopedProjectResolver interface {
+	ResolveProjectsByType(context.Context, string, string, []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error)
+}
+
+// primaryProjectResolver is a typeScopedProjectResolver that can repeat the
+// lookup on the primary (PGResolver does). Its read pool may lag: when a
+// requested Experiment project is not on the read pool, the writer is read
+// once with the same organization and workspace predicates. When the writer
+// shows no Experiment project for the name either, the name's experiment
+// resources take the name's own project (experimentProjectID); a name with no
+// project of its own is handed to the retry path.
+type primaryProjectResolver interface {
+	ResolveProjectsByTypeOnPrimary(context.Context, string, string, []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error)
+}
+
+// projectRequest is what a request's resources ask of one project name.
+type projectRequest struct {
+	// untyped: a resource names no supported project_type, so it takes the
+	// name's default project.
+	untyped bool
+	// observe, experiment: a resource names that project_type.
+	observe, experiment bool
+	// lookup: set only when a resource names project_type experiment and the
+	// name has no cached Experiment project, so the name is looked up even
+	// when it is cached.
+	lookup bool
+	// noExperiment: set by resolveProjectsForKey, for this request only, when
+	// the type-scoped lookup and the writer read have both answered that the
+	// name has no Experiment project. The name's experiment resources then
+	// take the name's own project (experimentProjectID).
+	noExperiment bool
+}
+
+// requestFor is the request for name; a caller that names no types asks for
+// each name's default project.
+func requestFor(requests map[string]projectRequest, name string) projectRequest {
+	if req, ok := requests[name]; ok {
+		return req
+	}
+	return projectRequest{untyped: true}
+}
+
+// piiProjectCreator is a projectResolver whose auto-create also reads the PII
+// redaction setting of the project it returns (PGResolver does). With a
+// resolver that does not, an auto-created project has no recorded setting,
+// so reading it fails closed.
+type piiProjectCreator interface {
+	GetOrCreateProjectWithPIIRedaction(context.Context, string, string, string, string) (string, bool, error)
+}
+
+// ProjectTypeObserve is tracer_project.trace_type for an Observe project, the
+// type the collector auto-creates projects with.
+const ProjectTypeObserve = "observe"
+
+// ProjectTypeExperiment is tracer_project.trace_type for an Experiment
+// project. When a name has projects of both types, a resource reaches the
+// Experiment one only by naming this project_type.
+const ProjectTypeExperiment = "experiment"
+
+// New creates an Authenticator. If cfg.PGWrite is empty, returns nil
 // (all interceptor/middleware checks become no-ops).
 // rdb is optional — when non-nil, WatchRevocations can be called to enable
 // instant cache eviction on key disable/delete.
@@ -59,14 +194,58 @@ func New(ctx context.Context, cfg Config, rdb *redis.Client, log *slog.Logger) (
 		return nil, fmt.Errorf("auth pg resolver: %w", err)
 	}
 
-	return &Authenticator{
-		cfg:      cfg,
-		pg:       pg,
-		projects: pg,
-		cache:    newCache(cfg.CacheTTL, cfg.WarmTTL),
-		rdb:      rdb,
-		log:      log,
-	}, nil
+	a, err := NewWithResolver(cfg, pg, rdb, log)
+	if err != nil {
+		pg.Close()
+		return nil, err
+	}
+	a.pg = pg
+	// Simulation routing needs the PostgreSQL resolver itself: it makes a
+	// sandbox key's hidden project and checks the routing columns, whose
+	// state also picks the key statement.
+	a.sim = pg
+	a.checker = pg
+	a.columns = newRoutingColumns(log)
+	pg.columns = a.columns
+	return a, nil
+}
+
+// NewWithResolver constructs the real authentication pipeline with an injected
+// persistence implementation. It owns no database pool; callers own resolver's
+// lifetime. Tests can exercise cold/warm cache and middleware without a database.
+func NewWithResolver(cfg Config, resolver Resolver, rdb *redis.Client, log *slog.Logger) (*Authenticator, error) {
+	if resolver == nil {
+		return nil, errors.New("auth requires a resolver")
+	}
+	cfg.defaults()
+	if log == nil {
+		log = slog.Default()
+	}
+	a := &Authenticator{cfg: cfg, keys: resolver, projects: resolver,
+		cache: newCache(cfg.CacheTTL, cfg.WarmTTL), rdb: rdb, log: log}
+	if reader, ok := resolver.(piiSettingsReader); ok {
+		a.piiReader = reader
+	}
+	return a, nil
+}
+
+// keyResolver keeps the in-package PG-backed constructors compatible.
+func (a *Authenticator) keyResolver() interface {
+	ValidateKey(context.Context, string, string) (*ResolveResult, error)
+} {
+	if a.keys != nil {
+		return a.keys
+	}
+	return a.pg
+}
+
+// InvalidateKey removes a hashed CacheKey after revocation or explicit
+// invalidation. In-flight key and project lookups cannot repopulate this entry;
+// the next request must authenticate again. It is also used by WatchRevocations.
+func (a *Authenticator) InvalidateKey(cacheKey string) {
+	if a != nil {
+		a.cache.invalidateKey(cacheKey)
+	}
 }
 
 // WatchRevocations evicts cache entries on two Redis channels: fi:auth:revoke
@@ -88,12 +267,15 @@ func (a *Authenticator) WatchRevocations(ctx context.Context) {
 			}
 			switch msg.Channel {
 			case revocationChannel:
-				a.cache.m.Delete(msg.Payload)
+				a.InvalidateKey(msg.Payload)
 				a.log.Debug("revoked key evicted from cache", "cache_key", msg.Payload[:min(len(msg.Payload), 8)]+"…")
 			case projectInvalidateChannel:
 				if n := a.cache.evictProjectID(msg.Payload); n > 0 {
 					a.log.Debug("deleted project evicted from cache",
 						"project_id", msg.Payload, "entries", n)
+				}
+				if a.onProjectInvalidate != nil {
+					a.onProjectInvalidate(msg.Payload)
 				}
 			}
 		case <-ctx.Done():
@@ -126,39 +308,82 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 	}
 
 	ck := CacheKey(apiKey, secretKey)
+	// At most one revalidation, with the original caller deadline. Repeated
+	// invalidation fails closed rather than retrying indefinitely.
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entry, status := a.cache.get(ck)
+		if entry != nil && entry.result.Expired(time.Now()) {
+			a.cache.invalidateKey(ck)
+			return nil, ErrKeyExpired
+		}
+		switch status {
+		case "fresh":
+			return entry.result, nil
+		case "warm":
+			go a.sfKey.Do(ck+":refresh", func() (any, error) {
+				a.refreshKey(context.Background(), apiKey, secretKey)
+				return nil, nil
+			})
+			return entry.result, nil
+		}
 
-	entry, status := a.cache.get(ck)
-	switch status {
-	case "fresh":
-		return entry.result, nil
-
-	case "warm":
-		// Singleflight dedup — 10K concurrent warm hits = 1 PG query, not 10K goroutines
-		go a.sfKey.Do(ck+":refresh", func() (any, error) {
-			a.refreshKey(context.Background(), apiKey, secretKey)
-			return nil, nil
-		})
-		return entry.result, nil
+		result, err := a.authenticateUncached(ctx, apiKey, secretKey, ck)
+		var changed *ProjectAuthChangedError
+		if errors.As(err, &changed) {
+			continue
+		}
+		return result, err
 	}
+	return nil, &ProjectAuthChangedError{}
+}
 
-	// cache miss — resolve from PG
-	val, err, _ := a.sfKey.Do(ck, func() (any, error) {
+func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secretKey, ck string) (*ResolveResult, error) {
+	epoch := a.cache.keyGeneration(ck)
+	// A request after invalidation must not join a lookup started before it.
+	lookup := a.sfKey.DoChan(fmt.Sprintf("%s:%d", ck, epoch), func() (any, error) {
 		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		return a.pg.ValidateKey(sfCtx, apiKey, secretKey)
+		result, err := a.keyResolver().ValidateKey(sfCtx, apiKey, secretKey)
+		if err != nil {
+			return nil, err
+		}
+		if result.Expired(time.Now()) {
+			return nil, ErrKeyExpired
+		}
+		if !a.cache.publishValidated(ck, result, epoch) {
+			return nil, &ProjectAuthChangedError{}
+		}
+		if result == nil {
+			return nil, ErrUnauthenticated
+		}
+		// Publish once inside singleflight, not once per waiter: a late waiter
+		// must not overwrite a more recent cache refresh.
+		return result, nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("auth resolve: %w", err)
+	var resolved singleflight.Result
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case resolved = <-lookup:
 	}
-
-	result, _ := val.(*ResolveResult)
-	if result == nil {
-		// Don't cache invalid keys — avoids unbounded memory from scanners.
-		// Trade-off: invalid keys always hit PG, but singleflight deduplicates.
-		return nil, ErrUnauthenticated
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
-	a.cache.putPositive(ck, result)
+	if resolved.Err != nil {
+		return nil, fmt.Errorf("auth resolve: %w", resolved.Err)
+	}
+	result, _ := resolved.Val.(*ResolveResult)
+	if result.Expired(time.Now()) {
+		a.cache.invalidateGeneration(ck, epoch)
+		return nil, ErrKeyExpired
+	}
+	entry, _ := a.cache.peek(ck)
+	if entry == nil || entry.result != result {
+		return nil, &ProjectAuthChangedError{}
+	}
 	return result, nil
 }
 
@@ -166,14 +391,30 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 // cacheKey is the hashed key from CacheKey(). Uses the cached project map
 // first, queries PG for unknown names, and auto-creates projects that don't exist.
 func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey string, result *ResolveResult, names []string) error {
+	return a.resolveProjectsForKey(ctx, cacheKey, result, names, nil)
+}
+
+// resolveProjectsForKey is ResolveProjectsForKey for the project types each
+// name's resources ask for (requests; nil asks for each name's default). It
+// marks projectRequest.noExperiment on the requests of the names it shows have
+// no Experiment project.
+func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey string, result *ResolveResult, names []string, requests map[string]projectRequest) error {
 	if a == nil || result == nil {
 		return nil
 	}
 
+	for _, name := range names {
+		if err := validateProjectName(name, "project_name"); err != nil {
+			return err
+		}
+	}
 	if result.OrgID == "" || result.WorkspaceID == "" {
 		return errors.New("resolve projects requires authenticated organization and workspace scope")
 	}
-	missing, scoped := result.MissingProjectsInWorkspace(result.WorkspaceID, names)
+	if a.cache.projectEntry(cacheKey, result) == nil {
+		return &ProjectAuthChangedError{}
+	}
+	missing, scoped := result.missingProjectsInWorkspace(result.WorkspaceID, names, requests)
 	if !scoped {
 		return errors.New("resolve projects workspace scope does not match authentication result")
 	}
@@ -188,41 +429,260 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 		return errors.New("resolve projects requires a PostgreSQL project resolver")
 	}
 
+	// A sandbox key's hidden name is put in its map by routing alone; looking
+	// it up here could bind it to a visible project of the same name.
+	if result.KeyType == keyTypeIngest {
+		missing = withoutReservedNames(missing)
+		if len(missing) == 0 {
+			return nil
+		}
+	}
+
 	// Batch resolve from PG read pool
-	resolved, err := resolver.ResolveProjects(ctx, result.OrgID, result.WorkspaceID, missing)
+	lookup, err := resolveProjectsTyped(ctx, resolver, result.OrgID, result.WorkspaceID, missing)
 	if err != nil {
-		return fmt.Errorf("resolve projects: %w", err)
+		return fmt.Errorf("%w: %w", ErrProjectResolutionUnavailable, err)
+	}
+	if !a.publishProjectLookup(cacheKey, result, lookup) {
+		return &ProjectAuthChangedError{}
 	}
 
-	if !result.SetProjectsInWorkspace(result.WorkspaceID, resolved) ||
-		!a.cache.addProjectsScoped(cacheKey, result.OrgID, result.WorkspaceID, resolved) {
-		return errors.New("resolve projects authentication cache scope changed during lookup")
-	}
-
-	// Auto-create any still-missing projects via write pool
+	// The read pool may lag the writer. The Experiment projects that resources
+	// ask for and the read pool does not show yet are read once more, on the
+	// writer, in one statement with the same organization and workspace
+	// predicates. Only counts are logged. A name that a type-scoped read pool
+	// lookup and the writer both show without an Experiment project is marked
+	// noExperiment.
+	var unconfirmed []string
 	for _, name := range missing {
-		if _, ok := result.GetProjectInWorkspace(result.WorkspaceID, name); ok {
+		if !requestFor(requests, name).experiment {
 			continue
 		}
+		if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); !ok {
+			unconfirmed = append(unconfirmed, name)
+		}
+	}
+	if primary, ok := resolver.(primaryProjectResolver); ok && len(unconfirmed) > 0 {
+		found, foundByType, err := primary.ResolveProjectsByTypeOnPrimary(ctx, result.OrgID, result.WorkspaceID, unconfirmed)
+		if err != nil {
+			return fmt.Errorf("%w: typed project lookup on the writer: %w", ErrProjectResolutionUnavailable, err)
+		}
+		if !a.publishProjectLookup(cacheKey, result, lookupFromTyped(found, foundByType)) {
+			return &ProjectAuthChangedError{}
+		}
+		_, typeScoped := resolver.(typeScopedProjectResolver)
+		n := 0
+		for _, name := range unconfirmed {
+			if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
+				n++
+			} else if req, listed := requests[name]; listed && typeScoped && !isReservedProjectName(name) {
+				req.noExperiment = true
+				requests[name] = req
+			}
+		}
+		a.logger().Info("typed project lookup read the writer", "names", len(unconfirmed), "found", n)
+	}
+
+	// Auto-create via the write pool: an Observe project, for a name whose
+	// untyped or "observe" resources find no project at all. A name only
+	// Experiment resources ask for is never created.
+	failed := make(map[string]bool)
+	for _, name := range missing {
+		req := requestFor(requests, name)
+		if _, ok := result.GetProjectInWorkspace(result.WorkspaceID, name); ok || !(req.untyped || req.observe) {
+			continue
+		}
+		// A hidden-project name that no key's routing has put in the map is
+		// never created here: this would make a visible twin of the hidden
+		// project. The name stays unresolved and the stamp drops its spans.
+		if isReservedProjectName(name) {
+			continue
+		}
+		// Deduplicate only within this authenticated result. A fresh request
+		// must not inherit an old in-flight create after same-scope replacement.
 		sfKey := strings.Join(
-			[]string{cacheKey, result.OrgID, result.WorkspaceID, name, "observe"}, "\x00",
+			[]string{cacheKey, fmt.Sprintf("%p", result), result.OrgID, result.WorkspaceID, name, ProjectTypeObserve}, "\x00",
 		)
 		val, err, _ := a.sfProj.Do(sfKey, func() (any, error) {
-			return resolver.GetOrCreateProject(ctx, result.OrgID, result.WorkspaceID, name, "observe")
+			return getOrCreateObserveProject(ctx, resolver, result.OrgID, result.WorkspaceID, name)
 		})
+		// A stale authentication result must not acknowledge a permanent drop
+		// either. Retry under the current key scope before classifying the name.
+		if a.cache.projectEntry(cacheKey, result) == nil {
+			return &ProjectAuthChangedError{}
+		}
 		if err != nil {
 			a.log.Warn("project auto-create failed", "name", name, "org", result.OrgID, "err", err)
+			// Only deterministic value/check failures are negatively cached.
+			// Unique/FK conflicts, context cancellation and unknown errors may
+			// recover; do not cache or acknowledge any of their spans.
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && (pgErr.Code == "22001" || pgErr.Code == "23514") {
+				result.markFailed(name, time.Now())
+				failed[name] = true
+				continue
+			}
+			return fmt.Errorf("%w: %w", ErrProjectResolutionUnavailable, err)
+		}
+		project := val.(createdProject)
+		id := project.id
+		if project.piiKnown && !a.recordProjectPIIRedaction(cacheKey, result, map[string]bool{id: project.piiRedaction}) {
+			return &ProjectAuthChangedError{}
+		}
+		// GetOrCreateProject returns the Observe project of that name, new
+		// or existing. Its type goes in before its name, so a project id
+		// found through the map already has its type.
+		a.recordProjectTypes(cacheKey, result, map[string]string{id: ProjectTypeObserve})
+		created := map[string]string{name: id}
+		if !a.cache.addProjectsScoped(cacheKey, result, created) {
+			return &ProjectAuthChangedError{}
+		}
+	}
+
+	// A requested Experiment project that neither the read pool nor the writer
+	// shows, or that a resolver unable to read projects by type cannot show, is
+	// not proof that none will exist: the request is retried, never dropped.
+	// The one exception is a name marked noExperiment that has its own project
+	// (found, cached or created above): its experiment resources take that
+	// project (experimentProjectID, which the stamp uses too). A name whose
+	// create failed permanently is dropped as before.
+	pending := 0
+	for _, name := range missing {
+		if isReservedProjectName(name) || failed[name] || !requestFor(requests, name).experiment {
 			continue
 		}
-		id := val.(string)
-		created := map[string]string{name: id}
-		if !result.SetProjectsInWorkspace(result.WorkspaceID, created) ||
-			!a.cache.addProjectsScoped(cacheKey, result.OrgID, result.WorkspaceID, created) {
-			return errors.New("created project cache scope changed during lookup")
+		if _, ok := experimentProjectID(result, name, requests); !ok {
+			pending++
 		}
+	}
+	if pending > 0 {
+		// Every such retryable refusal is logged: the resource kind and a
+		// count, never a name, id, organization or workspace.
+		a.logger().Info("typed project lookup found no experiment project; retrying",
+			"kind", ProjectTypeExperiment, "names", pending)
+		return fmt.Errorf("%w: %d typed project(s) not visible yet", ErrProjectResolutionUnavailable, pending)
 	}
 
 	return nil
+}
+
+// publishProjectLookup records one lookup on the request's result and its
+// cache entry: settings, then types, then the projects by type, then the
+// names, so a project id found through the map already has its setting and
+// type. A false answer means the authenticated cache entry disappeared or was
+// replaced meanwhile.
+func (a *Authenticator) publishProjectLookup(cacheKey string, result *ResolveResult, l projectLookup) bool {
+	if !a.recordProjectPIIRedaction(cacheKey, result, l.piiRedaction) {
+		return false
+	}
+	a.recordProjectTypes(cacheKey, result, l.types)
+	if len(l.byType) > 0 && !a.cache.addTypedProjectsScoped(cacheKey, result, l.byType) {
+		return false
+	}
+	return a.cache.addProjectsScoped(cacheKey, result, l.ids)
+}
+
+// createdProject is the project an auto-create returned, new or existing, and
+// its PII redaction setting. piiKnown is false when the resolver could not
+// read the setting; piiRedaction is then meaningless and nothing is recorded.
+type createdProject struct {
+	id           string
+	piiRedaction bool
+	piiKnown     bool
+}
+
+// getOrCreateObserveProject auto-creates name as an Observe project. When the
+// insert meets an existing row (a concurrent create, or a row the read pool
+// did not see yet), the setting read is that row's own. A resolver that cannot
+// read the setting reports it unknown rather than guessing off: the returned
+// id may be an existing row with redaction on, so its setting stays unrecorded
+// and reading it fails closed.
+func getOrCreateObserveProject(
+	ctx context.Context, resolver projectResolver, orgID, workspaceID, name string,
+) (createdProject, error) {
+	if creator, ok := resolver.(piiProjectCreator); ok {
+		id, enabled, err := creator.GetOrCreateProjectWithPIIRedaction(ctx, orgID, workspaceID, name, ProjectTypeObserve)
+		return createdProject{id: id, piiRedaction: enabled, piiKnown: true}, err
+	}
+	id, err := resolver.GetOrCreateProject(ctx, orgID, workspaceID, name, ProjectTypeObserve)
+	return createdProject{id: id}, err
+}
+
+// resolveProjectsTyped looks names up through resolver, reading their
+// trace_types and PII redaction settings too when the resolver can. types
+// maps project id → trace_type and piiRedaction maps project id → setting;
+// both are nil when the resolver cannot read them. byType maps name →
+// trace_type → project id for every live project of the name, when the
+// resolver can read them (typeScopedProjectResolver); every project in it has
+// its type and setting in types and piiRedaction too.
+func resolveProjectsTyped(
+	ctx context.Context, resolver projectResolver, orgID, workspaceID string, names []string,
+) (projectLookup, error) {
+	var found map[string]ResolvedProject
+	var foundByType map[string]map[string]ResolvedProject
+	var err error
+	if scoped, ok := resolver.(typeScopedProjectResolver); ok {
+		found, foundByType, err = scoped.ResolveProjectsByType(ctx, orgID, workspaceID, names)
+	} else if typed, ok := resolver.(typedProjectResolver); ok {
+		found, err = typed.ResolveProjectsWithTypes(ctx, orgID, workspaceID, names)
+	} else {
+		ids, err := resolver.ResolveProjects(ctx, orgID, workspaceID, names)
+		return projectLookup{ids: ids}, err
+	}
+	if err != nil {
+		return projectLookup{}, err
+	}
+	return lookupFromTyped(found, foundByType), nil
+}
+
+// lookupFromTyped is the projectLookup of a typed lookup's projects.
+func lookupFromTyped(found map[string]ResolvedProject, foundByType map[string]map[string]ResolvedProject) projectLookup {
+	l := projectLookup{
+		ids:          make(map[string]string, len(found)),
+		types:        make(map[string]string, len(found)),
+		piiRedaction: make(map[string]bool, len(found)),
+	}
+	for name, p := range found {
+		l.ids[name] = p.ID
+		l.types[p.ID] = p.TraceType
+		l.piiRedaction[p.ID] = p.PIIRedaction
+	}
+	for name, projects := range foundByType {
+		for traceType, p := range projects {
+			if l.byType == nil {
+				l.byType = make(map[string]map[string]string, len(foundByType))
+			}
+			if l.byType[name] == nil {
+				l.byType[name] = make(map[string]string, len(projects))
+			}
+			l.byType[name][traceType] = p.ID
+			l.types[p.ID] = p.TraceType
+			l.piiRedaction[p.ID] = p.PIIRedaction
+		}
+	}
+	return l
+}
+
+// recordProjectPIIRedaction keeps the PII redaction settings of resolved
+// projects on the request's result and its cache entry. Unlike a trace_type,
+// a setting is required, so failing to keep one fails the request as a
+// retryable change of authentication.
+func (a *Authenticator) recordProjectPIIRedaction(cacheKey string, result *ResolveResult, settings map[string]bool) bool {
+	if len(settings) == 0 {
+		return true
+	}
+	return a.cache.addProjectPIIRedactionScoped(cacheKey, result, settings)
+}
+
+// recordProjectTypes keeps the trace_types of resolved projects on the
+// request's result and its cache entry. A type is a hint for the resource
+// stamp (StampResourceAttrs), so failing to keep one only leaves that
+// project's type unknown; it never fails the request.
+func (a *Authenticator) recordProjectTypes(cacheKey string, result *ResolveResult, types map[string]string) {
+	if len(types) == 0 {
+		return
+	}
+	a.cache.addProjectTypesScoped(cacheKey, result, types)
 }
 
 // refreshKey re-validates a key in the background (warm stale refresh).
@@ -231,16 +691,20 @@ func (a *Authenticator) refreshKey(ctx context.Context, apiKey, secretKey string
 	defer cancel()
 
 	ck := CacheKey(apiKey, secretKey)
+	epoch := a.cache.keyGeneration(ck)
 
-	result, err := a.pg.ValidateKey(ctx, apiKey, secretKey)
+	result, err := a.keyResolver().ValidateKey(ctx, apiKey, secretKey)
+	if errors.Is(err, ErrKeyExpired) || result.Expired(time.Now()) {
+		a.cache.invalidateGeneration(ck, epoch)
+		return
+	}
 	if err != nil {
 		a.log.Debug("background key refresh failed", "err", err)
 		return
 	}
 	if result == nil {
-		// Key was disabled since last cache — evict it
-		a.cache.m.Delete(ck)
+		a.cache.invalidateGeneration(ck, epoch)
 		return
 	}
-	a.cache.putPositive(ck, result)
+	a.cache.publishValidated(ck, result, epoch)
 }

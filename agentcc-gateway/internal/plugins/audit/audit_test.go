@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -236,6 +237,107 @@ func TestPlugin_RequestCompletedWithErrors(t *testing.T) {
 	}
 	if e.Severity != "error" {
 		t.Errorf("severity = %q", e.Severity)
+	}
+}
+
+// A decision vendor's error text can quote the content being judged: the
+// audit reason records the code and status, as the request log and span do.
+func TestPlugin_DecisionErrorReasonLeavesOutTheVendorText(t *testing.T) {
+	sink := &testSink{}
+	p := New(testLogger(sink), true)
+
+	rc := makeRC("jev-latest", "typesafe", nil)
+	rc.EndpointType = "decision"
+	rc.Errors = append(rc.Errors, &models.APIError{
+		Status:  502,
+		Type:    "upstream_error",
+		Code:    "provider_error",
+		Message: "PRIVATE-CANARY the judged transcript",
+	})
+
+	p.ProcessResponse(context.Background(), rc)
+	p.Close()
+	if !waitFor(sink, 1) {
+		t.Fatal("expected 1 event")
+	}
+	e := sink.find("request", "request_completed")
+	if e == nil {
+		t.Fatal("request_completed event not found")
+	}
+	if e.Reason != "provider_error: Bad Gateway" {
+		t.Errorf("reason = %q", e.Reason)
+	}
+
+	// Any other endpoint keeps its error text.
+	chat := makeRC("gpt-4o", "openai", nil)
+	if got := models.LoggedError(chat.EndpointType, models.ErrInternal("provider timeout")); got == "" || got == "internal_error: Internal Server Error" {
+		t.Errorf("chat error text = %q", got)
+	}
+}
+
+// A provider's error text can quote the request's provider key: the audit
+// reason keeps the message without it.
+func TestPlugin_ErrorReasonOmitsProviderKey(t *testing.T) {
+	sink := &testSink{}
+	p := New(testLogger(sink), true)
+
+	ownKey := "org-provider-credential-" + strings.Repeat("8", 16)
+	rc := makeRC("gpt-4o", "openai", nil)
+	rc.AddLogSecrets(ownKey)
+	rc.Errors = append(rc.Errors, &models.APIError{
+		Status:  401,
+		Type:    "authentication_error",
+		Code:    "provider_authentication_error",
+		Message: "invalid x-api-key " + ownKey,
+	})
+
+	p.ProcessResponse(context.Background(), rc)
+	p.Close()
+	if !waitFor(sink, 1) {
+		t.Fatal("expected 1 event")
+	}
+	e := sink.find("request", "request_completed")
+	if e == nil {
+		t.Fatal("request_completed event not found")
+	}
+	if strings.Contains(e.Reason, ownKey) {
+		t.Error("the provider key reached the audit reason")
+	}
+	if !strings.Contains(e.Reason, "invalid x-api-key") {
+		t.Error("the audit reason lost the error detail")
+	}
+}
+
+// A configured provider's key, registered for the gateway rather than on the
+// request, is left out of the audit reason too.
+func TestPlugin_ErrorReasonOmitsConfiguredKey(t *testing.T) {
+	sink := &testSink{}
+	p := New(testLogger(sink), true)
+
+	configKey := "audit-config-credential-" + strings.Repeat("8", 16)
+	models.AddConfigSecrets(configKey)
+	rc := makeRC("gpt-4o", "openai", nil)
+	rc.Errors = append(rc.Errors, &models.APIError{
+		Status:  401,
+		Type:    "authentication_error",
+		Code:    "provider_authentication_error",
+		Message: "invalid x-api-key " + configKey,
+	})
+
+	p.ProcessResponse(context.Background(), rc)
+	p.Close()
+	if !waitFor(sink, 1) {
+		t.Fatal("expected 1 event")
+	}
+	e := sink.find("request", "request_completed")
+	if e == nil {
+		t.Fatal("request_completed event not found")
+	}
+	if strings.Contains(e.Reason, configKey) {
+		t.Error("the configured key reached the audit reason")
+	}
+	if !strings.Contains(e.Reason, "invalid x-api-key") {
+		t.Error("the audit reason lost the error detail")
 	}
 }
 

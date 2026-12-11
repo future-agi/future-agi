@@ -1,24 +1,40 @@
+import json
+from copy import deepcopy
+
 from django.conf import settings
+from django.core.serializers.json import DjangoJSONEncoder
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
 from tracer.constants.dashboard import (
     DASHBOARD_AGGREGATIONS,
     DASHBOARD_NUMERIC_ONLY_AGGREGATIONS,
+    annotation_breakdown_error,
+    text_annotation_aggregation_error,
 )
 from tracer.models.dashboard import Dashboard, DashboardWidget
+from tracer.models.derived_metric import DerivedMetricVersion
+from tracer.serializers.derived_metric import DerivedMetricDashboardContextSerializer
 from tracer.serializers.filters import (
+    FilterItemField,
     JsonValueField,
     StrictInputSerializer,
-    filter_list_field,
+    skill_filter_list_field,
 )
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_BREAKDOWN_COLUMNS,
+    DATASET_DIMENSION_SOURCES,
     DATASET_FILTER_COLUMNS,
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     SIMULATION_BREAKDOWN_COLUMNS,
     SIMULATION_FILTER_COLUMNS,
+)
+from tracer.services.clickhouse.v2.property_catalog.codec import (
+    CUSTOM_ATTRIBUTE_PREFIX,
+    MAX_CUSTOM_PROPERTY_ID_BYTES,
+    MAX_IDENTITY_COMPONENT_BYTES,
+    validate_text,
 )
 from tracer.utils.property_registry import (
     normalize_custom_attribute_source,
@@ -33,8 +49,16 @@ DASHBOARD_METRIC_TYPES = (
     "annotation_metric",
     "custom_attribute",
     "custom_column",
+    "derived_metric",
 )
-DASHBOARD_METRIC_SOURCES = ("traces", "datasets", "simulation", "both", "all")
+DASHBOARD_METRIC_SOURCES = (
+    "traces",
+    "datasets",
+    "simulation",
+    "both",
+    "all",
+    "derived_metrics",
+)
 
 # Cursor-mode discovery publishes logical definition namespaces instead of
 # forcing every surface through its physical trace/session transport.  Keep
@@ -53,6 +77,17 @@ PROPERTY_CATALOG_METRIC_SOURCES = (
     "all",
 )
 DASHBOARD_GRANULARITIES = ("minute", "hour", "day", "week", "month")
+DASHBOARD_CHART_TYPES = (
+    "line",
+    "stacked_line",
+    "column",
+    "stacked_column",
+    "bar",
+    "stacked_bar",
+    "pie",
+    "table",
+    "metric",
+)
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
     "6h",
@@ -75,7 +110,6 @@ DASHBOARD_DATA_TYPES = (
     "date",
 )
 
-_DATASET_DIMENSION_SOURCES = frozenset({"datasets", "all", "both"})
 _DATASET_FILTER_DIMENSIONS = frozenset(DATASET_FILTER_COLUMNS)
 _DATASET_BREAKDOWN_DIMENSIONS = frozenset(DATASET_BREAKDOWN_COLUMNS)
 _SIMULATION_FILTER_DIMENSIONS = frozenset(SIMULATION_FILTER_COLUMNS)
@@ -128,6 +162,10 @@ class DashboardTimeRangeSerializer(StrictInputSerializer):
             raise serializers.ValidationError(
                 "custom_start and custom_end must be provided together."
             )
+        if has_custom_start and attrs["custom_start"] > attrs["custom_end"]:
+            raise serializers.ValidationError(
+                "custom_start must not be after custom_end."
+            )
         if not attrs.get("preset") and not (has_custom_start and has_custom_end):
             raise serializers.ValidationError(
                 "Provide either preset or custom_start/custom_end."
@@ -135,10 +173,61 @@ class DashboardTimeRangeSerializer(StrictInputSerializer):
         return attrs
 
 
+class _ExactAttributeCharField(serializers.CharField):
+    """JSON attribute keys are opaque UTF-8, not whitespace-normalized names."""
+
+    def get_value(self, dictionary):
+        value = super().get_value(dictionary)
+        property_id = dictionary.get("property_id", "")
+        self._exact_key = (
+            isinstance(value, str) and value.startswith(CUSTOM_ATTRIBUTE_PREFIX)
+            if self.field_name == "property_id"
+            else self.field_name == "attribute_key"
+            or dictionary.get("metric_type", dictionary.get("type"))
+            == "custom_attribute"
+            or isinstance(property_id, str)
+            and property_id.startswith(CUSTOM_ATTRIBUTE_PREFIX)
+        )
+        return value
+
+    def run_validation(self, data=serializers.empty):
+        if (
+            not getattr(self, "_exact_key", False)
+            or data is serializers.empty
+            or data is None
+        ):
+            return super().run_validation(data)
+        try:
+            return validate_text(
+                data,
+                field=self.field_name,
+                max_bytes=(
+                    MAX_CUSTOM_PROPERTY_ID_BYTES
+                    if self.field_name == "property_id"
+                    else MAX_IDENTITY_COMPONENT_BYTES
+                ),
+                allow_empty=self.allow_blank,
+                allow_controls=True,
+            )
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+
+class _DashboardMetricFilterItemField(FilterItemField):
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and "source" in data:
+            source = data["source"]
+            if not isinstance(source, str):
+                raise serializers.ValidationError("Filter source must be a string.")
+            if source == "dataset":
+                data = {**data, "source": "datasets"}
+        return super().to_internal_value(data)
+
+
 class DashboardMetricSerializer(StrictInputSerializer):
     id = serializers.CharField(required=False, allow_blank=True)
-    name = serializers.CharField(required=True, allow_blank=False)
-    property_id = serializers.CharField(required=False, allow_blank=False)
+    name = _ExactAttributeCharField(required=True, allow_blank=False)
+    property_id = _ExactAttributeCharField(required=False, allow_blank=False)
     display_name = serializers.CharField(required=False, allow_blank=True)
     type = serializers.ChoiceField(choices=DASHBOARD_METRIC_TYPES)
     source = serializers.ChoiceField(
@@ -151,8 +240,9 @@ class DashboardMetricSerializer(StrictInputSerializer):
     output_type = serializers.CharField(required=False, allow_blank=True)
     eval_key = serializers.CharField(required=False, allow_blank=True)
     config_id = serializers.CharField(required=False, allow_blank=True)
+    derived_run_id = serializers.UUIDField(required=False)
     label_id = serializers.CharField(required=False, allow_blank=True)
-    attribute_key = serializers.CharField(required=False, allow_blank=True)
+    attribute_key = _ExactAttributeCharField(required=False, allow_blank=True)
     attribute_type = serializers.ChoiceField(
         choices=DASHBOARD_DATA_TYPES,
         required=False,
@@ -163,7 +253,9 @@ class DashboardMetricSerializer(StrictInputSerializer):
         required=False,
         default="string",
     )
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(
+        child=_DashboardMetricFilterItemField(), required=False, default=list
+    )
 
     class Meta:
         swagger_schema_fields = {"additionalProperties": False}
@@ -177,6 +269,36 @@ class DashboardMetricSerializer(StrictInputSerializer):
         Dashboard Y-axis aggregations are numeric unless the caller explicitly
         requests a text-safe count operation; explicit types always win.
         """
+
+        if attrs.get("type") == "annotation_metric":
+            error = text_annotation_aggregation_error(
+                attrs.get("output_type", ""), attrs.get("aggregation", "avg")
+            )
+            if error:
+                if getattr(
+                    self.root, "legacy_annotation_compatibility", False
+                ) and attrs.get("source", "traces") in ("traces", "both", "all", ""):
+                    # Base-era widgets served text annotations as counts.
+                    attrs["aggregation"] = "count"
+                else:
+                    raise serializers.ValidationError({"aggregation": error})
+
+        if (
+            attrs.get("type") == "derived_metric"
+            or attrs.get("source") == "derived_metrics"
+        ):
+            if (
+                attrs.get("type") != "derived_metric"
+                or attrs.get("source") != "derived_metrics"
+                or not attrs.get("derived_run_id")
+            ):
+                raise serializers.ValidationError(
+                    "Derived metrics require a saved run and the derived_metrics source."
+                )
+            if attrs.get("aggregation") != "avg" or attrs.get("filters"):
+                raise serializers.ValidationError(
+                    "A saved metric result cannot be re-aggregated or filtered. Create a new run instead."
+                )
 
         property_id = attrs.get("property_id")
         if property_id:
@@ -212,8 +334,8 @@ class DashboardMetricSerializer(StrictInputSerializer):
 
 
 class DashboardBreakdownSerializer(StrictInputSerializer):
-    name = serializers.CharField(required=True, allow_blank=False)
-    property_id = serializers.CharField(required=False, allow_blank=False)
+    name = _ExactAttributeCharField(required=True, allow_blank=False)
+    property_id = _ExactAttributeCharField(required=False, allow_blank=False)
     display_name = serializers.CharField(required=False, allow_blank=True)
     type = serializers.ChoiceField(
         choices=DASHBOARD_METRIC_TYPES, required=False, default="system_metric"
@@ -225,7 +347,7 @@ class DashboardBreakdownSerializer(StrictInputSerializer):
     label_id = serializers.CharField(required=False, allow_blank=True)
     config_id = serializers.CharField(required=False, allow_blank=True)
     eval_key = serializers.CharField(required=False, allow_blank=True)
-    attribute_key = serializers.CharField(required=False, allow_blank=True)
+    attribute_key = _ExactAttributeCharField(required=False, allow_blank=True)
     attribute_type = serializers.ChoiceField(
         choices=DASHBOARD_DATA_TYPES,
         required=False,
@@ -263,6 +385,23 @@ class DashboardBreakdownSerializer(StrictInputSerializer):
         return attrs
 
 
+def stored_dashboard_query_for_read(config):
+    """A null metric filter source in storage inherits the workflow."""
+    if not isinstance(config, dict) or not isinstance(config.get("metrics"), list):
+        return config
+    restored = deepcopy(config)
+    for metric in restored["metrics"]:
+        if not isinstance(metric, dict) or not isinstance(metric.get("filters"), list):
+            continue
+        for item in metric["filters"]:
+            if not isinstance(item, dict):
+                continue
+            for selection in (item, item.get("canonical_filter")):
+                if isinstance(selection, dict) and selection.get("source") is None:
+                    selection.pop("source", None)
+    return restored
+
+
 class DashboardWidgetSerializer(serializers.ModelSerializer):
     class Meta:
         model = DashboardWidget
@@ -280,6 +419,29 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_by", "created_at", "updated_at"]
+        extra_kwargs = {
+            "query_config": {
+                "help_text": (
+                    "Saved query in the same shape as the dashboard query request: "
+                    "time_range and metrics are required once any metric is set, "
+                    "with optional workflow, project_ids, granularity, filters, "
+                    "and breakdowns."
+                ),
+            },
+            "chart_config": {
+                "help_text": (
+                    "Chart presentation. chart_type must be one of line, "
+                    "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
+                    "table, or metric."
+                ),
+            },
+        }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "query_config" in data:
+            data["query_config"] = stored_dashboard_query_for_read(data["query_config"])
+        return data
 
     def validate_width(self, value):
         if value < 1 or value > 12:
@@ -303,20 +465,9 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
     def validate_chart_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("chart_config must be a JSON object.")
-        valid_types = (
-            "line",
-            "stacked_line",
-            "column",
-            "stacked_column",
-            "bar",
-            "stacked_bar",
-            "pie",
-            "table",
-            "metric",
-        )
-        if "chart_type" in value and value["chart_type"] not in valid_types:
+        if "chart_type" in value and value["chart_type"] not in DASHBOARD_CHART_TYPES:
             raise serializers.ValidationError(
-                f"chart_type must be one of: {', '.join(valid_types)}"
+                f"chart_type must be one of: {', '.join(DASHBOARD_CHART_TYPES)}"
             )
         return value
 
@@ -409,7 +560,7 @@ class DashboardQuerySerializer(StrictInputSerializer):
         choices=DASHBOARD_GRANULARITIES, required=False, default="day"
     )
     metrics = DashboardMetricSerializer(many=True)
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(required=False, default=list)
     breakdowns = DashboardBreakdownSerializer(many=True, required=False, default=list)
     allow_sampled = serializers.BooleanField(
         required=False,
@@ -431,7 +582,17 @@ class DashboardQuerySerializer(StrictInputSerializer):
             raise serializers.ValidationError("At least one metric is required.")
         if len(value) > 5:
             raise serializers.ValidationError("At most 5 metrics are allowed.")
-        return value
+        if len(value) == 1:
+            return value
+        seen = set()
+        unique = []
+        for metric in value:
+            # Compare every field, including the JSON types of filter operands.
+            key = json.dumps(metric, sort_keys=True, cls=DjangoJSONEncoder)
+            if key not in seen:
+                seen.add(key)
+                unique.append(metric)
+        return unique
 
     @staticmethod
     def _validate_dataset_filter(filter_item):
@@ -458,12 +619,33 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         metrics = attrs.get("metrics") or []
+        annotation_error = annotation_breakdown_error(
+            metrics, attrs.get("breakdowns") or []
+        )
+        if annotation_error and not getattr(
+            self, "legacy_annotation_compatibility", False
+        ):
+            raise serializers.ValidationError({"breakdowns": annotation_error})
         dataset_metrics = [
             metric for metric in metrics if metric.get("source") == "datasets"
         ]
         simulation_metrics = [
             metric for metric in metrics if metric.get("source") == "simulation"
         ]
+        derived = [
+            metric for metric in metrics if metric.get("source") == "derived_metrics"
+        ]
+        if derived:
+            if (
+                len(derived) != len(metrics)
+                or attrs.get("filters")
+                or attrs.get("breakdowns")
+            ):
+                raise serializers.ValidationError(
+                    "Saved metric runs cannot be mixed with live sources, filters or breakdowns."
+                )
+            return attrs
+
         dataset_workflow = attrs.get("workflow") == "dataset"
         simulation_workflow = attrs.get("workflow") == "simulation"
         if (
@@ -477,13 +659,15 @@ class DashboardQuerySerializer(StrictInputSerializer):
         for filter_item in attrs.get("filters") or []:
             if (
                 dataset_workflow
-                or filter_item.get("source") in _DATASET_DIMENSION_SOURCES
+                or filter_item.get("source") in DATASET_DIMENSION_SOURCES
             ):
                 self._validate_dataset_filter(filter_item)
 
         for metric in dataset_metrics:
             for filter_item in metric.get("filters") or []:
-                self._validate_dataset_filter(filter_item)
+                source = filter_item.get("source")
+                if not source or source in DATASET_DIMENSION_SOURCES:
+                    self._validate_dataset_filter(filter_item)
 
         for filter_item in attrs.get("filters") or []:
             source = filter_item.get("source")
@@ -496,8 +680,7 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
         for breakdown in attrs.get("breakdowns") or []:
             if (
-                dataset_workflow
-                or breakdown.get("source") in _DATASET_DIMENSION_SOURCES
+                dataset_workflow or breakdown.get("source") in DATASET_DIMENSION_SOURCES
             ) and (
                 breakdown.get("type") != "system_metric"
                 or breakdown.get("name") not in _DATASET_BREAKDOWN_DIMENSIONS
@@ -527,8 +710,31 @@ class DashboardQuerySerializer(StrictInputSerializer):
         return attrs
 
 
+class DashboardReadFilterQuerySerializer(DashboardQuerySerializer):
+    """Accept scalar operands for global membership filters on reads only."""
+
+    @staticmethod
+    def _normalize_global_filter(item):
+        config = item.get("filter_config") if isinstance(item, dict) else None
+        if isinstance(config, dict) and config.get("filter_op") in ("in", "not_in"):
+            value = config.get("filter_value")
+            if isinstance(value, (str, int, float)):
+                return {**item, "filter_config": {**config, "filter_value": [value]}}
+        return item
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and isinstance(data.get("filters"), list):
+            data = {
+                **data,
+                "filters": [
+                    self._normalize_global_filter(item) for item in data["filters"]
+                ],
+            }
+        return super().to_internal_value(data)
+
+
 class DashboardPreviewQuerySerializer(StrictInputSerializer):
-    query_config = DashboardQuerySerializer(required=True)
+    query_config = DashboardReadFilterQuerySerializer(required=True)
     allow_sampled = serializers.BooleanField(
         required=False,
         default=False,
@@ -568,6 +774,11 @@ class DashboardRefreshQuerySerializer(StrictInputSerializer):
 class DashboardQuerySeriesPointSerializer(serializers.Serializer):
     timestamp = serializers.CharField()
     value = serializers.FloatField(allow_null=True)
+    # Derived-metric points only: the persisted 95% interval of the run's window
+    # value. Null bounds mean no interval exists; ci_reason says why.
+    ci_low = serializers.FloatField(allow_null=True, required=False)
+    ci_high = serializers.FloatField(allow_null=True, required=False)
+    ci_reason = serializers.CharField(allow_blank=True, required=False)
 
 
 class DashboardQuerySeriesSerializer(serializers.Serializer):
@@ -581,6 +792,14 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     aggregation = serializers.ChoiceField(choices=DASHBOARD_AGGREGATIONS)
     unit = serializers.CharField(allow_blank=True)
     series = DashboardQuerySeriesSerializer(many=True)
+    # Optional for older responses and ordinary widgets; never supplied by a draft.
+    derived_context = DerivedMetricDashboardContextSerializer(
+        read_only=True, required=False
+    )
+    # Absent only on a payload an older build wrote to the exact-snapshot
+    # cache; every response this build formats carries both.
+    series_total = serializers.IntegerField(min_value=0, required=False)
+    series_truncated = serializers.BooleanField(required=False)
     query_complete = serializers.BooleanField(required=False)
     query_sampled = serializers.BooleanField(required=False)
     query_status = serializers.ChoiceField(
@@ -683,6 +902,7 @@ class DashboardMetricCatalogItemSerializer(serializers.Serializer):
             "eval_template",
             "annotation",
             "dataset_column",
+            "metric_field",
         ],
     )
     display_name = serializers.CharField(required=False, allow_blank=True)
@@ -711,9 +931,36 @@ class DashboardMetricCatalogItemSerializer(serializers.Serializer):
             choices=["string", "number", "boolean", "array", "map", "json"]
         ),
         required=False,
-        allow_empty=False,
+        allow_empty=True,
     )
     attribute_types_exact = serializers.BooleanField(required=False)
+    # Active-version descriptors, not current metric values. Other property
+    # families keep their existing shape and need not supply these fields.
+    column_id = serializers.CharField(required=False)
+    metric_id = serializers.UUIDField(required=False)
+    project_id = serializers.UUIDField(required=False)
+    version_id = serializers.UUIDField(required=False)
+    version = serializers.IntegerField(min_value=1, required=False)
+    kind = serializers.ChoiceField(
+        choices=DerivedMetricVersion.Kind.choices, required=False
+    )
+    level = serializers.ChoiceField(
+        choices=DerivedMetricVersion.Level.choices, required=False
+    )
+    source_level = serializers.ChoiceField(
+        choices=DerivedMetricVersion.Level.choices, required=False
+    )
+    projection = serializers.ChoiceField(
+        choices=("", "per_user", "user_metric"), required=False, allow_blank=True
+    )
+    value_format = serializers.CharField(required=False, allow_blank=True)
+    value_labels = serializers.DictField(
+        child=serializers.CharField(trim_whitespace=False), required=False
+    )
+    definition_hash = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
+    group_dims = serializers.ListField(child=serializers.CharField(), required=False)
+    operators = serializers.ListField(child=serializers.CharField(), required=False)
+    filterable = serializers.BooleanField(required=False)
 
 
 class DashboardMetricsCatalogResultSerializer(serializers.Serializer):
@@ -745,11 +992,18 @@ class DashboardMetricsCatalogResultSerializer(serializers.Serializer):
     )
     catalog_revision = serializers.IntegerField(min_value=1, required=False)
     activation_fingerprint = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
-    query_complete = serializers.BooleanField(required=False)
+    query_complete = serializers.BooleanField(
+        required=False,
+        help_text="Whether this page read completed, not whether all source history is indexed.",
+    )
     query_exact = serializers.BooleanField(required=False)
-    query_status = serializers.ChoiceField(choices=["complete"], required=False)
+    # Retain partial for compatibility with older catalog responses.
+    query_status = serializers.ChoiceField(
+        choices=["complete", "partial"], required=False
+    )
     query_provenance = serializers.ChoiceField(
-        choices=["activated_property_catalog"], required=False
+        choices=["activated_property_catalog", "current_property_catalog"],
+        required=False,
     )
 
 
@@ -760,6 +1014,8 @@ class DashboardMetricsCatalogResponseSerializer(serializers.Serializer):
 
 class CommaSeparatedListField(serializers.Field):
     """Query-param helper for explicit comma-separated lists."""
+
+    swagger_empty_input_default = ""
 
     class Meta:
         swagger_schema_fields = {
@@ -810,19 +1066,43 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
         trim_whitespace=True,
     )
     category = serializers.ChoiceField(
-        choices=DASHBOARD_METRIC_TYPES,
+        choices=("", *DASHBOARD_METRIC_TYPES, "metric"),
         required=False,
         allow_blank=True,
         default="",
     )
+    # DRF's metaclass pops declared fields, so Field.context stays intact.
+    context = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=(
+            "sessions",
+            "spans",
+            "traces",
+            "users",
+            "task_sessions",
+            "task_spans",
+            "task_traces",
+            "task",
+            "tasks",
+        ),
+        required=False,
+        help_text=(
+            "Unified cursor catalog context. Native user metrics require explicit "
+            "users; source=users alone does not admit them. Trace fields stay disabled."
+        ),
+    )
+    level = serializers.ChoiceField(
+        choices=DerivedMetricVersion.Level.choices,
+        required=False,
+        help_text="Filter by the active definition's source grain, before projection.",
+    )
     role = serializers.ChoiceField(
-        choices=("metric", "dimension"),
+        choices=("", "metric", "dimension"),
         required=False,
         allow_blank=True,
         default="",
     )
     source = serializers.ChoiceField(
-        choices=PROPERTY_CATALOG_METRIC_SOURCES,
+        choices=("", *PROPERTY_CATALOG_METRIC_SOURCES),
         required=False,
         allow_blank=True,
         default="",
@@ -856,6 +1136,16 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
     def validate(self, attrs):
         cursor = attrs.get("cursor")
         cursor_mode = attrs.get("cursor_mode", False)
+        if not cursor_mode:
+            errors = {
+                field: f"{field} requires cursor_mode=true"
+                for field in ("context", "level")
+                if field in attrs
+            }
+            if attrs.get("category") == "metric":
+                errors["category"] = "category=metric requires cursor_mode=true"
+            if errors:
+                raise serializers.ValidationError(errors)
         if cursor and not cursor_mode:
             raise serializers.ValidationError(
                 {"cursor_mode": "cursor_mode=true is required with cursor"}
@@ -914,16 +1204,16 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
 
 
 class DashboardFilterValuesQuerySerializer(serializers.Serializer):
-    property_id = serializers.CharField(
+    property_id = _ExactAttributeCharField(
         required=False,
         allow_blank=False,
-        max_length=1_024,
+        max_length=MAX_CUSTOM_PROPERTY_ID_BYTES,
         help_text=(
             "Stable namespaced property identity returned by the metrics catalog. "
             "Legacy metric_name/metric_type remain accepted during migration."
         ),
     )
-    metric_name = serializers.CharField(required=False, allow_blank=False)
+    metric_name = _ExactAttributeCharField(required=False, allow_blank=False)
     metric_type = serializers.ChoiceField(
         choices=[
             "system_metric",
@@ -1004,9 +1294,25 @@ class DashboardFilterValuesQuerySerializer(serializers.Serializer):
             supplied_name = attrs.get("metric_name")
             supplied_type = attrs.get("metric_type")
             if supplied_name is not None and supplied_name != decoded["metric_name"]:
-                raise serializers.ValidationError(
-                    {"metric_name": "metric_name does not match property_id"}
-                )
+                # A persisted filter keeps the native column spelling
+                # (``user_id``) beside the one canonical registry identity
+                # (``system_attribute:sessions:user``), and
+                # ``validate_property_filter_binding`` admits exactly that
+                # pair.  The registry owns that alias rule, so ask it before
+                # rejecting: comparing the spellings for equality here refused
+                # a payload the persisted filter, the catalog manifest and the
+                # value picker all treat as one property.  A genuine mismatch
+                # still fails, under this same field.
+                try:
+                    validate_property_metric_binding(
+                        property_id,
+                        metric_name=supplied_name,
+                        metric_type=decoded["metric_type"],
+                    )
+                except ValueError as exc:
+                    raise serializers.ValidationError(
+                        {"metric_name": "metric_name does not match property_id"}
+                    ) from exc
             if supplied_type is not None and supplied_type != decoded["metric_type"]:
                 raise serializers.ValidationError(
                     {"metric_type": "metric_type does not match property_id"}
@@ -1027,6 +1333,9 @@ class DashboardFilterValuesQuerySerializer(serializers.Serializer):
             # native metric family, so downstream adapters must not guess the
             # definition type from UUID lookup order.
             attrs["_property_kind"] = decoded["property_kind"]
+            # Preserve the logical native adapter when the public transport
+            # source is normalized (prompt eval UUIDs are not Observe configs).
+            attrs["_definition_source"] = attrs.get("source", "traces")
         elif not attrs.get("metric_name"):
             raise serializers.ValidationError(
                 {"metric_name": "metric_name or property_id is required"}
@@ -1088,10 +1397,16 @@ class DashboardFilterValueOptionSerializer(serializers.Serializer):
 
 
 class DashboardFilterValuesResultSerializer(serializers.Serializer):
+    query_exact = serializers.BooleanField(required=False)
     values = DashboardFilterValueOptionSerializer(many=True)
-    query_complete = serializers.BooleanField(required=False)
+    query_complete = serializers.BooleanField(
+        required=False,
+        help_text="Whether this page read completed, not whether all source history is indexed.",
+    )
+    # Retain partial for compatibility with older catalog responses. Native
+    # readers still report their actual sampling/degraded status.
     query_status = serializers.ChoiceField(
-        choices=["complete", "sampled", "degraded"],
+        choices=["complete", "sampled", "degraded", "partial"],
         required=False,
     )
     query_error_code = serializers.ChoiceField(
@@ -1124,7 +1439,7 @@ class DashboardFilterValuesResultSerializer(serializers.Serializer):
             choices=["string", "number", "boolean", "array", "map", "json"]
         ),
         required=False,
-        allow_empty=False,
+        allow_empty=True,
     )
     attribute_types_exact = serializers.BooleanField(required=False)
     catalog_epoch = serializers.IntegerField(
@@ -1133,7 +1448,8 @@ class DashboardFilterValuesResultSerializer(serializers.Serializer):
     catalog_revision = serializers.IntegerField(min_value=1, required=False)
     activation_fingerprint = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
     query_provenance = serializers.ChoiceField(
-        choices=["activated_property_catalog"], required=False
+        choices=["activated_property_catalog", "current_property_catalog"],
+        required=False,
     )
 
 

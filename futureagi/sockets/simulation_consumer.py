@@ -1,23 +1,37 @@
 import asyncio
 import json
+import time
+from typing import Any
 from urllib.parse import parse_qs
 
 import redis.asyncio as aioredis
 import structlog
-from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
+
+from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.no_workspace import mark_socket, refuse_marked_socket
+from sockets.org_scope import epoch_updates_group, resolve_socket_organization
+from sockets.saml_guard import SamlSocketGuard
+from sockets.workspace_access import (
+    NOT_FOUND,
+    WorkspaceAccessGate,
+    has_global_workspace_access,
+)
+from tfc.middleware.jwt_auth import AUTH_PROTOCOL
 
 logger = structlog.get_logger(__name__)
 
 
 class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
     """
-    Dedicated WebSocket consumer for simulation grid updates.
+    WebSocket consumer for simulation grid updates and Epoch status updates.
 
-    Frontend connects with test_id query param. The consumer verifies the
-    user's organization, subscribes to the org-scoped Redis pub/sub channel,
-    and forwards messages so the simulation runs grid refreshes in real-time.
+    - Legacy simulation mode: ``?test_id=<uuid>`` subscribes to the org-scoped
+      Redis pub/sub channel for a simulation run.
+    - Epoch mode: ``?scope=epochs[&workspace_id=<uuid>][&fix_run_id=<uuid>]``
+      joins the shared Django Channels ``epoch_updates_{org_id}`` group (no
+      per-socket Redis TCP connection).
     """
 
     def __init__(self, *args, **kwargs):
@@ -25,77 +39,203 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         self._subscriber_task = None
         self._redis = None
         self._pubsub = None
-        self.test_id = None
-        self.organization_id = None
+        self.test_id: str | None = None
+        self.scope_mode: str | None = None
+        self.workspace_id: str | None = None
+        self.fix_run_id: str | None = None
+        self.user = None
+        self.organization_id: str | None = None
+        self.user_group_name: str | None = None
+        self.epoch_group_name: str | None = None
+        self._rejected = False
+        self._guard = SamlSocketGuard(self)
+        self._membership = MembershipSocketGuard(self)
+
+    def _accepted_subprotocol(self) -> str | None:
+        protocols = self.scope.get("subprotocols") or ()
+        return AUTH_PROTOCOL if AUTH_PROTOCOL in protocols else None
+
+    async def _reject(self, code: int) -> None:
+        """Accept solely to deliver ``code`` to the browser without joining groups."""
+        self._rejected = True
+        await self.accept(subprotocol=self._accepted_subprotocol())
+        await self.close(code=code)
 
     async def connect(self):
         user = self.scope.get("user")
         if not user or not user.is_authenticated:
             await self.close(code=4001)
             return
+        if not await self._guard.ensure_live(inbound=True):
+            return
+        self.user = user
 
         # Verify user has an organization (prevents cross-org data leaks)
+        resolved_at = time.monotonic()
         org_id = await self._get_organization_id()
         if org_id is None:
-            await self.close(code=4002)
+            await self._reject(4002)
+            return
+        if await refuse_marked_socket(self):
             return
         self.organization_id = str(org_id)
 
         # Parse query string using parse_qs for proper URL-decoding
         params = parse_qs(self.scope.get("query_string", b"").decode())
         self.test_id = params.get("test_id", [None])[0]
+        self.scope_mode = params.get("scope", [None])[0]
+        self.workspace_id = params.get("workspace_id", [None])[0] or None
+        self.fix_run_id = params.get("fix_run_id", [None])[0] or None
 
-        if not self.test_id:
-            await self.close(code=4003)
+        if not self.test_id and self.scope_mode != "epochs":
+            await self._reject(4003)
             return
 
-        await self.accept()
+        if self.scope_mode == "epochs":
+            if self.workspace_id:
+                access = await WorkspaceAccessGate(
+                    user=user,
+                    workspace_id=self.workspace_id,
+                    auth_scope=self.scope.get("auth_scope"),
+                ).resolve(require_write=False)
+                if not access.ok:
+                    await self._reject(4404 if access.reason == NOT_FOUND else 4403)
+                    return
+                if str(access.org_id) != str(self.organization_id):
+                    await self._reject(4403)
+                    return
+                self._membership.set_workspace(self.workspace_id)
+            elif not await self._has_global_workspace_access():
+                await self._reject(4403)
+                return
+
+        # The per-user group lets membership changes close this socket.
+        self.user_group_name = user_socket_group(user.id)
+        await self.channel_layer.group_add(self.user_group_name, self.channel_name)
+        if self.scope_mode == "epochs":
+            self.epoch_group_name = epoch_updates_group(self.organization_id)
+            await self.channel_layer.group_add(self.epoch_group_name, self.channel_name)
+        self._membership.mark_validated(resolved_at)
+        await self.accept(subprotocol=self._accepted_subprotocol())
         logger.info(
             "simulation_ws_connected",
             test_id=self.test_id,
+            scope=self.scope_mode,
+            workspace_id=self.workspace_id,
             organization_id=self.organization_id,
         )
-        self._subscriber_task = asyncio.create_task(self._subscribe_redis())
+        if self.test_id:
+            self._subscriber_task = asyncio.create_task(self._subscribe_redis())
 
-    @database_sync_to_async
-    def _get_organization_id(self):
+    async def _get_organization_id(self):
         user = self.scope.get("user")
-        if not user:
-            return None
-        try:
-            from accounts.models.organization_membership import OrganizationMembership
+        org_id = await resolve_socket_organization(self.scope, user)
+        await mark_socket(self.scope, user, org_id)
+        return org_id
 
-            membership = (
-                OrganizationMembership.objects.filter(user=user, is_active=True)
-                .select_related("organization")
-                .first()
-            )
-            if membership:
-                return membership.organization.id
-            # Fallback to legacy FK
-            if getattr(user, "organization", None):
-                return user.organization.id
-            return None
+    async def _has_global_workspace_access(self) -> bool:
+        return bool(await has_global_workspace_access(self.user, self.organization_id))
+
+    async def membership_changed(self, event):
+        """Revalidate now; one of this user's memberships has changed."""
+
+        organization_id = event.get("organization_id")
+        if organization_id is not None and organization_id != self.organization_id:
+            return
+        self._guard.expire()
+        if not await self._membership.ensure_member(force=True):
+            if self._membership.closed:
+                await self._stop_subscriber()
+
+    async def receive_json(self, content: Any, **kwargs: Any) -> None:
+        """Answer keepalive pings without dropping idle long-lived Epoch sockets."""
+        if self._rejected:
+            return
+        if isinstance(content, dict) and content.get("type") == "ping":
+            if not await self._guard.ensure_live(inbound=True):
+                return
+            if not await self._membership.ensure_member():
+                return
+            await self.send_json({"type": "pong"})
+
+    async def epoch_update(self, event: dict[str, Any]) -> None:
+        """Forward committed Epoch state/stage updates after live SAML & membership checks."""
+        await self._forward_epoch_event(event)
+
+    async def epoch_queue_changed(self, event: dict[str, Any]) -> None:
+        """Forward coalesced Epoch queue-rank shifts after live SAML & membership checks."""
+        await self._forward_epoch_event(event)
+
+    async def issue_epoch_update(self, event: dict[str, Any]) -> None:
+        """Forward committed issue-to-Epoch updates after live SAML & membership checks."""
+        await self._forward_epoch_event(event)
+
+    async def _forward_epoch_event(self, event: dict[str, Any]) -> None:
+        if self._rejected:
+            return
+        if not await self._guard.ensure_live(inbound=False):
+            return
+        if not await self._membership.ensure_member():
+            return
+        payload = event["payload"]
+        data = payload.get("data") or {}
+        if self.workspace_id:
+            event_ws = data.get("workspace_id")
+            if not event_ws or str(event_ws) != self.workspace_id:
+                return
+        if self.fix_run_id:
+            if payload.get("type") == "epoch_queue_changed":
+                affected = data.get("affected_fix_run_ids") or []
+                if self.fix_run_id not in affected:
+                    return
+            elif data.get("fix_run_id") != self.fix_run_id:
+                return
+        try:
+            await self.send_json(payload)
         except Exception:
-            return None
+            logger.exception("Error forwarding Epoch update to WebSocket")
 
     async def disconnect(self, close_code):
+        self._membership.stop()
+        self._guard.stop()
         logger.info(
             "simulation_ws_disconnected",
             test_id=self.test_id,
+            scope=self.scope_mode,
             close_code=close_code,
         )
-        if self._subscriber_task:
-            self._subscriber_task.cancel()
-            try:
-                await self._subscriber_task
-            except asyncio.CancelledError:
-                pass
-        if self._pubsub:
-            await self._pubsub.unsubscribe()
-            await self._pubsub.close()
-        if self._redis:
-            await self._redis.close()
+        try:
+            if self.channel_layer is not None:
+                if self.user_group_name:
+                    await self.channel_layer.group_discard(
+                        self.user_group_name, self.channel_name
+                    )
+                if self.epoch_group_name:
+                    await self.channel_layer.group_discard(
+                        self.epoch_group_name, self.channel_name
+                    )
+        finally:
+            await self._stop_subscriber()
+            if self._pubsub:
+                await self._pubsub.unsubscribe()
+                await self._pubsub.close()
+            if self._redis:
+                await self._redis.close()
+
+    async def _stop_subscriber(self):
+        """Stop forwarding simulation updates to this socket."""
+
+        task = self._subscriber_task
+        if task is None:
+            return
+        self._subscriber_task = None
+        if task is asyncio.current_task():
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
     async def _subscribe_redis(self):
         channel = f"simulation_updates:{self.organization_id}:{self.test_id}"
@@ -112,6 +252,16 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
 
             async for message in self._pubsub.listen():
                 if message["type"] == "message":
+                    if not await self._guard.ensure_live(inbound=False):
+                        if self._guard.revoked or self._guard.closed:
+                            return
+                        # Deliver nothing until a credential check succeeds.
+                        continue
+                    if not await self._membership.ensure_member():
+                        if self._membership.closed:
+                            return
+                        # Deliver nothing until a membership check succeeds.
+                        continue
                     try:
                         data = json.loads(message["data"])
                         await self.send_json(data)

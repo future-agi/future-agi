@@ -17,13 +17,41 @@ from pathlib import Path
 
 import structlog
 import yaml
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 logger = structlog.get_logger(__name__)
 
 # Bump this when system evals change. Seeder skips if DB is already at this version.
-SYSTEM_EVALS_VERSION = 16
+# 19: dev's voice-agent evals (18) plus this branch's MODEL_SERVING_URL-aware
+# embedding evals (17), so a database seeded at either one re-seeds.
+# 21: conversation-evidence criteria for task, field intake, queries, and hallucination.
+# 23: word_info_preserved counts hits from the alignment, so insertions lower the score.
+# 24: ndcg_at_k no longer counts duplicate retrievals, so it stays within 1.0.
+# 25: matthews_correlation computes multiclass MCC instead of rescaled accuracy.
+# 26: the 24 ndcg_at_k fix landed after 25, so it ships as 26.
+# 29: contains_any / contains_none ignore blank keywords and regex_pii_detection
+# rejects unsupported detect_types instead of silently narrowing the scan.
+# 30: spearman_correlation uses Pearson over midranks and scores constant input as undefined.
+# After 30: link checks ignore prose and require operator-approved public
+# destinations. They need any version above 30; the number is set only here.
+# 32: refresh stored answer_similarity and jaro_winkler_similarity transposition math.
+# 33: mean_average_precision credits each relevant document once, so duplicate
+# retrievals no longer push AP past 1.0.
+# 34: retrieval evals normalize scalar references and hypotheses as single items.
+# 37: install citation_quality on existing catalogs.
+# 38: link checks validate URL format only, without DNS or network requests
+# (shipped on main as version 33 in v1.59.0; renumbered above dev's 37 so
+# installs at 33, 34 or 37 re-seed and pick up every change).
+# 39: BLEU and CodeBLEU score short answers over the available n-gram orders.
+# 40: restore add-one smoothing for answers of four or more tokens.
+# 41: CodeBLEU scores on BLEU alone when the reference has no code keywords;
+#     GLEU pools n-gram matches across orders instead of a geometric mean.
+# 42: mean_average_precision takes an optional k (AP@k); non_llm_context_precision
+#     takes an optional noise_score with response/reference_answer inputs.
+# 43: is_refusal matches whole refusal phrases and normalizes curly quotes.
+# 44: add secret_key_detection and prompt_injection_detection to the catalogue.
+SYSTEM_EVALS_VERSION = 44
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
@@ -31,38 +59,10 @@ SYSTEM_EVALS_VERSION = 16
 _SEED_EVALS_LOCK_KEY = 0x5EED_E7A1
 
 SYSTEM_EVALS_DIR = Path(__file__).resolve().parent.parent.parent / "system_evals"
-CATALOG_YAML = (
-    Path(__file__).resolve().parent.parent.parent.parent
-    / "evaluations"
-    / "catalog"
-    / "system_evals.yaml"
-)
-
-
-def _load_catalog_tags():
-    """Load UI-facing tags from the evaluations catalog YAML.
-
-    Returns a dict mapping eval name → list of tags.
-    """
-    if not CATALOG_YAML.exists():
-        return {}
-    try:
-        with open(CATALOG_YAML) as f:
-            catalog = yaml.safe_load(f) or {}
-        return {
-            name: entry.get("tags", [])
-            for name, entry in catalog.items()
-            if isinstance(entry, dict) and entry.get("tags")
-        }
-    except Exception as e:
-        logger.warning("catalog_tags_load_error", error=str(e))
-        return {}
 
 
 def load_yaml_evals():
     """Load all YAML eval definitions from the system_evals directory."""
-    catalog_tags = _load_catalog_tags()
-
     evals = []
     for subdir in ("function", "agent", "specialty"):
         dirpath = SYSTEM_EVALS_DIR / subdir
@@ -75,10 +75,6 @@ def load_yaml_evals():
                 if data:
                     data["_source_file"] = str(filepath.relative_to(SYSTEM_EVALS_DIR))
                     data["_track"] = subdir
-                    # Merge UI tags from catalog (keyed by eval name)
-                    eval_name = data.get("name") or filepath.stem
-                    if eval_name in catalog_tags:
-                        data["eval_tags"] = catalog_tags[eval_name]
                     evals.append(data)
             except Exception as e:
                 logger.error("yaml_load_error", file=str(filepath), error=str(e))
@@ -97,6 +93,7 @@ def seed_evals(dry_run=False, force=False, verbose=False):
     from django.core.cache import cache
     from django.db import connection
 
+    from model_hub.models.choices import OwnerChoices
     from model_hub.models.evals_metric import EvalTemplate
 
     with transaction.atomic():
@@ -105,27 +102,36 @@ def seed_evals(dry_run=False, force=False, verbose=False):
         with connection.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(%s)", [_SEED_EVALS_LOCK_KEY])
 
-        # Re-check version cache INSIDE the lock — another pod may have
-        # finished seeding while we were waiting for the lock.
-        if not force:
-            cached_version = cache.get("system_evals_version", 0)
-            if cached_version >= SYSTEM_EVALS_VERSION:
-                if verbose:
-                    logger.info("system_evals_up_to_date", version=SYSTEM_EVALS_VERSION)
-                return 0, 0, 0
-
         yaml_evals = load_yaml_evals()
         if not yaml_evals:
             logger.warning("no_yaml_evals_found", dir=str(SYSTEM_EVALS_DIR))
             return 0, 0, 0
 
-        # Build lookup of existing templates by eval_id
-        existing_by_eval_id = {
-            t.eval_id: t
-            for t in EvalTemplate.no_workspace_objects.filter(
-                eval_id__in=[e["eval_id"] for e in yaml_evals]
-            )
-        }
+        eval_ids = {e["eval_id"] for e in yaml_evals}
+        templates = EvalTemplate.no_workspace_objects.using(connection.alias)
+        system_templates = templates.filter(
+            eval_id__in=eval_ids,
+            owner=OwnerChoices.SYSTEM.value,
+            organization__isnull=True,
+            workspace__isnull=True,
+        )
+
+        # The cache can outlive a database restore. Check IDs on the locked
+        # database before skipping; a partial restore can also contain old configs.
+        cached_version = 0 if force else cache.get("system_evals_version", 0)
+        if cached_version >= SYSTEM_EVALS_VERSION:
+            existing_ids = set(system_templates.values_list("eval_id", flat=True))
+            if existing_ids == eval_ids:
+                if verbose:
+                    logger.info("system_evals_up_to_date", version=SYSTEM_EVALS_VERSION)
+                return 0, 0, 0
+            if cached_version > SYSTEM_EVALS_VERSION:
+                raise CommandError(
+                    f"System eval templates are missing at version {cached_version}. "
+                    f"Run the matching seeder (local version: {SYSTEM_EVALS_VERSION})."
+                )
+
+        existing_by_eval_id = {t.eval_id: t for t in system_templates}
 
         created_count = 0
         updated_count = 0
@@ -176,9 +182,7 @@ def seed_evals(dry_run=False, force=False, verbose=False):
             return created_count, updated_count, skipped_count
 
         if to_create:
-            EvalTemplate.no_workspace_objects.bulk_create(
-                to_create, ignore_conflicts=True
-            )
+            templates.bulk_create(to_create, ignore_conflicts=True)
         if to_update:
             update_fields = [
                 "name",
@@ -198,7 +202,7 @@ def seed_evals(dry_run=False, force=False, verbose=False):
                 "allow_copy",
                 "updated_at",
             ]
-            EvalTemplate.no_workspace_objects.bulk_update(to_update, update_fields)
+            system_templates.bulk_update(to_update, update_fields)
 
         # Update version cache
         try:

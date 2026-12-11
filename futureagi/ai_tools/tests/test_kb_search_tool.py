@@ -1,0 +1,312 @@
+"""KB search is limited to knowledge bases the caller's workspace can see.
+
+Retrieval is scoped by the authenticated organization, and the knowledge base
+itself must be visible from the caller's workspace before any chunk is read.
+"""
+
+import sys
+import uuid
+from types import ModuleType, SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import UUID
+
+import pytest
+
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from ai_tools.base import ToolContext
+from ai_tools.tests.conftest import run_tool
+from ai_tools.tools.web import kb_search
+from ai_tools.tools.web.kb_search import KBSearchInput, KBSearchTool
+from model_hub.models.choices import StatusType
+from model_hub.models.develop_dataset import KnowledgeBaseFile
+from tfc.constants.levels import Level
+
+SENTENCE = "The blue heron nests beside the north reservoir every spring."
+
+
+@pytest.fixture
+def embedding_manager(monkeypatch):
+    """Replace the lazy embedding import without loading models or services."""
+    module_name = "agentic_eval.core.embeddings.embedding_manager"
+    module = ModuleType(module_name)
+    manager = MagicMock()
+    module.EmbeddingManager = MagicMock(return_value=manager)
+    monkeypatch.setitem(sys.modules, module_name, module)
+    return manager
+
+
+@pytest.mark.parametrize(
+    "organization_id",
+    ["org-current", UUID("12345678-1234-5678-1234-567812345678")],
+)
+@pytest.mark.parametrize("has_results", [True, False])
+def test_kb_search_scopes_retrieval_by_tool_context_org(
+    embedding_manager, monkeypatch, organization_id, has_results
+):
+    monkeypatch.setattr(kb_search, "kb_visible_to_context", lambda *args: True)
+    context = ToolContext(
+        user=SimpleNamespace(id="user-current"),
+        organization=SimpleNamespace(id=organization_id),
+        workspace=SimpleNamespace(id="workspace-current"),
+    )
+    chunks = (
+        [{"chunk_text": "Relevant content", "score": 0.9, "metadata": {}}]
+        if has_results
+        else []
+    )
+    embedding_manager.retrieve_rag_based_examples.return_value = chunks
+    params = KBSearchInput(query="Find relevant content", kb_id="kb-requested", top_k=3)
+
+    result = KBSearchTool().execute(params, context)
+
+    embedding_manager.retrieve_rag_based_examples.assert_called_once_with(
+        query=params.query,
+        table_name="syn",
+        eval_id=params.kb_id,
+        meta_data_col="chunk_text",
+        input_type="text",
+        top_k=3,
+        threshold=0.25,
+        filter_by={"organization_id": str(organization_id)},
+    )
+    assert not result.is_error
+    assert result.data == {
+        "query": params.query,
+        "kb_id": params.kb_id,
+        "results": chunks,
+    }
+    if has_results:
+        assert "Relevant content" in result.content
+    else:
+        assert "No relevant content found" in result.content
+
+
+def _workspace(tool_context, name):
+    return Workspace.objects.create(
+        name=name,
+        organization=tool_context.organization,
+        is_default=False,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+
+
+def _member_context(tool_context, workspace):
+    """A non-admin organization member who belongs only to ``workspace``."""
+    organization = tool_context.organization
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="pass123",
+        name="Member",
+        organization=organization,
+        organization_role="Member",
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member,
+        organization=organization,
+        defaults={"role": "Member", "level": Level.MEMBER, "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=member,
+        workspace=workspace,
+        defaults={
+            "role": "workspace_member",
+            "level": Level.WORKSPACE_MEMBER,
+            "is_active": True,
+            "organization_membership": org_membership,
+        },
+    )
+    return ToolContext(user=member, organization=organization, workspace=workspace)
+
+
+@pytest.fixture
+def indexed_kb(tool_context, embedding_manager):
+    """A one-sentence knowledge base in workspace B, plus callers for A and B.
+
+    The vector store has no workspace column, so the mock returns the chunk
+    for any query in the organization. Only the tool can tell the callers apart.
+    """
+    workspace_a = _workspace(tool_context, "Workspace A")
+    workspace_b = _workspace(tool_context, "Workspace B")
+    kb = KnowledgeBaseFile.objects.create(
+        name="Reservoir Notes",
+        organization=tool_context.organization,
+        workspace=workspace_b,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+    embedding_manager.retrieve_rag_based_examples.return_value = [
+        {
+            "chunk_text": SENTENCE,
+            "score": 0.99,
+            "metadata": {"file_id": "reservoir-notes-file", "chunk_id": "chunk-0"},
+        }
+    ]
+    return SimpleNamespace(
+        kb=kb,
+        member_a=_member_context(tool_context, workspace_a),
+        member_b=_member_context(tool_context, workspace_b),
+    )
+
+
+def _search(kb, context):
+    return run_tool(
+        "search_knowledge_base",
+        {"query": SENTENCE, "kb_id": str(kb.id)},
+        context,
+    )
+
+
+def test_member_of_another_workspace_gets_not_found(indexed_kb, embedding_manager):
+    result = _search(indexed_kb.kb, indexed_kb.member_a)
+
+    assert result.is_error
+    assert result.error_code == "NOT_FOUND"
+    assert result.data is None
+    assert SENTENCE not in result.content
+    assert "Reservoir Notes" not in result.content
+    assert "reservoir-notes-file" not in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def test_member_of_the_kb_workspace_gets_the_document(indexed_kb, embedding_manager):
+    result = _search(indexed_kb.kb, indexed_kb.member_b)
+
+    assert not result.is_error, result.content
+    assert SENTENCE in result.content
+    assert [row["chunk_text"] for row in result.data["results"]] == [SENTENCE]
+    embedding_manager.retrieve_rag_based_examples.assert_called_once()
+    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
+    organization_id = str(indexed_kb.member_b.organization_id)
+    assert kwargs["eval_id"] == str(indexed_kb.kb.id)
+    assert kwargs["filter_by"] == {"organization_id": organization_id}
+
+
+def test_same_kb_and_query_differ_only_by_caller_workspace(
+    indexed_kb, embedding_manager
+):
+    denied = _search(indexed_kb.kb, indexed_kb.member_a)
+    allowed = _search(indexed_kb.kb, indexed_kb.member_b)
+
+    assert denied.error_code == "NOT_FOUND"
+    assert SENTENCE not in denied.content
+    assert not allowed.is_error, allowed.content
+    assert SENTENCE in allowed.content
+    assert embedding_manager.retrieve_rag_based_examples.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "kb_id",
+    ["not-a-uuid", "87654321-4321-8765-4321-876543218765"],
+    ids=["malformed", "unknown"],
+)
+def test_unknown_kb_id_gets_not_found(tool_context, embedding_manager, kb_id):
+    result = run_tool(
+        "search_knowledge_base",
+        {"query": SENTENCE, "kb_id": kb_id},
+        tool_context,
+    )
+
+    assert result.is_error
+    assert result.error_code == "NOT_FOUND"
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+@pytest.fixture
+def other_organization_kbs(tool_context, embedding_manager):
+    """Two knowledge bases owned by a second organization.
+
+    One has no workspace and one is in that organization's default workspace.
+    The mock returns the chunk for any id, so only the tool decides access.
+    """
+    other_organization = Organization.objects.create(name="Other Organization")
+    other_default = Workspace.objects.create(
+        name="Other Default",
+        organization=other_organization,
+        is_default=True,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    no_workspace = KnowledgeBaseFile.objects.create(
+        name="Other Notes",
+        organization=other_organization,
+        workspace=None,
+        status=StatusType.COMPLETED.value,
+        created_by="Other User",
+    )
+    default_workspace = KnowledgeBaseFile.objects.create(
+        name="Other Default Notes",
+        organization=other_organization,
+        workspace=other_default,
+        status=StatusType.COMPLETED.value,
+        created_by="Other User",
+    )
+    no_workspace.refresh_from_db()
+    assert no_workspace.workspace_id is None
+    assert no_workspace.organization_id == other_organization.id
+    embedding_manager.retrieve_rag_based_examples.return_value = [
+        {"chunk_text": SENTENCE, "score": 0.99, "metadata": {}}
+    ]
+    return SimpleNamespace(
+        no_workspace=no_workspace,
+        default_workspace=default_workspace,
+    )
+
+
+def _no_workspace_context(tool_context):
+    return ToolContext(
+        user=tool_context.user,
+        organization=tool_context.organization,
+        workspace=None,
+    )
+
+
+@pytest.mark.parametrize("kb_name", ["no_workspace", "default_workspace"])
+def test_default_workspace_caller_gets_not_found_for_other_organization_kb(
+    tool_context, other_organization_kbs, embedding_manager, kb_name
+):
+    assert tool_context.workspace.is_default
+    kb = getattr(other_organization_kbs, kb_name)
+
+    result = _search(kb, tool_context)
+
+    assert result.is_error
+    assert result.error_code == "NOT_FOUND"
+    assert result.data is None
+    assert SENTENCE not in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def test_context_without_workspace_sees_own_organization_kb(
+    indexed_kb, tool_context, embedding_manager
+):
+    context = _no_workspace_context(tool_context)
+
+    result = _search(indexed_kb.kb, context)
+
+    assert not result.is_error, result.content
+    assert SENTENCE in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_called_once()
+    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
+    organization_id = str(tool_context.organization_id)
+    assert kwargs["eval_id"] == str(indexed_kb.kb.id)
+    assert kwargs["filter_by"] == {"organization_id": organization_id}
+
+
+@pytest.mark.parametrize("kb_name", ["no_workspace", "default_workspace"])
+def test_context_without_workspace_gets_not_found_for_other_organization_kb(
+    tool_context, other_organization_kbs, embedding_manager, kb_name
+):
+    context = _no_workspace_context(tool_context)
+    kb = getattr(other_organization_kbs, kb_name)
+
+    result = _search(kb, context)
+
+    assert result.is_error
+    assert result.error_code == "NOT_FOUND"
+    assert result.data is None
+    assert SENTENCE not in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()

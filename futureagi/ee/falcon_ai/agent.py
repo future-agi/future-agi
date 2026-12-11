@@ -3,6 +3,8 @@ import json
 import re
 import traceback
 import uuid
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
@@ -11,9 +13,14 @@ from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
-from ee.falcon_ai.modes import detect_mode, filter_tools_for_message, load_tools_for_mode
-from ee.licensing.activation_client import ManagedServiceError
+from ee.falcon_ai.modes import (
+    detect_mode,
+    filter_tools_for_message,
+    load_tools_for_mode,
+)
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.user_content import join_user_content
+from ee.licensing.activation_client import ManagedServiceError
 from tfc.middleware.workspace_context import workspace_context
 
 logger = structlog.get_logger(__name__)
@@ -21,15 +28,24 @@ logger = structlog.get_logger(__name__)
 SELF_CORRECTION_THRESHOLD = 3  # inject hint after this many consecutive errors
 REPETITION_THRESHOLD = 3  # warn if same tool called this many times
 
-_UUID_IN_BACKTICKS = re.compile(
-    r"`([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`"
-)
+_UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+_UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
+_JSON_ID_FIELD = re.compile(rf'"id"\s*:\s*"{_UUID}"')
 
 
 def _extract_primary_entity_id(result_text: str) -> str | None:
     if not result_text:
         return None
-    match = _UUID_IN_BACKTICKS.search(result_text)
+    if result_text.lstrip().startswith("{"):
+        try:
+            payload = json.loads(result_text)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            top_level = payload.get("id")
+            if isinstance(top_level, str) and re.fullmatch(_UUID, top_level):
+                return top_level
+    match = _JSON_ID_FIELD.search(result_text) or _UUID_IN_BACKTICKS.search(result_text)
     return match.group(1) if match else None
 
 
@@ -40,9 +56,21 @@ class AgentLoop:
     # Token budget per turn — warn model when approaching this
     MAX_TURN_TOKENS = 500000
 
-    def __init__(self, tool_context: ToolContext, conversation):
+    def __init__(
+        self,
+        tool_context: ToolContext,
+        conversation,
+        workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
+    ):
         self.tool_context = tool_context
         self.conversation = conversation
+        # Chat sockets pass their workspace gate. It runs before every tool
+        # call, so a turn admitted before its workspace was deleted, or before
+        # access ended, cannot start a tool there afterwards.
+        self.workspace_check = workspace_check
+        # Set once the check refuses a tool call: the reply ends there, with no
+        # further model call.
+        self.workspace_ended = False
         self.llm_client = FalconLLMClient()
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
@@ -54,35 +82,26 @@ class AgentLoop:
         self._budget_warned = False
         # Partial state — accessible after cancellation for saving
         self.partial_content = ""
+        self.model_used = ""
+        # Text of the last turn alone; ``partial_content`` joins all turns.
+        self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
 
     @staticmethod
-    def _apply_precontent_to_last_user_message(messages, precontent_blocks, file_images):
+    def _apply_precontent_to_last_user_message(
+        messages, precontent_blocks, file_images
+    ):
         """Attach precontent and case media to the last user message; text-only stays a string so per-message truncation still applies."""
         if not (file_images or precontent_blocks):
             return
-        text_only = bool(precontent_blocks) and all(
-            isinstance(b, dict)
-            and b.get("type") == "text"
-            and isinstance(b.get("text"), str)
-            for b in (precontent_blocks or [])
-        )
         for i in range(len(messages) - 1, -1, -1):
             msg = messages[i]
             if msg.get("role") != "user" or not isinstance(msg.get("content"), str):
                 continue
-            if not file_images and text_only:
-                gt_text = "\n\n".join(b["text"] for b in precontent_blocks)
-                msg["content"] = gt_text + "\n\n" + msg["content"]
-            else:
-                parts: list = []
-                if precontent_blocks:
-                    parts.extend(precontent_blocks)
-                parts.append({"type": "text", "text": msg["content"]})
-                if file_images:
-                    parts.extend(file_images)
-                msg["content"] = parts
+            msg["content"] = join_user_content(
+                msg["content"], precontent_blocks, file_images
+            )
             return
 
     def _tools_as_openai_format(self):
@@ -112,13 +131,23 @@ class AgentLoop:
 
     @database_sync_to_async
     def _load_memories(self):
-        """Load workspace memories for the prompt builder."""
+        """Load workspace memories for the prompt builder.
+
+        Memories belong to one workspace. None are loaded without a workspace
+        or when the user cannot access it.
+        """
         from ee.falcon_ai.models import FalconMemory
 
+        user = self.tool_context.user
+        workspace = self.tool_context.workspace
         try:
-            memories = FalconMemory.objects.filter(
+            if user is None or workspace is None:
+                return []
+            if not user.can_access_workspace(workspace):
+                return []
+            memories = FalconMemory.no_workspace_objects.filter(
                 organization=self.tool_context.organization,
-                workspace=self.tool_context.workspace,
+                workspace=workspace,
             ).values("key", "value")[:20]
             return list(memories)
         except Exception:
@@ -154,18 +183,29 @@ class AgentLoop:
         skill=None,
         system_prompt_override=None,
         tools_override=None,
+        raise_on_stream_error: bool = False,
+        one_time_callback=None,
+        pending_updates=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
+            one_time_callback: If provided, receives a tool's ``one_time_display``
+                as a ``tool_call_result`` event for the live client only. That
+                text is never added to model input, ``send_callback`` events or
+                the returned tool call log. Without it the text is dropped.
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
-            tools_override: If provided, replaces the mode-detected tools list.
-                Used by AgentEvaluator to restrict available tools.
+            raise_on_stream_error: Evaluation callers propagate failures instead of
+                returning partial content. Chat keeps its error callback behavior.
+            tools_override: If provided, only these tools may run. An empty list
+                permits no tool calls.
         """
 
-        # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
-        # first turn, hand off to the dedicated cluster-analysis agent: it streams
+        self.tool_context.require_foreground_execution()
+
+        # 0. Cluster-RCA delegation. Without a tool override, the cluster-rca skill
+        # hands the first turn to the dedicated cluster-analysis agent: it streams
         # its own investigation over this socket and caches the synthesis. Falcon
         # answers the follow-up turns (which arrive without the skill) against that
         # synthesis. Falls through to the normal loop if no cluster is in context.
@@ -176,7 +216,8 @@ class AgentLoop:
             m.get("role") == "assistant" for m in (history_messages or [])
         )
         if (
-            skill is not None
+            tools_override is None
+            and skill is not None
             and getattr(skill, "slug", None) == "cluster-rca"
             and _is_first_turn
         ):
@@ -187,16 +228,19 @@ class AgentLoop:
                 context_info=context_info,
                 user_message=user_message,
                 send_callback=send_callback,
+                workspace_check=self.workspace_check,
             )
             if rca_result is not None:
+                if rca_result.get("workspace_unavailable") is True:
+                    self.workspace_ended = True
                 return rca_result
 
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
         if tools_override is not None:
-            self.tools = tools_override
+            self.tools = list(tools_override)
         else:
-            self.tools = load_tools_for_mode(self.mode)
+            self.tools = load_tools_for_mode(self.mode, active_skill=skill)
 
         # 1b. Load external MCP connector tools (skip when tools are overridden)
         if tools_override is None:
@@ -248,7 +292,7 @@ class AgentLoop:
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
-                else "Default"
+                else None
             )
             user_email = self.tool_context.user.email
 
@@ -277,10 +321,14 @@ class AgentLoop:
             )
 
         # 3. Context compaction — multi-tier: light strip or full LLM summarization
-        self.conversation, history_messages = (
-            await self.context_manager.compact_if_needed(
-                self.conversation, history_messages, self.llm_client
-            )
+        (
+            self.conversation,
+            history_messages,
+        ) = await self.context_manager.compact_if_needed(
+            self.conversation,
+            history_messages,
+            self.llm_client,
+            pending_updates=pending_updates,
         )
 
         # 4. Build messages with context management
@@ -292,7 +340,9 @@ class AgentLoop:
         )
 
         self._apply_precontent_to_last_user_message(
-            messages, precontent_blocks, file_images,
+            messages,
+            precontent_blocks,
+            file_images,
         )
 
         # No mid-conversation system messages — causes 400 errors with Anthropic API.
@@ -304,10 +354,10 @@ class AgentLoop:
         full_content = ""
         all_tool_calls_log = []
         completion_card = None
-        model_used = ""
         tool_call_counter = 0
         consecutive_errors = 0
 
+        finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
             # Force wrap-up when approaching the limit
             # Token-budget-based warning — more natural than iteration count
@@ -351,6 +401,7 @@ class AgentLoop:
             # Stream LLM response with retry
             tool_calls_accumulator = {}
             current_content = ""
+            self.final_turn_content = ""
             finish_reason = None
 
             # Debug: log message structure for eval debugging
@@ -376,6 +427,7 @@ class AgentLoop:
                 async for chunk in self.llm_client.stream_with_retry(
                     messages, openai_tools if openai_tools else None
                 ):
+                    self.model_used = chunk.get("model") or self.model_used
                     choices = chunk.get("choices", [])
                     if not choices:
                         # Track token usage from chunk
@@ -388,7 +440,6 @@ class AgentLoop:
                         continue
                     delta = choices[0].get("delta", {})
                     finish_reason = choices[0].get("finish_reason")
-                    model_used = chunk.get("model", model_used)
 
                     # Track usage if present in chunk
                     usage = chunk.get("usage")
@@ -440,6 +491,8 @@ class AgentLoop:
             except ManagedServiceError:
                 raise
             except Exception as e:
+                if raise_on_stream_error:
+                    raise
                 error_detail = str(e)
                 # Extract response body from httpx errors for debugging
                 if hasattr(e, "response") and e.response is not None:
@@ -465,6 +518,7 @@ class AgentLoop:
 
             full_content += current_content
             self.partial_content = full_content
+            self.final_turn_content = current_content
             self.partial_tool_calls = all_tool_calls_log
 
             # If LLM returned nothing (no text and no tool calls), break to prevent empty iterations
@@ -507,7 +561,9 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                tool = tool_registry.get(tool_name)
+                # With an override, both active and deferred tools come from
+                # the caller. Only ordinary runs consult the shared registry.
+                tool = tool_registry.get(tool_name) if tools_override is None else None
                 # Fall back to agent's own tool list (for MCP tools not in registry)
                 if not tool:
                     tool = next((t for t in self.tools if t.name == tool_name), None)
@@ -559,6 +615,10 @@ class AgentLoop:
             # Execute all tool calls in parallel
             async def _run_tool(exec_info):
                 if exec_info["tool"]:
+                    refusal = await self._workspace_refusal()
+                    if refusal is not None:
+                        self.workspace_ended = True
+                        return refusal.content, True
                     try:
                         tool = exec_info["tool"]
                         # MCP tools: use async path directly (no thread pool blocking)
@@ -586,10 +646,19 @@ class AgentLoop:
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
                             True,
                         )
+                    exec_info["one_time_display"] = getattr(
+                        result, "one_time_display", None
+                    )
                     return (
                         result.content if result else "No result",
                         result.is_error if result else True,
                     )
+                elif tools_override is not None:
+                    name = exec_info["tool_name"]
+                    refusal = ToolResult.permission_denied(
+                        f"Tool '{name}' is not enabled for this run."
+                    )
+                    return refusal.content, refusal.is_error
                 else:
                     # Suggest similar tools to help the model self-correct
                     suggestions = self._find_similar_tools(exec_info["tool_name"])
@@ -642,6 +711,33 @@ class AgentLoop:
                     }
                 )
 
+                # One-time text (e.g. a new credential) replaces the result
+                # shown for this call on the live client only. It never joins
+                # the model messages, the replayable events or the saved log.
+                # Not sent once the workspace check refused a call in this
+                # batch: access had ended before the batch's results went out.
+                one_time_display = exec_info.get("one_time_display")
+                if (
+                    one_time_display
+                    and not is_error
+                    and one_time_callback
+                    and not self.workspace_ended
+                ):
+                    await one_time_callback(
+                        {
+                            "type": "tool_call_result",
+                            "data": {
+                                "message_id": assistant_message_id,
+                                "call_id": exec_info["call_id"],
+                                "tool_name": exec_info["tool_name"],
+                                "status": "completed",
+                                "result_summary": result_summary,
+                                "result_full": one_time_display,
+                                "step": exec_info["step"],
+                            },
+                        }
+                    )
+
                 all_tool_calls_log.append(
                     {
                         "call_id": exec_info["call_id"],
@@ -693,6 +789,16 @@ class AgentLoop:
                         exec_info["tool_name"], result_text
                     )
 
+            # A refused tool call means the workspace can no longer be used:
+            # the reply ends with the refusal, before any further model call.
+            if self.workspace_ended:
+                logger.info(
+                    "falcon_reply_ended_workspace_unavailable",
+                    conversation_id=str(self.conversation.id),
+                    iteration=iteration + 1,
+                )
+                break
+
             # Self-correction: track consecutive errors
             if iteration_errors == len(tool_executions):
                 consecutive_errors += 1
@@ -721,7 +827,7 @@ class AgentLoop:
                                 "Do NOT call the same tool with the same approach again.\n\n"
                                 f"Available tools you can use: {available_tools}\n\n"
                                 "Common tools: list_datasets, list_eval_templates, whoami, "
-                                "list_projects, search_traces, get_cost_breakdown, "
+                                "list_projects, search_traces, get_usage_overview, "
                                 "list_experiments, list_prompt_templates.\n\n"
                                 "If you cannot complete the task, explain what went wrong "
                                 "and ask the user for help."
@@ -771,10 +877,16 @@ class AgentLoop:
                 }
             )
 
-        # Auto-generate title for new conversations
-        title = await self._maybe_generate_title(
-            user_message, full_content, send_callback
-        )
+        # Auto-generate title for new conversations. A title is a model call,
+        # so none once the workspace check has ended the reply.
+        title = None
+        if not self.workspace_ended:
+            title = await self._maybe_generate_title(
+                user_message,
+                full_content,
+                send_callback,
+                pending_updates=pending_updates,
+            )
 
         # Return data for saving
         return {
@@ -782,15 +894,16 @@ class AgentLoop:
             "content": full_content,
             "tool_calls": all_tool_calls_log,
             "completion_card": completion_card,
-            "model_used": model_used,
+            "model_used": self.model_used,
             "mode": self.mode,
             "input_tokens": self.total_input_tokens,
             "output_tokens": self.total_output_tokens,
             "title": title,
+            "finish_reason": finish_reason,
         }
 
     async def _maybe_generate_title(
-        self, user_message, assistant_response, send_callback
+        self, user_message, assistant_response, send_callback, *, pending_updates=None
     ):
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
@@ -828,6 +941,9 @@ class AgentLoop:
 
             title = "".join(title_parts).strip().strip('"').strip("'")[:100]
             if title:
+                if pending_updates is not None:
+                    pending_updates["title"] = title
+                    return title
                 await self._save_conversation_title(title)
                 await send_callback(
                     {
@@ -903,6 +1019,30 @@ class AgentLoop:
 
         return text[:150] if text else "Done"
 
+    async def _workspace_refusal(self) -> ToolResult | None:
+        """The refusal for a tool call when the workspace can no longer be used.
+
+        A failed lookup refuses the tool without exposing the lookup error.
+        """
+        if self.workspace_check is None:
+            return None
+        workspace_id = (
+            str(self.tool_context.workspace.id) if self.tool_context.workspace else None
+        )
+        try:
+            allowed = await self.workspace_check()
+        except Exception:
+            logger.exception("falcon_workspace_check_failed", workspace_id=workspace_id)
+            allowed = False
+        if allowed:
+            return None
+        logger.info(
+            "falcon_tool_refused_workspace_unavailable", workspace_id=workspace_id
+        )
+        return ToolResult.error(
+            "Access denied to this workspace", error_code="PERMISSION_DENIED"
+        )
+
     @database_sync_to_async
     def _execute_tool(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
@@ -955,10 +1095,10 @@ class AgentLoop:
     def _build_completion_card(self, tool_name, result_text):
         """Build a completion card for create actions.
 
-        If `result_text` contains a UUID in backticks (the convention used by
-        all create_* tools — see key_value_block output in ai_tools/tools/**),
-        the first one is treated as the primary entity id and used to deep-link
-        to the detail page. Otherwise we fall back to `path_prefix` (list page).
+        Catalog tools return API JSON, so the primary entity id is the first
+        ``"id": "<uuid>"`` field; native tools render ids in backticks. Either
+        is used to deep-link to the detail page. Otherwise we fall back to
+        `path_prefix` (list page).
         """
         action_map = {
             "create_dataset": {
@@ -967,26 +1107,13 @@ class AgentLoop:
                 "path_prefix": "/dashboard/develop/",
                 "detail_path": "/dashboard/develop/{id}",
             },
-            "create_dataset_from_file": {
-                "title": "Dataset created",
-                "action_label": "Go to dataset",
+            "create_dataset_column": {
+                "title": "Column added",
+                "action_label": "Go to datasets",
                 "path_prefix": "/dashboard/develop/",
-                "detail_path": "/dashboard/develop/{id}",
-            },
-            "create_dataset_from_huggingface": {
-                "title": "Dataset created",
-                "action_label": "Go to dataset",
-                "path_prefix": "/dashboard/develop/",
-                "detail_path": "/dashboard/develop/{id}",
             },
             "create_eval_template": {
                 "title": "Evaluation template created",
-                "action_label": "Go to evaluation",
-                "path_prefix": "/dashboard/evaluations/",
-                "detail_path": "/dashboard/evaluations/{id}",
-            },
-            "create_composite_eval": {
-                "title": "Composite evaluation created",
                 "action_label": "Go to evaluation",
                 "path_prefix": "/dashboard/evaluations/",
                 "detail_path": "/dashboard/evaluations/{id}",
@@ -996,17 +1123,6 @@ class AgentLoop:
                 "action_label": "Go to task",
                 "path_prefix": "/dashboard/tasks/",
                 "detail_path": "/dashboard/tasks/{id}",
-            },
-            "create_custom_eval_config": {
-                "title": "Custom eval created",
-                "action_label": "Go to observe",
-                "path_prefix": "/dashboard/observe/",
-            },
-            "create_project": {
-                "title": "Project created",
-                "action_label": "Go to project",
-                "path_prefix": "/dashboard/observe/",
-                "detail_path": "/dashboard/observe/{id}",
             },
             "create_experiment": {
                 "title": "Experiment created",
@@ -1020,101 +1136,55 @@ class AgentLoop:
                 "path_prefix": "/dashboard/workbench/",
                 "detail_path": "/dashboard/workbench/create/{id}",
             },
-            "create_prompt_version": {
-                "title": "Prompt version created",
-                "action_label": "Go to prompts",
-                "path_prefix": "/dashboard/workbench/",
-            },
-            "create_prompt_simulation": {
-                "title": "Prompt simulation created",
-                "action_label": "Go to prompts",
-                "path_prefix": "/dashboard/workbench/",
-            },
             "create_optimization_run": {
                 "title": "Optimization run created",
                 "action_label": "Go to prompts",
                 "path_prefix": "/dashboard/workbench/",
             },
-            "create_scenario": {
-                "title": "Scenario created",
-                "action_label": "Go to scenario",
-                "path_prefix": "/dashboard/simulate/scenarios/",
-                "detail_path": "/dashboard/simulate/scenarios/{id}",
-            },
-            "create_persona": {
-                "title": "Persona created",
-                "action_label": "Go to personas",
-                "path_prefix": "/dashboard/simulate/personas/",
-            },
-            "create_agent_definition": {
+            "create_agent": {
                 "title": "Agent definition created",
                 "action_label": "Go to agent definition",
                 "path_prefix": "/dashboard/simulate/agent-definitions/",
                 "detail_path": "/dashboard/simulate/agent-definitions/{id}",
             },
-            "create_agent_version": {
+            "create_environment_build": {
+                "title": "Environment build started",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
+            },
+            "create_environment_agent_version": {
                 "title": "Agent version created",
-                "action_label": "Go to agent",
-                "path_prefix": "/dashboard/agents/",
-                "detail_path": "/dashboard/agents/playground/{id}",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
-            "create_simulator_agent": {
-                "title": "Simulator agent created",
-                "action_label": "Go to agent definitions",
-                "path_prefix": "/dashboard/simulate/agent-definitions/",
+            # Dashboards are routed at /dashboard/dashboards/:dashboardId, a
+            # sibling of observe rather than a child of it (see
+            # frontend/src/routes/sections/dashboard.jsx).
+            "create_dashboard": {
+                "title": "Dashboard created",
+                "action_label": "Go to dashboard",
+                "path_prefix": "/dashboard/dashboards/",
+                "detail_path": "/dashboard/dashboards/{id}",
             },
-            "create_run_test": {
-                "title": "Run test created",
-                "action_label": "Go to test",
-                "path_prefix": "/dashboard/simulate/test/",
-                "detail_path": "/dashboard/simulate/test/{id}",
-            },
-            "create_simulate_eval_config": {
-                "title": "Simulate eval config created",
-                "action_label": "Go to tests",
-                "path_prefix": "/dashboard/simulate/test/",
-            },
-            "create_annotation_label": {
-                "title": "Annotation label created",
-                "action_label": "Go to labels",
-                "path_prefix": "/dashboard/annotations/labels/",
-            },
-            "create_annotation_queue": {
-                "title": "Annotation queue created",
-                "action_label": "Go to queue",
-                "path_prefix": "/dashboard/annotations/queues/",
-                "detail_path": "/dashboard/annotations/queues/{id}",
-            },
-            "create_annotation": {
-                "title": "Annotation created",
-                "action_label": "Go to annotations",
-                "path_prefix": "/dashboard/annotations/",
-            },
-            "create_trace_annotation": {
-                "title": "Trace annotation created",
-                "action_label": "Go to observe",
+            "create_dashboard_widget": {
+                "title": "Widget added",
+                "action_label": "Go to dashboards",
                 "path_prefix": "/dashboard/observe/",
             },
-            "create_score": {
-                "title": "Score created",
-                "action_label": "Go to observe",
-                "path_prefix": "/dashboard/observe/",
-            },
-            "create_alert_monitor": {
-                "title": "Alert created",
-                "action_label": "Go to alerts",
-                "path_prefix": "/dashboard/alerts/",
+            "create_error_feed_alert_rule": {
+                "title": "Error Feed alert created",
+                "action_label": "Go to Error Feed alerts",
+                "path_prefix": "/dashboard/error-feed/alerts",
             },
             "create_api_key": {
                 "title": "API key created",
                 "action_label": "Go to keys",
                 "path_prefix": "/dashboard/keys/",
             },
-            "create_knowledge_base": {
-                "title": "Knowledge base created",
-                "action_label": "Go to knowledge base",
-                "path_prefix": "/dashboard/knowledge/",
-                "detail_path": "/dashboard/knowledge/{id}",
+            "create_workspace": {
+                "title": "Workspace created",
+                "action_label": "Go to settings",
+                "path_prefix": "/dashboard/settings/",
             },
         }
         card_info = action_map.get(

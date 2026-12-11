@@ -1,34 +1,133 @@
 package pricing
 
-import "context"
+import (
+	"context"
+	"regexp"
+	"strings"
+	"sync/atomic"
 
-// Pricer chains the two token-based pricing sources with Django's exact
-// precedence (otel.py:calculate_cost_from_tokens): litellm table by exact
-// model key, else per-org CustomAIModel. User-provided cost attributes are
-// handled UPSTREAM in adapter.DeriveHotKeys — by the time a caller asks a
-// Pricer, the span had no cost attributes.
+	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+)
+
+// Only the separator within Claude's major.minor version is interchangeable.
+// Keep provider paths, Bedrock namespaces and release suffixes intact.
+var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku|fable|mythos)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$`)
+
+// dashedClaudeVersion is the reverse, for a key the catalogue lists only with
+// the dot. A one- or two-digit minor keeps a dated release
+// ("claude-sonnet-4-20250514") from reading as a version.
+var dashedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku|fable|mythos)-)?[0-9]+)-([0-9]{1,2}(?:[-.:@][^/]*)?)$`)
+
+// claudeAlias is model with the other separator in its Claude major.minor
+// version, or "" when model names none. fromDotted reports that the alias is
+// the dashed spelling of a dotted name.
+func claudeAlias(model string) (alias string, fromDotted bool) {
+	if !strings.Contains(model, "claude-") {
+		return "", false
+	}
+	if alias = dottedClaudeVersion.ReplaceAllString(model, "${1}-${2}"); alias != model {
+		return alias, true
+	}
+	if alias = dashedClaudeVersion.ReplaceAllString(model, "${1}.${2}"); alias != model {
+		return alias, false
+	}
+	return "", false
+}
+
+// Pricer tries the org's exact price, exact catalog keys (including the router
+// slug for OpenRouter traffic), then provider-checked and Claude aliases.
+// User-provided cost attributes, including a sender's billed cost
+// (gen_ai.usage.*_cost), are handled UPSTREAM in adapter.DeriveHotKeys — by
+// the time a caller asks a Pricer, the span had no cost attributes.
 type Pricer struct {
-	table  *Table
-	custom *CustomPricing // nil when the collector runs without PG
+	table  atomic.Pointer[Table] // swapped whole by SetTable when a synced catalogue arrives
+	custom *CustomPricing        // nil when the collector runs without PG
 }
 
 func New(table *Table, custom *CustomPricing) *Pricer {
-	return &Pricer{table: table, custom: custom}
+	p := &Pricer{custom: custom}
+	p.table.Store(table)
+	return p
 }
+
+// SetTable swaps the price table. In-flight calls finish on the old one.
+func (p *Pricer) SetTable(t *Table) { p.table.Store(t) }
 
 // TokenCost returns (cost, true) when priceable. Gate mirrors Django:
 // `if model and (prompt_tokens > 0 or completion_tokens > 0)`.
 func (p *Pricer) TokenCost(
-	ctx context.Context, orgID, model string, promptTokens, completionTokens int32,
+	ctx context.Context, orgID, model string, promptTokens, completionTokens int32, projectID string,
+) (float64, bool) {
+	return p.tokenCost(ctx, orgID, model, promptTokens, completionTokens, false, projectID)
+}
+
+// OpenRouterTokenCost is TokenCost for a span that came through OpenRouter,
+// whose model is an OpenRouter slug ("anthropic/claude-haiku-4.5"). After the
+// org's own price and the exact table key miss, OpenRouter's rate for the
+// slug (the table's "openrouter/<slug>" entry) is tried before direct-provider
+// fallbacks.
+func (p *Pricer) OpenRouterTokenCost(
+	ctx context.Context, orgID, model string, promptTokens, completionTokens int32, projectID string,
+) (float64, bool) {
+	return p.tokenCost(ctx, orgID, model, promptTokens, completionTokens, true, projectID)
+}
+
+func (p *Pricer) tokenCost(
+	ctx context.Context, orgID, model string, promptTokens, completionTokens int32, viaOpenRouter bool, projectID string,
 ) (float64, bool) {
 	if model == "" || (promptTokens <= 0 && completionTokens <= 0) {
 		return 0, false
 	}
-	if c, ok := p.table.Cost(model, promptTokens, completionTokens); ok {
+	table := p.table.Load()
+	alias, fromDotted := claudeAlias(model)
+	if p.custom != nil && orgID != "" {
+		// Read only the authenticated workspace's view of the org's prices;
+		// without one, the catalogue prices the span.
+		workspaceID := ""
+		if resolved := auth.FromContext(ctx); resolved != nil {
+			workspaceID = resolved.WorkspaceID
+		}
+		// Use the resolved project, not the sender's project_type hint. Unknown
+		// and non-Observe projects keep their existing custom estimate, except
+		// where the price overrides a catalogue key for the name: that is
+		// configured per million too.
+		types, _ := ctx.Value(projectTypesKey{}).(map[string]string)
+		_, catalogued := table.Cost(model, promptTokens, completionTokens)
+		if !catalogued && fromDotted {
+			_, catalogued = table.Cost(alias, promptTokens, completionTokens)
+		}
+		perMillion := catalogued || types[projectID] == auth.ProjectTypeObserve
+		// An org's own price for the exact name beats the prefix fallbacks.
+		if c, ok := p.custom.Cost(ctx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion); ok {
+			return c, true
+		}
+	}
+	if c, ok := table.Cost(model, promptTokens, completionTokens); ok {
 		return c, true
 	}
-	if p.custom != nil && orgID != "" {
-		return p.custom.Cost(ctx, orgID, model, promptTokens, completionTokens)
+	if viaOpenRouter {
+		if c, ok := table.OpenRouterCost(model, promptTokens, completionTokens); ok {
+			return c, true
+		}
 	}
-	return 0, false
+	if c, ok := table.ProviderPrefixedCost(model, promptTokens, completionTokens); ok {
+		return c, true
+	}
+	if alias == "" {
+		return 0, false
+	}
+	if c, ok := table.Cost(alias, promptTokens, completionTokens); ok {
+		return c, true
+	}
+	// A dotted alias is an exact key only. The dashed spelling of a dotted
+	// name retries the router and provider-checked lookups in the same order.
+	if !fromDotted {
+		return 0, false
+	}
+	if viaOpenRouter {
+		if c, ok := table.OpenRouterCost(alias, promptTokens, completionTokens); ok {
+			return c, true
+		}
+	}
+	return table.ProviderPrefixedCost(alias, promptTokens, completionTokens)
 }

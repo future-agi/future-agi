@@ -1,0 +1,122 @@
+# The private EE package, for internal runs only (a fork has no token). One
+# definition, so every job that needs the package resolves the same branch and
+# none can forget to drop the token.
+name: Check out the EE package
+description: Checks out the EE package into futureagi/ee/cloud at the branch that matches this run, then removes the token from the checkout.
+inputs:
+  token:
+    description: A token that can read the EE repository.
+    required: true
+  branch:
+    description: The run's head branch. Tried first.
+    required: true
+  base-ref:
+    description: The run's base branch. Tried second.
+    required: true
+  release-pointer:
+    description: >-
+      For a release-please pull request into main only, the release train's
+      release/dev-<sha9> pointer (.github/scripts/release-pointer.py); empty
+      otherwise. EE is then paired with that pointer and nothing else.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Checkout EE package
+      uses: actions/checkout@v4
+      with:
+        repository: future-agi/ee
+        path: futureagi/ee/cloud
+        token: ${{ inputs.token }}
+        persist-credentials: true
+        fetch-depth: 1
+
+    - name: Resolve the EE branch to test against
+      shell: bash
+      working-directory: futureagi/ee/cloud
+      env:
+        EE_REPO_BRANCH: ${{ inputs.branch }}
+        EE_BASE_REF: ${{ inputs.base-ref }}
+        EE_RELEASE_POINTER: ${{ inputs.release-pointer }}
+        EE_API_TOKEN: ${{ inputs.token }}
+      run: |
+        use() {
+          git fetch --depth=1 origin "$1"
+          git checkout --detach FETCH_HEAD
+          echo "::notice::Using EE $2"
+          exit 0
+        }
+        # release-please opens its version pull request from this head in
+        # every repository, so EE may have its own branch of that name.
+        is_release_head() { [[ $1 == release-please--* ]]; }
+        release_into_main=false
+        if is_release_head "${EE_REPO_BRANCH}" && [ "${EE_BASE_REF}" = main ]; then
+          release_into_main=true
+        fi
+
+        if [ -n "${EE_RELEASE_POINTER}" ]; then
+          if ! [[ ${EE_RELEASE_POINTER} =~ ^release/dev-[0-9a-f]{9}$ ]]; then
+            echo "::error::Invalid release pointer"
+            exit 1
+          fi
+          if [ "${release_into_main}" != true ]; then
+            echo "::error::A release pointer applies only to a release-please pull request into main"
+            exit 1
+          fi
+          if git ls-remote --exit-code --heads origin "${EE_RELEASE_POINTER}" >/dev/null 2>&1; then
+            use "refs/heads/${EE_RELEASE_POINTER}" "release pointer ${EE_RELEASE_POINTER}"
+          fi
+          # The pointer branch is deleted once its EE pull request merges. Then
+          # take the commit that pull request merged into main (not main's tip,
+          # which later commits move): exactly one merged pull request from the
+          # pointer into main, or fail.
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "::error::${EE_RELEASE_POINTER} is not in EE, and jq, which reads EE's pull requests, is not installed on this runner"
+            exit 1
+          fi
+          query="state=closed&base=main&head=future-agi:${EE_RELEASE_POINTER}&per_page=100"
+          # The token goes to curl on stdin (-H @-), never on its command line,
+          # where other processes on the runner could read it. printf is a
+          # shell builtin, so the token is not in any process's arguments.
+          if ! pulls=$(printf 'Authorization: Bearer %s\n' "${EE_API_TOKEN}" | curl -fsS --retry 3 --max-time 60 \
+              -H @- -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/future-agi/ee/pulls?${query}"); then
+            echo "::error::${EE_RELEASE_POINTER} is not in EE and its pull requests could not be read (the token needs pull-requests: read)"
+            exit 1
+          fi
+          merged=$(jq -r --arg pointer "${EE_RELEASE_POINTER}" '[.[]
+            | select(.merged_at != null and .base.ref == "main" and .head.ref == $pointer)
+            | .merge_commit_sha] | if length == 1 then .[0] else "found \(length)" end' <<<"${pulls}")
+          if ! [[ ${merged} =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::${EE_RELEASE_POINTER} is not in EE, and EE has no single merged pull request from it into main (${merged})"
+            exit 1
+          fi
+          use "${merged}" "commit ${merged}, merged into main from ${EE_RELEASE_POINTER}"
+        fi
+        if [ "${release_into_main}" = true ]; then
+          echo "::error::A release-please pull request into main needs the release pointer of main's tip"
+          exit 1
+        fi
+
+        # EE's default branch trails its own dev, so never settle for whatever
+        # the checkout landed on: walk the same candidate chain the SDK
+        # compatibility workflow uses and take the first branch that exists.
+        for candidate in "${EE_REPO_BRANCH}" "${EE_BASE_REF}" dev main; do
+          if [ -z "${candidate}" ] || is_release_head "${candidate}"; then
+            continue
+          fi
+          if git ls-remote --exit-code --heads origin "${candidate}" >/dev/null 2>&1; then
+            use "refs/heads/${candidate}" "branch ${candidate}"
+          fi
+        done
+        echo "::error::No EE branch found among ${EE_REPO_BRANCH}, ${EE_BASE_REF}, dev, main"
+        exit 1
+
+    - name: Drop EE checkout credentials
+      # always(): the branch-resolution step above hard-fails when no
+      # candidate branch exists, and the token must be scrubbed regardless.
+      if: always()
+      shell: bash
+      working-directory: futureagi/ee/cloud
+      run: git config --unset-all http.https://github.com/.extraheader || true

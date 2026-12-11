@@ -1,0 +1,35 @@
+"""Serializers for the workspace per-run simulation credit policy API."""
+
+from __future__ import annotations
+
+from rest_framework import serializers
+
+from simulate.models.run_policy import MAX_RUN_CREDITS
+from tfc.utils.api_serializers import StrictInputSerializer
+
+
+class SimulationRunPolicySerializer(serializers.Serializer):
+    """Per-workspace simulation run credit policy."""
+
+    # Workspace maximum credits per simulation run at list rates; null means no ceiling.
+    max_run_credits = serializers.IntegerField(
+        allow_null=True,
+        min_value=1,
+        max_value=MAX_RUN_CREDITS,
+    )
+    updated_at = serializers.DateTimeField(allow_null=True)
+    # Whether the current user can change the workspace run credit limit.
+    can_edit = serializers.BooleanField()
+    # Whether cloud billing is active in this deployment.
+    billing_active = serializers.BooleanField()
+
+
+class SimulationRunPolicyWriteSerializer(StrictInputSerializer):
+    """Request body for updating the workspace simulation run credit limit."""
+
+    # Maximum credits per run at list rates; null removes the ceiling.
+    max_run_credits = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_RUN_CREDITS,
+        allow_null=True,
+    )

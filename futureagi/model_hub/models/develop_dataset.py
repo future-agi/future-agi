@@ -11,8 +11,6 @@ from django.db.models import Q
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -23,6 +21,8 @@ from model_hub.models.choices import (
     StatusType,
 )
 from tfc.utils.base_model import BaseModel
+
+logger = structlog.get_logger(__name__)
 
 
 # Pydantic schema for eval reasons
@@ -277,6 +277,10 @@ def validate_column_metadata(value):
             json_data = json.loads(value)
         else:
             json_data = value
+
+        # Other metadata can remain after an audio duration is cleared.
+        if isinstance(json_data, dict) and "audio_duration_seconds" not in json_data:
+            return
 
         ColumnMetadataSchema(**json_data)
     except pydantic.ValidationError as e:

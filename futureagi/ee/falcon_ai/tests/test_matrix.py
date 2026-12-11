@@ -446,21 +446,21 @@ TEST_CASES = [
     ),
     (
         "simulation",
-        "create_scenario",
-        "Create a test scenario for my agent",
-        ["list_agents", "create_scenario"],
+        "create_environment_build",
+        "Build a test environment for my agent",
+        ["list_agents", "get_build_preflight", "create_environment_build"],
     ),
     (
         "simulation",
-        "run_test",
-        "Run a simulation test on my agent",
-        ["list_agents", "create_run_test"],
+        "run_environment",
+        "Run my latest environment",
+        ["list_harness_environments", "get_environment_run_plan", "run_environment"],
     ),
     (
         "simulation",
-        "test_results",
-        "Show me the test results",
-        ["list_test_executions", "get_test_execution"],
+        "run_results",
+        "Show me the results of my latest environment run",
+        ["list_harness_environments", "list_environment_runs", "list_run_calls"],
     ),
     (
         "simulation",
@@ -857,7 +857,7 @@ async def run_batch(batch_tests, token, batch_name="batch"):
     results = []
     for i, (cat, sub, msg, expected) in enumerate(batch_tests):
         test_id = f"{cat}/{sub}"
-        print(f"  [{i+1}/{len(batch_tests)}] {test_id}: {msg[:60]}...", flush=True)
+        print(f"  [{i + 1}/{len(batch_tests)}] {test_id}: {msg[:60]}...", flush=True)
 
         # Each test gets a fresh conversation to avoid context bleed
         test_conv_id = create_conv(token, f"test-{test_id}")
@@ -885,9 +885,9 @@ def print_summary(all_results):
     warned = sum(1 for r in all_results if "WARN" in r["status"])
     failed = sum(1 for r in all_results if "FAIL" in r["status"])
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"RESULTS: {passed}/{total} passed, {warned} warnings, {failed} failed")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     if failed:
         print("\n❌ FAILURES:")
@@ -913,7 +913,7 @@ def uniquify_test_messages(cases):
     """Add a unique suffix to test messages that create resources to avoid name collisions."""
     import random
 
-    suffix = f"-t{random.randint(1000,9999)}"
+    suffix = f"-t{random.randint(1000, 9999)}"
     uniquified = []
     for cat, sub, msg, expected in cases:
         # Replace hardcoded resource names with unique ones

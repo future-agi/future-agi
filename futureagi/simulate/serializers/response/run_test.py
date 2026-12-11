@@ -14,9 +14,25 @@ stays in RunTestSerializer in simulate.serializers.run_test.
 
 from rest_framework import serializers
 
+from simulate.constants.run_outcome import OUTCOME_STATUSES
+from simulate.constants.run_unfinished import (
+    RUN_STATUS_REASON_CHOICES,
+    UnfinishedReason,
+)
 from simulate.models import RunTest
+from simulate.models.harness_versioning import TaskSplit
+from simulate.serializers.graded_pass import GradedPassFieldsSerializer
+from simulate.serializers.harness_job import (
+    RunLockedVersionLabelSerializer,
+    RunStopSerializer,
+    RunVersionLabelSerializer,
+)
+from simulate.serializers.trial_pass import (
+    ScenarioSummaryFieldsSerializer,
+    TrialPassFieldsSerializer,
+)
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
-from tracer.serializers.filters import filter_list_field, json_object_field
+from tracer.serializers.filters import json_object_field, skill_filter_list_field
 
 
 class SimulateEvalConfigResponseSerializer(serializers.Serializer):
@@ -30,12 +46,15 @@ class SimulateEvalConfigResponseSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True, allow_null=True)
     config = json_object_field(read_only=True, allow_null=True)
     mapping = json_object_field(read_only=True, allow_null=True)
-    filters = filter_list_field(read_only=True, default=list)
+    filters = skill_filter_list_field(read_only=True, default=list)
     error_localizer = serializers.BooleanField(read_only=True)
     model = serializers.CharField(read_only=True, allow_null=True)
     status = serializers.CharField(read_only=True, allow_null=True)
     eval_group = serializers.CharField(read_only=True, allow_null=True)
     template_id = serializers.UUIDField(read_only=True, allow_null=True)
+    eval_type = serializers.CharField(read_only=True)
+    regradable = serializers.BooleanField(read_only=True)
+    editable = serializers.BooleanField(read_only=True)
 
 
 class RunTestResponseSerializer(serializers.ModelSerializer):
@@ -129,7 +148,31 @@ class AddEvalConfigResponseSerializer(serializers.Serializer):
     )
 
 
-class TestExecutionItemResponseSerializer(serializers.Serializer):
+class RunUnfinishedReasonSerializer(serializers.Serializer):
+    reason = serializers.ChoiceField(choices=UnfinishedReason.choices, read_only=True)
+    count = serializers.IntegerField(read_only=True, min_value=1)
+
+
+class RunUnfinishedSerializer(serializers.Serializer):
+    count = serializers.IntegerField(read_only=True, min_value=1)
+    total = serializers.IntegerField(read_only=True, min_value=1)
+    reasons = RunUnfinishedReasonSerializer(many=True, read_only=True)
+    resumable = serializers.BooleanField(read_only=True)
+
+
+class DefaultBaselineResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    run_number = serializers.IntegerField(read_only=True, allow_null=True)
+    graded_pass_rate = serializers.FloatField(read_only=True, allow_null=True)
+    scenario_pass_rate = serializers.FloatField(read_only=True, allow_null=True)
+    scenarios_flaky = serializers.IntegerField(read_only=True, allow_null=True)
+
+
+class TestExecutionItemResponseSerializer(
+    GradedPassFieldsSerializer,
+    TrialPassFieldsSerializer,
+    ScenarioSummaryFieldsSerializer,
+):
     """
     Response shape for a single item in GET /run-tests/{run_test_id}/executions/.
     Exactly matches the dict built in RunTestExecutionsView.get().
@@ -153,19 +196,108 @@ class TestExecutionItemResponseSerializer(serializers.Serializer):
     agent_type = serializers.CharField(read_only=True)
     total_number_of_fagi_agent_turns = serializers.IntegerField(read_only=True)
     source_type = serializers.CharField(read_only=True)
+    scenario_keys = serializers.ListField(child=serializers.CharField(), read_only=True)
+    selected_scenarios = serializers.IntegerField(read_only=True)
+    trials = serializers.IntegerField(read_only=True)
+    total_calls = serializers.IntegerField(read_only=True)
+    completed_calls = serializers.IntegerField(read_only=True)
+    failed_calls = serializers.IntegerField(read_only=True)
+    pending_calls = serializers.IntegerField(read_only=True)
+    completed_at = serializers.CharField(read_only=True, allow_null=True)
+    outcome_passed = serializers.IntegerField(read_only=True, allow_null=True)
+    outcome_failed = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text="Failed verdicts, including errors attributed to the agent.",
+    )
+    outcome_errored = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text="Non-agent errors, excluded from failed verdicts and scoring.",
+    )
+    outcome_skipped = serializers.IntegerField(read_only=True, allow_null=True)
+    outcome_cancelled = serializers.IntegerField(read_only=True, allow_null=True)
+    outcome_no_score = serializers.IntegerField(read_only=True, allow_null=True)
+    outcome_status = serializers.ChoiceField(
+        choices=OUTCOME_STATUSES,
+        read_only=True,
+        help_text="The run's verdict: running, cancelled, passed, failed, or no_score when it completed with only "
+        "unscored calls. A run without receipts is judged by its completed calls (passed) and failed calls.",
+    )
+    pass_rate = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        min_value=0,
+        max_value=100,
+        help_text="Passed as a whole percent of scored calls; null if none are scored.",
+    )
+    scored = serializers.IntegerField(
+        read_only=True,
+        help_text="Passed, failed, and skipped receipts, or completed and failed calls for a run without receipts.",
+    )
+    environment_version = RunVersionLabelSerializer(read_only=True, allow_null=True)
+    suite_version = RunVersionLabelSerializer(read_only=True, allow_null=True)
+    # ``agent_version`` is the version's name; this is the run's agent pin.
+    pinned_agent_version = RunVersionLabelSerializer(read_only=True, allow_null=True)
+    # The run's agent is not the one its environment version was built with.
+    agent_differs = serializers.BooleanField(read_only=True)
+    stop = RunStopSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The run's Stop and how far it got confirmed; null for a run never"
+        " stopped.",
+    )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        read_only=True,
+        allow_null=True,
+        help_text="The split the run ran; null for the scenarios selected.",
+    )
+    locked_version = RunLockedVersionLabelSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The locked version the run of a split ran under; null without a split.",
+    )
+    unfinished = RunUnfinishedSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="Calls of a settled run that did not finish (the resume and billing rule), by reason; null while "
+        "the run is live, for a run with none, and for a run without per-call allocations.",
+    )
+    status_reason = serializers.ChoiceField(
+        choices=RUN_STATUS_REASON_CHOICES,
+        read_only=True,
+        allow_null=True,
+        help_text="Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, "
+        "could_not_start); null for live, completed, or unclassified runs.",
+    )
+    run_number = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text="1-based chronological ordinal of the run within its run test.",
+    )
+    default_baseline = DefaultBaselineResponseSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="Earliest completed, scored run on the same environment and scenario version pin; "
+        "null for unpinned runs or pins with no scored candidate.",
+    )
 
 
 class RunTestExecutionsResponseSerializer(serializers.Serializer):
     """Paginated envelope returned by GET /run-tests/{run_test_id}/executions/.
 
     Runtime shape comes from ``paginator.get_paginated_response(...)``:
-    ``{count, next, previous, results: [TestExecutionItem, ...]}``.
+    ``{count, next, previous, results: [TestExecutionItem, ...]}`` plus
+    ``covered_scenario_count``, the distinct scenarios every execution of the
+    run test has covered (not only this page).
     """
 
     count = serializers.IntegerField(read_only=True)
     next = serializers.CharField(read_only=True, allow_null=True)
     previous = serializers.CharField(read_only=True, allow_null=True)
     results = TestExecutionItemResponseSerializer(many=True, read_only=True)
+    covered_scenario_count = serializers.IntegerField(read_only=True)
 
 
 class RunTestScenarioItemResponseSerializer(serializers.Serializer):
@@ -198,6 +330,9 @@ class RunTestExecutionResponseSerializer(serializers.Serializer):
     total_scenarios = serializers.IntegerField(read_only=True)
     total_calls = serializers.IntegerField(read_only=True)
     scenario_ids = serializers.ListField(child=serializers.UUIDField(), read_only=True)
+    max_credits = serializers.IntegerField(
+        read_only=True, allow_null=True, required=False
+    )
 
 
 class RunTestCallExecutionsResponseSerializer(serializers.Serializer):

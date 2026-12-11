@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// errUnparseableAgentURL is returned when an agent's URL does not parse.
+var errUnparseableAgentURL = errors.New("create request: the agent URL does not parse")
 
 // Client sends A2A messages to external agents.
 type Client struct {
@@ -55,9 +59,13 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 		return nil, fmt.Errorf("marshal rpc: %w", err)
 	}
 
+	// Errors from building and sending the request quote the agent's URL,
+	// which can hold a password or a query key; they are returned without it.
+	// A URL that does not parse is not quoted at all, since its parse error
+	// can quote a piece of the userinfo on its own.
 	req, err := http.NewRequestWithContext(ctx, "POST", c.agent.URL, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, errUnparseableAgentURL
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -67,13 +75,12 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		c.agent.healthy.Store(false)
-		return nil, fmt.Errorf("http request: %w", err)
+		return nil, fmt.Errorf("http request: %w", models.RedactURLError(err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, upstreamBody(resp))
 	}
 
 	// Parse JSON-RPC response.
@@ -83,7 +90,7 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	}
 
 	if rpcResp.Error != nil {
-		return nil, fmt.Errorf("a2a error %d: %s", rpcResp.Error.Code, rpcResp.Error.Message)
+		return nil, fmt.Errorf("a2a error %d: %s", rpcResp.Error.Code, models.RedactForCaller(rpcResp.Error.Message))
 	}
 
 	var task Task
@@ -111,7 +118,7 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 
 	req, err := http.NewRequestWithContext(ctx, "POST", c.agent.URL, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, errUnparseableAgentURL
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -119,13 +126,12 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, models.RedactURLError(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, upstreamBody(resp))
 	}
 
 	var rpcResp mcp.Message
@@ -133,7 +139,7 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 		return nil, err
 	}
 	if rpcResp.Error != nil {
-		return nil, fmt.Errorf("a2a error: %s", rpcResp.Error.Message)
+		return nil, fmt.Errorf("a2a error: %s", models.RedactForCaller(rpcResp.Error.Message))
 	}
 
 	var task Task
@@ -141,6 +147,13 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 		return nil, err
 	}
 	return &task, nil
+}
+
+// upstreamBody is the start of an agent's error response, for the error the
+// client returns. An agent can quote back a credential the gateway sent it, so
+// the gateway's configured credentials and any in a URL are removed.
+func upstreamBody(resp *http.Response) string {
+	return models.ReadForCaller(resp.Body, 4096)
 }
 
 // ExtractText collects all text parts from a task's artifacts into a single string.

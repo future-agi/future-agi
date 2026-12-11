@@ -1,10 +1,27 @@
+/* eslint-disable react/prop-types */
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { act, render, screen, userEvent } from "src/utils/test-utils";
 import VoiceDetailDrawerV2 from "../VoiceDetailDrawerV2";
 
+const mocks = vi.hoisted(() => ({
+  savedViews: [],
+  toolbarProps: vi.fn(),
+  imagineProps: vi.fn(),
+}));
+
 vi.mock("src/components/traceDetail/DrawerToolbar", () => ({
-  default: () => <div data-testid="drawer-toolbar" />,
+  default: (props) => {
+    mocks.toolbarProps(props);
+    return <div data-testid="drawer-toolbar" />;
+  },
+}));
+
+vi.mock("src/components/imagine/ImagineTab", () => ({
+  default: (props) => {
+    mocks.imagineProps(props);
+    return <div data-testid="imagine-tab" />;
+  },
 }));
 
 vi.mock("../VoiceLeftPanel", () => ({
@@ -32,8 +49,20 @@ vi.mock(
   }),
 );
 
+vi.mock("src/components/share-dialog", () => ({
+  ShareDialog: ({ open, resourceType, resourceId, fallbackShareUrl }) => (
+    <div
+      data-testid="share-dialog"
+      data-open={String(open)}
+      data-resource-type={resourceType}
+      data-resource-id={resourceId}
+      data-fallback-url={fallbackShareUrl || ""}
+    />
+  ),
+}));
+
 vi.mock("src/api/project/saved-views", () => ({
-  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetSavedViews: () => ({ data: { custom_views: mocks.savedViews } }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
   useReorderSavedViews: () => ({ mutate: vi.fn() }),
 }));
@@ -106,5 +135,100 @@ describe("VoiceDetailDrawerV2 queue source", () => {
       "data-source-ids",
       "call-execution-1",
     );
+  });
+});
+
+describe("VoiceDetailDrawerV2 share resource", () => {
+  it("shares an Observe voice call as its trace", () => {
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{
+          module: "project",
+          id: "trace-1",
+          trace_id: "trace-1",
+          project_id: "project-1",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByTestId("share-dialog");
+    expect(dialog).toHaveAttribute("data-resource-type", "trace");
+    expect(dialog).toHaveAttribute("data-resource-id", "trace-1");
+    // A dashboard URL needs sign-in, so it is never offered as a share link.
+    expect(dialog).toHaveAttribute("data-fallback-url", "");
+  });
+
+  it("shares a simulation voice call as its call execution", () => {
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{
+          module: "simulate",
+          origin: "simulate",
+          id: "call-execution-1",
+          simulation_call_type: "voice",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByTestId("share-dialog");
+    expect(dialog).toHaveAttribute("data-resource-type", "call_execution");
+    expect(dialog).toHaveAttribute("data-resource-id", "call-execution-1");
+    expect(dialog).toHaveAttribute("data-fallback-url", "");
+  });
+
+  it("shares a simulation call by its call execution even when it has a trace", () => {
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{
+          module: "simulate",
+          id: "call-execution-1",
+          trace_id: "trace-9",
+          project_id: "project-1",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByTestId("share-dialog");
+    expect(dialog).toHaveAttribute("data-resource-type", "call_execution");
+    expect(dialog).toHaveAttribute("data-resource-id", "call-execution-1");
+  });
+});
+
+describe("VoiceDetailDrawerV2 Imagine views", () => {
+  it("opens the view an Imagine tab just saved", () => {
+    mocks.savedViews = [];
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{
+          module: "project",
+          id: "trace-1",
+          trace_id: "trace-1",
+          project_id: "project-1",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    act(() => mocks.toolbarProps.mock.lastCall[0].onCreateImagineTab());
+    expect(mocks.imagineProps.mock.lastCall[0].savedViewId).toBeNull();
+
+    // The save adds the view to the list before telling the tab
+    mocks.savedViews = [
+      {
+        id: "view-new",
+        name: "Latency",
+        tab_type: "imagine",
+        config: { widgets: [], conversation_id: "conv-1" },
+      },
+    ];
+    act(() => mocks.imagineProps.mock.lastCall[0].onSaved("view-new"));
+
+    expect(mocks.toolbarProps.mock.lastCall[0].activeTabId).toBe("view-new");
+    const imagine = mocks.imagineProps.mock.lastCall[0];
+    expect(imagine.savedViewId).toBe("view-new");
+    expect(imagine.readOnly).toBe(true);
+    expect(imagine.savedConversationId).toBe("conv-1");
   });
 });

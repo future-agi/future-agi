@@ -3,11 +3,26 @@ from typing import Any, Optional
 
 import requests
 
+from integrations.services import outbound
 from integrations.services.base import BaseIntegrationService, register_service
+from tfc.utils.ssrf_guard import SsrfBlocked
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com"
+
+# Connections created without a host used to be saved with this placeholder
+# (``https://{platform}.com``), while their credentials were validated against
+# DEFAULT_POSTHOG_HOST. It is not a PostHog API host, so treat it as unset.
+_PLACEHOLDER_POSTHOG_HOSTS = frozenset({"https://posthog.com"})
+
+
+def resolve_posthog_host(host_url: str | None) -> str:
+    """Return the PostHog API host to call for a stored or submitted host."""
+    host = (host_url or "").strip().rstrip("/")
+    if not host or host.lower() in _PLACEHOLDER_POSTHOG_HOSTS:
+        return DEFAULT_POSTHOG_HOST
+    return host
 
 
 class PostHogService(BaseIntegrationService):
@@ -21,6 +36,10 @@ class PostHogService(BaseIntegrationService):
     """
 
     TIMEOUT = 15
+    default_host_url = DEFAULT_POSTHOG_HOST
+
+    def normalize_host_url(self, host_url: str) -> str:
+        return resolve_posthog_host(host_url)
 
     def validate_credentials(
         self,
@@ -33,10 +52,11 @@ class PostHogService(BaseIntegrationService):
             if not api_key:
                 return {"valid": False, "error": "API key is required."}
 
-            host = (host_url or DEFAULT_POSTHOG_HOST).rstrip("/")
+            host = resolve_posthog_host(host_url)
             url = f"{host}/decide/?v=3"
 
-            resp = requests.post(
+            resp = outbound.request(
+                "POST",
                 url,
                 json={
                     "api_key": api_key,
@@ -73,6 +93,8 @@ class PostHogService(BaseIntegrationService):
                 "valid": False,
                 "error": "Connection to PostHog timed out. Please try again.",
             }
+        except SsrfBlocked:
+            return {"valid": False, "error": outbound.HOST_URL_NOT_ALLOWED}
         except Exception as e:
             logger.exception("Unexpected error validating PostHog credentials")
             return {"valid": False, "error": f"Validation failed: {str(e)}"}
@@ -119,7 +141,7 @@ class PostHogService(BaseIntegrationService):
             return {"sent": 0}
 
         api_key = credentials.get("api_key", "")
-        host = (host_url or DEFAULT_POSTHOG_HOST).rstrip("/")
+        host = resolve_posthog_host(host_url)
         url = f"{host}/batch/"
 
         batch = []
@@ -136,13 +158,20 @@ class PostHogService(BaseIntegrationService):
                 }
             )
 
-        resp = requests.post(
+        resp = outbound.request(
+            "POST",
             url,
             json={"api_key": api_key, "batch": batch},
             headers={"Content-Type": "application/json"},
             timeout=self.TIMEOUT,
         )
-        resp.raise_for_status()
+        # A POST is not redirected, so a 3xx means nothing was delivered;
+        # raise_for_status() alone would let it through.
+        if not 200 <= resp.status_code < 300:
+            raise requests.exceptions.HTTPError(
+                f"{resp.status_code} {resp.reason} for url: {resp.url}",
+                response=resp,
+            )
         return {"sent": len(batch)}
 
 

@@ -19,6 +19,8 @@ class IntegrationPlatform(models.TextChoices):
     CLOUD_STORAGE = "cloud_storage", "Cloud Storage"
     MESSAGE_QUEUE = "message_queue", "Message Queue"
     LINEAR = "linear", "Linear"
+    SLACK = "slack", "Slack"
+    GITHUB = "github", "GitHub"
 
 
 class IntegrationCategory(models.TextChoices):
@@ -47,11 +49,18 @@ PLATFORM_CATEGORY: dict[str, IntegrationCategory] = {
     IntegrationPlatform.CLOUD_STORAGE.value: IntegrationCategory.DATA_SYNC,
     IntegrationPlatform.MESSAGE_QUEUE.value: IntegrationCategory.DATA_SYNC,
     IntegrationPlatform.LINEAR.value: IntegrationCategory.ACTION_ONLY,
+    IntegrationPlatform.SLACK.value: IntegrationCategory.ACTION_ONLY,
+    IntegrationPlatform.GITHUB.value: IntegrationCategory.ACTION_ONLY,
 }
 
 ACTION_ONLY_PLATFORMS: frozenset[str] = frozenset(
     p for p, cat in PLATFORM_CATEGORY.items() if cat == IntegrationCategory.ACTION_ONLY
 )
+
+# Organization-scoped platforms are shared across every workspace in the
+# organization (one live connection per organization, readable from every
+# workspace, managed by organization admins/owners).
+ORG_SCOPED_PLATFORMS: frozenset[str] = frozenset({IntegrationPlatform.GITHUB.value})
 
 
 class ConnectionStatus(models.TextChoices):

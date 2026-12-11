@@ -252,6 +252,9 @@ def test_ch25_trace_contribution_collapses_complete_boundary_hour() -> None:
                 start_time DateTime64(6, 'UTC'),
                 trace_id String,
                 id String,
+                name String DEFAULT '',
+                parent_span_id String DEFAULT '',
+                attrs_string Map(LowCardinality(String), String) DEFAULT map(),
                 latency_ms Int64,
                 total_tokens Int64,
                 cost Float64,
@@ -310,7 +313,12 @@ def test_ch25_trace_contribution_collapses_complete_boundary_hour() -> None:
             ),
         ]
         for row in rows:
-            admin.execute("INSERT INTO spans VALUES", [row])
+            admin.execute(
+                "INSERT INTO spans (project_id, observation_type, service_name, "
+                "start_time, trace_id, id, latency_ms, total_tokens, cost, "
+                "prompt_tokens, completion_tokens, status, is_deleted, _version) VALUES",
+                [row],
+            )
         assert admin.execute("SELECT count() FROM spans") == [(2,)]
 
         builder = TimeSeriesQueryBuilder(
@@ -422,7 +430,9 @@ def test_ch25_exact_session_uses_sibling_membership_and_full_hydration() -> None
                 cost Float64,
                 status String,
                 is_deleted UInt8,
-                _version UInt64
+                _version UInt64,
+                -- The session usage pass reduces by span name, as the list does.
+                name String DEFAULT ''
             )
             ENGINE = ReplacingMergeTree(_version, is_deleted)
             PARTITION BY toDate(start_time)
@@ -603,7 +613,14 @@ def test_ch25_exact_session_uses_sibling_membership_and_full_hydration() -> None
                 2,
             ),
         ]
-        admin.execute("INSERT INTO spans VALUES", rows)
+        admin.execute(
+            "INSERT INTO spans (project_id, observation_type, service_name, "
+            "start_time, trace_id, id, parent_span_id, trace_session_id, "
+            "end_time, input, attrs_string, attributes_extra, latency_ms, "
+            "total_tokens, prompt_tokens, completion_tokens, cost, status, "
+            "is_deleted, _version) VALUES",
+            rows,
+        )
 
         source, params = _session_aggregate_source_sql(
             project_id=project_id,
@@ -612,6 +629,7 @@ def test_ch25_exact_session_uses_sibling_membership_and_full_hydration() -> None
             end_date=end,
             include_trace_ids=False,
             anchor_by_session_start=True,
+            member_usage=True,
         )
         params.update({"start_date": start, "end_date": end})
         query = f"""

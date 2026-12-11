@@ -1,0 +1,621 @@
+import { afterEach, describe, it, expect, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { enqueueSnackbar } from "notistack";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "src/utils/test-utils";
+import { updateHarnessEnvironmentSurfaceSites } from "src/api/simulate-environments/harnessEnvironments";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import WorldPanel from "../WorldPanel";
+import { toolRemovalInstruction } from "../../contract/contractInstructions";
+import { CONTRACT_EDIT_COPY } from "../../contract/contract.constants";
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
+vi.mock("src/api/simulate-environments/harnessEnvironments", async (importOriginal) => ({
+  ...(await importOriginal()),
+  updateHarnessEnvironmentSurfaceSites: vi.fn(),
+}));
+
+const NOT_RECORDED =
+  "Which tables it reads and changes is not recorded for this environment version";
+
+const status = (tool, value, extra = {}) => ({
+  tool,
+  status: value,
+  reset_between_trials: null,
+  runs_at: null,
+  writes: false,
+  description: "",
+  arguments: [],
+  returns: [],
+  requires: [],
+  refuses: "",
+  effect: "unknown",
+  effects: "",
+  tables: { recorded: false, read: [], changed: [], label: NOT_RECORDED },
+  ...extra,
+});
+
+const builtEnv = {
+  detailReady: true,
+  tools: [{ name: "lookup_order" }, { name: "issue_refund" }],
+  source: { kind: "github", repository: "acme/refund-agent", ref: "main" },
+  worldTables: [
+    {
+      name: "orders",
+      rows: 3,
+      note: "world_db · postgres",
+      fields: [
+        { name: "order_id", type: "str" },
+        { name: "amount", type: "float" },
+      ],
+    },
+    { name: "refunds", rows: 1, note: null, fields: [] },
+  ],
+  worldTotalRows: 4,
+  stores: [{ capability: "world_db", engine: "postgres", tables: [] }],
+  toolStatus: [
+    status("lookup_order", "simulated", {
+      description: "Finds an order.",
+      tables: {
+        recorded: true,
+        read: ["orders"],
+        changed: [],
+        label: "Reads orders; changes no table",
+      },
+    }),
+    status("issue_refund", "simulated", {
+      description: "Refunds a charge.",
+      effect: "write",
+      tables: {
+        recorded: true,
+        read: ["orders"],
+        changed: ["refunds"],
+        label: "Reads orders; changes refunds",
+      },
+    }),
+    status("summarise", "in_process", { description: "Summarises the call." }),
+  ],
+};
+
+const renderPanel = (
+  env = builtEnv,
+  envState = { agent: { typeId: "vapi" } },
+  chat = null,
+) => render(<WorldPanel env={env} envState={envState} chat={chat} />);
+
+const tableRow = (name) => screen.getByText(name).closest('[role="button"]');
+
+const LOOKUP_CHIP = "Finds an order. · reads this table";
+const REFUND_CHIP = "Refunds a charge. · changes this table";
+
+afterEach(() => {
+  vi.mocked(useSimulationAccess).mockReturnValue({
+    canEdit: true,
+    canRun: true,
+  });
+  vi.mocked(enqueueSnackbar).mockClear();
+  vi.mocked(updateHarnessEnvironmentSurfaceSites).mockReset();
+});
+
+describe("WorldPanel", () => {
+  it("says how many tools the agent calls and how many the world answers", () => {
+    renderPanel();
+    expect(
+      screen.getByText(
+        "Your agent calls 3 tools; the world answers 2 of them.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says the world answers every tool when all are simulated", () => {
+    renderPanel({
+      ...builtEnv,
+      toolStatus: builtEnv.toolStatus.slice(0, 2),
+    });
+    expect(
+      screen.getByText(
+        "Your agent calls 2 tools; the world answers every one.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the agent and its version in the summary", () => {
+    renderPanel({
+      ...builtEnv,
+      testSubject: { name: "Refund bot", active_version: "v3" },
+    });
+    expect(
+      screen.getByText(
+        "Agent Refund bot v3 calls 3 tools; the world answers 2 of them.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the repository and ref the world was read from", () => {
+    renderPanel();
+    expect(screen.getByText("refund-agent @ main")).toBeInTheDocument();
+  });
+
+  it("shows no origin when the environment was not read from a repository", () => {
+    renderPanel({ ...builtEnv, source: { kind: "vapi" } });
+    expect(screen.queryByText(/ @ /)).toBeNull();
+  });
+
+  it("marks a seeded world as simulated, and a connect-only one not", () => {
+    const { unmount } = renderPanel();
+    expect(screen.getByText("Simulated")).toBeInTheDocument();
+    unmount();
+    renderPanel({
+      detailReady: true,
+      agentMode: "connect_only",
+      tools: [{ name: "book_ride" }],
+      worldTables: [],
+      stores: [],
+      toolStatus: [status("book_ride", "in_process")],
+    });
+    expect(screen.queryByText("Simulated")).toBeNull();
+  });
+
+  it("maps each table with its rows, columns and the tools that use it", () => {
+    renderPanel();
+    expect(screen.getByText("World · 2 tables · 3 tools")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "4 rows. Each table with the tools that use it; a tool opens its details.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Tools that use it")).toBeInTheDocument();
+    expect(screen.getByText("world_db · postgres")).toBeInTheDocument();
+    expect(screen.queryByText("No tool uses it")).toBeNull();
+
+    const orders = within(tableRow("orders"));
+    expect(orders.getByText("3")).toBeInTheDocument();
+    expect(orders.getByText("2")).toBeInTheDocument();
+    expect(orders.getByText("lookup_order")).toBeInTheDocument();
+    expect(orders.queryByText("issue_refund")).toBeNull();
+
+    const refunds = within(tableRow("refunds"));
+    expect(refunds.getByText("issue_refund")).toBeInTheDocument();
+    expect(refunds.getByText("0")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: LOOKUP_CHIP })).toBeVisible();
+    expect(screen.getByRole("button", { name: REFUND_CHIP })).toBeVisible();
+
+    const none = screen.getByText("No table").parentElement;
+    expect(within(none).getByText("summarise")).toBeInTheDocument();
+  });
+
+  it("adds the row counts when the build reported no total", () => {
+    renderPanel({ ...builtEnv, worldTotalRows: undefined });
+    expect(
+      screen.getByText(
+        "4 rows. Each table with the tools that use it; a tool opens its details.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("opens and folds a table's columns", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const orders = tableRow("orders");
+    expect(orders).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("order_id")).toBeNull();
+
+    await user.click(orders);
+    expect(orders).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("order_id")).toBeInTheDocument();
+    expect(screen.getByText("float")).toBeInTheDocument();
+
+    await user.click(orders);
+    expect(screen.queryByText("order_id")).toBeNull();
+
+    orders.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("order_id")).toBeInTheDocument();
+  });
+
+  it("does not fold a table open when one of its tools is clicked", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const orders = tableRow("orders");
+    await user.click(screen.getByRole("button", { name: LOOKUP_CHIP }));
+    expect(screen.getByText("Finds an order.")).toBeInTheDocument();
+    expect(orders).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("order_id")).toBeNull();
+  });
+
+  it("puts the tools that use no table in a row of their own", () => {
+    renderPanel({
+      ...builtEnv,
+      toolStatus: builtEnv.toolStatus.map((t) => ({
+        ...t,
+        tables: { recorded: false, read: [], changed: [], label: NOT_RECORDED },
+      })),
+    });
+    expect(screen.getAllByText("No tool uses it")).toHaveLength(2);
+    const none = within(screen.getByText("No table").parentElement);
+    expect(none.getByText("lookup_order")).toBeInTheDocument();
+    expect(none.getByText("issue_refund")).toBeInTheDocument();
+    expect(none.getByText("summarise")).toBeInTheDocument();
+  });
+
+  it("counts the tools in each tier above the tables", () => {
+    renderPanel();
+    expect(screen.getByText("2 tools: Simulated")).toBeInTheDocument();
+    expect(
+      screen.getByText("1 tool: Runs inside the agent"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Unsupported/)).toBeNull();
+  });
+
+  it("says all tools share a tier when they do", () => {
+    renderPanel({ ...builtEnv, toolStatus: builtEnv.toolStatus.slice(0, 2) });
+    expect(screen.getByText("All tools: Simulated")).toBeInTheDocument();
+  });
+
+  it("lists the tools by where they run when the world has no tables", () => {
+    renderPanel({ ...builtEnv, worldTables: [] });
+    expect(screen.getByText("Tools · 3")).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Simulated" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Runs inside the agent" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Unsupported" })).toBeNull();
+    expect(screen.queryByText(/^World · /)).toBeNull();
+  });
+
+  it("opens a tool's details from the World card and closes them", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    expect(screen.queryByText("Finds an order.")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: LOOKUP_CHIP }));
+    expect(screen.getByText("Finds an order.")).toBeInTheDocument();
+    expect(screen.getByText("Reads")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("Finds an order.")).toBeNull();
+  });
+
+  it("opens a tool's details from the tools list", async () => {
+    const user = userEvent.setup();
+    renderPanel({ ...builtEnv, worldTables: [] });
+    await user.click(
+      screen.getByRole("button", { name: "Show the contract of issue_refund" }),
+    );
+    expect(screen.getByText("Changes")).toBeInTheDocument();
+    expect(screen.getByText("refunds")).toBeInTheDocument();
+  });
+
+  it("offers no Remove without a builder chat", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
+    expect(
+      screen.queryByRole("button", { name: "Remove from the world" }),
+    ).toBeNull();
+  });
+
+  it("asks the builder to remove a tool once confirmed", async () => {
+    const user = userEvent.setup();
+    const chat = { send: vi.fn(), live: true, busy: false };
+    renderPanel(builtEnv, undefined, chat);
+    await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
+    await user.click(
+      screen.getByRole("button", { name: "Remove from the world" }),
+    );
+    expect(screen.getByText("Remove issue_refund?")).toBeInTheDocument();
+    expect(chat.send).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Remove tool" }));
+    expect(chat.send).toHaveBeenCalledTimes(1);
+    expect(chat.send).toHaveBeenCalledWith(
+      toolRemovalInstruction("issue_refund"),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith(CONTRACT_EDIT_COPY.sent, {
+      variant: "info",
+    });
+    expect(screen.queryByText("Refunds a charge.")).toBeNull();
+  });
+
+  it("removes a hosted agent's tool from its row, with no drawer", async () => {
+    const user = userEvent.setup();
+    const chat = { send: vi.fn(), live: true, busy: false };
+    renderPanel({ ...builtEnv, source: { kind: "provider" } }, undefined, chat);
+    expect(screen.queryByRole("button", { name: REFUND_CHIP })).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Remove issue_refund from the world",
+      }),
+    );
+    expect(screen.getByText("Remove issue_refund?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove tool" }));
+    expect(chat.send).toHaveBeenCalledWith(
+      toolRemovalInstruction("issue_refund"),
+    );
+  });
+
+  it("sends nothing when the removal is cancelled", async () => {
+    const user = userEvent.setup();
+    const chat = { send: vi.fn(), live: true, busy: false };
+    renderPanel(builtEnv, undefined, chat);
+    await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
+    await user.click(
+      screen.getByRole("button", { name: "Remove from the world" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(chat.send).not.toHaveBeenCalled();
+    expect(screen.getByText("Refunds a charge.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the builder is not live", { live: false, busy: false }, true],
+    ["the builder is busy", { live: true, busy: true }, true],
+    ["the viewer cannot edit", { live: true, busy: false }, false],
+  ])("blocks Remove when %s", async (_, state, canEdit) => {
+    vi.mocked(useSimulationAccess).mockReturnValue({ canEdit, canRun: true });
+    const user = userEvent.setup();
+    renderPanel(builtEnv, undefined, { send: vi.fn(), ...state });
+    await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
+    expect(
+      screen.getByRole("button", { name: "Remove from the world" }),
+    ).toBeDisabled();
+  });
+
+  it("keeps the capability graph folded until asked for", () => {
+    renderPanel();
+    expect(
+      screen.getByRole("button", { name: /Capability graph/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows the no-world card for a ready environment with no tables and no stores", () => {
+    renderPanel({
+      detailReady: true,
+      buildStatus: "ready",
+      tools: [{ name: "book_ride" }],
+      worldTables: [],
+      stores: [],
+      toolStatus: [status("book_ride", "in_process")],
+    });
+    expect(screen.getByText("No world to reset")).toBeInTheDocument();
+    expect(
+      screen.getByText("book_ride", { selector: "span" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^World · /)).toBeNull();
+  });
+
+  it("shows a connect-only agent no world while it builds, whatever its harness tables", () => {
+    renderPanel({
+      detailReady: true,
+      buildStatus: "building",
+      agentMode: "connect_only",
+      tools: [{ name: "book_ride" }],
+      stores: [
+        { tables: [{ name: "harness_calls", rows: 3, internal: true }] },
+      ],
+      toolStatus: [status("book_ride", "in_process")],
+    });
+    expect(screen.getByText("No world to reset")).toBeInTheDocument();
+    expect(screen.queryByText("Simulated")).toBeNull();
+    expect(screen.queryByText("Writing the world")).toBeNull();
+  });
+
+  it("does not call a stopped build's unsealed world a no-world one", () => {
+    renderPanel({
+      detailReady: true,
+      buildStatus: "failed",
+      agentMode: "environment_backed",
+      tools: [{ name: "book_ride" }],
+      worldTables: [],
+      stores: [],
+      toolStatus: [status("book_ride", "simulated")],
+    });
+    expect(screen.queryByText("No world to reset")).toBeNull();
+  });
+
+  it("leaves the row count out of the world card when no rows are seeded", () => {
+    renderPanel({
+      ...builtEnv,
+      worldTables: builtEnv.worldTables.map((table) => ({ ...table, rows: 0 })),
+      worldTotalRows: 0,
+    });
+    expect(
+      screen.getByText(
+        "Each table with the tools that use it; a tool opens its details.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^0 rows/)).toBeNull();
+  });
+
+  it("leaves the tools row out of the no-world card when there are none", () => {
+    renderPanel({
+      detailReady: true,
+      agentMode: "connect_only",
+      tools: [],
+      worldTables: [],
+      stores: [],
+      toolStatus: [],
+    });
+    expect(screen.queryByText(/^Tools · /)).toBeNull();
+  });
+
+  it("does not call an environment without detail yet a no-world one", () => {
+    renderPanel({ tools: [{ name: "book_ride" }] });
+    expect(screen.queryByText("No world to reset")).toBeNull();
+  });
+
+  it("shows none of the sample-only parts", () => {
+    renderPanel();
+    expect(screen.queryByText("Try the tools yourself")).toBeNull();
+    expect(screen.queryByText("Add tools")).toBeNull();
+    expect(screen.queryByText(/Fixed|Recorded|Live/)).toBeNull();
+    expect(screen.queryByText(/Scenario checks/)).toBeNull();
+  });
+
+  describe("browser & computer-use surface (BrowserSitesCard)", () => {
+    const surfaceEnv = {
+      id: "env-cua-1",
+      detailReady: true,
+      worldTables: [],
+      toolStatus: [],
+      worldSurface: {
+        kind: "desktop",
+        works_by: "screen",
+        viewport: { width: 1280, height: 800 },
+        allowed_sites: ["docs.acme.com"],
+        simulated_sites: [
+          {
+            name: "Acme Admin",
+            host: "acme-admin.world",
+            seed: "Seed A",
+            pages: 4,
+            reset_seconds: 1.8,
+          },
+        ],
+        read_only_writes: true,
+        max_parallel_browsers: 2,
+      },
+    };
+
+    it("renders BrowserSitesCard even when worldTables and toolStatus are empty", () => {
+      render(<WorldPanel env={surfaceEnv} backed />);
+      expect(screen.getByTestId("browser-sites-card")).toBeInTheDocument();
+      expect(screen.getByText("Acme Admin")).toBeInTheDocument();
+      expect(screen.getByText("docs.acme.com")).toBeInTheDocument();
+      expect(screen.getByText("Works by: Screen")).toBeInTheDocument();
+      expect(screen.getByText("1280 × 800")).toBeInTheDocument();
+    });
+
+    it("persists added allowed site via updateHarnessEnvironmentSurfaceSites and invalidates query cache", async () => {
+      vi.mocked(updateHarnessEnvironmentSurfaceSites).mockResolvedValueOnce({
+        surface: { allowed_sites: ["docs.acme.com", "checkout.stripe.com"] },
+      });
+      const queryClient = new QueryClient();
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+      const user = userEvent.setup();
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <WorldPanel env={surfaceEnv} backed />
+        </QueryClientProvider>,
+      );
+
+      await user.type(
+        screen.getByTestId("allow-site-input"),
+        "checkout.stripe.com",
+      );
+      await user.click(screen.getByTestId("allow-site-button"));
+
+      expect(updateHarnessEnvironmentSurfaceSites).toHaveBeenCalledTimes(1);
+      expect(updateHarnessEnvironmentSurfaceSites).toHaveBeenCalledWith(
+        "env-cua-1",
+        { browser_allowed_sites: ["docs.acme.com", "checkout.stripe.com"] },
+      );
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["harness-environment", "env-cua-1"],
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Allowed sites updated", {
+        variant: "success",
+      });
+    });
+
+    it("shows accurate browser/desktop surface action copy instead of 'the world answers none of them'", () => {
+      render(
+        <WorldPanel
+          env={{
+            ...surfaceEnv,
+            worldSurface: { ...surfaceEnv.worldSurface, kind: "browser", works_by: "page" },
+            toolStatus: [
+              status("click", "surface"),
+              status("type", "surface"),
+              status("navigate", "surface"),
+            ],
+          }}
+          backed
+        />,
+      );
+      expect(
+        screen.getByText("3 browser actions run against simulated sites."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/answers none of them/i)).toBeNull();
+    });
+
+    it("hides allow-site editor when locked or when viewer cannot edit", () => {
+      const { rerender } = render(
+        <WorldPanel env={surfaceEnv} backed locked />,
+      );
+      expect(screen.queryByTestId("allow-site-input")).toBeNull();
+
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: false,
+        canRun: true,
+      });
+      rerender(<WorldPanel env={surfaceEnv} backed locked={false} />);
+      expect(screen.queryByTestId("allow-site-input")).toBeNull();
+    });
+
+    it("sends a chat instruction when Request a simulated site is clicked", async () => {
+      const user = userEvent.setup();
+      const chat = { send: vi.fn(), live: true, busy: false };
+      render(<WorldPanel env={surfaceEnv} backed chat={chat} />);
+      await user.click(
+        screen.getByRole("button", { name: /Request a simulated site/i }),
+      );
+      expect(chat.send).toHaveBeenCalledWith(
+        "Add a new simulated website to this environment.",
+      );
+    });
+
+    it("renders the evals-only RL-blocked banner when certification failed or when live_sites is true", () => {
+      const { rerender } = render(
+        <WorldPanel
+          env={{
+            ...surfaceEnv,
+            worldSurface: {
+              ...surfaceEnv.worldSurface,
+              cua_certification: {
+                certified: false,
+                passed_count: 3,
+                total_checks: 4,
+                checks: [
+                  { name: "reset_idempotency", status: "passed", passed: true },
+                  { name: "zero_action_baseline", status: "failed", passed: false },
+                ],
+              },
+              rl_blocked_reason: "cua_certification_failed",
+            },
+          }}
+          backed
+        />,
+      );
+      expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
+        "Evals only. RL serving is blocked because certification failed.",
+      );
+
+      rerender(
+        <WorldPanel
+          env={{
+            ...surfaceEnv,
+            worldSurface: {
+              ...surfaceEnv.worldSurface,
+              live_sites: true,
+              rl_blocked_reason: "live_site",
+            },
+          }}
+          backed
+        />,
+      );
+      expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
+        "Evals only. RL serving is blocked because this environment uses a live site. Live site — results are not reproducible.",
+      );
+    });
+  });
+});

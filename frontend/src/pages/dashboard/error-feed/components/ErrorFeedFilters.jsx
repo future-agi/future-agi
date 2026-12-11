@@ -1,29 +1,32 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  Box,
   Button,
-  Chip,
+  Checkbox,
   Divider,
   IconButton,
   InputAdornment,
   Menu,
   MenuItem,
   OutlinedInput,
+  Popover,
   Select,
   Stack,
-  Tooltip,
-  useTheme,
+  Tab,
+  Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import {
-  useObserveProjectList,
-  useUpdateErrorFeedIssue,
-} from "src/api/errorFeed/error-feed";
+import SelectionBar from "src/components/selection-bar";
+import { FilterButton } from "src/components/filter";
+import { SegmentedTabs } from "src/components/tabs/tabs";
+import { useUpdateErrorFeedIssue } from "src/api/errorFeed/error-feed";
 import { useErrorFeedStore } from "../store";
 import PropTypes from "prop-types";
 
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
   { value: "escalating", label: "Escalating" },
+  { value: "reopened", label: "Reopened" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "for_review", label: "For review" },
   { value: "resolved", label: "Resolved" },
@@ -59,11 +62,320 @@ const FIX_LAYER_OPTIONS = [
   { value: "Guardrails", label: "Guardrails" },
 ];
 
+// Filter panel fields. Each maps to one store value (a single selection), so
+// the panel rows and the store stay interchangeable.
+const withoutAll = (options) => options.filter((opt) => opt.value !== "");
+
+const buildFilterFields = () => [
+  {
+    id: "status",
+    label: "Status",
+    type: "enum",
+    options: withoutAll(STATUS_OPTIONS),
+    operators: ["equals"],
+  },
+  {
+    id: "severity",
+    label: "Severity",
+    type: "enum",
+    options: withoutAll(SEVERITY_OPTIONS),
+    operators: ["equals"],
+  },
+  {
+    id: "fix_layer",
+    label: "Fix layer",
+    type: "enum",
+    options: withoutAll(FIX_LAYER_OPTIONS),
+    operators: ["equals"],
+  },
+  {
+    id: "source",
+    label: "Source",
+    type: "enum",
+    options: withoutAll(SOURCE_OPTIONS),
+    operators: ["equals"],
+  },
+];
+
+// ── searchable multi-select project picker with checkboxes ─────────────────
+function ProjectMultiSelect({ selectedValues, onChange, options }) {
+  const [anchorEl, setAnchorEl] = useState(null);
+  const [query, setQuery] = useState("");
+  const listboxId = useId();
+  const open = Boolean(anchorEl);
+
+  const closePopover = () => {
+    setAnchorEl(null);
+    setQuery("");
+  };
+
+  const projectItems = useMemo(
+    () => options.filter((opt) => opt.value !== ""),
+    [options],
+  );
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return projectItems;
+    return projectItems.filter((opt) =>
+      String(opt.label || "").toLowerCase().includes(q),
+    );
+  }, [projectItems, query]);
+
+  const latestSelectedRef = useRef(selectedValues);
+  useEffect(() => {
+    latestSelectedRef.current = selectedValues;
+  }, [selectedValues]);
+
+  const commitSelection = (next) => {
+    latestSelectedRef.current = next;
+    onChange(next);
+  };
+
+  const toggleProject = (val) => {
+    const current = latestSelectedRef.current;
+    const next = current.includes(val)
+      ? current.filter((v) => v !== val)
+      : [...current, val];
+    commitSelection(next);
+  };
+
+  const buttonLabel = useMemo(() => {
+    if (selectedValues.length === 0) return "All Projects";
+    if (selectedValues.length === 1) {
+      return (
+        projectItems.find((p) => p.value === selectedValues[0])?.label ||
+        "1 project"
+      );
+    }
+    return `${selectedValues.length} projects`;
+  }, [selectedValues, projectItems]);
+
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        role="combobox"
+        aria-label={buttonLabel}
+        onClick={(e) => setAnchorEl(e.currentTarget)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
+          height: 32,
+          minWidth: 170,
+          maxWidth: 230,
+          px: 1.25,
+          borderRadius: "6px",
+          border: "1px solid",
+          borderColor:
+            selectedValues.length > 0 || open ? "primary.main" : "divider",
+          bgcolor:
+            selectedValues.length > 0 ? "action.selected" : "background.paper",
+          color: "text.primary",
+          fontSize: "13px",
+          fontFamily: "inherit",
+          cursor: "pointer",
+          transition: "border-color 120ms, background-color 120ms",
+          "&:hover": {
+            borderColor:
+              selectedValues.length > 0 ? "primary.main" : "text.secondary",
+          },
+        }}
+      >
+        <Typography
+          component="span"
+          noWrap
+          sx={{
+            fontSize: "13px",
+            fontWeight: selectedValues.length > 0 ? 500 : 400,
+            color: "text.primary",
+          }}
+        >
+          {buttonLabel}
+        </Typography>
+        <Iconify
+          icon="solar:alt-arrow-down-linear"
+          width={14}
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+      </Box>
+
+      <Popover
+        open={open}
+        anchorEl={anchorEl}
+        onClose={closePopover}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+        transformOrigin={{ vertical: "top", horizontal: "left" }}
+        PaperProps={{
+          elevation: 3,
+          sx: {
+            mt: 0.5,
+            width: 276,
+            borderRadius: "8px",
+            border: "1px solid",
+            borderColor: "divider",
+            overflow: "hidden",
+          },
+        }}
+      >
+        {/* Search box */}
+        <Box sx={{ p: 1, borderBottom: "1px solid", borderColor: "divider" }}>
+          <OutlinedInput
+            autoFocus
+            fullWidth
+            size="small"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search projects..."
+            startAdornment={
+              <InputAdornment position="start">
+                <Iconify
+                  icon="solar:magnifier-linear"
+                  width={14}
+                  sx={{ color: "text.secondary" }}
+                />
+              </InputAdornment>
+            }
+            endAdornment={
+              query ? (
+                <InputAdornment position="end">
+                  <IconButton
+                    size="small"
+                    aria-label="Clear project search"
+                    onClick={() => setQuery("")}
+                    edge="end"
+                  >
+                    <Iconify icon="solar:close-linear" width={13} />
+                  </IconButton>
+                </InputAdornment>
+              ) : null
+            }
+            sx={{
+              height: 30,
+              fontSize: "12.5px",
+              borderRadius: "6px",
+              "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
+            }}
+            notched={false}
+          />
+        </Box>
+
+        {/* Quick actions row */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{
+            px: 1.25,
+            py: 0.6,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "action.hover",
+          }}
+        >
+          <Typography typography="s3" color="text.secondary">
+            {selectedValues.length > 0
+              ? `${selectedValues.length} selected`
+              : `${projectItems.length} projects`}
+          </Typography>
+          <Stack direction="row" gap={0.75}>
+            <Button
+              size="small"
+              variant="text"
+              onClick={() =>
+                commitSelection(filteredItems.map((opt) => opt.value))
+              }
+              sx={{ minWidth: 0, px: 0.5, py: 0, color: "primary.main" }}
+            >
+              Select all
+            </Button>
+            {selectedValues.length > 0 && (
+              <Button
+                size="small"
+                variant="text"
+                onClick={() => commitSelection([])}
+                sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+              >
+                Clear
+              </Button>
+            )}
+          </Stack>
+        </Stack>
+
+        {/* Scrollable checkbox list */}
+        <Box
+          id={listboxId}
+          role="listbox"
+          aria-multiselectable="true"
+          sx={{ maxHeight: 260, overflowY: "auto", py: 0.5 }}
+        >
+          {filteredItems.length === 0 ? (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              sx={{ px: 1.5, py: 2, textAlign: "center" }}
+            >
+              No matching projects
+            </Typography>
+          ) : (
+            filteredItems.map((opt) => {
+              const checked = selectedValues.includes(opt.value);
+              return (
+                <MenuItem
+                  key={opt.value}
+                  role="option"
+                  aria-selected={checked}
+                  dense
+                  onClick={() => {
+                    toggleProject(opt.value);
+                    closePopover();
+                  }}
+                  sx={{ px: 1, py: 0.45, gap: 0.5 }}
+                >
+                  <Checkbox
+                    size="small"
+                    checked={checked}
+                    sx={{ p: 0.35 }}
+                    tabIndex={-1}
+                    disableRipple
+                    inputProps={{ "aria-hidden": true, tabIndex: -1 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleProject(opt.value);
+                    }}
+                  />
+                  <Typography
+                    typography="s2"
+                    color="text.primary"
+                    noWrap
+                    sx={{ flex: 1, minWidth: 0 }}
+                  >
+                    {opt.label}
+                  </Typography>
+                </MenuItem>
+              );
+            })
+          )}
+        </Box>
+      </Popover>
+    </>
+  );
+}
+ProjectMultiSelect.propTypes = {
+  selectedValues: PropTypes.arrayOf(PropTypes.string).isRequired,
+  onChange: PropTypes.func.isRequired,
+  options: PropTypes.arrayOf(
+    PropTypes.shape({ value: PropTypes.string, label: PropTypes.string }),
+  ).isRequired,
+};
+
 // ── compact select ─────────────────────────────────────────────────────────
 function CompactSelect({ value, onChange, options, minWidth = 130 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
   return (
     <Select
       value={value}
@@ -85,7 +397,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
         borderRadius: "6px",
         "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
         "&:hover .MuiOutlinedInput-notchedOutline": {
-          borderColor: isDark ? "rgba(255,255,255,0.4)" : "rgba(0,0,0,0.4)",
+          borderColor: "text.disabled",
         },
         "&.Mui-focused .MuiOutlinedInput-notchedOutline": {
           borderColor: "primary.main",
@@ -136,20 +448,24 @@ function BulkActionMenu({ count, selected, onClear }) {
   const updateIssue = useUpdateErrorFeedIssue();
 
   const actions = [
-    { label: "Mark as Resolved", icon: "mdi:check-circle", status: "resolved" },
+    {
+      label: "Mark as Resolved",
+      icon: "solar:check-circle-bold",
+      status: "resolved",
+    },
     {
       label: "Mark as Acknowledged",
-      icon: "mdi:check-circle-outline",
+      icon: "solar:check-circle-linear",
       status: "acknowledged",
     },
     {
       label: "Mark as For Review",
-      icon: "mdi:eye-outline",
+      icon: "solar:eye-linear",
       status: "for_review",
     },
     {
       label: "Mark as Escalating",
-      icon: "mdi:trending-up",
+      icon: "solar:graph-up-linear",
       status: "escalating",
     },
   ];
@@ -166,29 +482,33 @@ function BulkActionMenu({ count, selected, onClear }) {
 
   return (
     <>
-      <Chip
-        label={`${count} selected`}
-        size="small"
-        sx={{
-          height: 28,
-          fontSize: "12px",
-          fontWeight: 600,
-          bgcolor: "primary.main",
-          color: "primary.contrastText",
-          borderRadius: "4px",
-        }}
-        deleteIcon={<Iconify icon="mdi:close" width={14} />}
-        onDelete={onClear}
+      <SelectionBar
+        count={count}
+        noun="issue"
+        onCancel={onClear}
+        actions={[
+          {
+            label: "Bulk actions",
+            node: (
+              <Button
+                size="small"
+                variant="text"
+                color="inherit"
+                endIcon={
+                  <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                }
+                onClick={(e) => setAnchorEl(e.currentTarget)}
+                sx={{
+                  color: "text.secondary",
+                  "&:hover": { color: "text.primary" },
+                }}
+              >
+                Bulk actions
+              </Button>
+            ),
+          },
+        ]}
       />
-      <Button
-        size="small"
-        variant="outlined"
-        endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
-        onClick={(e) => setAnchorEl(e.currentTarget)}
-        sx={{ height: 32, fontSize: "13px", borderRadius: "6px" }}
-      >
-        Bulk actions
-      </Button>
       <Menu
         anchorEl={anchorEl}
         open={Boolean(anchorEl)}
@@ -207,7 +527,7 @@ function BulkActionMenu({ count, selected, onClear }) {
           <MenuItem
             key={a.status}
             onClick={() => handleBulkStatus(a.status)}
-            sx={{ fontSize: "13px", gap: 1 }}
+            sx={{ gap: 1 }}
           >
             <Iconify
               icon={a.icon}
@@ -227,8 +547,18 @@ BulkActionMenu.propTypes = {
   onClear: PropTypes.func,
 };
 
+const DEFAULT_PROJECT_OPTIONS = [{ value: "", label: "All Projects" }];
+
 // ── main filter bar ────────────────────────────────────────────────────────
-export default function ErrorFeedFilters({ selected, onClearSelection }) {
+// The project options come from the page (TH-8209): the view owns the single
+// Observe catalog subscription so the picker and the empty-state decision
+// never disagree about freshness.
+export default function ErrorFeedFilters({
+  selected,
+  onClearSelection,
+  projectOptions = DEFAULT_PROJECT_OPTIONS,
+  stats = null,
+}) {
   const {
     searchQuery,
     setSearchQuery,
@@ -247,38 +577,71 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
     setTimeRange,
   } = useErrorFeedStore();
 
-  const { data: projects } = useObserveProjectList();
-  const projectOptions = useMemo(
-    () => [{ value: "", label: "All Projects" }, ...(projects ?? [])],
-    [projects],
+  const selectedProjectIds = useMemo(
+    () =>
+      selectedProject
+        ? String(selectedProject)
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [],
+    [selectedProject],
   );
-
-  const hasActiveFilters =
-    selectedProject ||
-    selectedStatus ||
-    selectedSeverity ||
-    selectedSource ||
-    selectedFixLayer;
-
-  const clearAllFilters = () => {
-    setSelectedProject("");
-    setSelectedStatus("");
-    setSelectedSeverity("");
-    setSelectedSource("");
-    setSelectedFixLayer("");
-    setSearchQuery("");
+  const handleProjectsChange = (ids) => {
+    setSelectedProject(ids.join(","));
   };
+
+  const filterFields = useMemo(() => buildFilterFields(), []);
+  const filterValue = useMemo(
+    () =>
+      [
+        ["status", selectedStatus ? [selectedStatus] : []],
+        ["severity", selectedSeverity ? [selectedSeverity] : []],
+        ["fix_layer", selectedFixLayer ? [selectedFixLayer] : []],
+        ["source", selectedSource ? [selectedSource] : []],
+      ]
+        .filter(([, vals]) => vals.length > 0)
+        .map(([field, vals]) => ({
+          field,
+          fieldType: "categorical",
+          operator: "equals",
+          value: vals,
+        })),
+    [selectedStatus, selectedSeverity, selectedFixLayer, selectedSource],
+  );
+  const handleFilterChange = (rows) => {
+    const valueOf = (field) =>
+      (rows || []).find((row) => row.field === field)?.value?.[0] ?? "";
+    setSelectedStatus(valueOf("status"));
+    setSelectedSeverity(valueOf("severity"));
+    setSelectedFixLayer(valueOf("fix_layer"));
+    setSelectedSource(valueOf("source"));
+  };
+
+  const quickViews = useMemo(
+    () => [
+      { value: "", label: "All", count: stats?.total_errors ?? null },
+      { value: "escalating", label: "Escalating", count: stats?.escalating ?? null },
+      { value: "for_review", label: "For review", count: stats?.for_review ?? null },
+      { value: "resolved", label: "Resolved", count: stats?.resolved ?? null },
+    ],
+    [stats],
+  );
+  const segmentedValue = quickViews.some((q) => q.value === (selectedStatus || ""))
+    ? selectedStatus || ""
+    : false;
 
   return (
     <Stack gap={1.25}>
-      {/* Row 1: search + quick filters */}
+      {/* Unified single toolbar: Search + Filters on left, native SegmentedTabs queue switch (or Bulk actions) on right */}
       <Stack
         direction="row"
         alignItems="center"
         justifyContent="space-between"
         gap={1.5}
+        flexWrap="wrap"
       >
-        <Stack direction="row" alignItems="center" gap={1}>
+        <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
           {/* Search */}
           <OutlinedInput
             value={searchQuery}
@@ -288,9 +651,9 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
             startAdornment={
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
+                  icon="solar:magnifier-linear"
                   width={16}
-                  sx={{ color: "text.disabled" }}
+                  sx={{ color: "text.secondary" }}
                 />
               </InputAdornment>
             }
@@ -302,14 +665,14 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
                     onClick={() => setSearchQuery("")}
                     edge="end"
                   >
-                    <Iconify icon="mdi:close" width={14} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 </InputAdornment>
               ) : null
             }
             sx={{
               height: 32,
-              width: 280,
+              width: 240,
               fontSize: "13px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
@@ -324,75 +687,65 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
           />
 
           {/* Quick selects */}
+          {projectOptions.length > 1 && (
+            <ProjectMultiSelect
+              selectedValues={selectedProjectIds}
+              onChange={handleProjectsChange}
+              options={projectOptions}
+            />
+          )}
           <CompactSelect
             value={timeRange}
             onChange={setTimeRange}
             options={TIME_RANGE_OPTIONS}
-            minWidth={140}
+            minWidth={132}
           />
-          <CompactSelect
-            value={selectedProject}
-            onChange={setSelectedProject}
-            options={projectOptions}
-            minWidth={140}
+          <FilterButton
+            fields={filterFields}
+            value={filterValue}
+            onChange={handleFilterChange}
           />
-
-          <CompactSelect
-            value={selectedStatus}
-            onChange={setSelectedStatus}
-            options={STATUS_OPTIONS}
-            minWidth={125}
-          />
-          <CompactSelect
-            value={selectedSeverity}
-            onChange={setSelectedSeverity}
-            options={SEVERITY_OPTIONS}
-            minWidth={130}
-          />
-          <CompactSelect
-            value={selectedFixLayer}
-            onChange={setSelectedFixLayer}
-            options={FIX_LAYER_OPTIONS}
-            minWidth={140}
-          />
-          <CompactSelect
-            value={selectedSource}
-            onChange={setSelectedSource}
-            options={SOURCE_OPTIONS}
-            minWidth={120}
-          />
-
-          {hasActiveFilters && (
-            <Tooltip title="Clear all filters" arrow>
-              <Button
-                size="small"
-                variant="text"
-                onClick={clearAllFilters}
-                startIcon={
-                  <Iconify icon="mdi:filter-remove-outline" width={14} />
-                }
-                sx={{
-                  height: 32,
-                  fontSize: "12px",
-                  color: "text.secondary",
-                  minWidth: 0,
-                  px: 1,
-                }}
-              >
-                Clear
-              </Button>
-            </Tooltip>
-          )}
         </Stack>
 
-        {/* Right: bulk actions */}
+        {/* Right: bulk actions when rows selected; otherwise native Future AGI SegmentedTabs queue switch */}
         <Stack direction="row" alignItems="center" gap={1}>
-          {selected.length > 0 && (
+          {selected.length > 0 ? (
             <BulkActionMenu
               count={selected.length}
               selected={selected}
               onClear={onClearSelection}
             />
+          ) : (
+            <SegmentedTabs
+              value={segmentedValue}
+              onChange={(_, val) => setSelectedStatus(val)}
+            >
+              {quickViews.map((item) => (
+                <Tab
+                  key={item.value || "all"}
+                  value={item.value}
+                  label={
+                    <Stack direction="row" alignItems="center" gap={0.6}>
+                      <span>{item.label}</span>
+                      {item.count != null && (
+                        <Typography
+                          component="span"
+                          typography="s3"
+                          color={
+                            item.value === "escalating" && item.count > 0
+                              ? "status.danger.fg"
+                              : "text.tertiary"
+                          }
+                          sx={{ fontVariantNumeric: "tabular-nums" }}
+                        >
+                          {item.count.toLocaleString()}
+                        </Typography>
+                      )}
+                    </Stack>
+                  }
+                />
+              ))}
+            </SegmentedTabs>
           )}
         </Stack>
       </Stack>
@@ -403,4 +756,14 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
 ErrorFeedFilters.propTypes = {
   selected: PropTypes.array,
   onClearSelection: PropTypes.func,
+  projectOptions: PropTypes.arrayOf(
+    PropTypes.shape({ value: PropTypes.string, label: PropTypes.string }),
+  ),
+  stats: PropTypes.shape({
+    total_errors: PropTypes.number,
+    escalating: PropTypes.number,
+    for_review: PropTypes.number,
+    acknowledged: PropTypes.number,
+    resolved: PropTypes.number,
+  }),
 };

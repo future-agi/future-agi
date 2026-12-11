@@ -23,13 +23,16 @@ def test_upload_file_multipart_preserves_file_name_and_storage_extension(
 ):
     calls = []
 
-    def fake_upload_image(item, bucket_name=None, object_key=None, org_id=None):
+    def fake_upload_image(
+        item, bucket_name=None, object_key=None, org_id=None, key_prefix=None
+    ):
         calls.append(
             {
                 "item": item,
                 "bucket_name": bucket_name,
                 "object_key": object_key,
                 "org_id": org_id,
+                "key_prefix": key_prefix,
             }
         )
         return "http://localhost:9005/fi-content-dev/tempcust/generated.png"
@@ -63,6 +66,7 @@ def test_upload_file_multipart_preserves_file_name_and_storage_extension(
     assert calls[0]["bucket_name"] == "fi-customer-data-dev"
     assert calls[0]["object_key"] is None
     assert calls[0]["org_id"] == str(organization.id)
+    assert calls[0]["key_prefix"] == f"tempcust/{organization.id}"
 
 
 @pytest.mark.django_db
@@ -71,13 +75,16 @@ def test_upload_file_link_infers_file_extension_without_forcing_object_key(
 ):
     calls = []
 
-    def fake_upload_document(item, bucket_name=None, object_key=None, org_id=None):
+    def fake_upload_document(
+        item, bucket_name=None, object_key=None, org_id=None, key_prefix=None
+    ):
         calls.append(
             {
                 "item": item,
                 "bucket_name": bucket_name,
                 "object_key": object_key,
                 "org_id": org_id,
+                "key_prefix": key_prefix,
             }
         )
         return "http://localhost:9005/fi-content-dev/tempcust/generated.pdf"
@@ -115,6 +122,7 @@ def test_upload_file_link_infers_file_extension_without_forcing_object_key(
             "bucket_name": "fi-customer-data-dev",
             "object_key": None,
             "org_id": str(organization.id),
+            "key_prefix": f"tempcust/{organization.id}",
         }
     ]
 

@@ -216,6 +216,9 @@ class TestGetEvalAttributesListSessions:
         # No phantom positions
         assert "traces.0.spans.3.input" not in result
         assert "traces.2.spans.0.input" not in result
+        # The whole conversation is offered, so a session evaluator need not
+        # map a bare "traces" list or type the path by hand.
+        assert result[2:4] == ["transcript", "transcript_full"]
 
 
 @pytest.mark.integration
@@ -311,8 +314,10 @@ class TestSpanAttributeKeysPartitionPruning:
     """The CH25 discovery facade emits bounded partition-pruned reads."""
 
     def _capture_calls(self, monkeypatch, *, recent_days=7):
+        from tracer.services.clickhouse import query_service
         from tracer.services.clickhouse.attribute_reads import (
             AttributeQueryPage,
+            AttributeReadSelector,
             V2AttributeQueryExecutor,
         )
         from tracer.services.clickhouse.query_service import AnalyticsQueryService
@@ -323,6 +328,20 @@ class TestSpanAttributeKeysPartitionPruning:
             calls.append((query, params, timeout_ms, settings))
             return AttributeQueryPage(data=[], query_time_ms=0)
 
+        # These tests inspect generated SQL only. The selector checks its
+        # whole-operation wall budget before each statement, so a slow runner
+        # could exhaust the facade's real-time budget before the captured
+        # call. Build the real selector through its injectable clock with a
+        # constant reading: the facade's own budget and every other argument
+        # are unchanged, and remaining time is always the full budget, which
+        # also keeps the per-statement timeout deterministic.
+        def _frozen_clock_selector(*args, **kwargs):
+            kwargs["clock"] = lambda: 0.0
+            return AttributeReadSelector(*args, **kwargs)
+
+        monkeypatch.setattr(
+            query_service, "AttributeReadSelector", _frozen_clock_selector
+        )
         monkeypatch.setattr(V2AttributeQueryExecutor, "execute", _capture)
         AnalyticsQueryService().get_span_attribute_keys_ch_for_projects(
             ["c4de3065-12b5-488c-a814-aa1c8e3f856f"], recent_days=recent_days
@@ -375,7 +394,10 @@ class TestSpanAttributeKeysPartitionPruning:
         )[0]
         assert "LIMIT %(candidate_limit)s" in sql
         assert params["candidate_limit"] == ATTRIBUTE_READ_CANDIDATE_LIMIT + 1
-        assert 0 < timeout_ms <= ATTRIBUTE_READ_QUERY_TIMEOUT_MS
+        # The selector clock is frozen, so the remaining facade budget is
+        # exactly its 1500 ms default; the statement timeout must be clamped to
+        # it rather than fall back to the (larger) per-statement cap.
+        assert timeout_ms == min(ATTRIBUTE_READ_QUERY_TIMEOUT_MS, 1500)
         assert settings["max_threads"] == 1
         assert settings["max_bytes_to_read"] == 36 * 1024 * 1024 * 1024
         assert "max_rows_to_read" not in settings

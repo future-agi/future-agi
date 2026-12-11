@@ -24,6 +24,8 @@ import { isCellValueEmpty } from "src/components/table/utils";
 import AnnotationHeaderCellRenderer from "../../agents/CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "../../agents/NewAnnotationCellRenderer";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
+import { evalColumnMinWidth } from "./evalCellModel";
+import { getLlmCellText } from "./formatters";
 
 // Normalize config object keys from snake_case to camelCase while preserving
 // id values as snake_case. Shared by the trace and span grids. Dedup by id: the
@@ -537,6 +539,16 @@ export const getCachePrimaryFilter = (userId, projectId) => {
 const LoadingHeader = () =>
   React.createElement(Skeleton, { variant: "text", width: 100, height: 20 });
 
+// Rows drawn before the real columns arrive keep this value, so it must match.
+const loadingIoColumn = (field) => ({
+  headerComponent: LoadingHeader,
+  field,
+  flex: 2,
+  minWidth: 200,
+  valueGetter: (params) =>
+    getLlmCellText(field, params.data?.[field]) ?? params.data?.[field],
+});
+
 export const TRACE_DEFAULT_COLUMNS = [
   {
     headerComponent: LoadingHeader,
@@ -544,8 +556,8 @@ export const TRACE_DEFAULT_COLUMNS = [
     flex: 2,
     minWidth: 250,
   },
-  { headerComponent: LoadingHeader, field: "input", flex: 2, minWidth: 200 },
-  { headerComponent: LoadingHeader, field: "output", flex: 2, minWidth: 200 },
+  loadingIoColumn("input"),
+  loadingIoColumn("output"),
   {
     headerComponent: LoadingHeader,
     field: "start_time",
@@ -574,8 +586,8 @@ export const SPAN_DEFAULT_COLUMNS = [
     minWidth: 250,
   },
   { headerComponent: LoadingHeader, field: "status", flex: 0, minWidth: 100 },
-  { headerComponent: LoadingHeader, field: "input", flex: 2, minWidth: 200 },
-  { headerComponent: LoadingHeader, field: "output", flex: 2, minWidth: 200 },
+  loadingIoColumn("input"),
+  loadingIoColumn("output"),
   { headerComponent: LoadingHeader, field: "duration", flex: 0, minWidth: 120 },
   {
     headerComponent: LoadingHeader,
@@ -598,6 +610,7 @@ const COLUMN_SIZE_MAP = {
   trace_name: { minWidth: 250, flex: 2 },
   name: { minWidth: 250, flex: 2 },
   status: { minWidth: 130, maxWidth: 160, flex: 0 },
+  issues: { minWidth: 112, maxWidth: 140, flex: 0 },
   latency: { minWidth: 100, maxWidth: 140, flex: 0 },
   latency_ms: { minWidth: 100, maxWidth: 140, flex: 0 },
   total_tokens: { minWidth: 240, flex: 1 },
@@ -641,9 +654,11 @@ export const getTraceListColumnDefs = (col) => {
     ? 240
     : isCustomColumn
       ? 180
-      : isEvalOrAnnotation
-        ? 150
-        : 80;
+      : col?.groupBy === "Evaluation Metrics"
+        ? evalColumnMinWidth(col, 150)
+        : isEvalOrAnnotation
+          ? 150
+          : 80;
 
   // Custom columns need a valueGetter that handles dot-notation keys
   // and extracts values from flat row data (attributes included by backend).
@@ -692,6 +707,9 @@ export const getTraceListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
+              // A raw LLM request or response shows its text; anything else keeps the JSON.
+              const llmText = getLlmCellText(colId, value);
+              if (llmText) return llmText;
               // Normalize objects to JSON strings for stable comparison
               if (typeof value === "object") {
                 return JSON.stringify(value);
@@ -727,6 +745,14 @@ export const getTraceListColumnDefs = (col) => {
       const column = params?.colDef?.context?.sourceColumn;
       const colId = column?.id;
 
+      // A qualified null cost means unknown pricing, not an empty cell. Keep
+      // its observed-only explanation reachable through the actual grid path.
+      if (
+        params.data?._captureCoverage?.coverage_unknown &&
+        RENDERER_CONFIG.costColumns.includes(colId)
+      ) {
+        return { component: CustomTraceRenderer };
+      }
       // The tags column stays interactive even when empty so a first tag can
       // be added via its "+ Tag" affordance. Other columns render nothing when
       // empty (valueFormatter shows "-").

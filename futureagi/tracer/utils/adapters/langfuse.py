@@ -34,6 +34,9 @@ from tracer.utils.adapters.base import (
     set_io_value,
     strip_keys,
 )
+from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
+from tracer.utils.adapters.skill_reads import langfuse_skill_read
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.otel import SpanAttributes
 
 # Langfuse observation type → fi.span.kind
@@ -87,9 +90,25 @@ class LangfuseAdapter(BaseTraceAdapter):
             return True
         return any(k.startswith("langfuse.") for k in attributes)
 
+    def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
+        """normalize(), plus the unverified skill-read marker for a tool read.
+
+        The marker reads raw ``langfuse.*`` values, which normalize() strips, so
+        it is computed first and merged last. A marker the span arrived with is
+        dropped: only the adapter sets one.
+        """
+        attributes = span_data["attributes"]
+        read = langfuse_skill_read(
+            attributes, span_name=span_data.get("name"), status=span_data.get("status")
+        )
+        attributes = self.normalize(attributes)
+        attributes.update(read)
+        return attributes
+
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
+        retained_skill_metadata = normalize_langfuse_skills(attributes)
         # --- Extract values from langfuse.* attributes before stripping ---
-        obs_type = attributes.get("langfuse.observation.type", "").lower()
+        obs_type = text_attribute(attributes.get("langfuse.observation.type")).lower()
         model = attributes.get("langfuse.observation.model.name")
         params_raw = attributes.get("langfuse.observation.model.parameters")
         usage_raw = attributes.get("langfuse.observation.usage_details")
@@ -202,6 +221,7 @@ class LangfuseAdapter(BaseTraceAdapter):
             attributes[SpanAttributes.METADATA] = metadata
 
         attributes["gen_ai.trace.source"] = self.source_name
+        attributes.update(retained_skill_metadata)
         return attributes
 
 

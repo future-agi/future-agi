@@ -13,12 +13,16 @@ backend never touches the bytes).
 
 from __future__ import annotations
 
-import os
+from contextlib import ExitStack
+from typing import IO, cast
 
 import structlog
+from django.core.files.uploadhandler import TemporaryFileUploadHandler
 from django.http import Http404
+from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
+from rest_framework.exceptions import ParseError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
@@ -41,30 +45,99 @@ from simulate.serializers.alk_simulate_ingestion import (
     ALKSimulateStatusUpdateSerializer,
 )
 from simulate.services.alk_simulate_ingestion import (
+    FINISHED_CALL_WRITE_REFUSAL,
+    SDK_RESULT_SINK,
+    ALKSimulateCallNotFoundError,
+    ALKSimulateExecutionNotFoundError,
     ALKSimulateIngestionError,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
     ingest_alk_sim_result,
+    is_sealed_result_retry,
+    is_terminal_call,
     mark_alk_sim_call_ongoing,
     provision_alk_sim_run_test,
+    sdk_writable_calls,
+    sealed_retry_outcome,
     store_alk_recording,
 )
+from simulate.views.alk_recording_upload_asgi import recording_upload_limit_bytes
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
-# Reject oversized recording uploads before reading them into memory (the read
-# holds ~3x the file resident, and FILE_UPLOAD_MAX_MEMORY_SIZE is 1 GB). The
-# default covers the model's max call (max_call_duration_in_minutes ≤ 180): an
-# 8 kHz 16-bit WAV is ~1 MB/min mono, ~2 MB/min stereo, so 180 min ≈ 345 MB.
-# Env-tunable for higher sample rates. NOTE: the proper DoS fix is to stream the
-# upload straight to storage (uploaded.chunks()) rather than read() it whole —
-# deferred; this ceiling bounds the blast radius in the meantime.
-_MAX_RECORDING_UPLOAD_BYTES = (
-    int(os.getenv("ALK_MAX_RECORDING_UPLOAD_MB", "512")) * 1024 * 1024
-)
-
 logger = structlog.get_logger(__name__)
+
+_MAX_RECORDING_FIELD_BYTES = 64 * 1024
+_FIELD_LIMIT_MESSAGE = "Recording form fields exceed the size limit."
+
+
+class _RecordingFormStream:
+    """Limit how far the parser may read without writing a file chunk.
+
+    Only writes to the single temporary file renew the window. Reading another
+    form field does not, so adding fields cannot extend the read allowance.
+    """
+
+    def __init__(self, stream, chunk_size):
+        self.stream = stream
+        # A boundary can straddle chunks, so allow for parser read-ahead.
+        self.window = _MAX_RECORDING_FIELD_BYTES + 2 * chunk_size
+        self.remaining = self.window
+
+    def read(self, size=-1):
+        limit = self.remaining + 1
+        data = self.stream.read(min(size, limit) if size >= 0 else limit)
+        self.remaining -= len(data)
+        if self.remaining < 0:
+            raise ParseError(_FIELD_LIMIT_MESSAGE)
+        return data
+
+
+class RecordingUploadHandler(TemporaryFileUploadHandler):
+    def __init__(self, request, stream, cleanup):
+        super().__init__(request)
+        self.stream = stream
+        self.cleanup = cleanup
+
+    def new_file(self, *args, **kwargs):
+        if getattr(self, "file", None) is not None:
+            raise MultiPartParserError("Only one recording file is accepted.")
+        super().new_file(*args, **kwargs)
+        self.cleanup.callback(self.file.close)
+
+    def receive_data_chunk(self, raw_data, start):
+        super().receive_data_chunk(raw_data, start)
+        self.stream.remaining = self.stream.window
+
+
+class RecordingMultiPartParser(MultiPartParser):
+    """Keep one file on disk and only a small set of form fields in memory."""
+
+    def parse(self, stream, media_type=None, parser_context=None):
+        request = parser_context["request"]
+        form_stream = _RecordingFormStream(stream, RecordingUploadHandler.chunk_size)
+        with ExitStack() as cleanup:
+            request.upload_handlers = [
+                RecordingUploadHandler(request, form_stream, cleanup)
+            ]
+            # The parser only calls read() on its stream, which this wrapper
+            # provides; it is not a full file object.
+            result = super().parse(
+                cast(IO[bytes], form_stream), media_type, parser_context
+            )
+            # Count the parsed fields exactly, including values read ahead with
+            # the file and repeated fields with the same name.
+            field_bytes = sum(
+                len(name.encode()) + len(value.encode())
+                for name, values in result.data.lists()
+                for value in values
+            )
+            if field_bytes > _MAX_RECORDING_FIELD_BYTES:
+                raise ParseError(_FIELD_LIMIT_MESSAGE)
+            cleanup.pop_all()  # The request now owns the file.
+            return result
 
 
 class ALKSimulateIngestionViewSet(ViewSet):
@@ -95,17 +168,22 @@ class ALKSimulateIngestionViewSet(ViewSet):
         return bool(getattr(request.user, "is_internal_service", False))
 
     def _test_execution_or_404(self, test_execution_id, request):
+        queryset = TestExecution.objects.select_related(
+            "run_test",
+            "run_test__agent_definition",
+            "run_test__organization",
+            "agent_version",
+        )
+        is_internal_service = self._is_internal_service(request)
+        if not is_internal_service:
+            # Only runs in the caller's active workspace are reachable.
+            queryset = queryset.filter(run_test_workspace_filter(request, "run_test"))
         try:
-            test_execution = TestExecution.objects.select_related(
-                "run_test",
-                "run_test__agent_definition",
-                "run_test__organization",
-                "agent_version",
-            ).get(id=test_execution_id, deleted=False)
+            test_execution = queryset.get(id=test_execution_id, deleted=False)
         except TestExecution.DoesNotExist as exc:
             raise Http404 from exc
         execution_organization = test_execution.run_test.organization
-        if self._is_internal_service(request):
+        if is_internal_service:
             return test_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -114,17 +192,29 @@ class ALKSimulateIngestionViewSet(ViewSet):
         return test_execution, organization
 
     def _call_execution_or_404(self, call_execution_id, request):
+        queryset = CallExecution.objects.select_related(
+            "test_execution",
+            "test_execution__run_test",
+            "test_execution__run_test__organization",
+        )
+        is_internal_service = self._is_internal_service(request)
+        if not is_internal_service:
+            # Only calls of runs in the caller's active workspace are reachable,
+            # and only calls an SDK caller may write (``sdk_writable_calls``).
+            # Any other call answers as a missing call. The services check
+            # again with the call's row locked.
+            queryset = sdk_writable_calls(
+                queryset.filter(
+                    run_test_workspace_filter(request, "test_execution__run_test")
+                )
+            )
         call_execution = get_object_or_404(
-            CallExecution.objects.select_related(
-                "test_execution",
-                "test_execution__run_test",
-                "test_execution__run_test__organization",
-            ),
+            queryset,
             id=call_execution_id,
             deleted=False,
         )
         execution_organization = call_execution.test_execution.run_test.organization
-        if self._is_internal_service(request):
+        if is_internal_service:
             return call_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -177,6 +267,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 agent_name=payload.get("agent_name"),
                 description=payload.get("description", ""),
                 modality=payload.get("modality", "text"),
+                enable_tool_evaluation=payload.get("enable_tool_evaluation", False),
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -235,6 +326,8 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 scenario_selectors=payload.get("scenario_selectors") or None,
                 simulator_agent=simulator_agent,
                 harness_job_id=payload.get("harness_job_id"),
+                # The caller's own runner records this execution's results.
+                result_sink=SDK_RESULT_SINK,
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -279,8 +372,13 @@ class ALKSimulateIngestionViewSet(ViewSet):
 
         try:
             result = create_alk_sim_call_execution_batch(
-                test_execution, count=request.validated_data.get("count")
+                test_execution,
+                count=request.validated_data.get("count"),
+                # An SDK caller allocates calls only for an execution it started.
+                sdk_caller=not self._is_internal_service(request),
             )
+        except ALKSimulateExecutionNotFoundError:
+            return self.gm.not_found("Test execution not found")
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
         except Exception:
@@ -304,7 +402,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
         detail=False,
         methods=["post"],
         url_path=r"call-executions/(?P<call_execution_id>[0-9a-fA-F-]{36})/recording",
-        parser_classes=[MultiPartParser],
+        parser_classes=[RecordingMultiPartParser],
     )
     @validated_request(
         request_serializer=ALKSimulateRecordingUploadRequestSerializer,
@@ -312,18 +410,24 @@ class ALKSimulateIngestionViewSet(ViewSet):
             200: ALKSimulateRecordingUploadResponseSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            413: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
     )
-    def recording_upload(self, request, call_execution_id=None):
-        """Accept a multipart audio upload and hand it to the shared voice
-        storage helper (``upload_audio_to_s3``). Matches the pattern the
-        LiveKit and Vapi voice services already use for their recordings.
+    def recording_upload(self, request, call_execution_id=None, format=None):
+        """Store one multipart recording from its temporary file.
+
+        A request body above the file limit plus the multipart allowance returns 413.
         """
         try:
             call_execution, _ = self._call_execution_or_404(call_execution_id, request)
         except Http404:
             return self.gm.not_found("Call execution not found")
+        # A finished call takes no new SDK recording; the trusted internal
+        # runner is not refused. Checked by the service under the row lock,
+        # where the same bytes again (an SDK reconciling a lost response) get
+        # the stored link back instead.
+        refuse_finished = not self._is_internal_service(request)
 
         uploaded = request.FILES.get("file")
         if uploaded is None:
@@ -331,20 +435,11 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 "recording upload requires a 'file' multipart field"
             )
 
-        size = getattr(uploaded, "size", None)
-        if size is not None and size > _MAX_RECORDING_UPLOAD_BYTES:
+        limit = recording_upload_limit_bytes()
+        if uploaded.size is not None and uploaded.size > limit:
             return self.gm.bad_request(
-                f"recording exceeds the {_MAX_RECORDING_UPLOAD_BYTES // (1024 * 1024)} MB limit"
+                f"recording exceeds the {limit // 1024**2} MB limit"
             )
-
-        try:
-            audio_bytes = uploaded.read()
-        except Exception:
-            logger.exception(
-                "alk_recording_upload_read_failed",
-                call_execution_id=str(call_execution_id),
-            )
-            return self.gm.bad_request("failed to read uploaded recording")
 
         filename = (
             request.data.get("filename") or getattr(uploaded, "name", None) or None
@@ -353,11 +448,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
         try:
             outcome = store_alk_recording(
                 call_execution,
-                audio_bytes,
+                uploaded,
                 filename=filename,
                 expected_sha256=request.validated_data.get("sha256"),
                 kind=request.validated_data.get("kind", "combined"),
+                refuse_finished=refuse_finished,
+                sdk_caller=refuse_finished,
             )
+        except ALKSimulateCallNotFoundError:
+            return self.gm.not_found("Call execution not found")
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
         except Exception:
@@ -397,20 +496,36 @@ class ALKSimulateIngestionViewSet(ViewSet):
         except Http404:
             return self.gm.not_found("Call execution not found")
 
-        try:
-            outcome = ingest_alk_sim_result(
-                call_execution, organization, request.validated_data
-            )
-        except ALKSimulateIngestionError as e:
-            return self.gm.bad_request(str(e))
-        except Exception:
-            logger.exception(
-                "livekit_result_ingest_failed",
-                call_execution_id=str(call_execution_id),
-            )
-            return self.gm.internal_server_error_response(
-                "Failed to ingest LiveKit result"
-            )
+        # A finished call takes from an SDK caller only a retry of the result
+        # it already holds (stored digest equals the incoming one), and that
+        # retry writes, charges and dispatches nothing. The trusted internal
+        # runner is not refused. The service checks again under the row lock.
+        refuse_finished = not self._is_internal_service(request)
+        if refuse_finished and is_terminal_call(call_execution):
+            if not is_sealed_result_retry(call_execution, request.validated_data):
+                return self.gm.bad_request(FINISHED_CALL_WRITE_REFUSAL)
+            outcome = sealed_retry_outcome(call_execution)
+        else:
+            try:
+                outcome = ingest_alk_sim_result(
+                    call_execution,
+                    organization,
+                    request.validated_data,
+                    refuse_finished=refuse_finished,
+                    sdk_caller=refuse_finished,
+                )
+            except ALKSimulateCallNotFoundError:
+                return self.gm.not_found("Call execution not found")
+            except ALKSimulateIngestionError as e:
+                return self.gm.bad_request(str(e))
+            except Exception:
+                logger.exception(
+                    "livekit_result_ingest_failed",
+                    call_execution_id=str(call_execution_id),
+                )
+                return self.gm.internal_server_error_response(
+                    "Failed to ingest LiveKit result"
+                )
 
         return self.gm.success_response(
             {
@@ -446,5 +561,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
         except Http404:
             return self.gm.not_found("Call execution not found")
 
-        updated = mark_alk_sim_call_ongoing(call_execution)
+        updated = mark_alk_sim_call_ongoing(
+            call_execution, sdk_caller=not self._is_internal_service(request)
+        )
         return self.gm.success_response({"updated": updated})

@@ -18,6 +18,7 @@ import aiohttp
 from livekit import rtc
 
 from ee.voice.services.livekit.bridge.connector import ProviderConnector
+from tracer.services.simulation_mark import simulation_provider_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ class RetellConnector(ProviderConnector):
     def __init__(self, config: "ConnectorConfig"):
         self._api_key = config.api_key
         self._agent_id = config.assistant_id  # Retell calls it agent_id
+        self._call_id = getattr(config, "call_id", "") or ""
         self._room: rtc.Room | None = None
         self._audio_source: rtc.AudioSource | None = None
         self._remote_track_future: asyncio.Future[rtc.RemoteAudioTrack] | None = None
@@ -48,7 +50,12 @@ class RetellConnector(ProviderConnector):
                     "Authorization": f"Bearer {self._api_key}",
                     "Content-Type": "application/json",
                 },
-                json={"agent_id": self._agent_id},
+                json={
+                    "agent_id": self._agent_id,
+                    "metadata": simulation_provider_metadata(
+                        call_execution_id=self._call_id or None
+                    ),
+                },
             ) as resp:
                 if resp.status != 201:
                     body = await resp.text()

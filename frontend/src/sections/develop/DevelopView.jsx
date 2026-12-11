@@ -1,8 +1,11 @@
 /* eslint-disable react/prop-types */
+import { quickstartDataset } from "src/components/empty-state/quickstarts";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { Box, Button, Divider, Tooltip, Typography } from "@mui/material";
 import { formatDistanceToNow } from "date-fns";
 import { useCallback, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
+import SelectionBar from "src/components/selection-bar";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -38,33 +41,25 @@ const DerivedDatasetsCell = ({ datasetId, datasetName, count }) => {
     );
   return (
     <>
-      <Box
+      <Button
+        size="small"
+        variant="text"
+        color="inherit"
         onClick={(e) => {
           e.stopPropagation();
           setOpen(true);
         }}
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 0.5,
-          px: 1,
-          py: 0.25,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "6px",
-          cursor: "pointer",
-          "&:hover": { borderColor: "primary.main" },
-        }}
+        endIcon={
+          <Iconify
+            icon="solar:eye-linear"
+            width={16}
+            sx={{ color: "text.disabled" }}
+          />
+        }
+        sx={{ fontVariantNumeric: "tabular-nums" }}
       >
-        <Typography variant="body2" sx={{ fontSize: "13px" }}>
-          {count}
-        </Typography>
-        <Iconify
-          icon="eva:eye-outline"
-          width={16}
-          sx={{ color: "text.disabled" }}
-        />
-      </Box>
+        {count}
+      </Button>
       {open && (
         <DerivedDatasetsDrawer
           datasetName={datasetName}
@@ -78,7 +73,7 @@ const DerivedDatasetsCell = ({ datasetId, datasetName, count }) => {
   );
 };
 
-// ── Bulk actions bar ──
+// ── Bulk actions bar: the shared design-system selection bar ──
 const BulkActionsBar = ({
   selectedCount,
   onDuplicate,
@@ -88,80 +83,31 @@ const BulkActionsBar = ({
   canCreate,
   canDelete,
 }) => (
-  <Box
-    sx={{
-      display: "flex",
-      alignItems: "center",
-      gap: 2,
-      px: 2,
-      py: 0.5,
-      borderRadius: "8px",
-      border: "1px solid",
-      borderColor: "divider",
-    }}
-  >
-    <Typography
-      variant="body2"
-      fontWeight={600}
-      color="primary.main"
-      sx={{ pr: 1 }}
-    >
-      {selectedCount} Selected
-    </Typography>
-    <Divider orientation="vertical" flexItem />
-
-    {selectedCount === 1 && (
-      <Button
-        size="small"
-        startIcon={<Iconify icon="gg:duplicate" width={16} />}
-        onClick={onDuplicate}
-        disabled={!canCreate}
-        sx={{
-          fontSize: "13px",
-          textTransform: "none",
-          color: "text.secondary",
-        }}
-      >
-        Duplicate
-      </Button>
-    )}
-
-    {selectedCount > 1 && (
-      <Button
-        size="small"
-        startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
-        onClick={onCompare}
-        sx={{
-          fontSize: "13px",
-          textTransform: "none",
-          color: "text.secondary",
-        }}
-      >
-        Compare
-      </Button>
-    )}
-
-    <Button
-      size="small"
-      color="error"
-      startIcon={<Iconify icon="solar:trash-bin-trash-bold" width={16} />}
-      onClick={onDelete}
-      disabled={!canDelete}
-      sx={{ fontSize: "13px", textTransform: "none" }}
-    >
-      Delete
-    </Button>
-
-    <Typography
-      variant="body2"
-      color="text.secondary"
-      fontWeight={600}
-      sx={{ cursor: "pointer" }}
-      onClick={onCancel}
-    >
-      Cancel
-    </Typography>
-  </Box>
+  <SelectionBar
+    count={selectedCount}
+    onCancel={onCancel}
+    actions={[
+      {
+        label: "Duplicate",
+        icon: "solar:copy-linear",
+        onClick: onDuplicate,
+        disabled: !canCreate,
+        hidden: selectedCount !== 1,
+      },
+      {
+        label: "Compare",
+        icon: "solar:transfer-horizontal-linear",
+        onClick: onCompare,
+        hidden: selectedCount < 2,
+      },
+      {
+        label: "Delete",
+        icon: "solar:trash-bin-trash-linear",
+        onClick: onDelete,
+        disabled: !canDelete,
+      },
+    ]}
+  />
 );
 
 // ── Sort field map ──
@@ -180,6 +126,7 @@ const DevelopView = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { role } = useAuthContext();
+  const sdkUrls = useSdkUrls();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -253,7 +200,7 @@ const DevelopView = () => {
         header: "Datapoints",
         size: 120,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: "13px" }}>
+          <Typography variant="body2" sx={{ fontSize: "12px" }}>
             {formatNumberWithCommas(getValue())}
           </Typography>
         ),
@@ -265,7 +212,7 @@ const DevelopView = () => {
         size: 120,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: "13px" }}>
+          <Typography variant="body2" sx={{ fontSize: "12px" }}>
             {formatNumberWithCommas(getValue())}
           </Typography>
         ),
@@ -277,7 +224,7 @@ const DevelopView = () => {
         size: 120,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: "13px" }}>
+          <Typography variant="body2" sx={{ fontSize: "12px" }}>
             {formatNumberWithCommas(getValue())}
           </Typography>
         ),
@@ -307,7 +254,7 @@ const DevelopView = () => {
           if (!val) return null;
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: "13px" }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
                 {formatDistanceToNow(
                   new Date(/[Z+-]/.test(val.slice(-6)) ? val : val + "Z"),
                   { addSuffix: true },
@@ -324,176 +271,183 @@ const DevelopView = () => {
   );
 
   // ── Empty state ──
-  if (!isLoading && total === 0 && !debouncedSearch) {
+  const showEmptyState = !isLoading && total === 0 && !debouncedSearch;
+
+  // One drawer for both layouts, always the second child of the fragment, so
+  // React keeps the same instance when the list resolves to empty after the
+  // drawer was opened from the loading layout. A drawer per layout dropped
+  // the upload dialog open inside it.
+  const addDatasetDrawer = (
+    <AddDatasetDrawer
+      open={addDatasetDrawerOpen}
+      onClose={() => setAddDatasetDrawerOpen(false)}
+      refreshGrid={refreshGrid}
+    />
+  );
+
+  if (showEmptyState) {
     return (
-      <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-        <EmptyLayout
-          title="Add your first dataset"
-          description="Manage datasets across your development lifecycle—create, update, and use them to evaluate prompts and workflows."
-          link="https://docs.futureagi.com/docs/dataset"
-          linkText="Check docs"
-          onLinkClick={() => handleOnDocsClicked("datasets_main_page")}
-          action={
-            <Button
-              variant="contained"
-              color="primary"
-              sx={{ px: "24px", borderRadius: "8px", height: "38px" }}
-              disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
-              startIcon={
-                <Iconify
-                  icon="octicon:plus-24"
-                  color="primary.contrastText"
-                  sx={{ width: 20, height: 20 }}
-                />
-              }
-              onClick={() => {
-                trackEvent(Events.addDatasetCLicked);
-                setAddDatasetDrawerOpen(true);
-              }}
-            >
-              Add Dataset
-            </Button>
-          }
-          icon="/assets/icons/navbar/hugeicons.svg"
-        />
-        <AddDatasetDrawer
-          open={addDatasetDrawerOpen}
-          onClose={() => setAddDatasetDrawerOpen(false)}
-          refreshGrid={refreshGrid}
-        />
-      </Box>
+      <>
+        <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+          <EmptyLayout
+            title="No datasets yet"
+            description="Rows of inputs and expected outputs to run prompts, experiments and evals against. Upload a file, import from Hugging Face, generate synthetic data or add rows from code."
+            link="https://docs.futureagi.com/docs/dataset"
+            linkText="Read the docs"
+            quickstart={quickstartDataset(sdkUrls)}
+            onLinkClick={() => handleOnDocsClicked("datasets_main_page")}
+            action={
+              <Button
+                variant="contained"
+                color="primary"
+                disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
+                size="small"
+                startIcon={<Iconify width={16} icon="solar:add-linear" />}
+                onClick={() => {
+                  trackEvent(Events.addDatasetCLicked);
+                  setAddDatasetDrawerOpen(true);
+                }}
+              >
+                Add dataset
+              </Button>
+            }
+            icon="/assets/icons/navbar/hugeicons.svg"
+          />
+        </Box>
+        {addDatasetDrawer}
+      </>
     );
   }
 
   return (
-    <Box
-      sx={{
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 1.5,
-        overflow: "hidden",
-        minHeight: 0,
-      }}
-    >
-      {/* Top Controls */}
+    <>
       <Box
         sx={{
+          height: "100%",
           display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
+          flexDirection: "column",
           gap: 1.5,
+          overflow: "hidden",
+          minHeight: 0,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <FormSearchField
-            size="small"
-            placeholder="Search"
-            sx={{
-              minWidth: "250px",
-              "& .MuiOutlinedInput-root": { height: "30px" },
-            }}
-            searchQuery={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(0);
-            }}
-          />
-        </Box>
-
-        <Box>
-          {selectedItems.length > 0 ? (
-            <BulkActionsBar
-              selectedCount={selectedItems.length}
-              onDuplicate={() => setOpenDuplicate(true)}
-              onCompare={() => {
-                setBaseColumnDrawerVisible(true);
+        {/* Top Controls */}
+        <Box
+          sx={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 1.5,
+          }}
+        >
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <FormSearchField
+              size="small"
+              placeholder="Search"
+              sx={{
+                minWidth: "250px",
+                "& .MuiOutlinedInput-root": { height: "30px" },
               }}
-              onDelete={() => setOpenDelete(true)}
-              onCancel={handleCancelSelection}
-              canCreate={RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
-              canDelete={RolePermission.DATASETS[PERMISSIONS.DELETE][role]}
+              searchQuery={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(0);
+              }}
             />
-          ) : (
-            <Button
-              variant="contained"
-              color="primary"
-              disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
-              startIcon={<Iconify icon="mingcute:add-line" width={18} />}
-              onClick={() => {
-                trackEvent(Events.addDatasetCLicked);
-                setAddDatasetDrawerOpen(true);
-              }}
-              sx={{ px: 2.5, typography: "body2", textTransform: "none" }}
-            >
-              Add Dataset
-            </Button>
-          )}
+          </Box>
+
+          <Box>
+            {selectedItems.length > 0 ? (
+              <BulkActionsBar
+                selectedCount={selectedItems.length}
+                onDuplicate={() => setOpenDuplicate(true)}
+                onCompare={() => {
+                  setBaseColumnDrawerVisible(true);
+                }}
+                onDelete={() => setOpenDelete(true)}
+                onCancel={handleCancelSelection}
+                canCreate={RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
+                canDelete={RolePermission.DATASETS[PERMISSIONS.DELETE][role]}
+              />
+            ) : (
+              <Button
+                variant="contained"
+                color="primary"
+                disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
+                startIcon={<Iconify icon="solar:add-linear" width={20} />}
+                onClick={() => {
+                  trackEvent(Events.addDatasetCLicked);
+                  setAddDatasetDrawerOpen(true);
+                }}
+                sx={{ typography: "body2" }}
+              >
+                Add Dataset
+              </Button>
+            )}
+          </Box>
         </Box>
-      </Box>
 
-      {/* Table */}
-      <DataTable
-        columns={columns}
-        data={items}
-        isLoading={isLoading}
-        rowCount={total}
-        sorting={sorting}
-        onSortingChange={setSorting}
-        rowSelection={rowSelection}
-        onRowSelectionChange={setRowSelection}
-        onRowClick={(row) => {
-          trackEvent(Events.datasetOpened, {
-            [PropertyName.id]: row.id,
-            [PropertyName.name]: row.name,
-          });
-          navigate(`/dashboard/develop/${row.id}`, { state: { dataset: row } });
-        }}
-        getRowId={(row) => row.id}
-        enableSelection
-        emptyMessage="No datasets found"
-      />
-
-      {/* Pagination */}
-      <DataTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(0);
-        }}
-      />
-
-      {/* Drawers / Dialogs */}
-      <AddDatasetDrawer
-        open={addDatasetDrawerOpen}
-        onClose={() => setAddDatasetDrawerOpen(false)}
-        refreshGrid={refreshGrid}
-      />
-      <DuplicateDataset
-        open={openDuplicate}
-        onClose={handleCloseModals}
-        refreshGrid={refreshGrid}
-        selected={selectedItems?.[0]}
-      />
-      <DeleteDataset
-        open={openDelete}
-        onClose={handleCloseModals}
-        refreshGrid={refreshGrid}
-        selected={selectedItems}
-      />
-      {selectedItems.length > 1 && (
-        <BaseColumnDrawer
-          baseColumnDrawerVisible={baseColumnDrawerVisible}
-          selectedDatasets={selectedItems.map((d) => d.id)}
-          onBaseColumnDrawerClose={() => setBaseColumnDrawerVisible(false)}
-          selectedDatasetsValues={selectedItems.map((d) => d.name)}
-          compareFromOutside={true}
+        {/* Table */}
+        <DataTable
+          columns={columns}
+          data={items}
+          isLoading={isLoading}
+          rowCount={total}
+          sorting={sorting}
+          onSortingChange={setSorting}
+          rowSelection={rowSelection}
+          onRowSelectionChange={setRowSelection}
+          onRowClick={(row) => {
+            trackEvent(Events.datasetOpened, {
+              [PropertyName.id]: row.id,
+              [PropertyName.name]: row.name,
+            });
+            navigate(`/dashboard/develop/${row.id}`, {
+              state: { dataset: row },
+            });
+          }}
+          getRowId={(row) => row.id}
+          enableSelection
+          emptyMessage="No datasets found"
         />
-      )}
-    </Box>
+
+        {/* Pagination */}
+        <DataTablePagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(0);
+          }}
+        />
+
+        {/* Drawers / Dialogs */}
+        <DuplicateDataset
+          open={openDuplicate}
+          onClose={handleCloseModals}
+          refreshGrid={refreshGrid}
+          selected={selectedItems?.[0]}
+        />
+        <DeleteDataset
+          open={openDelete}
+          onClose={handleCloseModals}
+          refreshGrid={refreshGrid}
+          selected={selectedItems}
+        />
+        {selectedItems.length > 1 && (
+          <BaseColumnDrawer
+            baseColumnDrawerVisible={baseColumnDrawerVisible}
+            selectedDatasets={selectedItems.map((d) => d.id)}
+            onBaseColumnDrawerClose={() => setBaseColumnDrawerVisible(false)}
+            selectedDatasetsValues={selectedItems.map((d) => d.name)}
+            compareFromOutside={true}
+          />
+        )}
+      </Box>
+      {addDatasetDrawer}
+    </>
   );
 };
 

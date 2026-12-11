@@ -25,7 +25,7 @@ Read at module import by `tracer/services/clickhouse/schema.py` and at
 shell expand by `scripts/peerdb-setup-mirrors.sh`. Both sides honor the
 same set of truthy values: `1`, `true`, `yes`, `on` (case-insensitive).
 
-- **In docker compose:** the main `docker-compose.yml` sets it to `true`
+- **In docker compose:** both root compose files set it to `true`
   by default. fi-collector is the canonical writer for `spans`; the
   legacy chain is not created at all on a fresh boot.
 - **In prod:** unset (defaults to `false`). The legacy `spans_mv`
@@ -59,7 +59,8 @@ fi-collector is the OTLP gRPC receiver that writes spans directly to CH
 PG → PeerDB → CH spans CDC path.
 
 **Packaging:** ships as a top-level compose service in
-`docker-compose.yml`, started by default with the rest of the backend.
+`docker-compose.distributed.yml`, and inside the `app` container of the default
+`docker-compose.yml`; either way it starts with the rest of the backend.
 Builds from `./fi-collector/Dockerfile`; the standalone test rig at
 `fi-collector/docker-compose.standalone.yml` stays useful for collector-
 only testing without the rest of the stack.
@@ -100,7 +101,7 @@ can't be created on top of a 24.x data directory.
 | Component                                                               | Source                                                             | Status                                          |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------- |
 | Voice trace list (Phase 1b attrs hydration)                             | `tracer/views/trace.py:4144`                                       | ✅ v2 `spans`                                   |
-| Dashboard time-series                                                   | `query_builders/time_series.py`                                    | ✅ v2 `spans_hourly_rollup`                     |
+| Dashboard time-series                                                   | `query_builders/time_series.py`                                    | ✅ v2 `spans` hourly aggregate states           |
 | Span attribute keys discovery                                           | `query_service.get_span_attribute_keys_ch`                         | ✅ v2 typed Maps                                |
 | CDC lag health check                                                    | `services/clickhouse/client.py`                                    | ✅ no longer tracks `tracer_observation_span`   |
 | PG↔CH consistency monitor                                              | `services/clickhouse/consistency.py`                               | ✅ no longer tracks `tracer_observation_span`   |
@@ -244,7 +245,7 @@ Unit tests pinning the migration (all under `tracer/tests/test_clickhouse.py`):
 
 | Class                                               | Tests | Purpose                                                                                                |
 | --------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------ |
-| `TestTimeSeriesQueryBuilder`                        | 13    | v2 `spans_hourly_rollup` path: `*Merge` combinators, partition column, response contract               |
+| `TestTimeSeriesQueryBuilder`                        | —     | v2 `spans` state path: paired `*State`/`*Merge` combinators, hour key expression, response contract    |
 | `TestVoiceCallListPhase1bMigration`                 | 4     | Voice list Phase 1b reads `spans FINAL` not the CDC mirror; typed-Map reconstruction                   |
 | `TestSchemaCreation` (~`test_clickhouse.py:72-300`) | —     | Asserts the legacy DDL still exists in the registry; **these break** when step 5 of the playbook lands |
 
@@ -264,6 +265,25 @@ E2E coverage for the fi-collector path lives in `docs/E2E_TESTS.md`.
 This branch ships as a **read-path swap on top of an already-running
 write-path**. It is not a write-path change — fi-collector deployment
 is independent and doesn't gate this PR.
+
+### Before changing a hosted PeerDB CDC table
+
+The CDC definitions in `tracer/services/clickhouse/schema.py` bootstrap legacy
+OSS tables; do not use them to recreate hosted tables. A Keeper path identifies
+replicated storage. Changing the path in a `CREATE` statement does not migrate
+an existing table. The v2 table path prefix is separate from the CDC paths.
+
+- **US:** Read `system.tables.engine_full` on both replicas and resolve the
+  shard and replica macros. Both must use the reviewed Keeper path for that
+  table, have distinct replica names, and match the expected version and
+  delete arguments. For example, hosted `usage_apicalllog` uses
+  `/clickhouse/tables/{shard}/default/usage_apicalllog` with `_peerdb_version`
+  and `_peerdb_is_deleted`. Do not infer another table's path from this example.
+- **EU:** Check the table against its reviewed non-replicated engine and
+  arguments; no Keeper metadata is expected.
+
+If metadata is missing, a replica is unreachable, or a check differs from the
+reviewed expectation, stop before issuing DDL and report the affected table.
 
 ### Rolling-deploy compatibility
 
@@ -285,8 +305,11 @@ is independent and doesn't gate this PR.
 2. **`spans` is populated.** True if PeerDB CDC is still flowing OR
    fi-collector is live. Check:
    `SELECT count() FROM spans WHERE created_at >= now() - INTERVAL 1 HOUR`.
-3. **`spans_hourly_rollup` is backfilled for the dashboard window.** ⚠️
-   This is the one prerequisite that can silently break dashboards.
+3. ~~**`spans_hourly_rollup` is backfilled for the dashboard window.**~~
+   No longer a prerequisite. The unfiltered time-series reads `spans`'s own
+   hourly aggregate states, which are maintained inside the table itself and
+   so cover every hour the table does. The backfill note below is kept as a
+   record of the CH25 cutover, not as a step to run.
 
 #### The backfill landmine
 
@@ -323,7 +346,7 @@ In order of "fastest to catch a regression":
 3. **`get_span_attribute_keys_ch`** — open any "add filter" dropdown
    that exposes span-attribute keys. Empty for an active project = bug.
 4. **CH error rate** — watch query-failure rate for 30 min post-deploy.
-   New queries (`spans FINAL`, `spans_hourly_rollup` GROUP BY) should
+   New queries (`spans FINAL`, `spans` hourly-state GROUP BY) should
    be cheaper than legacy, not more expensive.
 
 ### Rollback

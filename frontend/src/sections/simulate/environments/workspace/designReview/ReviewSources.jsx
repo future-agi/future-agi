@@ -1,0 +1,397 @@
+import PropTypes from "prop-types";
+import { useEffect, useRef, useState } from "react";
+import { enqueueSnackbar } from "notistack";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Collapse,
+  Stack,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
+import { ConfirmDialog } from "src/components/custom-dialog";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
+import {
+  useRemoveDesignSource,
+  useRetryDesignSources,
+} from "src/api/simulate-environments/designReview";
+import { ROW_HEIGHT } from "src/theme/sizes";
+import SourceReviewPanel from "../sources/SourceReviewPanel";
+import useSessionState from "../sources/useSessionState";
+import { ROLES, plural } from "../sources/sources.constants";
+import { REVIEW_COPY } from "./designReview.constants";
+import { Spinner } from "./BuildStrip";
+import { nothingPrepared, sourceRows } from "./designReview.utils";
+
+const COPY = REVIEW_COPY.sources;
+
+const BADGE = {
+  reading: { status: "reading", label: COPY.reading },
+  applying: { status: "reading", label: COPY.applying },
+  read: { status: "passed", label: COPY.read },
+  failed: { status: "failed", label: COPY.failed },
+  adding: { status: "building", label: COPY.adding },
+  added: { status: "passed", label: COPY.added },
+};
+
+const actionSx = {
+  height: 24,
+  px: 1,
+  minWidth: 0,
+  typography: "s3",
+  color: "text.primary",
+  borderColor: "divider",
+  flexShrink: 0,
+};
+
+// Worst first, so a source that couldn't be read leads the summary.
+const SUMMARY_ORDER = [
+  "failed",
+  "reading",
+  "applying",
+  "adding",
+  "read",
+  "added",
+];
+
+// About five sources, then the list scrolls instead of pushing the page down.
+const LIST_MAX_HEIGHT = 5 * ROW_HEIGHT.twoLine;
+
+const listSx = {
+  bgcolor: "background.paper",
+  maxHeight: LIST_MAX_HEIGHT,
+  overflowY: "auto",
+  "& > *": { borderBottom: "1px solid", borderColor: "divider" },
+  "& > *:last-child": { borderBottom: 0 },
+};
+
+// A row's badge: a source read again after Apply shows as Applying.
+const badgeKey = (status, applying) =>
+  applying && status === "reading" ? "applying" : status;
+
+// The build screen's one-line Sources heading: how many, and how they read.
+function SourcesSummary({ rows, applying, open, onToggle }) {
+  const counts = SUMMARY_ORDER.map((status) => [
+    status,
+    rows.filter((row) => badgeKey(row.status, applying) === status).length,
+  ]).filter(([status, count]) => count > 0 && BADGE[status]);
+  return (
+    <ButtonBase
+      onClick={onToggle}
+      aria-expanded={open}
+      sx={{
+        flex: 1,
+        minWidth: 0,
+        justifyContent: "flex-start",
+        gap: 1,
+        px: 1.5,
+        minHeight: ROW_HEIGHT.default,
+        "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
+      }}
+    >
+      <Iconify
+        icon="solar:alt-arrow-right-linear"
+        width={16}
+        sx={{
+          color: "text.tertiary",
+          flexShrink: 0,
+          transition: "transform .15s ease",
+          transform: open ? "rotate(90deg)" : "none",
+        }}
+      />
+      <Typography sx={{ typography: "m3", fontWeight: 500 }}>
+        {COPY.label}
+      </Typography>
+      <Typography
+        sx={{
+          typography: "m3",
+          color: "text.tertiary",
+          fontVariantNumeric: "tabular-nums",
+          flex: 1,
+          textAlign: "left",
+        }}
+      >
+        {rows.length}
+      </Typography>
+      <Stack direction="row" alignItems="center" spacing={1.5}>
+        {counts.map(([status, count]) => (
+          <StatusBadge
+            key={status}
+            status={BADGE[status].status}
+            label={`${count} ${BADGE[status].label.toLowerCase()}`}
+            variant="dot"
+            role={status === "failed" ? "danger" : undefined}
+            icon={
+              ["reading", "applying"].includes(status) ? <Spinner /> : undefined
+            }
+          />
+        ))}
+      </Stack>
+    </ButtonBase>
+  );
+}
+
+SourcesSummary.propTypes = {
+  rows: PropTypes.arrayOf(PropTypes.shape({ status: PropTypes.string }))
+    .isRequired,
+  applying: PropTypes.bool,
+  open: PropTypes.bool,
+  onToggle: PropTypes.func.isRequired,
+};
+
+function foundWords(found) {
+  if (!found.length) return "";
+  if (found.length > 1) return plural(found.length, "file");
+  const [one] = found;
+  const role = ROLES.find((item) => item.id === one.pin?.role)?.label;
+  const rows = one.row_count != null ? plural(one.row_count, "row") : "";
+  return [role, rows].filter(Boolean).join(" · ");
+}
+
+function SourceRow({ row, applying, editable, busy, onRemove }) {
+  const badge = BADGE[badgeKey(row.status, applying)];
+  const detail = row.status === "failed" ? "" : foundWords(row.found);
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      sx={{ px: 1.5, py: 0.75, minHeight: ROW_HEIGHT.default }}
+    >
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography noWrap sx={{ typography: "s1", fontWeight: 500 }}>
+          {row.name}
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {COPY.kind[row.kind] || COPY.kind.document}
+        </Typography>
+      </Box>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ minWidth: 0, flexShrink: 1 }}
+      >
+        {badge && (
+          <StatusBadge
+            status={badge.status}
+            label={badge.label}
+            variant="dot"
+            role={row.status === "failed" ? "danger" : undefined}
+            icon={row.status === "reading" ? <Spinner /> : undefined}
+          />
+        )}
+        {detail && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {detail}
+          </Typography>
+        )}
+      </Stack>
+      {editable && (
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={busy}
+          onClick={() => onRemove(row)}
+          aria-label={COPY.removeNamed(row.name)}
+          sx={actionSx}
+        >
+          {COPY.remove}
+        </Button>
+      )}
+    </Stack>
+  );
+}
+
+SourceRow.propTypes = {
+  row: PropTypes.shape({
+    key: PropTypes.string.isRequired,
+    kind: PropTypes.string,
+    name: PropTypes.string.isRequired,
+    status: PropTypes.string.isRequired,
+    found: PropTypes.array.isRequired,
+  }).isRequired,
+  applying: PropTypes.bool,
+  editable: PropTypes.bool,
+  busy: PropTypes.bool,
+  onRemove: PropTypes.func.isRequired,
+};
+
+export default function ReviewSources({
+  envId,
+  reviewId,
+  items,
+  canEdit,
+  waiting,
+  choosable,
+  listOnly = false,
+  onAcceptable,
+}) {
+  const { data: review, isError } = useEnvironmentSourceReview(reviewId);
+  const retry = useRetryDesignSources(envId);
+  const remove = useRemoveDesignSource(envId);
+  const [confirmRemove, setConfirmRemove] = useState(null);
+  // The build screen folds the list to one line, so the build stays in view.
+  const [open, setOpen] = useState(false);
+  const busy = retry.isPending || remove.isPending;
+  const editable = canEdit && waiting;
+  const rows = sourceRows(items, review, isError);
+  const showError = (error) =>
+    enqueueSnackbar(errorMessage(error), { variant: "error" });
+  const [applyingFrom, setApplyingFrom] = useSessionState(
+    reviewId ? `source-review:${reviewId}:applying` : null,
+    null,
+  );
+  const sawReading = useRef(false);
+  useEffect(() => {
+    if (!review || applyingFrom == null) return;
+    if (review.state === "reading") {
+      sawReading.current = true;
+      return;
+    }
+    if (sawReading.current || review.revision > applyingFrom) {
+      sawReading.current = false;
+      setApplyingFrom(null);
+    }
+  }, [review, applyingFrom, setApplyingFrom]);
+  const onApplying = (byButton, revision) =>
+    setApplyingFrom(byButton ? revision : null);
+  const panelShown =
+    !listOnly &&
+    (isError ||
+      (Boolean(review) && !["reading", "cancelled"].includes(review.state)));
+
+  const retryButton = editable && nothingPrepared(review) && (
+    <Button
+      size="small"
+      variant="outlined"
+      disabled={busy}
+      onClick={() => retry.mutate(undefined, { onError: showError })}
+      sx={actionSx}
+    >
+      {COPY.tryAgain}
+    </Button>
+  );
+  const list = rows.map((row) => (
+    <SourceRow
+      key={row.key}
+      row={row}
+      applying={applyingFrom != null}
+      editable={editable}
+      busy={busy}
+      onRemove={setConfirmRemove}
+    />
+  ));
+
+  return (
+    <Box sx={{ mt: listOnly ? 2 : 3 }}>
+      {listOnly ? (
+        <Box
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            overflow: "hidden",
+          }}
+        >
+          <Stack direction="row" alignItems="center">
+            <SourcesSummary
+              rows={rows}
+              applying={applyingFrom != null}
+              open={open}
+              onToggle={() => setOpen((value) => !value)}
+            />
+            {retryButton && <Box sx={{ pr: 1.5 }}>{retryButton}</Box>}
+          </Stack>
+          <Collapse in={open} unmountOnExit>
+            <Box
+              sx={{ ...listSx, borderTop: "1px solid", borderColor: "divider" }}
+            >
+              {list}
+            </Box>
+          </Collapse>
+        </Box>
+      ) : (
+        <>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{ mb: 0.5 }}
+          >
+            <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
+              {COPY.label}
+            </Typography>
+            {retryButton}
+          </Stack>
+          {rows.length > 0 && (
+            <Box
+              sx={{
+                ...listSx,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 1,
+              }}
+            >
+              {list}
+            </Box>
+          )}
+        </>
+      )}
+      {panelShown && (
+        <Box sx={{ px: 1.5, py: 1.5 }}>
+          <SourceReviewPanel
+            compact
+            inlineActions
+            reviewId={reviewId}
+            ownerId={envId}
+            canEdit={Boolean(choosable)}
+            acceptLabel={REVIEW_COPY.approve}
+            onAcceptable={onAcceptable}
+            onApplying={onApplying}
+          />
+        </Box>
+      )}
+      <ConfirmDialog
+        open={Boolean(confirmRemove)}
+        onClose={() => setConfirmRemove(null)}
+        title={confirmRemove ? COPY.removeTitle(confirmRemove.name) : ""}
+        content={COPY.removeContent}
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            disabled={remove.isPending}
+            onClick={() => {
+              const { key } = confirmRemove;
+              setConfirmRemove(null);
+              remove.mutate(key, { onError: showError });
+            }}
+          >
+            {COPY.removeConfirm}
+          </Button>
+        }
+      />
+    </Box>
+  );
+}
+
+ReviewSources.propTypes = {
+  envId: PropTypes.string.isRequired,
+  reviewId: PropTypes.string,
+  items: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string.isRequired,
+      kind: PropTypes.string,
+      name: PropTypes.string.isRequired,
+    }),
+  ).isRequired,
+  canEdit: PropTypes.bool,
+  waiting: PropTypes.bool,
+  choosable: PropTypes.bool,
+  listOnly: PropTypes.bool,
+  onAcceptable: PropTypes.func,
+};

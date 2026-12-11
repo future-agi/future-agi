@@ -5,9 +5,8 @@ import {
   Typography,
   TextField,
   IconButton,
-  styled,
-  MobileStepper,
   Button,
+  Alert,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "src/components/snackbar";
@@ -17,42 +16,38 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 import PropTypes from "prop-types";
 import { paths } from "src/routes/paths";
 import { FormSearchSelectFieldState } from "src/components/FromSearchSelectField";
-import RightSectionAuth from "./RightSectionAuth";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { Controller, useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import RadioField from "src/components/RadioField/RadioField";
-import { FormCheckboxField } from "src/components/FormCheckboxField";
 import { useAuthContext } from "src/auth/hooks";
-import {
-  AVAILABLE_ROLES,
-  DEFAULT_ROLES,
-  GOALS_LIST,
-  ROLE_OPTIONS,
-} from "./constants";
-import { organizationSchema, userDataSchema } from "./zodSchema";
-import { generateNameFromEmail } from "./common";
+import { DEFAULT_ROLES, ROLE_OPTIONS } from "./constants";
+import { organizationSchema } from "./zodSchema";
+import OnboardingProfileForm from "./onboarding-profile-form";
+import { generateNameFromEmail, redirectAfterOrgSetup } from "./common";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
 import { useSearchParams } from "react-router-dom";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert as SgAlert,
+  Button as SgButton,
+  Dots,
+  Head,
+  Ic,
+  LinkBtn,
+  RHFField,
+  Select as SgSelect,
+  Tile,
+  Wait,
+} from "src/sections/auth/signal/parts";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 
-const DotsStepper = styled(MobileStepper)(({ theme }) => ({
-  background: "transparent",
-  justifyContent: "flex-start",
-  padding: 0,
-  "& .MuiMobileStepper-dot": {
-    width: 12,
-    height: 12,
-    margin: "0 6px",
-    backgroundColor: theme.palette.action.disabled,
-    transition: "all 0.3s ease",
-  },
-  "& .MuiMobileStepper-dotActive": {
-    width: 40,
-    borderRadius: 8,
-    backgroundColor: theme.palette.text.primary,
-  },
-}));
+// Role choices for the Signal invite rows, Owner listed once.
+const SIGNAL_ROLE_OPTIONS = ROLE_OPTIONS.filter(
+  (o, i, all) => all.findIndex((x) => x.value === o.value) === i,
+);
+const roleLabel = (value) =>
+  SIGNAL_ROLE_OPTIONS.find((o) => o.value === value)?.label || value;
 
 const MemberRow = React.memo(
   ({ member, index, editable = false, getStarted, control, onRemove }) => {
@@ -131,7 +126,7 @@ const MemberRow = React.memo(
               size="small"
               label="Role"
               showClear={false}
-              sx={{ flex: 1.5, minWidth: 110, borderRadius: 0.5 }}
+              sx={{ flex: 1.5, minWidth: 110, borderRadius: "4px" }}
               options={roleOptions}
             />
           )}
@@ -230,14 +225,17 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
 
 const SetupOrganization = ({ getStarted = false }) => {
   const queryClient = useQueryClient();
+  const [inviteEmailWarnings, setInviteEmailWarnings] = useState([]);
+  const [hasInviteErrors, setHasInviteErrors] = useState(false);
+  // Sign-up only: the people just invited, shown on "Members added" before
+  // the dashboard opens.
+  const [addedMembers, setAddedMembers] = useState(null);
+  const [addedOrgName, setAddedOrgName] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
   // Where to land once org setup finishes — honor an internal `returnTo`
   // persisted in localStorage over the default dashboard page.
-  const returnTo = (() => {
-    const rt = localStorage.getItem("redirectUrl");
-    return rt && rt.startsWith("/") && !rt.startsWith("//") ? rt : null;
-  })();
+  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
   const setActiveStep = useCallback(
     (newStep) => {
@@ -269,44 +267,23 @@ const SetupOrganization = ({ getStarted = false }) => {
     select: (d) => d?.data?.result,
   });
 
-  const { data: userOnboardingData } = useQuery({
+  const {
+    data: userOnboardingData,
+    isError: isOnboardingError,
+    refetch: refetchOnboarding,
+  } = useQuery({
     queryKey: ["user-role-goals"],
-    queryFn: async () => {
-      const response = await axios.get(endpoints.auth.user_onboarding_info);
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.auth.user_onboarding_info, {
+        signal,
+      });
       return response;
     },
-
+    enabled: !getStarted,
     select: (d) => d?.data?.result,
+    // The step shows its own error state with Retry instead of a toast.
+    meta: { errorHandled: true },
   });
-
-  const defaultValuesForUserForm = useCallback(() => {
-    const customRole = !DEFAULT_ROLES?.includes(userOnboardingData?.role);
-    const goalsArray = GOALS_LIST.map((goal) => {
-      const isSelected = userOnboardingData?.goals?.some(
-        (g) => g.toLowerCase() === goal.label.toLowerCase(),
-      );
-
-      return isSelected;
-    });
-
-    return {
-      role: customRole ? "" : userOnboardingData?.role || "",
-      customRole: customRole ? userOnboardingData?.role || "" : "",
-      goals: goalsArray,
-    };
-  }, [userOnboardingData]);
-
-  const userForm = useForm({
-    resolver: zodResolver(userDataSchema),
-    defaultValues: defaultValuesForUserForm(),
-  });
-  useEffect(() => {
-    if (userOnboardingData) {
-      const newDefaults = defaultValuesForUserForm();
-
-      userForm.reset(newDefaults);
-    }
-  }, [userOnboardingData]);
 
   const { mutate: saveUserData, isPending: isSavingUserData } = useMutation({
     mutationFn: async (data) => {
@@ -315,12 +292,26 @@ const SetupOrganization = ({ getStarted = false }) => {
     meta: {
       errorHandled: true,
     },
-    onSuccess: (data, variables) => {
+    onSuccess: async (data, variables) => {
+      // An in-flight read must not overwrite the saved profile on a later mount.
+      await queryClient.cancelQueries({ queryKey: ["user-role-goals"] });
+      const savedProfile = data.data.result.data;
+      queryClient.setQueryData(["user-role-goals"], {
+        data: {
+          result: {
+            ...savedProfile,
+            completed: Boolean(savedProfile.role && savedProfile.goals.length),
+          },
+        },
+      });
       enqueueSnackbar("Profile updated successfully", { variant: "success" });
       const provider = localStorage.getItem("signupProvider");
+      // Only a listed role is sent by name; any other role is reported as a flag.
+      const roleIsCustom = !DEFAULT_ROLES.includes(variables?.role);
       trackEvent(Events.signUpCompleted, {
         [PropertyName.email]: user?.email,
-        [PropertyName.role]: variables?.role,
+        ...(roleIsCustom ? {} : { [PropertyName.role]: variables?.role }),
+        role_is_custom: roleIsCustom,
         [PropertyName.goals]: variables?.goals,
         [PropertyName.method]: provider,
       });
@@ -343,25 +334,6 @@ const SetupOrganization = ({ getStarted = false }) => {
       });
     },
   });
-  const { handleSubmit: handleSubmitUserData } = userForm;
-  const onSubmitUserData = (data, isSkipped = false) => {
-    if (isSavingUserData) {
-      return;
-    }
-    const payload = {
-      role: data?.customRole || data?.role,
-      goals: isSkipped
-        ? []
-        : GOALS_LIST.filter((_, index) => data?.goals[index]).map(
-            (goal) => goal?.label,
-          ),
-    };
-
-    saveUserData(payload);
-  };
-
-  const customRoleValue = userForm.watch("customRole");
-  const roleValue = userForm.watch("role");
   const orgForm = useForm({
     resolver: zodResolver(organizationSchema),
     mode: "onChange",
@@ -397,18 +369,6 @@ const SetupOrganization = ({ getStarted = false }) => {
     }
   }, [initialData, orgForm]);
 
-  useEffect(() => {
-    if (customRoleValue) {
-      userForm.setValue("role", "");
-    }
-  }, [customRoleValue]);
-
-  useEffect(() => {
-    if (roleValue) {
-      userForm.setValue("customRole", "");
-    }
-  }, [roleValue]);
-
   const addMember = useCallback(() => {
     append({
       email: "",
@@ -430,6 +390,29 @@ const SetupOrganization = ({ getStarted = false }) => {
     const newOnes = fields.filter((field) => !field.disabled);
     return { prefilledMembers: prefilled, newMembers: newOnes };
   }, [fields]);
+
+  // Setup is finished: same storage writes as before the "Members added"
+  // screen existed, done the moment setup succeeds.
+  const markSetupDone = () => {
+    if (returnTo) {
+      localStorage.setItem("initial-render", "done");
+      localStorage.removeItem("redirectUrl");
+    }
+  };
+  const continueToDashboard = () => {
+    markSetupDone();
+    redirectAfterOrgSetup(returnTo || paths.dashboard.getstarted);
+  };
+
+  const mergeInviteWarnings = (members = []) =>
+    Array.from(
+      new Map(
+        [
+          ...inviteEmailWarnings,
+          ...members.filter((member) => member.invite_email_warning),
+        ].map((member) => [member.id, member]),
+      ).values(),
+    );
 
   const { mutate: createOrg, isPending: isCreating } = useMutation({
     mutationFn: async (data) => {
@@ -454,11 +437,14 @@ const SetupOrganization = ({ getStarted = false }) => {
       );
 
       if (response.status === 200 || response.status === 201) {
-        const message =
-          response.data?.result?.created_members?.length === 0
-            ? "Organization Setup Successfully."
-            : "Invite sent successfully.";
-        enqueueSnackbar(message, { variant: "success" });
+        const members = response.data?.result?.created_members || [];
+        if (mergeInviteWarnings(members).length === 0) {
+          const message =
+            members.length === 0
+              ? "Organization Setup Successfully."
+              : "Invite sent successfully.";
+          enqueueSnackbar(message, { variant: "success" });
+        }
       } else {
         const errors = response.data?.result?.errors;
         if (Array.isArray(errors) && errors.length > 0) {
@@ -479,7 +465,7 @@ const SetupOrganization = ({ getStarted = false }) => {
     },
     meta: { errorHandled: true },
 
-    onSuccess: (_, variables) => {
+    onSuccess: (response, variables) => {
       refetchInvites();
       const membersToTrack = variables?.members?.filter(
         (m) => !m?.disabled && m?.email?.trim(),
@@ -487,12 +473,14 @@ const SetupOrganization = ({ getStarted = false }) => {
 
       trackEvent(Events.setupOrganizationClicked, {
         [PropertyName.click]: true,
-        [PropertyName.email_list]: membersToTrack,
+        members_added: membersToTrack.length,
+        roles_assigned: [
+          ...new Set(membersToTrack.map((m) => m?.organization_role)),
+        ],
       });
 
       trackEvent(Events.pageView, {
         [PropertyName.click]: {
-          org_name: variables?.orgName,
           members_added: membersToTrack?.length,
           roles_assigned: [
             ...new Set(membersToTrack.map((m) => m?.organization_role)),
@@ -504,24 +492,32 @@ const SetupOrganization = ({ getStarted = false }) => {
 
       orgForm.reset();
 
-      if (!getStarted) {
-        // After creating org during onboarding, redirect to get-started
-        if (returnTo) {
-          localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
-        }
-        window.location.href = returnTo || paths.dashboard.getstarted;
+      setHasInviteErrors(false);
+      const warnings = mergeInviteWarnings(
+        response.data?.result?.created_members,
+      );
+      setAddedOrgName(variables?.orgName || "");
+      if (warnings.length > 0) {
+        // A hard redirect would erase a toast before the user can act on it.
+        setInviteEmailWarnings(warnings);
+      } else if (!getStarted) {
+        if (membersToTrack?.length) {
+          markSetupDone();
+          setAddedMembers(membersToTrack);
+        } else continueToDashboard();
       }
     },
 
     onError: (error) => {
-      const apiErrors = error?.result?.errors || [];
+      const result = error?.result;
+      const apiErrors = result?.errors || [];
       const members = orgForm.getValues("members");
+      setInviteEmailWarnings(mergeInviteWarnings(result?.created_members));
+      setHasInviteErrors(true);
       if (!apiErrors.length) {
-        enqueueSnackbar(error?.result || "Something went wrong.", {
+        enqueueSnackbar(result?.message || result || "Something went wrong.", {
           variant: "error",
         });
-        orgForm.reset();
         return;
       }
 
@@ -530,7 +526,7 @@ const SetupOrganization = ({ getStarted = false }) => {
       );
 
       if (hasMemberErrors) {
-        queryClient.invalidateQueries("owner-org-invites");
+        queryClient.invalidateQueries({ queryKey: ["owner-org-invites"] });
 
         const errorEmails = apiErrors
           .map((err) => err.email?.trim().toLowerCase())
@@ -562,9 +558,11 @@ const SetupOrganization = ({ getStarted = false }) => {
           });
         }, 0);
 
-        enqueueSnackbar("Some users already exist in another organisation", {
-          variant: "error",
-        });
+        enqueueSnackbar(
+          result?.message ||
+            "Some members could not be added. Correct the errors and try again.",
+          { variant: "error" },
+        );
       } else {
         apiErrors.forEach((err, index) => {
           enqueueSnackbar(err.error || "Something went wrong", {
@@ -586,10 +584,34 @@ const SetupOrganization = ({ getStarted = false }) => {
     };
     createOrg(processedData);
   });
+  const renderInviteWarnings = () => (
+    <Stack spacing={2}>
+      <Typography variant="subtitle1">Members added</Typography>
+      {inviteEmailWarnings.map((member) => (
+        <Alert severity="warning" key={member.id}>
+          <strong>{member.email}</strong>: {member.invite_email_warning}
+        </Alert>
+      ))}
+      {!hasInviteErrors && (
+        <Button
+          variant="contained"
+          onClick={
+            getStarted ? () => setInviteEmailWarnings([]) : continueToDashboard
+          }
+        >
+          {getStarted ? "Done" : "Continue to dashboard"}
+        </Button>
+      )}
+    </Stack>
+  );
+
   const renderOrgSetup = () => (
     <Box>
       <form onSubmit={handleOrgSubmit} style={{ width: "100%" }}>
         <Stack spacing={2} sx={{ mx: "auto", pb: getStarted ? "16px" : "0" }}>
+          {hasInviteErrors &&
+            inviteEmailWarnings.length > 0 &&
+            renderInviteWarnings()}
           {!getStarted && (
             <FormTextFieldV2
               control={orgForm.control}
@@ -601,7 +623,7 @@ const SetupOrganization = ({ getStarted = false }) => {
               fullWidth
               sx={{
                 "& .MuiOutlinedInput-root": {
-                  borderRadius: 0.5,
+                  borderRadius: "4px",
                   bgcolor: "background.paper",
                 },
               }}
@@ -720,6 +742,7 @@ const SetupOrganization = ({ getStarted = false }) => {
           )}
 
           <LoadingButton
+            size="large"
             fullWidth
             type="submit"
             color="primary"
@@ -727,7 +750,6 @@ const SetupOrganization = ({ getStarted = false }) => {
             disabled={!IsOrgFormValid}
             loading={isFetchingInitialData || isCreating}
             sx={{
-              borderRadius: 0.5,
               mx: getStarted && "auto",
               maxWidth: "100%",
             }}
@@ -747,7 +769,7 @@ const SetupOrganization = ({ getStarted = false }) => {
                 width: "414px",
               }}
               color="primary.main"
-              fontSize={"15px"}
+              fontSize={"12px"}
               fontWeight="fontWeightMedium"
             >
               Skip for now
@@ -758,274 +780,239 @@ const SetupOrganization = ({ getStarted = false }) => {
     </Box>
   );
 
-  const renderContent = () => {
-    switch (activeStep) {
-      case 0:
-        return (
-          <Stack spacing={2} width="440px">
-            <Box>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.primary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                What&apos;s your role
-              </Typography>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.secondary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Select the job title you most identify with
-              </Typography>
-            </Box>
-
-            <RadioField
-              custom
-              control={userForm.control}
-              fieldName="role"
-              optionColor="text.primary"
-              labelColor="text.primary"
-              label={undefined}
-              groupSx={{ padding: 0, marginLeft: -1 }}
-              options={AVAILABLE_ROLES}
-            />
-
-            <Typography variant="M3" fontWeight={"fontWeightMedium"}>
-              Don&apos;t see your role?
-            </Typography>
-
-            <Controller
-              name="customRole"
-              control={userForm.control}
-              render={({ field, fieldState: { error } }) => (
-                <TextField
-                  {...field}
-                  fullWidth
-                  size="small"
-                  placeholder="Tell us about your role"
-                  variant="outlined"
-                  error={!!error}
-                  helperText={error?.message}
-                  sx={{
-                    backgroundColor: "background.neutral",
-                    borderRadius: 0.5,
-                  }}
-                />
-              )}
-            />
-
-            <Button
-              variant="contained"
-              disabled={!roleValue && !customRoleValue}
-              onClick={() => setActiveStep(1)}
-              color="primary"
-            >
-              Continue
-            </Button>
-          </Stack>
-        );
-
-      case 1:
-        return (
-          <Stack spacing={2} width="440px">
-            <Box>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.primary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Let&apos;s get started
-              </Typography>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.secondary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Tell us about your goals
-              </Typography>
-            </Box>
-
-            <Stack spacing={1}>
-              {GOALS_LIST.map((goal, index) => (
-                <FormCheckboxField
-                  key={goal.id}
-                  isCustom={true}
-                  labelPlacement="end"
-                  control={userForm.control}
-                  fieldName={`goals.${index}`}
-                  label={goal.label}
-                  helperText={goal.description}
-                />
-              ))}
-            </Stack>
-            <LoadingButton
-              sx={{ borderRadius: 0.5 }}
-              variant="contained"
-              loading={isSavingUserData}
-              disabled={isSavingUserData || (!roleValue && !customRoleValue)}
-              onClick={handleSubmitUserData((data) =>
-                onSubmitUserData(data, false),
-              )}
-              color="primary"
-            >
-              Continue
-            </LoadingButton>
-
-            <Typography
-              textAlign="center"
-              onClick={
-                !isSavingUserData
-                  ? handleSubmitUserData((data) => onSubmitUserData(data, true))
-                  : undefined
-              }
-              sx={{
-                cursor: isSavingUserData ? "not-allowed" : "pointer",
-                opacity: isSavingUserData ? 0.6 : 1,
-              }}
-              color="primary.main"
-              variant="s1.2"
-              fontWeight={"fontWeightMedium"}
-            >
-              Skip for now
-            </Typography>
-          </Stack>
-        );
-
-      case 2:
-        if (!isOwner) {
-          return null;
-        }
-        return (
-          <Stack spacing={4} maxWidth="440px">
-            <Box>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.primary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Collaborate with your team
-              </Typography>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.secondary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Make the collaboration seamless
-              </Typography>
-            </Box>
-            {renderOrgSetup()}
-          </Stack>
-        );
-      default:
-        if (!isOwner) {
-          return null;
-        }
-        return (
-          <Stack spacing={2} maxWidth="440px">
-            <Box>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.primary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Collaborate with your team
-              </Typography>
-              <Typography
-                fontWeight={"fontWeightSemiBold"}
-                sx={{
-                  fontSize: "28px",
-                  color: "text.secondary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                Make the collaboration seamless
-              </Typography>
-            </Box>
-            {renderOrgSetup()}
-          </Stack>
-        );
-    }
-  };
-
   if (getStarted) {
-    return renderOrgSetup();
+    return inviteEmailWarnings.length > 0 && !hasInviteErrors
+      ? renderInviteWarnings()
+      : renderOrgSetup();
   }
 
-  return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          bgcolor: "background.paper",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            width: "100%",
-            px: 10,
-            paddingY: "100px",
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            height: "fit-content",
-          }}
-        >
-          <DotsStepper
-            variant="dots"
-            steps={isOwner ? 3 : 2}
-            position="static"
-            activeStep={activeStep}
-          />
-          {renderContent()}
-        </Box>
-      </Box>
+  // ---------------- Signal sign-up screens (the auth page) ----------------
 
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
+  const warningAlerts = inviteEmailWarnings.map((member) => (
+    <SgAlert kind="warn" key={member.id}>
+      <b>{member.email}</b>: {member.invite_email_warning}
+    </SgAlert>
+  ));
+
+  const membersAddedHead = (
+    <Head
+      title="Invites sent"
+      sub={`They’ll get an email to join ${addedOrgName || "your organization"}.`}
+    />
+  );
+
+  const renderSignalMembersAdded = () => (
+    <>
+      {membersAddedHead}
+      <div className="sg-list">
+        {addedMembers.map((m) => (
+          <div className="sg-list-r" key={m.email}>
+            <span className="grow">
+              {m.email} · {roleLabel(m.organization_role)}
+            </span>
+            <span className="sg-badge neu">Invited</span>
+          </div>
+        ))}
+      </div>
+      <SgButton onClick={continueToDashboard}>
+        Continue to dashboard {Ic.arrow(14)}
+      </SgButton>
+    </>
+  );
+
+  const renderSignalWarnings = () => (
+    <>
+      <Head
+        title="Some invites weren’t emailed"
+        sub="The members were added, but these emails didn’t go out."
+      />
+      {warningAlerts}
+      {!hasInviteErrors && (
+        <SgButton onClick={continueToDashboard}>
+          Continue to dashboard {Ic.arrow(14)}
+        </SgButton>
+      )}
+    </>
+  );
+
+  const readOnlyRow = (key, email, role) => (
+    <div className="sg-inv" key={key}>
+      <div className="sg-input ro">
+        <input value={email} readOnly disabled aria-label="Email" />
+      </div>
+      <div className="sg-input ro">
+        <input value={roleLabel(role)} readOnly disabled aria-label="Role" />
+      </div>
+      <span />
+    </div>
+  );
+
+  const renderSignalOrgSetup = () => (
+    <form
+      onSubmit={handleOrgSubmit}
+      className="sg-body"
+      style={{ animation: "none" }}
+    >
+      {hasInviteErrors && inviteEmailWarnings.length > 0 && warningAlerts}
+      <RHFField
+        control={orgForm.control}
+        name="orgName"
+        label="Organization name"
+        placeholder="Add organization name"
+      />
+      {/* Hidden on self-hosted: invites need email delivery, so teammates
+          are added later from inside the product. */}
+      {!isOSS && (
+        <div className="sg-field">
+          <div className="sg-label">
+            <span>Invite people to collaborate in Future AGI</span>
+          </div>
+          <div className="sg-inv-scroll">
+            {prefilledMembers.map((member) =>
+              readOnlyRow(member.id, member.email, member.organization_role),
+            )}
+            {(invitesData?.results || []).map((member) =>
+              readOnlyRow(
+                `invite-${member.id}`,
+                member.email,
+                member.organization_role,
+              ),
+            )}
+            {newMembers.map((member) => {
+              const index = fields.findIndex((f) => f.id === member.id);
+              const err =
+                orgForm.formState.errors.members?.[index]?.email?.message;
+              return (
+                <React.Fragment key={member.id}>
+                  <div className="sg-inv">
+                    <Controller
+                      name={`members.${index}.email`}
+                      control={orgForm.control}
+                      render={({ field }) => (
+                        <div className={`sg-input ${err ? "err" : ""}`}>
+                          <input
+                            {...field}
+                            value={field.value ?? ""}
+                            placeholder="Email"
+                            aria-label="Email"
+                            aria-invalid={err ? true : undefined}
+                            autoComplete="off"
+                          />
+                        </div>
+                      )}
+                    />
+                    <Controller
+                      name={`members.${index}.organization_role`}
+                      control={orgForm.control}
+                      render={({ field }) => (
+                        <SgSelect
+                          ariaLabel="Role"
+                          value={field.value}
+                          options={SIGNAL_ROLE_OPTIONS}
+                          onChange={field.onChange}
+                        />
+                      )}
+                    />
+                    <button
+                      type="button"
+                      className="sg-icon-btn"
+                      aria-label="Remove"
+                      disabled={member.organization_role === "Owner"}
+                      onClick={() => removeMember(index)}
+                    >
+                      {Ic.trash(14)}
+                    </button>
+                  </div>
+                  {err && <div className="sg-help err sg-inv-err">{err}</div>}
+                </React.Fragment>
+              );
+            })}
+          </div>
+          <div>
+            <LinkBtn onClick={addMember}>
+              <span aria-hidden="true">+</span>
+              <span>Add</span>
+            </LinkBtn>
+          </div>
+        </div>
+      )}
+      <SgButton
+        type="submit"
+        disabled={!IsOrgFormValid}
+        busy={isFetchingInitialData || isCreating}
+        busyLabel={isCreating ? "Saving" : "Loading"}
       >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+        Continue
+      </SgButton>
+    </form>
+  );
+
+  const renderSignalTeam = () => {
+    if (!isOwner) return null;
+    let body = renderSignalOrgSetup();
+    if (addedMembers) body = renderSignalMembersAdded();
+    else if (inviteEmailWarnings.length > 0 && !hasInviteErrors)
+      body = renderSignalWarnings();
+    else
+      body = (
+        <>
+          <Head
+            title="Collaborate with your team"
+            sub={
+              isOSS
+                ? "Name your organization. Invite people later from Settings."
+                : "Make the collaboration seamless."
+            }
+          />
+          {body}
+        </>
+      );
+    return body;
+  };
+
+  const renderSignalProfile = () => {
+    if (activeStep !== 0 && activeStep !== 1) return null;
+    if (userOnboardingData) {
+      return (
+        <OnboardingProfileForm
+          initialData={userOnboardingData}
+          activeStep={activeStep}
+          setActiveStep={setActiveStep}
+          saveUserData={saveUserData}
+          isSavingUserData={isSavingUserData}
+        />
+      );
+    }
+    if (isOnboardingError) {
+      return (
+        <>
+          <Tile>{Ic.alert(20)}</Tile>
+          <Head
+            title="Couldn't load your profile"
+            sub="Retry to choose your role and goals."
+          />
+          <SgButton variant="secondary" onClick={() => refetchOnboarding()}>
+            Retry
+          </SgButton>
+        </>
+      );
+    }
+    return (
+      <div role="progressbar" aria-label="Loading your profile">
+        <Wait title="Loading your profile" />
+      </div>
+    );
+  };
+
+  return (
+    <AuthSignalLayout
+      mode="signup"
+      stepKey={`${activeStep}-${addedMembers ? "added" : ""}-${inviteEmailWarnings.length}`}
+    >
+      <Dots n={isOwner ? 3 : 2} at={Math.min(activeStep, isOwner ? 2 : 1)} />
+      {renderSignalProfile()}
+      {activeStep >= 2 && renderSignalTeam()}
+    </AuthSignalLayout>
   );
 };
 

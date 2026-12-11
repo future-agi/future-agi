@@ -1,0 +1,86 @@
+"""Execute only the installer's env-file stage; no Docker or real credentials."""
+
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+INSTALL = Path(__file__).resolve().parents[2] / "bin/install"
+# The stage merges with env_with_example_keys, which bin/install sources from here.
+ENV_LIB = INSTALL.parent / "lib" / "env.sh"
+SECRET = "SECRET_KEY=synthetic-do-not-print\n"
+
+
+def configure_env(tmp_path, *, mask="022", prelude=""):
+    source = INSTALL.read_text()
+    stage = source.split("# ---------------- .env ----------------", 1)[1].split(
+        "\n# ----------------", 1
+    )[0]
+    script = (
+        f"set -euo pipefail; umask {mask}; "
+        '. "$1"; step() { :; }; ok() { :; }; die() { echo "$*" >&2; exit 1; }; '
+    )
+    return subprocess.run(
+        ["bash", "-c", script + prelude + stage, "-", str(ENV_LIB)],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+
+@pytest.mark.parametrize("mask", ["000", "022"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_env_creation_and_reinstall_keep_secrets_private(tmp_path, mask, existing):
+    example = tmp_path / ".env.example"
+    example.write_text("SECRET_KEY=example\nNEW_SETTING=default\n")
+    example.chmod(0o644)
+    env = tmp_path / ".env"
+    if existing:
+        env.write_text(SECRET)
+        env.chmod(0o600)
+    for _ in range(2):
+        result = configure_env(tmp_path, mask=mask)
+        assert result.returncode == 0, result.stderr
+        assert stat.S_IMODE(env.stat().st_mode) == 0o600
+        assert env.read_text() == (
+            SECRET + "NEW_SETTING=default\n" if existing else example.read_text()
+        )
+        assert "synthetic-do-not-print" not in result.stdout + result.stderr
+        assert not list(tmp_path.glob(".env.tmp.*"))
+
+
+def test_env_merge_does_not_follow_a_preexisting_temporary_symlink(tmp_path):
+    (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
+    env = tmp_path / ".env"
+    env.write_text(SECRET)
+    env.chmod(0o600)
+    sentinel = tmp_path / "unrelated"
+    sentinel.write_text("untouched\n")
+    (tmp_path / ".env.tmp").symlink_to(sentinel)
+    result = configure_env(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert sentinel.read_text() == "untouched\n"
+    assert (tmp_path / ".env.tmp").is_symlink()
+    assert env.is_file() and not env.is_symlink()
+    assert env.read_text() == SECRET + "NEW_SETTING=default\n"
+
+
+def test_failed_merge_preserves_original_env_and_removes_only_own_temp(tmp_path):
+    (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
+    env = tmp_path / ".env"
+    env.write_text(SECRET)
+    env.chmod(0o600)
+    # The merge writes part of its output, then fails.
+    failing_merge = (
+        'env_with_example_keys() { printf "partial output\\n"; return 42; }; '
+    )
+    result = configure_env(tmp_path, prelude=failing_merge)
+    assert result.returncode != 0
+    assert env.read_text() == SECRET
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert not list(tmp_path.glob(".env.tmp*"))
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr

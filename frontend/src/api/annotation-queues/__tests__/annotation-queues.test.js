@@ -22,6 +22,7 @@ import {
   useCreateDiscussionComment,
   useDeleteDiscussionComment,
   useGetOrCreateDefaultQueue,
+  useEditableQueueLabels,
   useAddLabelToQueue,
   useRemoveLabelFromQueue,
   useAnnotateDetail,
@@ -847,6 +848,42 @@ describe("Annotation Queues API", () => {
       },
     };
 
+    it.each(["add", "remove"])(
+      "keeps a successful %s in the editable labels when the refresh fails",
+      async (action) => {
+        const client = createTestQueryClient();
+        const queueId = "queue-1";
+        const other = { id: "other", name: "Off-page label" };
+        const label = { id: "label-1", name: "Review" };
+        const adding = action === "add";
+        client.setQueryData(
+          annotationQueueKeys.editableLabels(queueId),
+          adding ? [other] : [other, label],
+        );
+        axios.post.mockResolvedValueOnce({
+          data: { result: adding ? { label } : { removed: true } },
+        });
+        axios.get.mockRejectedValueOnce(new Error("Queue detail unavailable"));
+        const { result } = renderHook(
+          () => ({
+            labels: useEditableQueueLabels(queueId),
+            add: useAddLabelToQueue(),
+            remove: useRemoveLabelFromQueue(),
+          }),
+          { wrapper: createQueryWrapper(client) },
+        );
+
+        result.current[action].mutate({ queueId, labelId: label.id });
+        await waitFor(() =>
+          expect(result.current[action].isSuccess).toBe(true),
+        );
+        expect(result.current.labels.isRefetchError).toBe(true);
+        expect(result.current.labels.data).toEqual(
+          adding ? [other, label] : [other],
+        );
+      },
+    );
+
     it("sanitizes add-label failures and owns the global error policy", async () => {
       axios.post.mockRejectedValueOnce(infrastructureError);
       const queryClient = createTestQueryClient();
@@ -1372,6 +1409,45 @@ describe("Annotation Queues API", () => {
               },
             ]),
           },
+          timeout: 15000,
+        },
+      );
+    });
+  });
+
+  describe("useQueueItemsForSource project pin", () => {
+    it("lists only the drawer project's queue items", async () => {
+      axios.get.mockResolvedValueOnce({ data: { result: [] } });
+
+      const { result } = renderHook(
+        () =>
+          useQueueItemsForSource(
+            [
+              { sourceType: "trace", sourceId: "trace-1" },
+              { sourceType: "observation_span", sourceId: "span-1" },
+            ],
+            { projectId: "project-1" },
+          ),
+        {
+          wrapper: createQueryWrapper(),
+        },
+      );
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+
+      expect(axios.get).toHaveBeenCalledWith(
+        "/model-hub/annotation-queues/for-source/",
+        {
+          params: {
+            sources: JSON.stringify([
+              { source_type: "trace", source_id: "trace-1" },
+              { source_type: "observation_span", source_id: "span-1" },
+            ]),
+            project_id: "project-1",
+          },
+          timeout: 15000,
         },
       );
     });

@@ -1,4 +1,4 @@
-import { Box, Tab, Tabs, useTheme } from "@mui/material";
+import { Box, Tab, Tabs } from "@mui/material";
 import React, { useEffect, useRef, useState } from "react";
 import NavSection from "./nav-section";
 import Actions from "./actions";
@@ -14,6 +14,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import CreateKnowledgeBaseDrawer from "../CreateKnowledgeBase/CreateKnowledgeBaseDrawer";
 import EditKnowledgeBaseNameDialog from "./edit-knowledge-base-name-dialog";
+import UseInEnvironmentDialog from "../UseInEnvironmentDialog";
 import SyntheticDataDrawer from "src/sections/develop/AddRowDrawer/CreateSyntheticData";
 
 const tabOptions = [
@@ -32,7 +33,6 @@ const tabOptions = [
 
 export default function KnowledgeBaseSheetView() {
   const gridRef = useRef(null);
-  const theme = useTheme();
   const [selectedAll, setSelectedAll] = useState(false);
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState([]);
@@ -51,6 +51,7 @@ export default function KnowledgeBaseSheetView() {
   const [isFetchingData, setIsFetchingData] = useState(false);
   const [openEditDialog, setOpenEditDialog] = useState(false);
   const [syntheticDataDrawerOpen, setSyntheticDataDrawerOpen] = useState(false);
+  const [environmentSelection, setEnvironmentSelection] = useState(null);
   const allRowSelected = useRef(false);
   const [totalRows, setTotalRows] = useState(0);
   const [excludingIds, setExcludingIds] = useState(new Set());
@@ -198,46 +199,23 @@ export default function KnowledgeBaseSheetView() {
           setOpenAddRow={() => setOpenAddRow(true)}
           handleOpenSyntheticDrawer={handleOpenSyntheticDrawer}
           handleCloseSyntheticDrawer={handleCloseSyntheticDrawer}
+          onUseInEnvironment={(fileIds) =>
+            setEnvironmentSelection({
+              kb_id: knowledgeId,
+              ...(fileIds ? { file_ids: fileIds } : { whole_collection: true }),
+            })
+          }
         />
 
         {/* tasks section */}
         <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
-          <Tabs
-            sx={{
-              "& .MuiTab-root": {
-                margin: "0 !important",
-                fontWeight: "fontWeightSemiBold",
-                typography: "s1",
-                "&:not(.Mui-selected)": {
-                  color: "text.disabled", // Color for unselected tabs
-                },
-              },
-              "&.Mui-selected": {
-                color: "primary.main",
-                fontWeight: "bold",
-              },
-            }}
-            textColor="primary"
-            indicatorColor="primary"
-            TabIndicatorProps={{
-              style: {
-                backgroundColor: theme.palette.primary.main,
-              },
-            }}
+          <Tabs sx={{ boxShadow: "none" }}
             value={currentTab}
             onChange={handleChangeTab}
             aria-label="basic tabs example"
           >
             {tabOptions.map((option, index) => (
-              <Tab
-                sx={{
-                  margin: 0,
-                  px: "24px",
-                }}
-                key={index}
-                label={option.label}
-                value={option.value}
-              />
+              <Tab key={index} label={option.label} value={option.value} />
             ))}
           </Tabs>
         </Box>
@@ -285,6 +263,11 @@ export default function KnowledgeBaseSheetView() {
         knowledgeId={knowledgeId}
         open={openEditDialog}
         onClose={handleCloseEditDialog}
+      />
+      <UseInEnvironmentDialog
+        open={Boolean(environmentSelection)}
+        onClose={() => setEnvironmentSelection(null)}
+        selection={environmentSelection || undefined}
       />
       <SyntheticDataDrawer
         knowledgeId={knowledgeId}

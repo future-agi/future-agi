@@ -2,18 +2,21 @@ package anthropic
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // streamState tracks accumulated state across stream events.
 type streamState struct {
-	messageID   string
-	model       string
-	inputTokens int
-	created     int64
+	messageID string
+	model     string
+	usage     anthropicUsage
+	created   int64
+	hasOutput bool // set only by message_delta, never by the start placeholder
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -31,19 +34,19 @@ func newStreamState() *streamState {
 
 // Anthropic stream event types.
 type streamEvent struct {
-	Type    string          `json:"type"`
-	Message json.RawMessage `json:"message,omitempty"`
-	Index   int             `json:"index,omitempty"`
-	Delta   json.RawMessage `json:"delta,omitempty"`
-	Usage   *anthropicUsage `json:"usage,omitempty"`
+	Type    string                    `json:"type"`
+	Message json.RawMessage           `json:"message,omitempty"`
+	Index   int                       `json:"index,omitempty"`
+	Delta   json.RawMessage           `json:"delta,omitempty"`
+	Usage   *anthropicfmt.UsageUpdate `json:"usage,omitempty"`
 
 	ContentBlock json.RawMessage `json:"content_block,omitempty"`
 }
 
 type messageStartData struct {
-	ID    string         `json:"id"`
-	Model string         `json:"model"`
-	Usage anthropicUsage `json:"usage"`
+	ID    string                   `json:"id"`
+	Model string                   `json:"model"`
+	Usage anthropicfmt.UsageUpdate `json:"usage"`
 }
 
 type textDelta struct {
@@ -94,7 +97,10 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 	case "ping":
 		return nil, false, nil
 	case "error":
-		return nil, false, nil
+		// The upstream failed mid-stream. Returned as an APIError so the read
+		// loop ends the stream with it; skipped, the stream would read as a
+		// finished one.
+		return nil, false, parseAnthropicError(http.StatusBadGateway, []byte(data))
 	}
 
 	return nil, false, nil
@@ -112,7 +118,7 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 
 	s.messageID = msg.ID
 	s.model = msg.Model
-	s.inputTokens = msg.Usage.InputTokens
+	msg.Usage.Apply(&s.usage)
 
 	role := "assistant"
 	chunk := &models.StreamChunk{
@@ -128,6 +134,9 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 				},
 			},
 		},
+	}
+	if msg.Usage.HasInput() {
+		chunk.ProvisionalUsage = s.usage.Canonical()
 	}
 	return chunk, false, nil
 }
@@ -164,7 +173,7 @@ func (s *streamState) handleContentBlockStart(event streamEvent) (*models.Stream
 								Index: idx,
 								ID:    block.ID,
 								Type:  "function",
-								Function: &models.FunctionCall{
+								Function: &models.FunctionCallDelta{
 									Name:      block.Name,
 									Arguments: "",
 								},
@@ -238,7 +247,7 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 						ToolCalls: []models.ToolCallDelta{
 							{
 								Index: tcIdx,
-								Function: &models.FunctionCall{
+								Function: &models.FunctionCallDelta{
 									Arguments: ijd.PartialJSON,
 								},
 							},
@@ -254,36 +263,29 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 }
 
 func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk, bool, error) {
-	if event.Delta == nil {
-		return nil, false, nil
-	}
-
-	var delta messageDeltaData
-	if err := json.Unmarshal(event.Delta, &delta); err != nil {
-		return nil, false, nil
-	}
-
-	finishReason := mapStopReason(delta.StopReason)
-
 	chunk := &models.StreamChunk{
 		ID:      s.messageID,
 		Object:  "chat.completion.chunk",
 		Model:   s.model,
 		Created: s.created,
-		Choices: []models.StreamChoice{
-			{
-				Index:        0,
-				FinishReason: &finishReason,
-			},
-		},
+		Choices: []models.StreamChoice{},
+	}
+	var delta messageDeltaData
+	if json.Unmarshal(event.Delta, &delta) == nil && delta.StopReason != "" {
+		reason := mapStopReason(delta.StopReason)
+		chunk.Choices = append(chunk.Choices, models.StreamChoice{Index: 0, FinishReason: &reason})
+	} else if event.Usage == nil {
+		return nil, false, nil
 	}
 
 	// Include usage if available.
 	if event.Usage != nil {
-		chunk.Usage = &models.Usage{
-			PromptTokens:     s.inputTokens,
-			CompletionTokens: event.Usage.OutputTokens,
-			TotalTokens:      s.inputTokens + event.Usage.OutputTokens,
+		event.Usage.Apply(&s.usage)
+		s.hasOutput = s.hasOutput || event.Usage.OutputTokens != nil
+		if s.hasOutput {
+			chunk.Usage = s.usage.Canonical()
+		} else if event.Usage.HasInput() {
+			chunk.ProvisionalUsage = s.usage.Canonical()
 		}
 	}
 

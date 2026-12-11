@@ -5,13 +5,30 @@ These replace the Celery Beat schedules for tracer tasks.
 """
 
 from tfc.temporal.schedules.config import ScheduleConfig
+from tfc.utils.env import env_int
 
 # Tracer schedules (migrated from Celery Beat)
 TRACER_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
+        schedule_id="sweep-feed-escalations",
+        activity_name="sweep_feed_escalations",
+        interval_seconds=300,
+        queue="tasks_s",
+        description="Confirm finding-volume escalation and recover quiet Feed issues",
+    ),
+    ScheduleConfig(
+        schedule_id="cleanup-derived-metric-snapshots",
+        activity_name="tracer.cleanup_derived_metric_snapshots",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Resume durable metric erasure and queued snapshot captures",
+    ),
+    ScheduleConfig(
         schedule_id="process-inline-evals",
         activity_name="process_in_line_evals",
-        interval_seconds=10,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS", 10, minimum=1
+        ),
         queue="tasks_s",
         description="Process pending inline evaluations",
     ),
@@ -26,17 +43,58 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
     #     queue="default",
     #     description="Process evaluation tasks",
     # ),
+    # Recovery, not processing: the per-task workflow is still the only thing
+    # that drains a task, and nothing restarted one that stopped. This reclaims
+    # entries stuck ``running`` (the workflow-start reaper cannot reach a task
+    # whose workflow is alive) and restarts the workflow of a task nothing is
+    # draining. A task draining normally costs one describe and is left alone.
+    ScheduleConfig(
+        schedule_id="sweep-stranded-eval-tasks",
+        activity_name="sweep_stranded_eval_tasks",
+        interval_seconds=300,
+        queue="tasks_s",
+        description="Recover eval tasks whose drain stopped",
+    ),
+    # A Recalculate runs in the user's request; this finishes one whose
+    # request died mid-eval, which would otherwise leave the result retired:
+    # an eval-task result with its replacement running for ever, or a result
+    # with no task (inline Observe eval, experiment span) with none at all.
+    ScheduleConfig(
+        schedule_id="sweep-stale-recalculations",
+        activity_name="sweep_stale_recalculations",
+        interval_seconds=600,
+        queue="tasks_s",
+        description="Finish Recalculates whose request died mid-eval",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-lost-insight-runs",
+        activity_name="sweep_lost_insight_runs",
+        interval_seconds=60,
+        queue="tasks_xl",
+        description="Settle Insights reports whose workflow stopped",
+    ),
     ScheduleConfig(
         schedule_id="check-alerts",
         activity_name="check_alerts",
-        interval_seconds=60,
+        interval_seconds=env_int("FI_SCHEDULE_CHECK_ALERTS_SECONDS", 60, minimum=1),
         queue="tasks_l",
         description="Check and process alert monitors",
     ),
     ScheduleConfig(
+        schedule_id="drain-feed-alerts",
+        activity_name="drain_feed_alerts",
+        interval_seconds=env_int(
+            "FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS", 30, minimum=1
+        ),
+        queue="tasks_s",
+        description="Dispatch committed Error Feed alerts to Slack",
+    ),
+    ScheduleConfig(
         schedule_id="run-evals-on-spans",
         activity_name="run_evals_on_spans",
-        interval_seconds=10,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS", 10, minimum=1
+        ),
         queue="tasks_s",
         description="Run evaluations on observation spans",
     ),
@@ -54,24 +112,18 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_s",
         description="Fetch logs from observability providers (VAPI, Retell, etc.)",
     ),
-    # The inline scanner trigger is on the PG ingest path, which the OTLP->CH
-    # collector bypasses — so collector traces never auto-scan. This sweep is
-    # their trigger (idempotent, so it also reconciles inline misses).
-    ScheduleConfig(
-        schedule_id="sweep-scannable-traces",
-        activity_name="sweep_scannable_traces",
-        interval_seconds=60,
-        queue="agent_compass",
-        description="Scan completed, unscanned (collector-ingested) traces",
-    ),
-    # Deep analysis beat DISABLED — replaced by event-driven trace scanner (TH-3817)
-    # Scanner triggers from OTLP ingestion via scan_traces_task.
-    # Deep analysis kept for on-demand use (Layer 3) but no longer auto-runs.
-    # ScheduleConfig(
-    #     schedule_id="check-trace-errors",
-    #     activity_name="check_and_process_trace_errors",
-    #     interval_seconds=240,
-    #     queue="agent_compass",
-    #     description="Check and process trace error analysis",
-    # ),
 ]
+
+# Enrolled projects still need policy expiry and physical debt cleanup when the
+# rollout is disabled. Admission restricts those reservations to privacy work.
+TRACER_SCHEDULES.append(
+    ScheduleConfig(
+        schedule_id="dispatch-derived-metrics",
+        activity_name="tracer.dispatch_derived_metrics",
+        interval_seconds=env_int(
+            "FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS", 60, minimum=1
+        ),
+        queue="tasks_s",
+        description="Dispatch metric refresh or mandatory source-policy cleanup",
+    )
+)

@@ -20,9 +20,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
+from structlog.processors import format_exc_info
+from structlog.testing import capture_logs
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     CellStatus,
@@ -34,7 +38,10 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.run_prompt import RunPrompter
-from tfc.middleware.workspace_context import set_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 
 
 API_KEYS_URL = "/model-hub/api-keys/"
@@ -87,6 +94,38 @@ def auth_client(user, workspace):
 
 
 @pytest.fixture
+def owner_membership(user, organization, workspace):
+    """The Owner membership and default-workspace seat the product gives the
+    user who creates an organization, as the root conftest ``user`` fixture
+    does. A view reads the request's workspace scope through them."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
+    return membership
+
+
+@pytest.fixture
 def dataset(db, organization, workspace):
     ds = Dataset.objects.create(
         name="Test Dataset",
@@ -125,6 +164,106 @@ def cell(db, dataset, input_column, row):
         row=row,
         value="Test input value",
     )
+
+
+@pytest.mark.parametrize(
+    ("template_format", "text"),
+    [
+        (None, "Notes {# not a closed comment"),
+        ("jinja", "Notes {% if %} end"),
+        ("mustache", "Notes {{#open}} never closed"),
+    ],
+)
+def test_text_that_does_not_parse_is_sent_as_written(template_format, text):
+    from model_hub.views.run_prompt import process_text_with_media
+
+    segments = process_text_with_media(
+        text, {}, {}, 0, "gpt-4o", template_format=template_format
+    )
+
+    assert segments == [{"type": "text", "text": text}]
+
+
+@pytest.mark.parametrize(
+    ("field", "category"),
+    [
+        ("{title!r}", "TemplateFieldNotAllowed"),
+        ("{row.keys}", "TemplateFieldNotAllowed"),
+        ("{cell[0]}", "TemplateFieldNotAllowed"),
+        ("{unset_name}", "KeyError"),
+        ("{title[unset_key]}", "KeyError"),
+    ],
+)
+@pytest.mark.parametrize("layout", ["separate-messages", "text-parts"])
+def test_failed_render_records_row_error_without_calling_provider(
+    dataset, input_column, row, field, category, layout
+):
+    from model_hub.views.run_prompt import RunPrompts
+    from tfc.utils.named_field_template import _FORMATTER
+
+    input_column.name = "title"
+    input_column.save(update_fields=["name"])
+    Cell.objects.create(dataset=dataset, column=input_column, row=row, value='{"k":1}')
+    template = "Private template marker " + field
+    if layout == "separate-messages":
+        messages = [
+            {"role": "system", "content": "{title}"},
+            {"role": "user", "content": template},
+        ]
+    else:
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "{title}"},
+                    {"type": "text", "text": template},
+                ],
+            }
+        ]
+    prompt = RunPrompter.objects.create(
+        name="Example",
+        dataset=dataset,
+        organization=dataset.organization,
+        workspace=dataset.workspace,
+        model="example-model",
+        messages=messages,
+        run_prompt_config={"template_format": "f-string"},
+    )
+    column = Column.objects.create(
+        name="Output",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.RUN_PROMPT.value,
+        source_id=str(prompt.id),
+    )
+    runner = RunPrompts(prompt.id)
+    runner.load_run_prompt_id()
+    with (
+        patch("model_hub.views.run_prompt.log_and_deduct_cost_for_api_request", None),
+        patch("model_hub.views.run_prompt.close_old_connections"),
+        patch("model_hub.views.run_prompt.RunPrompt") as provider,
+        patch.object(_FORMATTER, "get_field", wraps=_FORMATTER.get_field) as lookup,
+        capture_logs(processors=[format_exc_info]) as logs,
+    ):
+        runner.process_row(row, column, edit_mode=True)
+
+    lookup.assert_not_called()
+    provider.assert_not_called()
+    output = Cell.objects.get(column=column, row=row)
+    assert output.status == CellStatus.ERROR.value
+    reason = json.loads(output.value_infos)["reason"]
+    assert reason == f"Template rendering failed: {category}."
+    [event] = [record for record in logs if record["event"] == "template_render_failed"]
+    assert event["log_level"] == "error"
+    assert event["category"] == category
+    assert event["dataset_id"] == str(dataset.id)
+    assert event["row_id"] == str(row.id)
+    assert event["column_id"] == str(column.id)
+    assert "exception" not in event
+    log_text = str(logs)
+    assert "Private template marker" not in log_text
+    assert "unset_name" not in log_text
+    assert "unset_key" not in log_text
 
 
 class TestDatasetUtilityResponseContracts:
@@ -377,9 +516,7 @@ class TestAddRunPromptColumnView:
             "config": config,
         }
 
-        with patch(
-            "model_hub.tasks.run_prompt.process_prompts_single.apply_async"
-        ):
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
             response = auth_client.post(
                 "/model-hub/develops/add_run_prompt_column/",
                 payload,
@@ -487,6 +624,7 @@ class TestAddRunPromptColumnView:
 class TestEditRunPromptColumnView:
     """Tests for EditRunPromptColumnView - POST /develops/edit_run_prompt_column/"""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_success(
         self,
         auth_client,
@@ -518,6 +656,7 @@ class TestEditRunPromptColumnView:
 
         assert response.status_code == status.HTTP_200_OK
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_invalid_column_source(
         self,
         auth_client,
@@ -859,6 +998,11 @@ class TestRunPromptForRowsView:
 
 @pytest.mark.django_db
 class TestProviderApiKeys:
+    @pytest.fixture
+    def auth_client(self, organization, workspace):
+        member = _tts_member(organization, workspace)
+        return _tts_jwt_client(member, organization, workspace)
+
     def test_text_provider_key_responses_are_masked_only(self, auth_client):
         raw_key = "secret-provider-key-value"
         updated_raw_key = "secret-provider-key-value-updated"
@@ -945,7 +1089,7 @@ class TestProviderApiKeys:
         assert_provider_key_response_is_masked(listed, *raw_config.values())
 
     def test_text_provider_put_patch_scopes_workspace_and_preserves_encryption(
-        self, auth_client, organization, workspace, user
+        self, organization, workspace, user
     ):
         raw_hidden_key = "hidden-default-workspace-provider-key"
         hidden_key = ApiKey.no_workspace_objects.create(
@@ -960,7 +1104,8 @@ class TestProviderApiKeys:
             organization=organization,
             created_by=user,
         )
-        set_workspace_context(workspace=other_workspace, organization=organization)
+        member = _tts_member(organization, other_workspace)
+        auth_client = _tts_jwt_client(member, organization, other_workspace)
 
         raw_key = "active-workspace-provider-key"
         create_response = auth_client.post(
@@ -1091,6 +1236,172 @@ class TestProviderApiKeys:
         provider_key.refresh_from_db()
         assert provider_key.config_json == encrypted_config
         assert provider_key.actual_json == updated_config
+
+    @staticmethod
+    def _mark_rejected(provider_key_id):
+        from django.utils import timezone
+
+        ApiKey.no_workspace_objects.filter(id=provider_key_id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=2,
+            auth_failure_notified_at=timezone.now(),
+        )
+
+    @staticmethod
+    def _assert_healthy(provider_key_id):
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.auth_failed_at is None
+        assert provider_key.auth_error_class is None
+        assert provider_key.auth_failure_count is None
+        # Saving the key again does not lift the once-a-day email limit.
+        assert provider_key.auth_failure_notified_at is not None
+
+    def test_list_shows_rejection_without_key_material(self, auth_client):
+        raw_key = "secret-rejected-provider-key"
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": raw_key},
+            format="json",
+        ).data["result"]
+        self._mark_rejected(created["id"])
+
+        list_response = auth_client.get(API_KEYS_URL)
+
+        assert list_response.status_code == status.HTTP_200_OK
+        listed = next(
+            row
+            for row in list_response.data["results"]
+            if str(row["id"]) == created["id"]
+        )
+        assert listed["auth_failed_at"] is not None
+        assert listed["auth_error_class"] == "AuthenticationError"
+        assert "auth_failure_count" not in listed
+        assert "auth_failure_notified_at" not in listed
+        assert_provider_key_response_is_masked(listed, raw_key)
+
+    def test_replacing_key_clears_rejection_and_metadata_patch_keeps_it(
+        self, auth_client, workspace
+    ):
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-first-provider-key"},
+            format="json",
+        ).data["result"]
+        provider_key_id = created["id"]
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.workspace_id == workspace.id
+        self._mark_rejected(provider_key_id)
+
+        patch_response = auth_client.patch(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai"},
+            format="json",
+        )
+        assert patch_response.status_code == status.HTTP_200_OK
+        assert patch_response.data["auth_failed_at"] is not None
+
+        put_response = auth_client.put(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai", "key": "secret-second-provider-key"},
+            format="json",
+        )
+        assert put_response.status_code == status.HTTP_200_OK
+        assert put_response.data["auth_failed_at"] is None
+        self._assert_healthy(provider_key_id)
+
+        self._mark_rejected(provider_key_id)
+        repost_response = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-third-provider-key"},
+            format="json",
+        )
+        assert repost_response.status_code == status.HTTP_200_OK
+        assert repost_response.data["result"]["id"] == provider_key_id
+        self._assert_healthy(provider_key_id)
+
+    def test_provider_status_shows_rejection_without_key_material(self, auth_client):
+        raw_key = "secret-status-rejected-provider-key"
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": raw_key},
+            format="json",
+        ).data["result"]
+
+        def status_rows():
+            response = auth_client.get(PROVIDER_STATUS_URL)
+            assert response.status_code == status.HTTP_200_OK
+            assert raw_key not in response.content.decode()
+            rows = response.json()["result"]["providers"]
+            return {row["provider"]: row for row in rows}
+
+        healthy = status_rows()
+        assert healthy["openai"]["auth_failed_at"] is None
+        # A provider with no saved key carries the field, empty.
+        assert healthy["anthropic"]["has_key"] is False
+        assert healthy["anthropic"]["auth_failed_at"] is None
+
+        self._mark_rejected(created["id"])
+        rejected = status_rows()["openai"]
+        assert rejected["has_key"] is True
+        assert rejected["auth_failed_at"] is not None
+        for field in (
+            "key",
+            "config_json",
+            "auth_error_class",
+            "auth_failure_count",
+            "auth_failure_notified_at",
+        ):
+            assert field not in rejected
+        assert_provider_key_response_is_masked(rejected, raw_key)
+
+        put_response = auth_client.put(
+            api_key_detail_url(created["id"]),
+            {"provider": "openai", "key": "secret-status-replacement-key"},
+            format="json",
+        )
+        assert put_response.status_code == status.HTTP_200_OK
+        assert status_rows()["openai"]["auth_failed_at"] is None
+
+    def test_provider_status_reports_the_workspace_key_over_the_org_key(
+        self, auth_client, organization, workspace
+    ):
+        # One organization-level key (no workspace) and one key for this
+        # workspace, same provider. Prompt runs use the workspace key, so the
+        # status reports that one whichever of the two is rejected.
+        org_key = ApiKey.objects.create(
+            provider="openai",
+            organization=organization,
+            key="secret-org-level-provider-key",
+        )
+        ApiKey.no_workspace_objects.filter(id=org_key.id).update(workspace=None)
+        workspace_key = ApiKey.objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=workspace,
+            key="secret-workspace-provider-key",
+        )
+
+        def openai_status():
+            response = auth_client.get(PROVIDER_STATUS_URL)
+            assert response.status_code == status.HTTP_200_OK
+            rows = response.json()["result"]["providers"]
+            return next(row for row in rows if row["provider"] == "openai")
+
+        self._mark_rejected(workspace_key.id)
+        shown = openai_status()
+        assert shown["id"] == str(workspace_key.id)
+        assert shown["auth_failed_at"] is not None
+
+        ApiKey.no_workspace_objects.filter(id=workspace_key.id).update(
+            auth_failed_at=None,
+            auth_error_class=None,
+            auth_failure_count=None,
+        )
+        self._mark_rejected(org_key.id)
+        shown = openai_status()
+        assert shown["id"] == str(workspace_key.id)
+        assert shown["auth_failed_at"] is None
 
 
 # ==================== LitellmAPIView Tests ====================
@@ -1338,6 +1649,7 @@ class TestPreviewRunPromptColumnView:
 class TestRetrieveRunPromptColumnConfigView:
     """Tests for RetrieveRunPromptColumnConfigView - GET /develops/retrieve_run_prompt_column_config/"""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_run_prompt_column_config_success(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -1372,6 +1684,7 @@ class TestRetrieveRunPromptColumnConfigView:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_max_tokens_null(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -1391,6 +1704,7 @@ class TestRetrieveRunPromptColumnConfigView:
         config = response.data["result"]["config"]
         assert config["max_tokens"] is None
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_max_tokens_set(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -1436,6 +1750,64 @@ class TestRetrieveRunPromptOptionsView:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+    def test_retrieve_run_prompt_options_keeps_model_status_per_request(
+        self, auth_client, organization
+    ):
+        """Test that each options response has its own model availability."""
+        catalog_before = [model.copy() for model in AVAILABLE_MODELS]
+        model_name = next(
+            model["model_name"]
+            for model in AVAILABLE_MODELS
+            if model.get("providers") == "openai" and model.get("mode") == "chat"
+        )
+        ApiKey.objects.create(
+            provider="openai", organization=organization, key="test-api-key"
+        )
+        other_organization = Organization.objects.create(
+            name="Other Model Organization"
+        )
+        other_user = User.objects.create_user(
+            email="othermodel@example.com",
+            password="testpassword123",
+            name="Other Model User",
+            organization=other_organization,
+        )
+        other_workspace = Workspace.objects.create(
+            name="Other Model Workspace",
+            organization=other_organization,
+            is_default=True,
+            created_by=other_user,
+        )
+        other_client = APIClient()
+        other_client.force_authenticate(user=other_user)
+
+        first_response = auth_client.get(
+            "/model-hub/develops/retrieve_run_prompt_options/"
+        )
+        set_workspace_context(
+            workspace=other_workspace, organization=other_organization
+        )
+        second_response = other_client.get(
+            "/model-hub/develops/retrieve_run_prompt_options/"
+        )
+
+        assert first_response.status_code == status.HTTP_200_OK
+        assert second_response.status_code == status.HTTP_200_OK
+        first_model = next(
+            model
+            for model in first_response.data["result"]["models"]
+            if model["model_name"] == model_name
+        )
+        second_model = next(
+            model
+            for model in second_response.data["result"]["models"]
+            if model["model_name"] == model_name
+        )
+        assert first_model["is_available"] is True
+        assert second_model["is_available"] is False
+        assert AVAILABLE_MODELS == catalog_before
+        assert all("is_available" not in model for model in AVAILABLE_MODELS)
 
     def test_retrieve_run_prompt_options_unauthenticated(self):
         """Test that unauthenticated users cannot retrieve options."""
@@ -1645,7 +2017,10 @@ class TestAddRunPromptColumnConfigVariations:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "user", "content": [{"type": "text", "text": "List items"}]}
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "List items"}],
+                    }
                 ],
                 "output_format": "array",
             },
@@ -1657,11 +2032,16 @@ class TestAddRunPromptColumnConfigVariations:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "user", "content": [{"type": "text", "text": "Calculate total"}]}
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Calculate total"}],
+                    }
                 ],
                 "output_format": "number",
             },
-            lambda self, ds: self._assert_column_data_type(ds, "Number Output", "integer"),
+            lambda self, ds: self._assert_column_data_type(
+                ds, "Number Output", "integer"
+            ),
         ),
         (
             "output_format_object",
@@ -1669,7 +2049,10 @@ class TestAddRunPromptColumnConfigVariations:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "user", "content": [{"type": "text", "text": "Return JSON"}]}
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Return JSON"}],
+                    }
                 ],
                 "output_format": "object",
             },
@@ -1692,7 +2075,10 @@ class TestAddRunPromptColumnConfigVariations:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "user", "content": [{"type": "text", "text": "Generate text"}]}
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Generate text"}],
+                    }
                 ],
                 "output_format": "string",
                 "run_prompt_config": {"temperature": 0.2, "max_tokens": 500},
@@ -1712,7 +2098,9 @@ class TestAddRunPromptColumnConfigVariations:
                 "output_format": "string",
                 "concurrency": 10,
             },
-            lambda self, ds: self._assert_run_prompter_attrs("Concurrent Run", concurrency=10),
+            lambda self, ds: self._assert_run_prompter_attrs(
+                "Concurrent Run", concurrency=10
+            ),
         ),
         (
             "response_format",
@@ -1720,7 +2108,10 @@ class TestAddRunPromptColumnConfigVariations:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "user", "content": [{"type": "text", "text": "Analyze this"}]}
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Analyze this"}],
+                    }
                 ],
                 "output_format": "object",
                 "response_format": _RESPONSE_FORMAT_SCHEMA,
@@ -1751,7 +2142,10 @@ class TestAddRunPromptColumnConfigVariations:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "user", "content": [{"type": "text", "text": "Creative text"}]}
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Creative text"}],
+                    }
                 ],
                 "output_format": "string",
                 "run_prompt_config": {
@@ -1793,10 +2187,22 @@ class TestAddRunPromptColumnConfigVariations:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "system", "content": [{"type": "text", "text": "Assistant"}]},
-                    {"role": "user", "content": [{"type": "text", "text": "First question"}]},
-                    {"role": "assistant", "content": [{"type": "text", "text": "First answer"}]},
-                    {"role": "user", "content": [{"type": "text", "text": "Follow up"}]},
+                    {
+                        "role": "system",
+                        "content": [{"type": "text", "text": "Assistant"}],
+                    },
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "First question"}],
+                    },
+                    {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "First answer"}],
+                    },
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Follow up"}],
+                    },
                 ],
                 "output_format": "string",
             },
@@ -1819,9 +2225,7 @@ class TestAddRunPromptColumnConfigVariations:
             "name": column_name,
             "config": config,
         }
-        with patch(
-            "model_hub.tasks.run_prompt.process_prompts_single.apply_async"
-        ):
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
             response = auth_client.post(
                 "/model-hub/develops/add_run_prompt_column/",
                 payload,
@@ -1915,6 +2319,7 @@ class TestRunPromptDatabaseState:
         dataset.refresh_from_db()
         assert str(column.id) in dataset.column_order
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_updates_database_entries(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -2287,7 +2692,10 @@ class TestRunPromptSerializerValidation:
             {
                 "model": "gpt-4",
                 "messages": [
-                    {"role": "invalid_role", "content": [{"type": "text", "text": "Test"}]}
+                    {
+                        "role": "invalid_role",
+                        "content": [{"type": "text", "text": "Test"}],
+                    }
                 ],
                 "output_format": "string",
             },
@@ -2434,6 +2842,7 @@ class TestRunPromptSerializerValidation:
 class TestRetrieveRunPromptColumnConfigExtended:
     """Extended tests for RetrieveRunPromptColumnConfigView."""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_non_run_prompt_column_rejected(
         self, auth_client, input_column
     ):
@@ -2456,6 +2865,7 @@ class TestRetrieveRunPromptColumnConfigExtended:
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_returns_all_fields(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -3653,3 +4063,957 @@ class TestColumnValuesAPIViewOrgIsolation:
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
+
+
+class TestRunPromptToolPayload:
+    """The tools list handed to litellm must carry the OpenAI function envelope."""
+
+    PARAMETERS = {
+        "type": "object",
+        "properties": {
+            "return_category": {"type": "string", "enum": ["defective", "other"]}
+        },
+        "required": ["return_category"],
+    }
+
+    def _tool(self, organization, workspace, config):
+        from model_hub.models.openai_tools import Tools
+
+        return Tools.objects.create(
+            name="classify_return",
+            description="Classify a customer return",
+            config=config,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    def _runner_for(self, dataset, organization, workspace, tool):
+        from model_hub.views.run_prompt import RunPrompts
+
+        run_prompter = RunPrompter.objects.create(
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            model="gpt-4o-mini",
+            name="tool-column",
+            messages=[{"role": "user", "content": "Classify {{input}}"}],
+        )
+        run_prompter.tools.set([tool])
+
+        runner = RunPrompts(run_prompter.id)
+        runner.load_run_prompt_id()
+        return runner
+
+    @pytest.mark.django_db
+    def test_loader_wraps_stored_schema_for_litellm(
+        self, dataset, organization, workspace
+    ):
+        tool = self._tool(organization, workspace, {"parameters": self.PARAMETERS})
+        runner = self._runner_for(dataset, organization, workspace, tool)
+
+        assert runner.tools_config == [
+            {
+                "type": "function",
+                "function": {
+                    "name": "classify_return",
+                    "description": "Classify a customer return",
+                    "parameters": self.PARAMETERS,
+                },
+            }
+        ]
+
+    @pytest.mark.django_db
+    def test_loader_preserves_an_already_wrapped_config(
+        self, dataset, organization, workspace
+    ):
+        wrapped = {
+            "type": "function",
+            "function": {
+                "name": "hand_wrapped",
+                "description": "Written straight into the JSON box",
+                "parameters": self.PARAMETERS,
+            },
+        }
+        tool = self._tool(organization, workspace, wrapped)
+        runner = self._runner_for(dataset, organization, workspace, tool)
+
+        assert runner.tools_config == [wrapped]
+
+    @pytest.mark.django_db
+    def test_loader_fills_a_blank_wrapped_name_from_the_saved_tool(
+        self, dataset, organization, workspace
+    ):
+        tool = self._tool(
+            organization,
+            workspace,
+            {
+                "type": "function",
+                "function": {
+                    "name": "",
+                    "description": "",
+                    "parameters": self.PARAMETERS,
+                },
+            },
+        )
+        runner = self._runner_for(dataset, organization, workspace, tool)
+
+        assert runner.tools_config[0]["function"]["name"] == "classify_return"
+        assert (
+            runner.tools_config[0]["function"]["description"]
+            == "Classify a customer return"
+        )
+
+    @pytest.mark.django_db
+    def test_loader_substitutes_an_empty_object_when_no_parameters_are_stored(
+        self, dataset, organization, workspace
+    ):
+        tool = self._tool(organization, workspace, {"parameters": {}})
+        runner = self._runner_for(dataset, organization, workspace, tool)
+
+        assert runner.tools_config[0]["type"] == "function"
+        assert runner.tools_config[0]["function"]["parameters"] == {
+            "type": "object",
+            "properties": {},
+        }
+
+    @pytest.mark.django_db
+    def test_loader_keeps_a_schema_that_declares_no_top_level_properties(
+        self, dataset, organization, workspace
+    ):
+        referenced = {"type": "object", "$ref": "#/$defs/ReturnRequest"}
+        tool = self._tool(organization, workspace, {"parameters": referenced})
+        runner = self._runner_for(dataset, organization, workspace, tool)
+
+        assert runner.tools_config[0]["function"]["parameters"] == referenced
+
+    @pytest.mark.django_db
+    def test_loader_maps_the_tool_name_onto_the_accepted_identifier_charset(
+        self, dataset, organization, workspace
+    ):
+        from model_hub.models.openai_tools import Tools
+
+        tool = Tools.objects.create(
+            name="Get weather (v2)",
+            description="Look up the forecast",
+            config={"parameters": self.PARAMETERS},
+            organization=organization,
+            workspace=workspace,
+        )
+        runner = self._runner_for(dataset, organization, workspace, tool)
+
+        assert runner.tools_config[0]["function"]["name"] == "Get_weather_v2"
+
+    @pytest.mark.django_db
+    def test_litellm_payload_carries_the_envelope(
+        self, dataset, organization, workspace
+    ):
+        from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+
+        tool = self._tool(organization, workspace, {"parameters": self.PARAMETERS})
+        runner = self._runner_for(dataset, organization, workspace, tool)
+
+        payload = RunPrompt(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": "Classify a return"}],
+            organization_id=organization.id,
+            output_format="string",
+            temperature=None,
+            frequency_penalty=None,
+            presence_penalty=None,
+            max_tokens=None,
+            top_p=None,
+            response_format=None,
+            tool_choice="auto",
+            tools=runner.tools_config,
+        )._create_payload("openai", "sk-test")
+
+        assert payload["tools"][0]["type"] == "function"
+        assert payload["tools"][0]["function"]["parameters"] == self.PARAMETERS
+
+
+# ==================== TH-2356: literal TTS script boundary ====================
+
+TTS_PHRASE = "record audio with script"
+TTS_AUDIO_URL = "https://audio.example/th-2356.mp3"
+TTS_EMPTY_SCRIPT_ERROR = "Enter text to synthesize speech."
+TTS_PREVIOUS_AUDIO_URL = "https://audio.example/th-2356-previous-run.mp3"
+
+
+def _tts_wav():
+    import io
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(b"\x00\x00" * 2000)
+    return buffer.getvalue()
+
+
+TTS_WAV = _tts_wav()
+TTS_UPLOAD = (
+    "agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor."
+    "upload_audio_to_s3"
+)
+TTS_ORG_KEY = "sk-th2356-org-level-synthetic"
+TTS_WORKSPACE_KEY = "sk-th2356-workspace-level-synthetic"
+
+
+def tts_messages(user_text):
+    return [
+        {"role": "system", "content": [{"type": "text", "text": TTS_PHRASE}]},
+        {"role": "user", "content": [{"type": "text", "text": user_text}]},
+    ]
+
+
+def tts_config(user_text):
+    return {
+        "model": "openai/tts-1",
+        "messages": tts_messages(user_text),
+        "output_format": "audio",
+        "run_prompt_config": {
+            "modelName": "openai/tts-1",
+            "modelType": "tts",
+            "voice": "alloy",
+            "voice_id": "alloy",
+            "format": "mp3",
+        },
+    }
+
+
+@pytest.fixture
+def openai_provider_key(db, organization):
+    return ApiKey.objects.create(
+        provider="openai", organization=organization, key="sk-th2356-synthetic"
+    )
+
+
+@pytest.fixture
+def speech_boundary():
+    """Patch the provider call and AudioProcessor.format_audio_output.
+
+    The formatter stub replaces the upload and the duration, cost and
+    metadata steps; the storage-failure tests keep the real formatter.
+    """
+    from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor import (
+        AudioProcessor,
+    )
+
+    with (
+        patch("litellm.speech", return_value=MagicMock(content=b"ID3 fake")) as speech,
+        patch.object(
+            AudioProcessor,
+            "format_audio_output",
+            return_value=(TTS_AUDIO_URL, {"metadata": {}}),
+        ) as upload,
+    ):
+        yield speech, upload
+
+
+@pytest.mark.django_db
+class TestLiteralTTSScriptRoutes:
+    """Real routes and persistence; provider call and audio formatter patched."""
+
+    def _preview(self, client, dataset, user_text):
+        return client.post(
+            "/model-hub/develops/preview_run_prompt_column/",
+            {
+                "dataset_id": str(dataset.id),
+                "name": "TTS Preview",
+                "first_n_rows": 1,
+                "config": tts_config(user_text),
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize(
+        ("cell_value", "expected_script"),
+        [("welcome", "Hello, welcome."), (TTS_PHRASE, f"Hello, {TTS_PHRASE}.")],
+    )
+    def test_preview_speaks_resolved_user_script_only(
+        self,
+        auth_client,
+        dataset,
+        input_column,
+        row,
+        openai_provider_key,
+        speech_boundary,
+        cell_value,
+        expected_script,
+    ):
+        speech, upload = speech_boundary
+        Cell.objects.create(
+            dataset=dataset, column=input_column, row=row, value=cell_value
+        )
+
+        response = self._preview(auth_client, dataset, "Hello, {{Input Column}}.")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["responses"] == [TTS_AUDIO_URL]
+        speech.assert_called_once()
+        kwargs = speech.call_args.kwargs
+        assert kwargs["input"] == expected_script
+        assert kwargs["model"] == "openai/tts-1"
+        assert kwargs["voice"] == "alloy"
+        assert kwargs["format"] == "mp3"
+        assert kwargs["api_key"] == "sk-th2356-synthetic"
+        assert upload.call_args.kwargs["input_text"] == expected_script
+
+    def test_preview_whitespace_variable_fails_before_provider_call(
+        self,
+        auth_client,
+        dataset,
+        input_column,
+        row,
+        openai_provider_key,
+        speech_boundary,
+    ):
+        speech, upload = speech_boundary
+        Cell.objects.create(dataset=dataset, column=input_column, row=row, value="  ")
+
+        response = self._preview(auth_client, dataset, "{{Input Column}}")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["responses"] == [TTS_EMPTY_SCRIPT_ERROR]
+        speech.assert_not_called()
+        upload.assert_not_called()
+
+    def test_preview_of_other_org_dataset_is_denied_before_provider_call(
+        self, auth_client, openai_provider_key, speech_boundary
+    ):
+        speech, _ = speech_boundary
+        other_org = Organization.objects.create(name="TTS Other Org")
+        other_user = User.objects.create_user(
+            email="tts-other@example.com",
+            password="testpassword123",
+            name="TTS Other",
+            organization=other_org,
+        )
+        other_ws = Workspace.objects.create(
+            name="TTS Other WS",
+            organization=other_org,
+            is_default=True,
+            created_by=other_user,
+        )
+        other_dataset = Dataset.objects.create(
+            name="TTS Other Dataset",
+            organization=other_org,
+            workspace=other_ws,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        Row.objects.create(dataset=other_dataset, order=0)
+
+        response = self._preview(auth_client, other_dataset, "Hello, welcome.")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        speech.assert_not_called()
+
+    def _saved_tts_column(self, dataset, organization, workspace, row):
+        """A saved TTS column whose row already holds an earlier run's audio."""
+        run_prompter = RunPrompter.objects.create(
+            name="TTS Column",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            status=StatusType.NOT_STARTED.value,
+            model="openai/tts-1",
+            messages=tts_messages("Hello, {{Input Column}}."),
+            output_format="audio",
+            run_prompt_config=tts_config("")["run_prompt_config"],
+        )
+        column = Column.objects.create(
+            name="TTS Column",
+            dataset=dataset,
+            data_type=DataTypeChoices.AUDIO.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            source_id=str(run_prompter.id),
+        )
+        previous = Cell.objects.create(
+            dataset=dataset,
+            column=column,
+            row=row,
+            value=TTS_PREVIOUS_AUDIO_URL,
+            status=CellStatus.PASS.value,
+        )
+        return run_prompter, column, previous
+
+    @pytest.mark.parametrize(
+        ("cell_value", "expected_status", "expected_value", "speaks"),
+        [
+            ("welcome", CellStatus.PASS.value, TTS_AUDIO_URL, "Hello, welcome."),
+            (TTS_PHRASE, CellStatus.PASS.value, TTS_AUDIO_URL, f"Hello, {TTS_PHRASE}."),
+        ],
+    )
+    def test_saved_column_rerun_speaks_user_script_and_keeps_stored_messages(
+        self,
+        dataset,
+        organization,
+        workspace,
+        input_column,
+        row,
+        openai_provider_key,
+        speech_boundary,
+        cell_value,
+        expected_status,
+        expected_value,
+        speaks,
+    ):
+        from model_hub.views.run_prompt import RunPrompts
+
+        speech, _ = speech_boundary
+        Cell.objects.create(
+            dataset=dataset, column=input_column, row=row, value=cell_value
+        )
+        run_prompter, column, previous = self._saved_tts_column(
+            dataset, organization, workspace, row
+        )
+        stored_messages = json.loads(json.dumps(run_prompter.messages))
+
+        with (
+            patch(
+                "model_hub.views.run_prompt.log_and_deduct_cost_for_api_request", None
+            ),
+            patch("model_hub.views.run_prompt.close_old_connections"),
+        ):
+            runner = RunPrompts(run_prompter.id)
+            runner.load_run_prompt_id()
+            runner.process_row(row, column, edit_mode=True)
+
+        cell = Cell.objects.get(dataset=dataset, column=column, row=row)
+        assert cell.id == previous.id
+        assert cell.status == expected_status
+        assert cell.value == expected_value
+        speech.assert_called_once()
+        assert speech.call_args.kwargs["input"] == speaks
+        run_prompter.refresh_from_db()
+        assert run_prompter.messages == stored_messages
+
+    def test_saved_column_system_only_script_row_fails_without_provider_call(
+        self,
+        dataset,
+        organization,
+        workspace,
+        input_column,
+        row,
+        openai_provider_key,
+        speech_boundary,
+    ):
+        from model_hub.views.run_prompt import RunPrompts
+
+        speech, upload = speech_boundary
+        Cell.objects.create(dataset=dataset, column=input_column, row=row, value=" ")
+        run_prompter, column, previous = self._saved_tts_column(
+            dataset, organization, workspace, row
+        )
+        run_prompter.messages = tts_messages("{{Input Column}}")
+        run_prompter.save()
+
+        with (
+            patch(
+                "model_hub.views.run_prompt.log_and_deduct_cost_for_api_request", None
+            ),
+            patch("model_hub.views.run_prompt.close_old_connections"),
+        ):
+            runner = RunPrompts(run_prompter.id)
+            runner.load_run_prompt_id()
+            runner.process_row(row, column, edit_mode=True)
+
+        cell = Cell.objects.get(dataset=dataset, column=column, row=row)
+        assert cell.id == previous.id
+        assert cell.status == CellStatus.ERROR.value
+        assert TTS_EMPTY_SCRIPT_ERROR in cell.value
+        assert TTS_PREVIOUS_AUDIO_URL not in cell.value
+        assert TTS_PREVIOUS_AUDIO_URL not in str(cell.value_infos)
+        assert TTS_PHRASE not in cell.value
+        speech.assert_not_called()
+        upload.assert_not_called()
+
+    # -- Storage failure (AC-12) ---------------------------------------------
+
+    def test_preview_storage_failure_is_reported_not_returned_as_audio(
+        self, auth_client, dataset, input_column, row, openai_provider_key
+    ):
+        Cell.objects.create(
+            dataset=dataset, column=input_column, row=row, value="welcome"
+        )
+
+        with (
+            patch("litellm.speech", return_value=MagicMock(content=TTS_WAV)) as speech,
+            patch(TTS_UPLOAD, side_effect=Exception("storage unavailable")),
+        ):
+            response = self._preview(auth_client, dataset, "Hello, {{Input Column}}.")
+
+        assert response.status_code == status.HTTP_200_OK
+        [result] = response.json()["result"]["responses"]
+        assert "storage unavailable" in result
+        assert not result.startswith("http")
+        speech.assert_called_once()
+
+    def test_saved_column_storage_failure_replaces_previous_audio_with_error(
+        self, dataset, organization, workspace, input_column, row, openai_provider_key
+    ):
+        from model_hub.views.run_prompt import RunPrompts
+
+        Cell.objects.create(
+            dataset=dataset, column=input_column, row=row, value="welcome"
+        )
+        run_prompter, column, previous = self._saved_tts_column(
+            dataset, organization, workspace, row
+        )
+
+        with (
+            patch(
+                "model_hub.views.run_prompt.log_and_deduct_cost_for_api_request", None
+            ),
+            patch("model_hub.views.run_prompt.close_old_connections"),
+            patch("litellm.speech", return_value=MagicMock(content=TTS_WAV)),
+            patch(TTS_UPLOAD, side_effect=Exception("storage unavailable")),
+        ):
+            runner = RunPrompts(run_prompter.id)
+            runner.load_run_prompt_id()
+            runner.process_row(row, column, edit_mode=True)
+
+        cell = Cell.objects.get(id=previous.id)
+        assert cell.status == CellStatus.ERROR.value
+        assert "storage unavailable" in cell.value
+        assert TTS_PREVIOUS_AUDIO_URL not in cell.value
+        assert TTS_PREVIOUS_AUDIO_URL not in str(cell.value_infos)
+
+
+def _tts_member(organization, workspace):
+    """An org Member with write access to one workspace only."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email=f"tts-member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="TTS Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=member,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_ADMIN,
+            "level": Level.WORKSPACE_ADMIN,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return member
+
+
+def _tts_jwt_client(user, organization, workspace):
+    """Authenticate through the real token and workspace checks."""
+    client = APIClient()
+    login = client.post(
+        "/accounts/token/",
+        {"email": user.email, "password": "testpassword123"},
+        format="json",
+    )
+    assert login.status_code == status.HTTP_200_OK, login.data
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {login.data['access']}",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    return client
+
+
+@pytest.mark.django_db
+class TestLiteralTTSRealAuth:
+    """Workspace access and provider-key choice through the real auth path."""
+
+    @pytest.fixture
+    def other_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="TTS Other Workspace",
+            organization=organization,
+            is_default=False,
+            created_by=user,
+        )
+
+    def _preview(self, client, dataset_id):
+        return client.post(
+            "/model-hub/develops/preview_run_prompt_column/",
+            {
+                "dataset_id": str(dataset_id),
+                "name": "TTS Preview",
+                "first_n_rows": 1,
+                "config": tts_config("Hello, {{Input Column}}."),
+            },
+            format="json",
+        )
+
+    def _dataset_in(self, organization, workspace):
+        ds = Dataset.objects.create(
+            name="TTS Workspace Dataset",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        col = Column.objects.create(
+            name="Input Column",
+            dataset=ds,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        ds.column_order = [str(col.id)]
+        ds.save()
+        row = Row.objects.create(dataset=ds, order=0)
+        Cell.objects.create(dataset=ds, column=col, row=row, value="welcome")
+        return ds
+
+    def test_inaccessible_same_org_workspace_is_denied_before_provider_call(
+        self, organization, workspace, other_workspace, speech_boundary
+    ):
+        speech, upload = speech_boundary
+        member = _tts_member(organization, workspace)
+        other_dataset = self._dataset_in(organization, other_workspace)
+        client = _tts_jwt_client(member, organization, other_workspace)
+
+        response = self._preview(client, other_dataset.id)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        speech.assert_not_called()
+        upload.assert_not_called()
+
+    def test_dataset_from_another_workspace_is_not_found_before_provider_call(
+        self, organization, workspace, other_workspace, speech_boundary
+    ):
+        speech, upload = speech_boundary
+        member = _tts_member(organization, workspace)
+        other_dataset = self._dataset_in(organization, other_workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        response = self._preview(client, other_dataset.id)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        speech.assert_not_called()
+        upload.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("with_workspace_key", "expected_key"),
+        [(True, TTS_WORKSPACE_KEY), (False, TTS_ORG_KEY)],
+    )
+    def test_workspace_key_wins_over_org_key(
+        self, organization, workspace, speech_boundary, with_workspace_key, expected_key
+    ):
+        speech, _ = speech_boundary
+        ApiKey.no_workspace_objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=None,
+            key=TTS_ORG_KEY,
+        )
+        if with_workspace_key:
+            ApiKey.no_workspace_objects.create(
+                provider="openai",
+                organization=organization,
+                workspace=workspace,
+                key=TTS_WORKSPACE_KEY,
+            )
+        member = _tts_member(organization, workspace)
+        dataset = self._dataset_in(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        response = self._preview(client, dataset.id)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["responses"] == [TTS_AUDIO_URL]
+        assert speech.call_args.kwargs["api_key"] == expected_key
+        assert speech.call_args.kwargs["input"] == "Hello, welcome."
+
+
+PROVIDER_ORG_KEY = "synthetic-org-openai-key"
+PROVIDER_WORKSPACE_KEY = "synthetic-workspace-openai-key"
+PROVIDER_UPDATED_KEY = "synthetic-updated-openai-key"
+PROVIDER_STATUS_URL = "/model-hub/develops/provider-status/"
+
+
+@pytest.mark.django_db
+class TestProviderKeySaveScope:
+    """A provider key save writes only the row for the request's own scope."""
+
+    @pytest.fixture
+    def org_admin_client(self, user, organization):
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+        )
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    @pytest.fixture
+    def other_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="Provider Key Sibling Workspace",
+            organization=organization,
+            is_default=False,
+            created_by=user,
+        )
+
+    def _org_key(self, organization):
+        # The autouse fixture sets a workspace context, and the save signal
+        # fills an empty workspace from it, so force the row back to NULL.
+        org_key = ApiKey.no_workspace_objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=None,
+            key=PROVIDER_ORG_KEY,
+        )
+        ApiKey.no_workspace_objects.filter(id=org_key.id).update(workspace=None)
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        return org_key
+
+    def _save(self, client, key):
+        response = client.post(
+            API_KEYS_URL, {"provider": "openai", "key": key}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        return response.data["result"]["id"]
+
+    def _assert_org_key_unchanged(self, org_key):
+        org_key.refresh_from_db()
+        assert org_key.deleted is False
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_ORG_KEY
+
+    def _openai_rows(self, organization):
+        return ApiKey.no_workspace_objects.filter(
+            organization=organization, provider="openai"
+        )
+
+    def test_default_workspace_save_adds_an_override_and_keeps_the_org_key(
+        self, organization, workspace, other_workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        override_id = self._save(client, PROVIDER_WORKSPACE_KEY)
+
+        assert override_id != str(org_key.id)
+        assert self._openai_rows(organization).count() == 2
+        self._assert_org_key_unchanged(org_key)
+        override = ApiKey.no_workspace_objects.get(id=override_id)
+        assert override.workspace_id == workspace.id
+        assert override.actual_key == PROVIDER_WORKSPACE_KEY
+
+        # A fresh worker lookup with explicit workspace ids.
+        clear_workspace_context()
+        manager = LiteLLMModelManager(
+            "synthetic-model", organization_id=organization.id
+        )
+        assert (
+            manager.get_provider_api_key(organization.id, "openai", workspace.id)
+            == PROVIDER_WORKSPACE_KEY
+        )
+        assert (
+            manager.get_provider_api_key(organization.id, "openai", other_workspace.id)
+            == PROVIDER_ORG_KEY
+        )
+
+    def test_repeat_workspace_save_updates_only_the_workspace_row(
+        self, organization, workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        first_id = self._save(client, PROVIDER_WORKSPACE_KEY)
+        second_id = self._save(client, PROVIDER_UPDATED_KEY)
+
+        assert second_id == first_id
+        assert first_id != str(org_key.id)
+        assert self._openai_rows(organization).count() == 2
+        self._assert_org_key_unchanged(org_key)
+        override = ApiKey.no_workspace_objects.get(id=first_id)
+        assert override.workspace_id == workspace.id
+        assert override.actual_key == PROVIDER_UPDATED_KEY
+
+    def test_org_level_save_updates_the_org_key_only(
+        self, organization, workspace, org_admin_client
+    ):
+        org_key = self._org_key(organization)
+        # Newer than the org key, so a provider-only match would pick it.
+        workspace_key = ApiKey.no_workspace_objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=workspace,
+            key=PROVIDER_WORKSPACE_KEY,
+        )
+        # No workspace on the request and none in context: an org-level save.
+        clear_workspace_context()
+
+        saved_id = self._save(org_admin_client, PROVIDER_UPDATED_KEY)
+
+        assert saved_id == str(org_key.id)
+        assert self._openai_rows(organization).count() == 2
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_UPDATED_KEY
+        workspace_key.refresh_from_db()
+        assert workspace_key.workspace_id == workspace.id
+        assert workspace_key.actual_key == PROVIDER_WORKSPACE_KEY
+
+    def test_org_level_create_and_list_use_the_active_membership(
+        self, organization, other_workspace, user, org_admin_client
+    ):
+        other_org = Organization.objects.create(name="Other provider organization")
+        other_key = self._org_key(other_org)
+        user.organization = other_org
+        user.save(update_fields=["organization"])
+        set_workspace_context(workspace=other_workspace, organization=organization)
+
+        first_id = self._save(org_admin_client, PROVIDER_ORG_KEY)
+        second_id = self._save(org_admin_client, PROVIDER_UPDATED_KEY)
+        listed = org_admin_client.get(API_KEYS_URL)
+
+        assert second_id == first_id
+        assert listed.status_code == status.HTTP_200_OK
+        assert {str(row["id"]) for row in listed.data["results"]} == {first_id}
+        key = self._openai_rows(organization).get()
+        assert str(key.id) == first_id
+        assert key.workspace_id is None
+        assert key.actual_key == PROVIDER_UPDATED_KEY
+        self._assert_org_key_unchanged(other_key)
+
+    @pytest.mark.parametrize("has_membership", [False, True], ids=["unbound", "member"])
+    def test_no_workspace_requires_org_access_for_keys(
+        self, organization, workspace, user, has_membership
+    ):
+        org_key = self._org_key(organization)
+        actor = _tts_member(organization, workspace) if has_membership else user
+        client = APIClient()
+        client.force_authenticate(user=actor)
+
+        listed = client.get(API_KEYS_URL)
+        detail = client.get(api_key_detail_url(org_key.id))
+        saved = client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert listed.status_code == status.HTTP_200_OK
+        assert listed.data["results"] == []
+        assert detail.status_code == status.HTTP_404_NOT_FOUND
+        assert saved.status_code == status.HTTP_403_FORBIDDEN
+        assert self._openai_rows(organization).count() == 1
+        self._assert_org_key_unchanged(org_key)
+
+    def test_status_shows_the_workspace_key_over_the_org_key(
+        self, organization, workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+        override_id = self._save(client, PROVIDER_WORKSPACE_KEY)
+
+        response = client.get(PROVIDER_STATUS_URL)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        (openai,) = [
+            row
+            for row in response.data["result"]["providers"]
+            if row["provider"] == "openai"
+        ]
+        # The key a run uses here, and the one Delete would remove.
+        assert openai["id"] == override_id
+        assert openai["id"] != str(org_key.id)
+
+    def test_a_member_cannot_change_or_delete_the_org_key(
+        self, organization, workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        deleted = client.delete(f"{API_KEYS_URL}{org_key.id}/")
+        patched = client.patch(
+            f"{API_KEYS_URL}{org_key.id}/",
+            {"key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert deleted.status_code == status.HTTP_403_FORBIDDEN, deleted.data
+        assert patched.status_code == status.HTTP_403_FORBIDDEN, patched.data
+        self._assert_org_key_unchanged(org_key)
+
+    def test_an_admin_update_keeps_the_org_key_out_of_the_workspace(
+        self, organization, workspace, org_admin_client
+    ):
+        org_key = self._org_key(organization)
+        # The workspace context stays set; the key's scope stays organization-wide.
+        response = org_admin_client.patch(
+            f"{API_KEYS_URL}{org_key.id}/",
+            {"key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_UPDATED_KEY
+
+    def test_an_org_admin_can_delete_the_org_key(
+        self, organization, workspace, org_admin_client
+    ):
+        org_key = self._org_key(organization)
+
+        response = org_admin_client.delete(api_key_detail_url(org_key.id))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        org_key.refresh_from_db()
+        assert org_key.deleted is True
+        assert org_key.workspace_id is None
+
+    def test_an_admin_edit_from_a_workspace_keeps_the_org_key_org_wide(
+        self, organization, workspace
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        org_key = self._org_key(organization)
+        admin = _tts_member(organization, workspace)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=admin, organization=organization
+        ).update(role=OrganizationRoles.ADMIN, level=Level.ADMIN)
+        # A real login sends the workspace header, so the request carries it.
+        client = _tts_jwt_client(admin, organization, workspace)
+
+        response = client.patch(
+            f"{API_KEYS_URL}{org_key.id}/",
+            {"key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_UPDATED_KEY

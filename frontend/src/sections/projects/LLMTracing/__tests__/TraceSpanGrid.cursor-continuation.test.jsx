@@ -1,7 +1,8 @@
 import React from "react";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { palette } from "src/theme/palette";
 
 const {
   getMock,
@@ -10,6 +11,7 @@ const {
   themeParamReferences,
   traceGridSetState,
   spanGridSetState,
+  drawerStore,
 } = vi.hoisted(() => ({
   getMock: vi.fn(),
   gridState: { api: null, props: null },
@@ -17,6 +19,12 @@ const {
   themeParamReferences: [],
   traceGridSetState: vi.fn(),
   spanGridSetState: vi.fn(),
+  drawerStore: {
+    traceDetailDrawerOpen: null,
+    setTraceDetailDrawerOpen: vi.fn(),
+    setSpanDetailDrawerOpen: vi.fn(),
+    setVisibleTraces: vi.fn(),
+  },
 }));
 
 vi.mock("ag-grid-react", async () => {
@@ -63,7 +71,7 @@ vi.mock("src/routes/hooks", () => ({
   useParams: () => ({ observeId: "project-1" }),
 }));
 vi.mock("src/routes/hooks/use-url-state", () => ({
-  useUrlState: () => ["day", vi.fn()],
+  useUrlState: () => ["day", vi.fn(), vi.fn()],
 }));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "viewer" }),
@@ -112,19 +120,11 @@ vi.mock("../../../agents/store", () => ({
   useShallowToggleAnnotationsStore: (selector) =>
     selector({ showMetricsIds: [], reset: resetMetricIds }),
 }));
-vi.mock("../states", () => {
-  const traceState = {
-    traceDetailDrawerOpen: null,
-    setTraceDetailDrawerOpen: vi.fn(),
-    setVisibleTraceIds: vi.fn(),
-    setSpanDetailDrawerOpen: vi.fn(),
-  };
-  return {
-    useLLMTracingStoreShallow: (selector) => selector(traceState),
-    useTraceGridStore: { setState: traceGridSetState },
-    useSpanGridStore: { setState: spanGridSetState },
-  };
-});
+vi.mock("../states", () => ({
+  useLLMTracingStoreShallow: (selector) => selector(drawerStore),
+  useTraceGridStore: { setState: traceGridSetState },
+  useSpanGridStore: { setState: spanGridSetState },
+}));
 vi.mock("../common", () => ({
   AllowedGroups: [],
   FILTER_FOR_HAS_EVAL: {},
@@ -156,6 +156,7 @@ vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 
 import SpanGrid from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
+import * as listCursorPagination from "../listCursorPagination";
 import { paintedGridRowSignature } from "../useCursorGridPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
@@ -300,6 +301,251 @@ const renderGridSubject = ({ kind, ref, props, filters }) =>
     <SpanGrid ref={ref} {...props} filters={filters} compareType="primary" />
   );
 
+// /dashboard/users/:userId renders LLMTracingView mode="user", which mounts
+// these grids with no project (org scope): rows from every project, and the
+// same trace id can be listed once per project. The drawers read detail by
+// trace id, so the row's project must travel with the click.
+const cellClick = (data) => ({
+  node: { id: `${data.project_id}:${data.trace_id}` },
+  column: { colId: "input", getColId: () => "input" },
+  data,
+});
+
+describe("row click detail pin", () => {
+  beforeEach(() => {
+    drawerStore.setTraceDetailDrawerOpen.mockClear();
+    drawerStore.setSpanDetailDrawerOpen.mockClear();
+    drawerStore.setVisibleTraces.mockClear();
+  });
+
+  it("opens trace detail pinned to the clicked row's project", () => {
+    const props = baseProps();
+    render(<TraceGrid {...props} projectId={null} />);
+
+    act(() => {
+      gridState.props.onCellClicked(
+        cellClick({ trace_id: "trace-1", project_id: "project-b" }),
+      );
+    });
+
+    expect(drawerStore.setTraceDetailDrawerOpen).toHaveBeenCalledWith({
+      traceId: "trace-1",
+      projectId: "project-b",
+      filters: props.filters,
+    });
+  });
+
+  it("publishes each visible trace row with its project for prev/next", async () => {
+    render(<TraceGrid {...baseProps()} projectId={null} />);
+    const rows = [
+      { trace_id: "trace-1", project_id: "project-a" },
+      { trace_id: "trace-1", project_id: "project-b" },
+    ];
+    getMock.mockResolvedValueOnce(listResponse({ rows }));
+    const params = makeParams();
+    params.api.forEachNode.mockImplementation((visit) =>
+      rows.forEach((data) => visit({ data })),
+    );
+
+    await getRows(params);
+
+    await waitFor(() =>
+      expect(drawerStore.setVisibleTraces).toHaveBeenCalledWith([
+        { traceId: "trace-1", projectId: "project-a" },
+        { traceId: "trace-1", projectId: "project-b" },
+      ]),
+    );
+  });
+
+  it("opens span detail pinned to the clicked span's project", () => {
+    const props = baseProps();
+    render(<SpanGrid {...props} />);
+
+    act(() => {
+      gridState.props.onCellClicked(
+        cellClick({
+          trace_id: "trace-1",
+          span_id: "span-1",
+          project_id: "project-b",
+        }),
+      );
+    });
+
+    expect(drawerStore.setSpanDetailDrawerOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trace_id: "trace-1",
+        span_id: "span-1",
+        project_id: "project-b",
+      }),
+    );
+  });
+});
+
+// QA F5-dup: on /dashboard/users/:userId the same trace id came back once per
+// project (list 200, copies B and A); the trace grid showed one "ERR" row and
+// AG Grid warning #205 (duplicate row ids). Drive each grid's own datasource,
+// row-id and selection callbacks through a real server-side AG Grid.
+describe("user page lists one id held by two projects (real AG Grid)", () => {
+  const TRACE = "c3c582b0-627a-427d-832d-1f49655803fd";
+  const traceCopies = [
+    { trace_id: TRACE, project_id: "project-b", trace_name: "root-B" },
+    { trace_id: TRACE, project_id: "project-a", trace_name: "root-A" },
+  ];
+  let mounted;
+  let warn;
+
+  beforeEach(() => {
+    getMock.mockReset();
+    traceGridSetState.mockClear();
+    spanGridSetState.mockClear();
+    drawerStore.setVisibleTraces.mockClear();
+    drawerStore.traceDetailDrawerOpen = null;
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    if (mounted) {
+      act(() => mounted.api.destroy());
+      mounted.host.remove();
+      mounted = null;
+    }
+    warn.mockRestore();
+    drawerStore.traceDetailDrawerOpen = null;
+  });
+
+  const mountRealGrid = async (subject, rows) => {
+    const { createGrid, ModuleRegistry } = await import("ag-grid-community");
+    const { AllEnterpriseModule } = await import("ag-grid-enterprise");
+    ModuleRegistry.registerModules([AllEnterpriseModule]);
+    getMock.mockResolvedValueOnce(listResponse({ rows }));
+    render(subject);
+    const { props } = gridState;
+    const { setLoading } = subject.props;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    act(() => {
+      const api = createGrid(host, {
+        theme: "legacy",
+        domLayout: "autoHeight",
+        columnDefs: [{ field: "trace_name" }, { field: "span_name" }],
+        rowModelType: "serverSide",
+        cacheBlockSize: 25,
+        maxConcurrentDatasourceRequests: 1,
+        suppressServerSideFullWidthLoadingRow: true,
+        rowSelection: props.rowSelection,
+        getRowId: props.getRowId,
+        onSelectionChanged: props.onSelectionChanged,
+        serverSideDatasource: props.serverSideDatasource,
+      });
+      gridState.api = api;
+      mounted = { api, host };
+    });
+    // The page read has settled (success or rejection) once loading drops.
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(setLoading).toHaveBeenLastCalledWith(false));
+    return mounted.api;
+  };
+  const displayedRows = (api) =>
+    Array.from(
+      { length: api.getDisplayedRowCount() },
+      (_, index) => api.getDisplayedRowAtIndex(index)?.data,
+    );
+  const duplicateRowIdWarnings = () =>
+    warn.mock.calls
+      .map((args) => args.join(" "))
+      .filter((text) => /#205|duplicate row id/i.test(text));
+  const lastToggledTraces = () =>
+    traceGridSetState.mock.calls
+      .map(([state]) => state)
+      .filter((state) => "toggledNodes" in state)
+      .at(-1);
+
+  it("shows both project copies of a trace id and keeps each selectable", async () => {
+    const api = await mountRealGrid(
+      <TraceGrid {...baseProps()} projectId={null} />,
+      traceCopies,
+    );
+
+    expect(duplicateRowIdWarnings()).toEqual([]);
+    expect(displayedRows(api)).toEqual(traceCopies);
+    expect(mounted.host.textContent).not.toContain("ERR");
+    // Prev/next walks every copy with its own project.
+    await waitFor(() =>
+      expect(drawerStore.setVisibleTraces).toHaveBeenLastCalledWith([
+        { traceId: TRACE, projectId: "project-b" },
+        { traceId: TRACE, projectId: "project-a" },
+      ]),
+    );
+
+    act(() => api.getDisplayedRowAtIndex(1).setSelected(true));
+    await waitFor(() =>
+      expect(lastToggledTraces()?.toggledNodes).toHaveLength(1),
+    );
+    expect(api.getDisplayedRowAtIndex(0).isSelected()).toBe(false);
+
+    act(() => api.getDisplayedRowAtIndex(0).setSelected(true));
+    await waitFor(() =>
+      expect(lastToggledTraces()?.toggledNodes).toHaveLength(2),
+    );
+    const { toggledNodes } = lastToggledTraces();
+    expect(new Set(toggledNodes).size).toBe(2);
+  });
+
+  it("keeps bare trace-id row ids on a project-pinned grid", async () => {
+    const rows = [
+      { trace_id: "trace-1", project_id: "project-1", trace_name: "one" },
+      { trace_id: "trace-2", project_id: "project-1", trace_name: "two" },
+    ];
+    const api = await mountRealGrid(
+      <TraceGrid {...baseProps()} projectId="project-1" />,
+      rows,
+    );
+
+    expect(displayedRows(api)).toEqual(rows);
+    act(() => {
+      api.getDisplayedRowAtIndex(0).setSelected(true);
+      api.getDisplayedRowAtIndex(1).setSelected(true);
+    });
+    await waitFor(() =>
+      expect(lastToggledTraces()).toEqual({
+        toggledNodes: ["trace-1", "trace-2"],
+        selectAll: false,
+      }),
+    );
+  });
+
+  it("highlights only the copy whose project the open drawer is pinned to", () => {
+    drawerStore.traceDetailDrawerOpen = {
+      traceId: TRACE,
+      projectId: "project-a",
+    };
+    render(<TraceGrid {...baseProps()} projectId={null} />);
+    const style = (data) => gridState.props.getRowStyle({ data });
+
+    expect(style(traceCopies[0])).toBeNull();
+    expect(style(traceCopies[1])).toEqual({
+      // Design system: the open row takes the theme's selected-row tint.
+      backgroundColor: palette("light").action.selected,
+    });
+  });
+
+  it("shows both project copies of a span (its row id already carries the project)", async () => {
+    const span = {
+      trace_id: TRACE,
+      span_id: "864c01fe652964dd",
+      start_time: "2026-09-25T07:00:00.000000Z",
+    };
+    const spanCopies = [
+      { ...span, project_id: "project-b", span_name: "child-B" },
+      { ...span, project_id: "project-a", span_name: "child-A" },
+    ];
+    const api = await mountRealGrid(<SpanGrid {...baseProps()} />, spanCopies);
+
+    expect(displayedRows(api)).toEqual(spanCopies);
+    expect(duplicateRowIdWarnings()).toEqual([]);
+  });
+});
+
 describe.each(["trace", "span"])("%s grid theme retention", (kind) => {
   beforeEach(() => {
     themeParamReferences.length = 0;
@@ -322,7 +568,11 @@ describe.each(["trace", "span"])("%s grid theme retention", (kind) => {
   const themedSubject = (subject, { color = "#123456", weight = 500, spacing = 8 } = {}) => (
     <ThemeProvider
       theme={createTheme({
-        palette: { text: { primary: color } },
+        // Start from the app palette: the grids read palette.border.subtle.
+        palette: {
+          ...palette("light"),
+          text: { ...palette("light").text, primary: color },
+        },
         typography: { fontWeightMedium: weight },
         spacing,
       })}
@@ -502,11 +752,10 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     act(() => window.dispatchEvent(new Event(OBSERVE_LIST_REFRESH_EVENT)));
     expect(params.api.refreshServerSide).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
-    expect(screen.getByRole("button", { name: "page 2" })).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "page 2" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Go to page 2" }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Go to page 2" })).toBeDisabled();
     // The page button itself does not prefetch; AG Grid requests page two only
     // after performing the explicit pagination transition.
     expect(getMock).toHaveBeenCalledTimes(1);
@@ -520,17 +769,16 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
       rowCount: 28,
     });
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "page 2" })).toHaveAttribute(
-        "aria-current",
-        "true",
-      ),
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toHaveAttribute("aria-current", "page"),
     );
     await waitFor(() =>
       expect(screen.queryByText("Loading page…")).not.toBeInTheDocument(),
     );
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Go to previous page" }),
+      screen.getByRole("button", { name: "Previous page" }),
     );
     expect(finalPageParams.api.paginationGoToPage).toHaveBeenCalledWith(0);
     expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
@@ -586,7 +834,7 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     await getRows(firstPage);
     await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
     expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
-    expect(screen.getByRole("button", { name: "page 2" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Go to page 2" })).toBeDisabled();
 
     const secondPage = makeParams(25, 50);
     gridState.api = secondPage.api;
@@ -600,7 +848,7 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
       expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
       expect(gridState.props.loading).toBe(false);
     });
-    expect(screen.getByRole("button", { name: "page 2" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Go to page 2" })).toBeDisabled();
 
     const renderedSecondPageRow =
       kind === "trace"
@@ -659,6 +907,211 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
       expect(screen.queryByText("Loading page…")).not.toBeInTheDocument();
       expect(gridState.props.loading).toBe(false);
     });
+  });
+
+  it("reloads rows from page 2 on a manual list-only reload", async () => {
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      kind === "trace"
+        ? { trace_id: `trace-${index}`, project_id: "project-1" }
+        : {
+            span_id: `span-${index}`,
+            trace_id: `trace-${index}`,
+            project_id: "project-1",
+            start_time: `2026-08-08T00:00:${String(index).padStart(2, "0")}Z`,
+          },
+    );
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({
+          rows,
+          hasMore: true,
+          nextCursor: "page-2",
+          totalRows: 26,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: [
+            kind === "trace"
+              ? { trace_id: "trace-page-2", project_id: "project-1" }
+              : {
+                  span_id: "span-page-2",
+                  trace_id: "trace-page-2",
+                  project_id: "project-1",
+                  start_time: "2026-08-08T00:01:00Z",
+                },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    await getRows(makeParams());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    const secondPage = makeParams(25, 50);
+    await getRows(secondPage);
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("page-2");
+
+    // The 10-second auto refresh still leaves page 2 alone.
+    secondPage.api.refreshServerSide.mockClear();
+    act(() => window.dispatchEvent(new Event(OBSERVE_LIST_REFRESH_EVENT)));
+    expect(secondPage.api.refreshServerSide).not.toHaveBeenCalled();
+
+    // "Reload rows" (LLMTracingView.refreshAll with listOnly) resets the
+    // cursor state and re-reads from page 1.
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", manual: true },
+        }),
+      ),
+    );
+    expect(secondPage.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    expect(secondPage.api.paginationGoToFirstPage).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 1" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    const reloadedFirstPage = makeParams();
+    await getRows(reloadedFirstPage);
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(reloadedFirstPage.success).toHaveBeenCalledWith({
+      rowData: rows,
+      rowCount: 25,
+    });
+  });
+
+  it("returns to page 1 without the old cursor when the date filter changes on page 3", async () => {
+    const pageRows = (pageIndex) =>
+      Array.from({ length: 25 }, (_, index) => {
+        const n = pageIndex * 25 + index;
+        return kind === "trace"
+          ? { trace_id: `trace-${n}`, project_id: "project-1" }
+          : {
+              span_id: `span-${n}`,
+              trace_id: `trace-${n}`,
+              project_id: "project-1",
+              start_time: `2026-08-08T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z`,
+            };
+      });
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(0),
+          hasMore: true,
+          nextCursor: "page-2",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(1),
+          hasMore: true,
+          nextCursor: "page-3",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(2),
+          hasMore: true,
+          nextCursor: "page-4",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows: pageRows(0) }));
+
+    const ref = React.createRef();
+    const props = baseProps();
+    const twelveMonths = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2025-12-06", "2026-12-06"],
+        },
+      },
+    ];
+    const thirtyDays = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2026-11-06", "2026-12-06"],
+        },
+      },
+    ];
+    const view = render(
+      renderGridSubject({ kind, ref, props, filters: twelveMonths }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const firstDataSource = gridState.props.serverSideDatasource;
+    await getRows(makeParams());
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    await getRows(makeParams(25, 50));
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("page-2");
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 3" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 3" }));
+    const thirdPage = makeParams(50, 75);
+    await getRows(thirdPage);
+    expect(getMock.mock.calls[2][1].params.cursor).toBe("page-3");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 3" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    // Replacing the date range is a new query: the pager and the grid both go
+    // back to page 1, and the new datasource reads its first page without the
+    // cursor that belonged to the old range's page 3.
+    view.rerender(renderGridSubject({ kind, ref, props, filters: thirtyDays }));
+    await waitFor(() =>
+      expect(gridState.props.serverSideDatasource).not.toBe(firstDataSource),
+    );
+    expect(thirdPage.api.paginationGoToFirstPage).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 1" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    const resetFirstPage = makeParams(0, 25);
+    await getRows(resetFirstPage);
+    expect(getMock).toHaveBeenCalledTimes(4);
+    const resetParams = getMock.mock.calls[3][1].params;
+    expect(resetParams).toEqual(expect.objectContaining({ page_number: 0 }));
+    expect(resetParams).not.toHaveProperty("cursor");
+    expect(JSON.parse(resetParams.filters)).toEqual(thirtyDays);
+    expect(resetFirstPage.success).toHaveBeenCalledWith(
+      expect.objectContaining({ rowData: pageRows(0) }),
+    );
   });
 
   it("offers a bounded page-size selector and resets to 50 rows", async () => {
@@ -931,7 +1384,7 @@ describe.each([
     });
 
     expect(params.success).not.toHaveBeenCalled();
-    expect(params.fail).not.toHaveBeenCalled();
+    expect(params.fail).toHaveBeenCalledOnce();
     expect(params.api.forEachNode).not.toHaveBeenCalled();
   });
 
@@ -1048,6 +1501,294 @@ describe.each([
   });
 });
 
+// Keep the actual SSRM loader: settling a datasource promise does not release
+// its outbound slot, whereas either AG Grid callback does, even for an old cache.
+const completionGrid = async (datasource, maxConcurrentDatasourceRequests = 1) => {
+  const { createGrid, ModuleRegistry } = await import("ag-grid-community");
+  const { AllEnterpriseModule } = await import("ag-grid-enterprise");
+  ModuleRegistry.registerModules([AllEnterpriseModule]);
+  const reads = [];
+  const track = (source) => ({
+    getRows(params) {
+      const read = {
+        ...params,
+        success: vi.fn(params.success),
+        fail: vi.fn(params.fail),
+      };
+      reads.push(read);
+      read.settled = source.getRows(read);
+    },
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let api;
+  act(() => {
+    api = createGrid(host, {
+      theme: "legacy",
+      domLayout: "autoHeight",
+      columnDefs: [{ field: "trace_id" }],
+      rowModelType: "serverSide",
+      cacheBlockSize: 25,
+      serverSideInitialRowCount: 5,
+      maxConcurrentDatasourceRequests,
+      rowSelection: { mode: "multiRow" },
+      suppressServerSideFullWidthLoadingRow: true,
+      serverSideDatasource: track(datasource),
+    });
+    gridState.api = api;
+  });
+  return {
+    api,
+    reads,
+    replace: (source) => act(() => api.setGridOption("serverSideDatasource", track(source))),
+    close: () => {
+      act(() => api.destroy());
+      host.remove();
+    },
+  };
+};
+
+const deferredCompletion = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((accept, decline) => {
+    resolve = accept;
+    reject = decline;
+  });
+  return { promise, resolve, reject };
+};
+
+describe.each(["trace", "span"])("%s grid completion regression", (kind) => {
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.api = null;
+    gridState.props = null;
+    resetMetricIds.mockReset();
+  });
+
+  const currentRow = {
+    trace_id: "replacement",
+    span_id: "replacement",
+    project_id: "project-1",
+    start_time: "2026-01-01T00:00:00Z",
+  };
+  const changedFilters = [{
+    column_id: "company_id",
+    filter_config: { filter_type: "text", filter_op: "in", filter_value: ["new"] },
+  }];
+
+  it.each(["success", "failure"])(
+    "releases the real concurrency-one queue before cancelled transport late %s",
+    async (outcome) => {
+      const old = deferredCompletion();
+      const current = deferredCompletion();
+      getMock.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+      const props = baseProps();
+      const ref = React.createRef();
+      const view = render(renderGridSubject({ kind, ref, props, filters: props.filters }));
+      const grid = await completionGrid(gridState.props.serverSideDatasource);
+      try {
+        await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+        const oldSignal = getMock.mock.calls[0][1].signal;
+        view.rerender(renderGridSubject({ kind, ref, props, filters: changedFilters }));
+        // Updating the real datasource queues replacement; never call its
+        // getRows directly, which would bypass the occupied loader slot.
+        grid.replace(gridState.props.serverSideDatasource);
+        expect(oldSignal.aborted).toBe(true);
+        await act(async () => { await grid.reads[0].settled; });
+        await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+        expect(grid.reads[0].fail).toHaveBeenCalledOnce();
+        expect(grid.reads[0].success).not.toHaveBeenCalled();
+        expect(JSON.parse(getMock.mock.calls[1][1].params.filters)).toEqual(changedFilters);
+
+        await act(async () => {
+          if (outcome === "success") old.resolve(listResponse());
+          else old.reject(new Error("obsolete transport failure"));
+          await grid.reads[0].settled;
+        });
+        expect(props.setLoading).toHaveBeenLastCalledWith(true);
+        expect(gridState.props.loading).toBe(true);
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toBeUndefined();
+
+        await act(async () => {
+          current.resolve(listResponse({ rows: [currentRow] }));
+          await grid.reads[1].settled;
+        });
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(currentRow);
+        expect(grid.reads[0].fail).toHaveBeenCalledOnce();
+        expect(grid.reads[0].success).not.toHaveBeenCalled();
+        expect(grid.reads[1].success).toHaveBeenCalledOnce();
+        expect(grid.reads[1].fail).not.toHaveBeenCalled();
+      } finally {
+        grid.close();
+        await act(async () => {
+          old.resolve(listResponse());
+          current.resolve(listResponse({ rows: [currentRow] }));
+          await Promise.all(grid.reads.map((read) => read.settled));
+        });
+      }
+    },
+  );
+
+  it.each(["stale error", "stale loading"])(
+    "keeps replacement state safe after %s",
+    async (scenario) => {
+      const old = deferredCompletion();
+      const current = deferredCompletion();
+      // Bypass transport cancellation only for the old page, so the product's
+      // generation/error guards are exercised rather than ERR_CANCELED alone.
+      const loadPage = vi.spyOn(listCursorPagination, "loadExactListPage")
+        .mockReturnValueOnce(old.promise);
+      getMock.mockReturnValueOnce(current.promise);
+      const props = baseProps();
+      const ref = React.createRef();
+      const view = render(renderGridSubject({ kind, ref, props, filters: props.filters }));
+      // Two is a supported override and lets the replacement own loading
+      // before old completion; the independent queue regression stays at one.
+      const grid = await completionGrid(
+        gridState.props.serverSideDatasource,
+        scenario === "stale loading" ? 2 : 1,
+      );
+      const showOverlay = vi.spyOn(grid.api, "showNoRowsOverlay");
+      try {
+        await waitFor(() => expect(loadPage).toHaveBeenCalledOnce());
+        view.rerender(renderGridSubject({ kind, ref, props, filters: changedFilters }));
+        grid.replace(gridState.props.serverSideDatasource);
+        if (scenario === "stale loading") {
+          await waitFor(() => expect(getMock).toHaveBeenCalledOnce());
+          expect(props.setLoading).toHaveBeenLastCalledWith(true);
+        }
+        await act(async () => {
+          if (scenario === "stale error") old.reject(new Error("obsolete page failure"));
+          else old.resolve({ rows: [], response: { data: {} }, isLastPage: true });
+          await grid.reads[0].settled;
+        });
+        expect.soft(showOverlay).not.toHaveBeenCalled();
+        expect.soft(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(grid.reads[0].fail).toHaveBeenCalledOnce();
+        expect(grid.reads[0].success).not.toHaveBeenCalled();
+        if (scenario === "stale loading") {
+          expect.soft(props.setLoading).toHaveBeenLastCalledWith(true);
+          expect.soft(gridState.props.loading).toBe(true);
+        }
+        await waitFor(() => expect(grid.reads).toHaveLength(2));
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toBeUndefined();
+        await act(async () => {
+          current.resolve(listResponse({ rows: [currentRow] }));
+          await grid.reads[1].settled;
+        });
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(currentRow);
+        expect(grid.reads[1].success).toHaveBeenCalledOnce();
+        expect(grid.reads[1].fail).not.toHaveBeenCalled();
+      } finally {
+        grid.close();
+        await act(async () => {
+          old.resolve({ rows: [], response: { data: {} }, isLastPage: true });
+          current.resolve(listResponse({ rows: [currentRow] }));
+          await Promise.all(grid.reads.map((read) => read.settled));
+        });
+        showOverlay.mockRestore();
+        loadPage.mockRestore();
+      }
+    },
+  );
+
+  it("reloads the first page when a manual refresh cancels its read", async () => {
+    const first = deferredCompletion();
+    getMock
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(listResponse({ rows: [currentRow], totalRows: 1 }));
+    const props = baseProps();
+    const ref = React.createRef();
+    render(renderGridSubject({ kind, ref, props, filters: props.filters }));
+    const grid = await completionGrid(gridState.props.serverSideDatasource);
+    try {
+      await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+      const firstSignal = getMock.mock.calls[0][1].signal;
+      // The header reload keeps the cache (purge: false). AG Grid does not
+      // re-mark a block that is still a loading stub, so the cancelled read's
+      // fail() is the last word on page 0 unless the grid retries it.
+      act(() => window.dispatchEvent(new Event("observe-refresh")));
+      expect(firstSignal.aborted).toBe(true);
+      await act(async () => {
+        await grid.reads[0].settled;
+      });
+      expect(grid.reads[0].fail).toHaveBeenCalledOnce();
+      expect(grid.reads[0].success).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(currentRow),
+      );
+      expect(getMock).toHaveBeenCalledTimes(2);
+      expect(grid.reads[1].success).toHaveBeenCalledOnce();
+      expect(grid.reads[1].fail).not.toHaveBeenCalled();
+    } finally {
+      grid.close();
+      await act(async () => {
+        first.resolve(listResponse());
+        await Promise.all(grid.reads.map((read) => read.settled));
+      });
+    }
+  });
+
+  it("reloads visible rows when a manual refresh cancels an earlier refresh read", async () => {
+    const firstRow = { ...currentRow, trace_id: "first", span_id: "first" };
+    const refreshRead = deferredCompletion();
+    getMock
+      .mockResolvedValueOnce(listResponse({ rows: [firstRow], totalRows: 1 }))
+      .mockReturnValueOnce(refreshRead.promise)
+      .mockResolvedValueOnce(listResponse({ rows: [currentRow], totalRows: 1 }));
+    const props = baseProps();
+    const ref = React.createRef();
+    render(renderGridSubject({ kind, ref, props, filters: props.filters }));
+    const grid = await completionGrid(gridState.props.serverSideDatasource);
+    try {
+      await waitFor(() =>
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(firstRow),
+      );
+      act(() => window.dispatchEvent(new Event("observe-refresh")));
+      await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+      // The first refresh keeps the exact rows on screen while it reads.
+      expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(firstRow);
+      const refreshSignal = getMock.mock.calls[1][1].signal;
+
+      act(() => window.dispatchEvent(new Event("observe-refresh")));
+      expect(refreshSignal.aborted).toBe(true);
+      await act(async () => {
+        await grid.reads[1].settled;
+      });
+      expect(grid.reads[1].fail).toHaveBeenCalledOnce();
+      // The cancelled refresh read replaced the visible rows with failed
+      // placeholders; the second refresh must still load the page.
+      await waitFor(() =>
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(currentRow),
+      );
+      expect(getMock).toHaveBeenCalledTimes(3);
+      expect(grid.reads[2].success).toHaveBeenCalledOnce();
+    } finally {
+      grid.close();
+      await act(async () => {
+        refreshRead.resolve(listResponse());
+        await Promise.all(grid.reads.map((read) => read.settled));
+      });
+    }
+  });
+
+  it("does not acquire transport or loading for an already-dead API", async () => {
+    getMock.mockResolvedValueOnce(listResponse());
+    const props = renderGrid(kind);
+    const params = makeParams();
+    params.api.isDestroyed = () => true;
+    await getRows(params);
+
+    expect.soft(getMock).not.toHaveBeenCalled();
+    expect.soft(props.setLoading).not.toHaveBeenCalled();
+    expect.soft(params.fail).toHaveBeenCalledOnce();
+    expect(params.success).not.toHaveBeenCalled();
+    expect(params.api.showNoRowsOverlay).not.toHaveBeenCalled();
+  });
+});
+
 describe.each(["trace", "span"])("%s grid loading lifecycle", (kind) => {
   beforeEach(() => {
     getMock.mockReset();
@@ -1106,9 +1847,7 @@ describe.each(["trace", "span"])("%s grid loading lifecycle", (kind) => {
     expect(params.fail).not.toHaveBeenCalled();
     if (kind === "trace") {
       expect(params.api.showNoRowsOverlay).not.toHaveBeenCalled();
-      expect(gridState.props.noRowsOverlayComponent().props.children).toBe(
-        "No traces found",
-      );
+      expect(gridState.props.noRowsOverlayComponent()).toBe("No traces found");
     }
   });
 
@@ -1184,7 +1923,7 @@ describe.each(["trace", "span"])("%s grid loading lifecycle", (kind) => {
     });
 
     // Reset now settles through the neutral cancellation path before late data.
-    expect(params.fail).not.toHaveBeenCalled();
+    expect(params.fail).toHaveBeenCalledOnce();
     expect(params.success).not.toHaveBeenCalled();
     await waitFor(() => expect(gridState.props.loading).toBe(false));
   });
@@ -1215,6 +1954,7 @@ describe.each(["trace", "span"])("%s grid loading lifecycle", (kind) => {
       expect(gridState.props.loading).toBe(false);
       expect(props.setLoading).toHaveBeenLastCalledWith(false);
       expect(params.success).not.toHaveBeenCalled();
+      expect(params.fail).toHaveBeenCalledOnce();
       expect(params.api.showNoRowsOverlay).not.toHaveBeenCalled();
       expect(getMock).toHaveBeenCalledTimes(1);
 
@@ -1243,6 +1983,7 @@ describe.each(["trace", "span"])("%s grid loading lifecycle", (kind) => {
       });
     }
     expect(params.success).not.toHaveBeenCalled();
+    expect(params.fail).toHaveBeenCalledOnce();
   });
 
   it("shows replacement loading immediately and hands it to the first read", async () => {
@@ -1486,6 +2227,100 @@ describe("trace custom-property request pagination", () => {
   });
 });
 
+// A link scope (or any filter change) replaces the trace list's datasource.
+// The replaced one closes over the previous filters but would read the new
+// cursor generation, so a late call to it must not list, or the current
+// datasource's first page would join that unscoped load.
+describe("trace grid replaced datasource", () => {
+  const linkItem = {
+    column_id: "skill.version_id",
+    filter_config: {
+      col_type: "SKILL",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "0b6f2c1e-4a5d-4c3b-9e8f-1a2b3c4d5e6f",
+    },
+  };
+
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.api = null;
+    gridState.props = null;
+    resetMetricIds.mockReset();
+  });
+
+  const renderReplaced = async () => {
+    const ref = React.createRef();
+    const props = baseProps();
+    const view = render(
+      renderGridSubject({ kind: "trace", ref, props, filters: props.filters }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const replaced = gridState.props.serverSideDatasource;
+    view.rerender(
+      renderGridSubject({
+        kind: "trace",
+        ref,
+        props: { ...props, extraFilters: [linkItem] },
+        filters: props.filters,
+      }),
+    );
+    await waitFor(() =>
+      expect(gridState.props.serverSideDatasource).not.toBe(replaced),
+    );
+    return { replaced, current: gridState.props.serverSideDatasource };
+  };
+
+  it("fails a late read of the replaced datasource and lists the current filters", async () => {
+    getMock.mockResolvedValue(listResponse());
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => current);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(stale.success).not.toHaveBeenCalled();
+    expect(getMock).not.toHaveBeenCalled();
+
+    const firstPage = makeParams();
+    await getRows(firstPage);
+    expect(getMock).toHaveBeenCalledOnce();
+    expect(getMock.mock.calls[0][1].params.filters).toContain(
+      linkItem.filter_config.filter_value,
+    );
+    expect(firstPage.success).toHaveBeenCalledOnce();
+    // AG Grid already held the current datasource: nothing to hand over. The
+    // hand-over check runs on a 0 ms timer; wait for it to read the option so
+    // the assertion below runs after it, not before.
+    await waitFor(() => expect(stale.api.getGridOption).toHaveBeenCalled());
+    expect(stale.api.setGridOption).not.toHaveBeenCalled();
+  });
+
+  it("hands AG Grid the current datasource when it still holds the replaced one", async () => {
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => replaced);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(getMock).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(stale.api.setGridOption).toHaveBeenCalledWith(
+        "serverSideDatasource",
+        current,
+      ),
+    );
+  });
+});
+
 describe("trace grid empty-state lifecycle", () => {
   beforeEach(() => {
     getMock.mockReset();
@@ -1523,9 +2358,7 @@ describe("trace grid empty-state lifecycle", () => {
     });
 
     await waitFor(() => expect(gridState.props.loading).toBe(false));
-    expect(gridState.props.noRowsOverlayComponent().props.children).toBe(
-      "No traces found",
-    );
+    expect(gridState.props.noRowsOverlayComponent()).toBe("No traces found");
     expect(params.api.showNoRowsOverlay).not.toHaveBeenCalled();
   });
 });

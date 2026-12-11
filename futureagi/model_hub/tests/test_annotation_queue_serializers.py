@@ -23,6 +23,7 @@ from model_hub.serializers.annotation_queues import (
     QueueExportToDatasetRequestSerializer,
     QueueHardDeleteRequestSerializer,
     QueueLabelRequestSerializer,
+    QueueRemoveMemberRequestSerializer,
     QueueStatusRequestSerializer,
 )
 
@@ -55,9 +56,7 @@ class TestQueueStatusRequestSerializer:
 
 class TestQueueHardDeleteRequestSerializer:
     def test_valid(self):
-        s = QueueHardDeleteRequestSerializer(
-            data={"force": True, "confirm_name": "Q"}
-        )
+        s = QueueHardDeleteRequestSerializer(data={"force": True, "confirm_name": "Q"})
         assert s.is_valid(), s.errors
 
     def test_missing_force(self):
@@ -104,6 +103,28 @@ class TestQueueLabelRequestSerializer:
         assert "label_id" in s.errors
 
 
+class TestQueueRemoveMemberRequestSerializer:
+    def test_valid(self):
+        s = QueueRemoveMemberRequestSerializer(data={"member_id": _uuid()})
+        assert s.is_valid(), s.errors
+
+    def test_missing_member_id(self):
+        s = QueueRemoveMemberRequestSerializer(data={})
+        assert not s.is_valid()
+        assert "member_id" in s.errors
+
+    def test_invalid_member_uuid(self):
+        s = QueueRemoveMemberRequestSerializer(data={"member_id": "not-a-uuid"})
+        assert not s.is_valid()
+        assert "member_id" in s.errors
+
+    def test_rejects_unknown_key(self):
+        s = QueueRemoveMemberRequestSerializer(
+            data={"member_id": _uuid(), "user_id": _uuid()}
+        )
+        assert not s.is_valid()
+
+
 class TestBulkRemoveItemsSerializer:
     def test_valid(self):
         s = BulkRemoveItemsSerializer(data={"item_ids": [_uuid()]})
@@ -132,9 +153,7 @@ class TestAddQueueItemSerializer:
         assert "source_type" in s.errors
 
     def test_blank_source_id(self):
-        s = AddQueueItemSerializer(
-            data={"source_type": "dataset_row", "source_id": ""}
-        )
+        s = AddQueueItemSerializer(data={"source_type": "dataset_row", "source_id": ""})
         assert not s.is_valid()
         assert "source_id" in s.errors
 

@@ -24,14 +24,22 @@ from tracer.views.feed.linear_issue_view import (
 # ---------------------------------------------------------------------------
 
 
-@override_settings(APP_URL="app.futureagi.com", ssl="https://")
+@override_settings(APP_BASE_URL="https://app.futureagi.com")
 class TestClusterUrl(SimpleTestCase):
     def test_builds_url_from_app_url_and_scheme(self):
         url = _cluster_url("E-ABC123")
         assert url == "https://app.futureagi.com/dashboard/error-feed/E-ABC123"
 
 
-@override_settings(APP_URL=None)
+@override_settings(APP_BASE_URL="http://localhost:3000")
+class TestClusterUrlOnALoopbackInstall(SimpleTestCase):
+    def test_keeps_http_for_localhost(self):
+        assert _cluster_url("E-ABC123") == (
+            "http://localhost:3000/dashboard/error-feed/E-ABC123"
+        )
+
+
+@override_settings(APP_BASE_URL="")
 class TestClusterUrlWithoutAppUrl(SimpleTestCase):
     def test_returns_empty_when_app_url_unset(self):
         # No APP_URL configured (some envs); helper returns "" so the
@@ -53,9 +61,11 @@ def _cluster(
     rca_fix=None,
     rca_confidence=None,
     rca_evidence_trace_ids=None,
+    project_id="11111111-1111-1111-1111-111111111111",
 ):
     """Cluster fixture with every field _build_issue_description reads."""
     return SimpleNamespace(
+        project_id=project_id,
         cluster_id=cluster_id,
         priority=priority,
         unique_traces=unique_traces,
@@ -67,7 +77,7 @@ def _cluster(
     )
 
 
-@override_settings(APP_URL="app.futureagi.com", ssl="https://")
+@override_settings(APP_BASE_URL="https://app.futureagi.com")
 class TestBuildIssueDescriptionBacklink(SimpleTestCase):
     """The backlink must always be the first line — it's the only piece
     of context that lets a Linear assignee actually find the cluster."""
@@ -87,7 +97,7 @@ class TestBuildIssueDescriptionBacklink(SimpleTestCase):
         assert "Evidence traces:" not in body
 
 
-@override_settings(APP_URL=None)
+@override_settings(APP_BASE_URL="")
 class TestBuildIssueDescriptionWithoutAppUrl(SimpleTestCase):
     def test_falls_back_to_plain_cluster_mention(self):
         body = _build_issue_description(_cluster("E-1"), trace_id=None)
@@ -97,7 +107,7 @@ class TestBuildIssueDescriptionWithoutAppUrl(SimpleTestCase):
         assert "`E-1`" in first
 
 
-@override_settings(APP_URL="app.futureagi.com", ssl="https://")
+@override_settings(APP_BASE_URL="https://app.futureagi.com")
 class TestBuildIssueDescriptionRca(SimpleTestCase):
     def test_synthesis_fix_and_confidence_rendered(self):
         cluster = _cluster(
@@ -153,16 +163,18 @@ class TestBuildIssueDescriptionRca(SimpleTestCase):
         assert real[5] not in body
 
 
-@override_settings(APP_URL="app.futureagi.com", ssl="https://")
+@override_settings(APP_BASE_URL="https://app.futureagi.com")
 class TestBuildIssueDescriptionTraceJudge(SimpleTestCase):
     @patch("tracer.views.feed.linear_issue_view.trace_judge")
     def test_evaluator_reasoning_rendered_with_score(self, mock_judge):
         mock_judge.return_value = ("Output drifted from the rubric.", 0.42)
 
         trace_id = uuid.uuid4()
-        body = _build_issue_description(_cluster("E-1"), trace_id=trace_id)
+        cluster = _cluster("E-1")
+        body = _build_issue_description(cluster, trace_id=trace_id)
 
-        mock_judge.assert_called_once_with(str(trace_id))
+        # The judge reads only the issue's own project's eval rows.
+        mock_judge.assert_called_once_with(str(trace_id), cluster.project_id)
         assert "## Evaluator reasoning — sampled trace (0.42/1.00)" in body
         assert "Output drifted from the rubric." in body
 

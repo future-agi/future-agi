@@ -93,3 +93,21 @@ class AgentccSessionSerializer(serializers.Serializer):
     error_count = serializers.IntegerField()
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
+
+
+class AgentccRequestLogMetadataValuesSerializer(serializers.Serializer):
+    """Filter options observed in recent gateway request logs."""
+
+    provider = serializers.ListField(child=serializers.CharField())
+    model = serializers.ListField(child=serializers.CharField())
+    application = serializers.ListField(child=serializers.CharField())
+    service = serializers.ListField(child=serializers.CharField())
+    tags = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="key:value pairs, for keys declared as custom properties.",
+    )
+
+
+class AgentccRequestLogMetadataValuesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccRequestLogMetadataValuesSerializer()

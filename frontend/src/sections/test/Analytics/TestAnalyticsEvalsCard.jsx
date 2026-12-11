@@ -15,6 +15,7 @@ import { useParams } from "react-router";
 import { useSelectedExecutionsStore } from "../states";
 import EvalsCardLoading from "src/sections/develop-detail/DatasetSummaryTab/Loaders/EvalsCardLoading";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
+import { buildRadarData } from "./radarData";
 
 const RedarChart = lazy(
   () =>
@@ -86,71 +87,10 @@ const TestAnalyticsEvalsCard = (props) => {
     }
   }, [data, isCompare, isPending]);
 
-  const redarChart = useMemo(() => {
-    const obj = {};
-    if (isCompare) {
-      Object.entries(data || {}).map(([id, item], index) => {
-        item.forEach((temp) => {
-          if (temp.output_type === "score") {
-            if (!obj[temp.name]) {
-              obj[temp.name] = [
-                {
-                  datasetId: id,
-                  name: temp.name,
-                  datasetIndex: index,
-                  average: temp.total_avg || 0,
-                },
-              ];
-            } else {
-              obj[temp.name].push({
-                datasetId: id,
-                name: temp.name,
-                datasetIndex: index,
-                average: temp.total_avg || 0,
-              });
-            }
-          }
-          if (temp.output_type === "Pass/Fail") {
-            if (!obj[temp.name]) {
-              obj[temp.name] = [
-                {
-                  datasetId: id,
-                  name: temp.name,
-                  datasetIndex: index,
-                  average: temp.total_pass_rate || 0,
-                },
-              ];
-            } else {
-              obj[temp.name].push({
-                datasetId: id,
-                name: temp.name,
-                datasetIndex: index,
-                average: temp.total_pass_rate || 0,
-              });
-            }
-          }
-        });
-      });
-    }
-    if (!isCompare) {
-      const redarLabel = [];
-      const redarData = [];
-      graphData?.forEach((item) => {
-        if (item.output_type === "score") {
-          redarData.push(item.total_avg);
-          redarLabel.push(item.name);
-        }
-        if (item.output_type === "Pass/Fail") {
-          redarLabel.push(item.name);
-          redarData.push(item.total_pass_rate);
-        }
-      });
-
-      return { label: redarLabel, data: [{ value: redarData }] };
-    }
-
-    return obj;
-  }, [graphData, isCompare, data]);
+  const redarChart = useMemo(
+    () => buildRadarData({ data, graphData, isCompare }),
+    [graphData, isCompare, data],
+  );
 
   const compareRadarProps = useMemo(() => {
     if (!isCompare || !redarChart || Object.keys(redarChart).length === 0)
@@ -343,21 +283,21 @@ const TestAnalyticsEvalsCard = (props) => {
                           >
                             <Box
                               sx={{
-                                backgroundColor: "green.o10",
+                                backgroundColor: "status.success.bg",
                                 padding: 1,
-                                color: "green.500",
+                                color: "status.success.fg",
                                 display: "flex",
                                 justifyContent: "center",
                                 alignItems: "center",
                                 width: "32px",
                                 height: "32px",
-                                borderRadius: "2px",
+                                borderRadius: "4px",
                               }}
                             >
                               <Iconify
                                 // @ts-ignore
                                 icon="qlementine-icons:success-16"
-                                color="green.500"
+                                color="status.success.fg"
                               />
                             </Box>
                             <Box>
@@ -373,8 +313,8 @@ const TestAnalyticsEvalsCard = (props) => {
                                 fontWeight={"fontWeightSemiBold"}
                                 sx={{
                                   color: "text.primary",
-                                  fontWeight: 700,
-                                  fontSize: "1.125rem",
+                                  fontWeight: 600,
+                                  fontSize: "1rem",
                                 }}
                               >
                                 {temp?.value?.[index] || 0} %
@@ -459,9 +399,9 @@ const TestAnalyticsEvalsCard = (props) => {
               sx={{
                 marginTop: "16px",
                 borderRadius: "4px",
-                backgroundColor: "blue.o5",
+                backgroundColor: "status.info.bg",
                 border: "1px solid",
-                borderColor: "blue.200",
+                borderColor: "status.info.border",
                 padding: "12px",
                 display: "flex",
                 flexDirection: "column",
@@ -471,14 +411,14 @@ const TestAnalyticsEvalsCard = (props) => {
               <Typography
                 typography={"s1"}
                 fontWeight={"fontWeightSemiBold"}
-                color="blue.500"
+                color="status.info.fg"
               >
                 There are no common columns to compare
               </Typography>
               <Typography
                 typography={"s3"}
                 fontWeight={"fontWeightRegular"}
-                color="blue.500"
+                color="status.info.fg"
               >
                 {"We've"} summarized each dataset. Please select one to view and
                 compare individually.

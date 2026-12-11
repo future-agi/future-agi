@@ -19,6 +19,7 @@ from tracer.tests.test_span_physical_identity_latest import (
     OTHER_PROJECT,
     PROJECT,
     START,
+    add_span_metadata,
     attr_filter,
     row,
     time_filter,
@@ -28,7 +29,10 @@ from tracer.tests.test_span_physical_identity_latest import engine as engine
 
 @pytest.fixture
 def short_key_engine(request):
-    return request.getfixturevalue("engine")
+    execute, insert = request.getfixturevalue("engine")
+    # The content read of ``queries`` selects the span metadata.
+    add_span_metadata(execute)
+    return execute, insert
 
 
 class PreviousCandidateScope(SpanListQueryBuilderV2):
@@ -181,8 +185,7 @@ def test_prefix_utc_floor_deduplication_and_driver_timezone_independence(
             "toUnixTimestamp64Micro(toDateTime64(toStartOfHour(start_time), 6, 'UTC'))"
             in sql
         )
-        assert "optimize_move_to_prewhere_if_final = 0" in sql
-        assert "enable_optimize_predicate_expression_to_final_subquery = 0" in sql
+        assert "optimize_move_to_prewhere = 0" in sql
         assert "query_plan_merge_expressions = 0" in sql
 
 

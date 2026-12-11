@@ -1,6 +1,10 @@
 package anthropicfmt
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
 
 // ExtractMinimalRequest extracts model, stream flag, and max_tokens presence from an Anthropic request body.
 func ExtractMinimalRequest(reqBody []byte) (model string, stream bool, hasMaxTokens bool, err error) {
@@ -65,18 +69,41 @@ func ExtractTextFromResponse(respBody []byte) string {
 	return joinParts(parts)
 }
 
-// ExtractUsage extracts input and output token counts from an Anthropic response.
-func ExtractUsage(respBody []byte) (inputTokens int, outputTokens int) {
+// Usage holds the disjoint token counts of an Anthropic Messages response.
+// CacheCreation breaks down writes already included in CacheCreationInputTokens.
+type Usage struct {
+	InputTokens              int                     `json:"input_tokens"`
+	OutputTokens             int                     `json:"output_tokens"`
+	CacheReadInputTokens     int                     `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int                     `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreation            *models.CacheCreation   `json:"cache_creation,omitempty"`
+	ServerToolUse            *models.ServerToolUsage `json:"server_tool_use,omitempty"`
+}
+
+func (u Usage) Canonical() *models.Usage {
+	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests == 0 {
+		u.ServerToolUse = nil
+	}
+	prompt := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+	return &models.Usage{
+		PromptTokens:             prompt,
+		CompletionTokens:         u.OutputTokens,
+		TotalTokens:              prompt + u.OutputTokens,
+		PromptTokensDetails:      models.CachedTokensDetails(u.CacheReadInputTokens),
+		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		CacheCreation:            u.CacheCreation,
+		ServerToolUse:            u.ServerToolUse,
+	}
+}
+
+func ExtractUsage(respBody []byte) *models.Usage {
 	var m struct {
-		Usage struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage Usage `json:"usage"`
 	}
-	if err := json.Unmarshal(respBody, &m); err != nil {
-		return 0, 0
+	if json.Unmarshal(respBody, &m) != nil {
+		return &models.Usage{}
 	}
-	return m.Usage.InputTokens, m.Usage.OutputTokens
+	return m.Usage.Canonical()
 }
 
 // ExtractModel extracts the model name from an Anthropic response body.

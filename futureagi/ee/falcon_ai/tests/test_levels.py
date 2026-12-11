@@ -185,26 +185,41 @@ LEVEL_1 = [
     ("L1", "create_agent_definition", "Create a customer support agent definition"),
     ("L1", "get_agent", "Show details of my agent"),
     ("L1", "update_agent_definition", "Update my agent's description"),
-    ("L1", "create_agent_version", "Create a new version of my agent"),
+    (
+        "L1",
+        "change_agent_version",
+        "Make a new version of my agent with a shorter prompt",
+    ),
+    ("L1", "set_production_version", "Make the latest version of my agent production"),
+    ("L1", "get_build_preflight", "Is my agent ready to build an environment?"),
     ("L1", "list_agent_versions", "List versions of my agent"),
     ("L1", "get_agent_version", "Show the latest agent version"),
     ("L1", "compare_agent_versions", "Compare agent versions"),
-    ("L1", "list_scenarios", "List test scenarios"),
-    ("L1", "create_scenario", "Create a test scenario for my agent"),
-    ("L1", "get_scenario", "Show scenario details"),
-    ("L1", "update_scenario", "Update the scenario name"),
+    ("L1", "create_environment_build", "Build a test environment for my agent"),
+    ("L1", "get_harness_environment", "Show my latest environment"),
+    ("L1", "list_harness_scenarios", "List the scenarios of my latest environment"),
+    (
+        "L1",
+        "validate_environment_scenarios",
+        "Validate my environment's scenarios again",
+    ),
     ("L1", "list_personas", "List all personas"),
     ("L1", "create_persona", "Create a persona for an angry customer"),
     ("L1", "get_persona", "Show the angry customer persona"),
     ("L1", "update_persona", "Update the persona description"),
     ("L1", "list_simulator_agents", "List simulator agents"),
     ("L1", "create_simulator_agent", "Create a simulator agent"),
-    ("L1", "create_run_test", "Create a test run for my agent"),
-    ("L1", "list_test_executions", "List test executions"),
-    ("L1", "get_test_execution", "Show latest test execution"),
-    ("L1", "get_test_execution_analytics", "Show test execution analytics"),
+    (
+        "L1",
+        "get_environment_run_plan",
+        "What would a run of my latest environment use?",
+    ),
+    ("L1", "list_test_executions", "List my latest runs"),
+    ("L1", "list_environment_runs", "List my environment's runs"),
+    ("L1", "list_run_calls", "Show the calls of my latest environment run"),
+    ("L1", "get_run_analytics", "Show analytics for my latest environment run"),
     ("L1", "get_run_test_analytics", "Show run test analytics"),
-    ("L1", "run_agent_test", "Run a test on my agent"),
+    ("L1", "run_environment", "Run my latest environment"),
     ("L1", "evaluate_with_agent", "Evaluate traces using an agent"),
     # ── Annotations ──
     ("L1", "list_annotation_labels", "List annotation labels"),
@@ -795,7 +810,7 @@ async def run_test(ws_uri, conv_id, message, timeout=120):
 
 async def run_level(level_tests, token, level_name):
     results = []
-    suffix = f"-t{random.randint(1000,9999)}"
+    suffix = f"-t{random.randint(1000, 9999)}"
 
     for i, (level, test_id, msg) in enumerate(level_tests):
         # Uniquify resource names
@@ -810,7 +825,7 @@ async def run_level(level_tests, token, level_name):
         msg = msg.replace("test-suite-l1", f"test-suite-l1{suffix}")
         msg = msg.replace("quality-l2", f"quality-l2{suffix}")
 
-        print(f"  [{i+1}/{len(level_tests)}] {test_id}: {msg[:70]}...", flush=True)
+        print(f"  [{i + 1}/{len(level_tests)}] {test_id}: {msg[:70]}...", flush=True)
 
         conv_id = create_conv(token, f"{level_name}-{test_id}")
         ws_uri = f"ws://localhost:8001/ws/falcon-ai/?token={token}"
@@ -838,11 +853,11 @@ def print_summary(results, level_name):
     failed = sum(1 for r in results if "FAIL" in r["status"])
     avg_tools = sum(r["tool_count"] for r in results) / total if total else 0
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(
-        f"{level_name}: {passed}/{total} passed ({passed*100//total}%) | Avg tools/test: {avg_tools:.1f}"
+        f"{level_name}: {passed}/{total} passed ({passed * 100 // total}%) | Avg tools/test: {avg_tools:.1f}"
     )
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     if failed:
         print("\n❌ FAILURES:")
