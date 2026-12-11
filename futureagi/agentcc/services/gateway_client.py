@@ -156,7 +156,14 @@ class GatewayClient:
 
     def update_key(self, key_id, **kwargs):
         body = {}
-        for field in ("name", "owner", "models", "providers", "metadata"):
+        for field in (
+            "name",
+            "owner",
+            "models",
+            "providers",
+            "metadata",
+            "metadata_enforcement",
+        ):
             if field in kwargs:
                 body[field] = (
                     _stringify_metadata(kwargs[field])

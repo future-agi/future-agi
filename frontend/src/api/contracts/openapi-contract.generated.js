@@ -7153,6 +7153,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
             },
           },
+          metadata_error: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
           page: {
             required: false,
             schema: {
@@ -142316,10 +142322,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         is_error: {
           title: "Is error",
-          type: "boolean",
-        },
-        metadata_error: {
-          title: "Metadata error",
           type: "boolean",
         },
         duration_ms: {

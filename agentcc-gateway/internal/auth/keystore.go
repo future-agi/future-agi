@@ -293,7 +293,7 @@ func (ks *KeyStore) List() []*APIKey {
 }
 
 // Create adds a new key. Returns the APIKey and the raw key value.
-func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, string) {
+func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string, enforcement string) (*APIKey, string) {
 	rawKey := generateKey()
 	hash := HashKey(rawKey)
 	prefix := keyPrefix(rawKey)
@@ -322,10 +322,7 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		UpdatedAt:        time.Now(),
 	}
 
-	key.MetadataEnforcement = "off"
-	if len(enforcement) > 0 {
-		key.MetadataEnforcement = metadataEnforcementOrOff(enforcement[0])
-	}
+	key.MetadataEnforcement = metadataEnforcementOrOff(enforcement)
 	ks.byHash[hash] = key
 	ks.byID[id] = key
 
@@ -375,7 +372,7 @@ func (ks *KeyStore) Revoke(id string) bool {
 }
 
 // Update modifies key metadata.
-func (ks *KeyStore) Update(id string, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, bool) {
+func (ks *KeyStore) Update(id string, name, owner *string, models, providers []string, metadata map[string]string, enforcement string) (*APIKey, bool) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
@@ -385,8 +382,8 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 	}
 
 	next := key.clone()
-	if len(enforcement) > 0 {
-		next.MetadataEnforcement = metadataEnforcementOrOff(enforcement[0])
+	if enforcement != "" {
+		next.MetadataEnforcement = metadataEnforcementOrOff(enforcement)
 	}
 	if name != nil {
 		next.Name = *name

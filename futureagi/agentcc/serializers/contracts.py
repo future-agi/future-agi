@@ -289,7 +289,6 @@ class GatewayMCPToolTestContentSerializer(serializers.Serializer):
 class GatewayMCPToolTestResultSerializer(serializers.Serializer):
     content = GatewayMCPToolTestContentSerializer(many=True, required=False)
     is_error = serializers.BooleanField(required=False)
-    metadata_error = serializers.BooleanField(required=False)
     duration_ms = serializers.FloatField(required=False)
     guardrail_pre = serializers.ChoiceField(
         choices=("pass", "blocked", "skipped"), required=False

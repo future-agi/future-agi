@@ -5665,7 +5665,6 @@ export const AgentccGatewaysTestMcpToolResponse = zod.object({
       )
       .optional(),
     is_error: zod.boolean().optional(),
-    metadata_error: zod.boolean().optional(),
     duration_ms: zod.number().optional(),
     guardrail_pre: zod.enum(["pass", "blocked", "skipped"]).optional(),
     guardrail_post: zod.enum(["pass", "blocked", "skipped"]).optional(),
@@ -7567,6 +7566,12 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe("Comma-separated HTTP status codes from 100 to 599."),
+  metadata_error: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+    ),
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional(),
   user_id: zod.string().optional(),

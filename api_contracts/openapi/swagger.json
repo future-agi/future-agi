@@ -12849,6 +12849,13 @@
                         "minLength": 1
                     },
                     {
+                        "name": "metadata_error",
+                        "in": "query",
+                        "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -126007,10 +126014,6 @@
                 },
                 "is_error": {
                     "title": "Is error",
-                    "type": "boolean"
-                },
-                "metadata_error": {
-                    "title": "Metadata error",
                     "type": "boolean"
                 },
                 "duration_ms": {

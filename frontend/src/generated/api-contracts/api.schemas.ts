@@ -3118,7 +3118,6 @@ export const GatewayMCPToolTestResultApiGuardrailPost = {
 export interface GatewayMCPToolTestResultApi {
   content?: GatewayMCPToolTestContentApi[];
   is_error?: boolean;
-  metadata_error?: boolean;
   duration_ms?: number;
   guardrail_pre?: GatewayMCPToolTestResultApiGuardrailPre;
   guardrail_post?: GatewayMCPToolTestResultApiGuardrailPost;
@@ -64098,6 +64097,10 @@ export type AgentccRequestLogsListParams = {
    * @minLength 1
    */
   status_code?: string;
+  /**
+   * Filter requests with (true) or without (false) a metadata validation warning or rejection.
+   */
+  metadata_error?: boolean;
   /**
    * @minimum 1
    */

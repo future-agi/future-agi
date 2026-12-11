@@ -21,16 +21,16 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 	if key.MetadataEnforcement != "log_only" && key.MetadataEnforcement != "reject" {
 		return "", nil
 	}
-	if registration.Auth == inspectionAuthCatalog || r.Method == http.MethodOptions || r.Method == http.MethodDelete {
+	if !metadataInferenceRequest(r, registration) {
 		return "", nil
 	}
-	if r.Method == http.MethodGet && !strings.Contains(registration.Pattern, "realtime") && registration.Auth != inspectionAuthSpeech {
-		return "", nil
-	}
+
 	schema := tenants.MetadataSchema(key.Metadata["org_id"])
 	if schema == nil {
-		return "", nil
-	} // unavailable sync data must never block traffic
+		reason := "metadata validation unavailable: organization schema has not synced"
+		rc.Metadata[metadataErrorKey] = reason
+		return reason, nil
+	} // Preserve availability, but make bypassed validation visible in request logs.
 	var bodyMetadata json.RawMessage
 	// Multipart/audio bodies are left untouched; callers use the metadata header.
 	contentType := strings.ToLower(r.Header.Get("Content-Type"))
@@ -49,10 +49,18 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 		var envelope struct {
 			Metadata json.RawMessage `json:"metadata"`
 			Model    string          `json:"model"`
+			Request  *struct {
+				Metadata json.RawMessage `json:"metadata"`
+				Model    string          `json:"model"`
+			} `json:"request"`
 		}
 		if err := json.Unmarshal(body, &envelope); err == nil {
 			bodyMetadata = envelope.Metadata
 			rc.Model = envelope.Model
+			if registration.Pattern == "/v1/scheduled" && envelope.Request != nil {
+				bodyMetadata = envelope.Request.Metadata
+				rc.Model = envelope.Request.Model
+			}
 		}
 	}
 	applyCallerMetadata(rc, r, bodyMetadata)
@@ -136,4 +144,23 @@ func validateCallerMetadata(values map[string]json.RawMessage, properties []tena
 		}
 	}
 	return errors
+}
+
+// Enforce only inference submissions. CRUD, cancellation, discovery, counting,
+// MCP and A2A have separate request contracts and must not inherit this policy.
+func metadataInferenceRequest(r *http.Request, registration RouteInspection) bool {
+	if r.Method == http.MethodPost {
+		switch registration.Pattern {
+		case "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages",
+			"/v1/embeddings", "/v1/images/generations", "/v1/audio/speech",
+			"/v1/audio/speech/stream", "/v1/audio/transcriptions", "/v1/audio/translations",
+			"/v1/rerank", "/v1/videos", "/v1/scheduled":
+			return true
+		}
+		switch registration.contractFor(r).Operation {
+		case "generateContent", "streamGenerateContent", "embedContent":
+			return true
+		}
+	}
+	return r.Method == http.MethodGet && (registration.Auth == inspectionAuthRealtime || registration.Auth == inspectionAuthSpeech)
 }

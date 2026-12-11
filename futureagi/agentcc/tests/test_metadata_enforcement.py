@@ -125,3 +125,59 @@ def test_request_log_metadata_filter(organization, flag, expected):
         AgentccRequestLog.no_workspace_objects.filter(organization=organization)
     )
     assert set(filtered.values_list("request_id", flat=True)) == set(expected)
+
+
+@pytest.mark.parametrize("mode", ["reject", "log_only", "off"])
+def test_update_sends_metadata_enforcement_in_http_body(monkeypatch, mode):
+    from functools import partial
+
+    import httpx
+
+    from agentcc.services.gateway_client import GatewayClient
+
+    requests = []
+
+    def transport(request):
+        requests.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(
+        httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(transport))
+    )
+    GatewayClient("https://gateway.test").update_key("key-1", metadata_enforcement=mode)
+    assert requests[0].method == "PUT"
+    assert requests[0].url.path == "/-/keys/key-1"
+    assert json.loads(requests[0].content) == {"metadata_enforcement": mode}
+
+
+def test_org_sync_excludes_project_scoped_requirements(organization):
+    from agentcc.models import AgentccProject
+    from agentcc.services.config_push import _load_metadata_properties
+
+    project = AgentccProject.no_workspace_objects.create(
+        organization=organization, name="project-a"
+    )
+    AgentccCustomPropertySchema.no_workspace_objects.create(
+        organization=organization,
+        project=project,
+        name="project_only",
+        required=True,
+    )
+    AgentccCustomPropertySchema.no_workspace_objects.create(
+        organization=organization,
+        name="shared",
+        required=True,
+    )
+    assert [row["name"] for row in _load_metadata_properties(organization.id)] == [
+        "shared"
+    ]
+
+
+def test_metadata_error_is_a_log_query_not_mcp_tool_result():
+    from agentcc.serializers.contracts import GatewayMCPToolTestResultSerializer
+    from agentcc.serializers.request_queries import GatewayRequestLogQuerySerializer
+
+    query = GatewayRequestLogQuerySerializer(data={"metadata_error": "true"})
+    assert query.is_valid(), query.errors
+    assert query.validated_data["metadata_error"] is True
+    assert "metadata_error" not in GatewayMCPToolTestResultSerializer().fields

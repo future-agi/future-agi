@@ -1552,7 +1552,7 @@ def _load_metadata_properties(org_id):
         return []
     return list(
         AgentccCustomPropertySchema.no_workspace_objects.filter(
-            organization_id=org_id, deleted=False
+            organization_id=org_id, deleted=False, project__isnull=True
         ).values("name", "property_type", "required", "allowed_values")
     )
 

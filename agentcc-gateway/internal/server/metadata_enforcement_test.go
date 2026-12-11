@@ -66,7 +66,7 @@ func TestMetadataEnforcementRoutes(t *testing.T) {
 					observer := &metadataObserver{}
 					engine := pipeline.NewEngine(srv.engine.Plugin("auth"), observer)
 					srv.engine, srv.handlers.engine = engine, engine
-					srv.router.configureInspection(engine, srv.keyStore, srv.cfg.IPACL, srv.TenantStore)
+					srv.router.configureInspection(engine, srv.keyStore, srv.cfg.IPACL, srv.TenantStore, srv.cfg.Server.MaxRequestBodySize)
 					req := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(route.body))
 					req.Header.Set("Authorization", "Bearer sk-agentcc-r2-a")
 					req.Header.Set("Content-Type", "application/json")
@@ -107,7 +107,7 @@ func TestMetadataPrecedenceStreamingAndSync(t *testing.T) {
 		return w
 	}
 	// Missing synced schema fails open.
-	if w := send(`{"application":42}`); w.Code != 200 {
+	if w := send(`{"application":42}`); w.Code != 200 || w.Header().Get("x-agentcc-metadata-error") == "" {
 		t.Fatalf("missing schema: %d %s", w.Code, w.Body.String())
 	}
 	schema := &tenant.MetadataSchema{Properties: []tenant.MetadataPropertySchema{{Name: "application", Required: true, PropertyType: "string"}}}
@@ -177,7 +177,7 @@ func TestMetadataRejectionAccountingAndLog(t *testing.T) {
 	db := testModelDBPtr()
 	engine := pipeline.NewEngine(srv.engine.Plugin("auth"), cost.New(true, db.Load, srv.TenantStore, nil), credits.New(true, srv.keyStore), logger, observer)
 	srv.engine, srv.handlers.engine = engine, engine
-	srv.router.configureInspection(engine, srv.keyStore, srv.cfg.IPACL, srv.TenantStore)
+	srv.router.configureInspection(engine, srv.keyStore, srv.cfg.IPACL, srv.TenantStore, srv.cfg.Server.MaxRequestBodySize)
 	w := routeR2Send(srv, "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`, "a")
 	logger.Close()
 	paths, _ := wire.snapshot()
@@ -224,10 +224,58 @@ func TestMetadataBodyErrorsCannotBypassEnforcement(t *testing.T) {
 			r := httptest.NewRequest("POST", "/v1/chat/completions", tc.body)
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
-			_, err := enforceCallerMetadata(r, RouteInspection{}, key, store, rc, 10)
+			_, err := enforceCallerMetadata(r, RouteInspection{Pattern: "/v1/chat/completions"}, key, store, rc, 10)
 			if err == nil || err.Status != tc.status {
 				t.Fatalf("expected %d got %v", tc.status, err)
 			}
 		})
+	}
+}
+
+func TestMetadataScopeExcludesManagementOperations(t *testing.T) {
+	for _, path := range []string{"/v1/files", "/v1/vector_stores", "/v1/videos/{video_id}/cancel", "/v1/messages/count_tokens", "/mcp", "/a2a"} {
+		t.Run(path, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/test", nil)
+			if metadataInferenceRequest(r, RouteInspection{Pattern: path}) {
+				t.Fatal("management operation must not require inference metadata")
+			}
+		})
+	}
+}
+
+func TestScheduledMetadataUsesInferenceEnvelope(t *testing.T) {
+	store := tenant.NewStore()
+	store.Set("org", &tenant.OrgConfig{MetadataSchema: &tenant.MetadataSchema{Properties: []tenant.MetadataPropertySchema{{Name: "application", PropertyType: "string", Required: true}}}})
+	key := &auth.APIKey{MetadataEnforcement: "reject", Metadata: map[string]string{"org_id": "org"}}
+	for _, valid := range []bool{true, false} {
+		body := `{"metadata":{"application":"job-label"},"request":{"model":"gpt-5.5"}}`
+		if valid {
+			body = `{"request":{"model":"gpt-5.5","metadata":{"application":"inference"}}}`
+		}
+		r := httptest.NewRequest("POST", "/v1/scheduled", strings.NewReader(body))
+		rc := models.AcquireRequestContext()
+		_, err := enforceCallerMetadata(r, RouteInspection{Pattern: "/v1/scheduled"}, key, store, rc, 1024)
+		rc.Release()
+		if (err == nil) != valid {
+			t.Fatalf("valid=%v err=%v", valid, err)
+		}
+	}
+}
+
+func TestMetadataSchemaHiddenFromNetworkDeniedCaller(t *testing.T) {
+	srv, wire, _ := routeR2Server(t, routeR2Options{})
+	defer srv.asyncWorker.Stop()
+	srv.keyStore.Update("cfg_1", nil, nil, nil, nil, nil, "reject")
+	srv.TenantStore.Set("org-r2", &tenant.OrgConfig{MetadataSchema: &tenant.MetadataSchema{Properties: []tenant.MetadataPropertySchema{{Name: "private_dimension", Required: true}}}})
+	cfg := config.IPACLConfig{Enabled: true, Allow: []string{"192.0.2.10"}}
+	srv.router.configureInspection(srv.engine, srv.keyStore, cfg, srv.TenantStore, srv.cfg.Server.MaxRequestBodySize)
+	r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5.5","messages":[]}`))
+	r.RemoteAddr = "198.51.100.10:1234"
+	r.Header.Set("Authorization", "Bearer sk-agentcc-r2-a")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, r)
+	paths, _ := wire.snapshot()
+	if w.Code != 403 || strings.Contains(w.Body.String(), "private_dimension") || w.Header().Get("x-agentcc-metadata-error") != "" || len(paths) != 0 {
+		t.Fatalf("network denial leaked schema: status=%d body=%s", w.Code, w.Body.String())
 	}
 }

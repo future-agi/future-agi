@@ -335,8 +335,20 @@ func (s *Store) MetadataSchema(orgID string) *MetadataSchema {
 	if s == nil {
 		return nil
 	}
+	s.mu.RLock()
+	if cfg := s.configs[orgID]; cfg != nil && cfg.MetadataSchema != nil {
+		schema := cfg.MetadataSchema
+		s.mu.RUnlock()
+		return schema
+	}
+	warned := s.metadataWarnings[orgID]
+	s.mu.RUnlock()
+	if warned {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Config may have synced while acquiring the write lock.
 	if cfg := s.configs[orgID]; cfg != nil && cfg.MetadataSchema != nil {
 		return cfg.MetadataSchema
 	}

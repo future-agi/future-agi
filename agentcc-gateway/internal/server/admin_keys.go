@@ -250,15 +250,15 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var mode []string
+	var mode string
 	if req.MetadataEnforcement != nil {
 		if *req.MetadataEnforcement == "" || !config.ValidMetadataEnforcement(*req.MetadataEnforcement) {
 			models.WriteError(w, models.ErrBadRequest("invalid_metadata_enforcement", "metadata_enforcement must be off, log_only or reject"))
 			return
 		}
-		mode = []string{*req.MetadataEnforcement}
+		mode = *req.MetadataEnforcement
 	}
-	key, ok := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode...)
+	key, ok := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
 	if !ok {
 		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
 		return

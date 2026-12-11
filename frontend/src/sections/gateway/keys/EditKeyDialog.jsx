@@ -30,7 +30,7 @@ const EditKeyDialog = ({ open, onClose, keyData }) => {
       setName(keyData.name || "");
       setOwner(keyData.owner || "");
       setMetadataEnforcement(
-        keyData.metadataEnforcement || keyData.metadata_enforcement || "off",
+        keyData.metadataEnforcement || "off",
       );
       setAllowedModels(keyData.allowedModels || []);
       setAllowedProviders(keyData.allowedProviders || []);
