@@ -27,9 +27,7 @@ def _make_sandbox(files: dict[str, bytes]) -> SimpleNamespace:
     # Progress documents are read through bounded execs. A whole-file read
     # fails the test, past any broad except in the gateway.
     return SimpleNamespace(
-        fs=SimpleNamespace(
-            download_file=refuse_read, download_file_stream=refuse_read
-        ),
+        fs=SimpleNamespace(download_file=refuse_read, download_file_stream=refuse_read),
         process=SimpleNamespace(exec=reading_exec(files)),
     )
 

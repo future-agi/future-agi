@@ -11677,9 +11677,7 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
         )
 
     def _provenance_reads(reads: list) -> list[str]:
-        return [
-            read.path for read in reads if URL_GYM_PROVENANCE_FILENAME in read.path
-        ]
+        return [read.path for read in reads if URL_GYM_PROVENANCE_FILENAME in read.path]
 
     now = timezone.now()
 
