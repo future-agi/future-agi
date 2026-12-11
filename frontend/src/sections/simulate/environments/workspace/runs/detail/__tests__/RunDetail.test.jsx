@@ -2888,6 +2888,27 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("stays offered and opens the brief even while an Epoch runs in the environment", async () => {
+    codingAgentOn.mockReturnValue(true);
+    fixLaunchOptions.mockReturnValue({
+      options: {
+        ...failing(true).options,
+        blocked: {
+          code: "fix_run_active",
+          message:
+            "An epoch is already running in this environment. Open it, or wait for it to finish.",
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderDetail();
+
+    const button = screen.getByRole("button", { name: NAME });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(screen.getByText("coding-agent-brief:ex1")).toBeInTheDocument();
+  });
+
   it("is not offered in Debug failures, which charges for a diagnosis", async () => {
     codingAgentOn.mockReturnValue(true);
     const user = userEvent.setup();
@@ -2918,7 +2939,9 @@ describe("RunDetail header fallback when ordinal is missing", () => {
     });
     renderDetail();
     expect(screen.queryByText(/Run undefined/i)).not.toBeInTheDocument();
-    expect(screen.getByText("Desktop Operations CUA Agent")).toBeInTheDocument();
+    expect(
+      screen.getByText("Desktop Operations CUA Agent"),
+    ).toBeInTheDocument();
   });
 });
 

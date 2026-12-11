@@ -2,6 +2,9 @@
 
 import pytest
 
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import CallExecution, Scenarios, SimulateEvalConfig, TestExecution
+from simulate.models.run_test import RunTest
 from simulate.serializers.hosted_harness import HarnessSubGoalSerializer
 from simulate.services.hosted_harness_ingestion import (
     _receipt_evaluation_coverage,
@@ -9,7 +12,6 @@ from simulate.services.hosted_harness_ingestion import (
     receipt_outcome_status,
     sub_goal_result,
 )
-from simulate.utils.eval_summary import _calculate_pass_fail_stats
 
 _GOALS = [
     {
@@ -135,13 +137,52 @@ def test_a_call_checked_only_on_its_workers_has_no_score():
     )
 
 
-def test_a_pass_rate_leaves_out_what_was_neither_a_pass_nor_a_fail():
-    config = type("Config", (), {"name": "noticed", "id": "c1"})()
-    outputs = [
-        {"output": value}
-        for value in ("Passed", "Failed", "Passed", "Not applicable", "Inconclusive")
-    ]
-    stats = _calculate_pass_fail_stats(config, outputs)
+@pytest.mark.django_db
+def test_a_pass_rate_leaves_out_what_was_neither_a_pass_nor_a_fail(
+    auth_client, organization, workspace
+):
+    run_test = RunTest.objects.create(
+        name="Sub-goal run", organization=organization, workspace=workspace
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    scenario = Scenarios.objects.create(
+        name="Sub-goal scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    config = SimulateEvalConfig.objects.create(
+        name="noticed",
+        run_test=run_test,
+        eval_template=EvalTemplate.objects.create(
+            name="noticed", organization=organization, config={"output": "Pass/Fail"}
+        ),
+    )
+    for value in ("Passed", "Failed", "Passed", "Not applicable", "Inconclusive"):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            eval_outputs={
+                str(config.id): {
+                    "status": "completed",
+                    "output": value,
+                    "output_type": "Pass/Fail",
+                }
+            },
+        )
+
+    response = auth_client.get(
+        f"/simulate/run-tests/{run_test.id}/eval-summary/",
+        {"execution_id": str(execution.id)},
+    )
+
+    assert response.status_code == 200
+    (template,) = response.json()["result"]
+    (stats,) = template["result"]
     assert stats["total_cells"] == 3
     assert stats["output"] == {
         "pass": 66.67,

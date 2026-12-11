@@ -316,8 +316,10 @@ def test_the_statement_is_bounded_to_the_project_the_job_its_window_and_the_call
         "window_start": job.created_at,
         "window_end": job.terminal_at,
         "call_execution_id": str(call.id),
+        "attempt_since": datetime.fromtimestamp(0, UTC),
         "limit": 200,
     }
+    assert "AND min(start_time) > %(attempt_since)s" in read.query
 
 
 def test_the_root_span_is_the_one_with_no_parent(

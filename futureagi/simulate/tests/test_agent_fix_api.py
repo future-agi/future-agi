@@ -9,12 +9,13 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 from uuid import uuid4, uuid5
 
 import httpx
 import pytest
+from asgiref.sync import sync_to_async
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -31,6 +32,9 @@ from simulate.models import (
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
+    HostedHarnessConversation,
+    HostedHarnessConversationEvent,
+    HostedHarnessConversationMessage,
     HostedHarnessJob,
     HostedHarnessStageOutput,
     RunTest,
@@ -41,6 +45,7 @@ from simulate.pydantic_schemas.agent_fix import (
     HELD_BACK_VERIFIED_MIN,
     MAX_MINUTES_MAX,
     EngineBrief,
+    FixStep,
     Surface,
 )
 from simulate.selectors.agent_environments import listed_environment_jobs
@@ -69,6 +74,7 @@ from simulate.services.harness_environment import (
     environment_run_counts,
     run_summaries,
 )
+from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_gateway import _source_object_key
 from simulate.services.preview_pagination import _read_revision_state
@@ -77,7 +83,7 @@ from simulate.services.run_results_v3_queries import (
     run_calls_queryset,
 )
 from simulate.services.run_traces_v3 import CallUsage
-from simulate.tests.harness_validation import settle_validations
+from simulate.tests.harness_validation import prove_pair, settle_validations
 from simulate.tests.test_agent_fix_services import (
     BASE_AGENT,
     KEYS,
@@ -86,6 +92,7 @@ from simulate.tests.test_agent_fix_services import (
     _applied,
     _candidate,
     _check,
+    _complete_check,
     _executions,
     _fix_run,
     _github_lists,
@@ -111,12 +118,13 @@ from simulate.tests.test_agent_fix_services import source_run as source_run
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
 from simulate.tests.test_harness_agent_versions import _environment, _passing
-from simulate.tests.test_harness_amend_archive import _read
+from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
 from simulate.tests.test_harness_environment_regrade import _mapped_eval
 from simulate.tests.test_harness_run_compare import _done
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.views.run_results_v3 import _execution_payload
 from tfc.capabilities.service import CapabilityDecision, denial_message
 from tfc.ee_gating import EEFeature, FeatureUnavailable
@@ -771,6 +779,7 @@ class TestEngineCalls:
         assert body["committed_usd"] == 0.0
 
 
+@pytest.mark.django_db(transaction=True)
 class TestEngineModelCalls:
     """The engine's model calls go through its fix: the platform's key, the fix's budget."""
 
@@ -787,8 +796,11 @@ class TestEngineModelCalls:
             json={"choices": [{"message": {"content": "diagnosis"}}]},
             headers={"x-agentcc-cost": "0.0123", "x-agentcc-request-id": "req-1"},
         )
-        with patch(
-            "simulate.services.agent_fix_models.httpx.post", return_value=reply
+        with patch.object(
+            httpx.AsyncClient,
+            "post",
+            new_callable=AsyncMock,
+            return_value=reply,
         ) as post:
             yield post
 
@@ -821,8 +833,10 @@ class TestEngineModelCalls:
         fix_run = _armed(_fix_run(source_run))
         observed = []
 
-        def reply(url, *, content, **kwargs):
-            observed.append((committed_usd(fix_run), json.loads(content)))
+        async def reply(url, *, content, **kwargs):
+            observed.append(
+                (await sync_to_async(committed_usd)(fix_run), json.loads(content))
+            )
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
@@ -849,30 +863,37 @@ class TestEngineModelCalls:
         forwarded = json.loads(call.kwargs["content"])
         assert forwarded["messages"][0]["content"] == "thanks \ud83d"
 
-    def test_overlapping_funded_calls_release_only_their_own_hold(
-        self, api_client, source_run, gateway
+    async def test_overlapping_funded_calls_release_only_their_own_hold(
+        self, async_client, source_run, gateway
     ):
         from simulate.selectors.agent_fix import committed_usd
 
-        fix_run = _armed(_fix_run(source_run))
+        fix_run = await sync_to_async(_armed)(await sync_to_async(_fix_run)(source_run))
         observed = []
 
-        def reply(url, **kwargs):
-            observed.append(committed_usd(fix_run))
+        async def _post(max_tokens):
+            return await async_client.post(
+                f"{ENGINE}/{fix_run.id}/v1/chat/completions",
+                data=json.dumps(
+                    {"model": ENGINE_MODEL, "messages": [], "max_tokens": max_tokens}
+                ),
+                content_type="application/json",
+                headers={"Authorization": f"Bearer {TOKEN}", "Accept": "*/*"},
+            )
+
+        async def reply(url, **kwargs):
+            observed.append(await sync_to_async(committed_usd)(fix_run))
             if len(observed) == 1:
-                assert (
-                    self._complete(api_client, fix_run, max_tokens=32).status_code
-                    == 200
-                )
-                observed.append(committed_usd(fix_run))
+                assert (await _post(32)).status_code == 200
+                observed.append(await sync_to_async(committed_usd)(fix_run))
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
-        assert self._complete(api_client, fix_run, max_tokens=64).status_code == 200
+        assert (await _post(64)).status_code == 200
         first, both, after_second = observed
         assert 0 < first < both <= Decimal(str(fix_run.request["budget_usd"]))
         assert first == after_second
-        assert committed_usd(fix_run) == 0
+        assert await sync_to_async(committed_usd)(fix_run) == 0
 
     def test_settlement_caps_a_changed_gateway_price_at_the_authorized_amount(
         self, api_client, source_run, gateway, billed
@@ -882,8 +903,8 @@ class TestEngineModelCalls:
         fix_run = _armed(_fix_run(source_run))
         holds = []
 
-        def reply(*args, **kwargs):
-            holds.append(committed_usd(fix_run))
+        async def reply(*args, **kwargs):
+            holds.append(await sync_to_async(committed_usd)(fix_run))
             return httpx.Response(200, json={}, headers={"x-agentcc-cost": "100"})
 
         gateway.side_effect = reply
@@ -904,7 +925,7 @@ class TestEngineModelCalls:
 
         fix_run = _armed(_fix_run(source_run))
 
-        def reply(*args, **kwargs):
+        def _mutate_hold():
             fix_run.refresh_from_db()
             notes = fix_run.engine_notes
             [receipt] = notes["model_holds"]
@@ -917,6 +938,9 @@ class TestEngineModelCalls:
             fix_run.save(update_fields=["engine_notes"])
             if not lost:
                 assert committed_usd(fix_run) == 0
+
+        async def reply(*args, **kwargs):
+            await sync_to_async(_mutate_hold)()
             return httpx.Response(200, json={}, headers={"x-agentcc-cost": "0.01"})
 
         gateway.side_effect = reply
@@ -944,7 +968,7 @@ class TestEngineModelCalls:
         )
         fix_run.save(update_fields=["engine_notes"])
 
-        def reply(*args, **kwargs):
+        def _assert_and_defer():
             fix_run.refresh_from_db()
             [new] = fix_run.engine_notes["model_holds"]
             assert old != new
@@ -953,6 +977,9 @@ class TestEngineModelCalls:
             fix_run.refresh_from_db()
             assert new in fix_run.engine_notes["model_holds"]
             assert 0 < committed_usd(fix_run) == held
+
+        async def reply(*args, **kwargs):
+            await sync_to_async(_assert_and_defer)()
             return httpx.Response(200, json={})
 
         gateway.side_effect = reply
@@ -1430,6 +1457,7 @@ class TestUserApi:
         }
         assert options["blocked"] is None
         assert options["variations_blocked"] is None
+        assert options["excluded_without_sub_goal_count"] == 0
 
     @pytest.mark.parametrize(
         ("cases", "minutes"),
@@ -1542,7 +1570,7 @@ class TestUserApi:
     def test_launch_options_say_what_would_refuse_the_launch(
         self, auth_client, environment, source_run
     ):
-        _fix_run(source_run)
+        active = _fix_run(source_run)
 
         options = auth_client.get(
             f"{BASE}/launch-options/",
@@ -1555,6 +1583,8 @@ class TestUserApi:
             409,
             "fix_run_active",
         )
+        assert launched.json()["fix_run_id"] == str(active.id)
+        assert launched.json()["environment_id"] == str(environment.id)
 
     @pytest.mark.parametrize(
         ("agent", "code"),
@@ -1695,6 +1725,55 @@ class TestUserApi:
         assert body["suggested"]["target_scenario_keys"] == []
         assert body["suggested"]["protected_scenario_keys"] == []
         assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+        assert body["excluded_without_sub_goal_count"] == 1
+
+    def test_launch_options_counts_failed_scenarios_without_failing_sub_goals(
+        self, auth_client, user, workspace, storage
+    ):
+        env = _environment(user, workspace, "excluded-subgoal-gap", storage)
+        record_authoring(env, _authoring(names=list(NAMES)), origin="manual", user=user)
+        env.refresh_from_db()
+        prove_pair(env)
+        keys = [_key(name) for name in NAMES]
+        run = _run(env, keys=keys, key="gap-run")
+        _receipts(
+            run,
+            {
+                keys[0]: {"refunded": False},
+                keys[1]: {"refunded": True},
+                keys[2]: {"refunded": True},
+            },
+        )
+        template = EvalTemplate.objects.create(
+            name="Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=env.organization,
+            output_type_normalized="pass_fail",
+        )
+        task_eval = SimulateEvalConfig.objects.create(
+            name="Task completion",
+            eval_template=template,
+            run_test=run.run_test,
+        )
+        for execution in _executions(run):
+            if execution.source_scenario.scenario_key == keys[1]:
+                call = execution.call_execution
+                call.eval_outputs = {
+                    str(task_eval.id): {"status": "Completed", "output": "Failed"}
+                }
+                call.save(update_fields=["eval_outputs"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["blocked"] is None
+        assert body["suggested"]["target_scenario_keys"] == [keys[0]]
+        assert body["suggested"]["protected_scenario_keys"] == [keys[2]]
+        assert body["excluded_without_sub_goal_count"] == 1
 
     @pytest.mark.parametrize("all_skipped", [False, True])
     def test_launch_options_does_not_mark_skipped_required_eval_as_passed(
@@ -2727,9 +2806,7 @@ class TestUserApi:
         failed = _fix_run(source_run)
         baseline = _check(failed, label="baseline")
         _check(failed, label="c1-target")  # Cut short, so a retry runs it again.
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
@@ -2741,15 +2818,75 @@ class TestUserApi:
             (str(baseline.run_test_id), "baseline")
         ]
 
+    def test_a_retry_hides_errored_check_runs_it_will_not_reuse(
+        self, auth_client, source_run
+    ):
+        failed = _fix_run(source_run)
+        baseline = _check(failed, label="baseline")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "harness", "code": "sealed_without_door"},
+                    "sub_goals": [],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+            state=AgentFixRun.State.FAILED
+        )
+        retried = _fix_run(source_run, retried_from=failed)
+
+        body = auth_client.get(f"{BASE}/{retried.id}/").json()
+
+        assert body["check_runs"] == []
+
+    def test_list_batches_reused_base_check_runs_without_n_plus_1(
+        self, auth_client, source_run
+    ):
+        def add_retried_pair():
+            failed = _fix_run(source_run)
+            baseline = _check(failed, label="baseline")
+            _complete_check(baseline)
+            AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+                state=AgentFixRun.State.FAILED
+            )
+            return (
+                _fix_run(
+                    source_run, retried_from=failed, state=AgentFixRun.State.FAILED
+                ),
+                baseline,
+            )
+
+        first_retry, first_base = add_retried_pair()
+        with CaptureQueriesContext(connection) as q_one:
+            r1 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r1.status_code == 200
+        by_id = {row["id"]: row for row in r1.json()["results"]}
+        assert [run["run_id"] for run in by_id[str(first_retry.id)]["check_runs"]] == [
+            str(first_base.run_test_id)
+        ]
+
+        for _ in range(3):
+            add_retried_pair()
+        with CaptureQueriesContext(connection) as q_four:
+            r4 = auth_client.get(f"{BASE}/?environment_id={source_run.environment_id}")
+        assert r4.status_code == 200
+        assert len(q_four) <= len(q_one)
+
     @pytest.mark.parametrize("deleted", ["run", "execution"])
     def test_check_runs_of_a_deleted_run_open_no_results(
         self, auth_client, source_run, deleted
     ):
         failed = _fix_run(source_run)
         reused = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=reused.id).update(
-            state="completed"
-        )
+        _complete_check(reused)
         AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
             state=AgentFixRun.State.FAILED
         )
@@ -3958,6 +4095,122 @@ class TestUserApi:
         assert self._override(browser_client, fix_run)["reason"] == ""
 
 
+def test_variations_progress_in_detail_and_list_with_bounded_queries(
+    auth_client, user, workspace, storage, environment, source_run
+):
+    from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+    def built_env(key):
+        job = _environment(user, workspace, key, storage)
+        _proved_on(job, job.environment_version)
+        return job
+
+    def attach_writing_events(env, run, submitted):
+        conv, _ = HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=env,
+            defaults={"organization": env.organization, "workspace": env.workspace},
+        )
+        msg_seq = (
+            HostedHarnessConversationMessage.no_workspace_objects.filter(
+                conversation=conv
+            )
+            .order_by("-sequence")
+            .values_list("sequence", flat=True)
+            .first()
+            or 0
+        ) + 1
+        seq_base = (
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                conversation=conv
+            )
+            .order_by("-sequence")
+            .values_list("sequence", flat=True)
+            .first()
+            or 0
+        )
+        msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+            conversation=conv,
+            sequence=msg_seq,
+            role=HostedHarnessConversationMessage.Role.USER,
+            client_request_id=f"fix-{run.id}-variations",
+            content="write variations",
+            payload={"from_platform": True},
+        )
+        now = timezone.now()
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id=f"api-var-{run.id}-start",
+            conversation=conv,
+            sequence=seq_base + 1,
+            kind="turn_started",
+            payload={"command_message_id": str(msg.id)},
+            digest="sha256:" + "1" * 64,
+            emitted_at=now - timedelta(seconds=90),
+        )
+        for idx in range(submitted):
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"api-var-{run.id}-tool-{idx}",
+                conversation=conv,
+                sequence=seq_base + 2 + idx,
+                kind="tool_started",
+                payload={"tool": "submit_scenario"},
+                digest="sha256:" + f"{seq_base + 2 + idx:064d}",
+                emitted_at=now - timedelta(seconds=60),
+            )
+
+    env_2 = built_env("fix-var-prog-2")
+    env_3 = built_env("fix-var-prog-3")
+    src_2 = _run(env_2, key="src-2")
+    src_3 = _run(env_3, key="src-3")
+    _receipts(src_2, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+    _receipts(src_3, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+
+    run_1 = _fix_run(
+        source_run, state=AgentFixRun.State.RUNNING, step=FixStep.VARIATIONS
+    )
+    attach_writing_events(environment, run_1, submitted=2)
+    run_2 = _fix_run(src_2, state=AgentFixRun.State.READY, step=FixStep.VARIATIONS)
+    run_3 = _fix_run(src_3, state=AgentFixRun.State.READY, step=FixStep.VARIATIONS)
+    settled = _fix_run(
+        source_run, state=AgentFixRun.State.TOO_FEW_CASES, step=FixStep.VARIATIONS
+    )
+
+    detail = auth_client.get(f"{BASE}/{run_1.id}/").json()
+    assert detail["variations_progress"] == {
+        "phase": "writing",
+        "target_count": 3,
+        "submitted_count": 2,
+        "written_count": 0,
+        "checked_count": 0,
+        "check_total": 0,
+        "elapsed_seconds": detail["variations_progress"]["elapsed_seconds"],
+    }
+    assert detail["variations_progress"]["elapsed_seconds"] >= 85
+    assert (
+        auth_client.get(f"{BASE}/{settled.id}/").json()["variations_progress"] is None
+    )
+
+    with CaptureQueriesContext(connection) as one_cap:
+        one_listed = auth_client.get(f"{BASE}/").json()
+    by_id_one = {row["id"]: row for row in one_listed["results"]}
+    assert by_id_one[str(run_1.id)]["variations_progress"]["submitted_count"] == 2
+    assert by_id_one[str(settled.id)]["variations_progress"] is None
+
+    # Activate writing runs on env_2 and env_3 too; query count must remain identical.
+    AgentFixRun.no_workspace_objects.filter(id__in=[run_2.id, run_3.id]).update(
+        state=AgentFixRun.State.RUNNING
+    )
+    attach_writing_events(env_2, run_2, submitted=1)
+    attach_writing_events(env_3, run_3, submitted=3)
+
+    with CaptureQueriesContext(connection) as multi_cap:
+        multi_listed = auth_client.get(f"{BASE}/").json()
+    assert len(multi_cap.captured_queries) == len(one_cap.captured_queries)
+    by_id_multi = {row["id"]: row for row in multi_listed["results"]}
+    assert by_id_multi[str(run_1.id)]["variations_progress"]["submitted_count"] == 2
+    assert by_id_multi[str(run_2.id)]["variations_progress"]["submitted_count"] == 1
+    assert by_id_multi[str(run_3.id)]["variations_progress"]["submitted_count"] == 3
+
+
 def test_a_plan_refusal_names_the_feature_epoch():
     """The plan and licence gate names the feature the way every screen does."""
     refusal = CapabilityDecision(
@@ -4707,3 +4960,140 @@ def test_a_branch_head_is_read_with_the_branch_name_quoted(branch):
     (method, path, token), _ = api.call_args
     assert path == f"/repos/acme/agent/git/ref/heads/{quote(branch, safe='/')}"
     assert "#" not in path and "?" not in path
+
+
+class TestAgentFixQueuePositionAPI:
+    def test_non_queued_returns_null_and_queued_reports_fair_share_rank_and_estimate(
+        self, auth_client, user, workspace, environment, source_run, settings
+    ):
+        from django.core.cache import cache
+
+        from simulate.selectors.agent_fix import QueuePosition, queue_positions_for_runs
+        from simulate.tests.test_agent_fix_sandbox import _new_fix, _running
+
+        cache.clear()
+        settings.AGENT_FIX_MAX_RUNNING = 3
+        settings.AGENT_FIX_MAX_RUNNING_PER_ORG = 2
+
+        now = timezone.now()
+        for idx in range(5):
+            done_run = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=done_run.id).update(
+                state=AgentFixRun.State.READY,
+                started_at=now - timedelta(seconds=200 + idx * 10),
+                finished_at=now - timedelta(seconds=idx * 10),
+            )
+
+        _running(_new_fix(user, workspace))
+        _running(_new_fix(user, workspace))
+        org_b = Organization.objects.create(name="Queue Position Org B")
+        b_running = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=b_running.id).update(
+            organization=org_b
+        )
+        _running(b_running)
+
+        q_a1 = _fix_run(source_run, state=AgentFixRun.State.QUEUED)
+        q_a2 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_a1.id).update(
+            started_at=None, created_at=now - timedelta(minutes=5)
+        )
+        AgentFixRun.no_workspace_objects.filter(id=q_a2.id).update(
+            started_at=None, created_at=now - timedelta(minutes=4)
+        )
+        q_b1 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_b1.id).update(
+            organization=org_b,
+            started_at=None,
+            created_at=now - timedelta(minutes=1),
+        )
+
+        listed = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+        assert listed.status_code == 200, listed.content
+        by_id = {row["id"]: row for row in listed.json()["results"]}
+
+        assert by_id[str(done_run.id)]["queue"] is None
+        assert by_id[str(q_a1.id)]["queue"] == {
+            "position": 1,
+            "ahead": 0,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+        assert by_id[str(q_a2.id)]["queue"] == {
+            "position": 2,
+            "ahead": 1,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+
+        detail = auth_client.get(f"{BASE}/{q_a1.id}/")
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["queue"] == by_id[str(q_a1.id)]["queue"]
+
+        def count_queries():
+            with CaptureQueriesContext(connection) as captured:
+                res = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+            assert res.status_code == 200
+            return len(captured.captured_queries)
+
+        base_queries = count_queries()
+        for _ in range(3):
+            extra = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=extra.id).update(started_at=None)
+        assert count_queries() == base_queries
+
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=100,
+        )
+
+        # Without >=5 completed duration samples, return honest None for wait estimate.
+        cache.clear()
+        AgentFixRun.no_workspace_objects.filter(state=AgentFixRun.State.READY).delete()
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=None,
+        )
+
+
+def test_relaunched_candidates_serialize_sequential_display_numbers(
+    auth_client, environment, source_run
+):
+    from simulate.serializers.agent_fix import AgentFixCandidateSerializer
+
+    fix_run = _fix_run(source_run, state=AgentFixRun.State.READY)
+    for attempt in (1, 102, 104):
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=fix_run,
+            attempt=attempt,
+            agent_version_id=fix_run.base_agent_version_id,
+            patch_object_key=f"patches/c{attempt}.patch",
+            outcome=(
+                AgentFixCandidate.Outcome.WINNER
+                if attempt == 104
+                else AgentFixCandidate.Outcome.REJECTED
+            ),
+        )
+
+    listed = auth_client.get(f"{BASE}/", {"environment_id": str(environment.id)}).json()
+    detail = auth_client.get(f"{BASE}/{fix_run.id}/").json()
+
+    [listed_run] = listed["results"]
+    assert [(c["attempt"], c["display_number"]) for c in listed_run["candidates"]] == [
+        (1, 1),
+        (102, 2),
+        (104, 3),
+    ]
+    assert [(c["attempt"], c["display_number"]) for c in detail["candidates"]] == [
+        (1, 1),
+        (102, 2),
+        (104, 3),
+    ]
+
+    second = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, attempt=102)
+    standalone = AgentFixCandidateSerializer(second).data
+    assert (standalone["attempt"], standalone["display_number"]) == (102, 2)
