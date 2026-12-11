@@ -3615,7 +3615,14 @@ _MAX_EGRESS_DOMAINS = 20
 _PRIVATE_HOST_PATTERNS = re.compile(
     r"^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.|0\.|"
     r"169\.254\.|localhost$|.*\.localhost$|host\.docker\.internal$|"
-    r"host\.containers\.internal$)"
+    r"host\.containers\.internal$|(?:.*\.)?docker\.internal$|"
+    r"(?:.*\.)?containers\.internal$|metadata\.google\.internal$)"
+)
+_EGRESS_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+# Multi-label DNS hostnames and subdomain wildcards (`*.a.b`), excluding bare
+# `*`, bare-TLD wildcards (`*.com`), commas, single-label names, and bad labels.
+_EGRESS_HOSTNAME_PATTERN = re.compile(
+    rf"^(?:\*\.)?(?:{_EGRESS_DNS_LABEL}\.)+{_EGRESS_DNS_LABEL}$"
 )
 _GOOGLE_REGION = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 # Vertex AI multi-region locations are served from their own hosts, not "{location}-aiplatform".
@@ -3637,12 +3644,13 @@ def _normalize_egress_domains(domains: Iterable[str]) -> set[str]:
     wildcard_suffixes = {
         domain[2:]
         for domain in normalized
-        if domain.startswith("*.") and len(domain) > 2
+        if domain.startswith("*.") and _EGRESS_HOSTNAME_PATTERN.fullmatch(domain)
     }
     return {
         domain
         for domain in normalized
         if domain.startswith("*.")
+        or not _EGRESS_HOSTNAME_PATTERN.fullmatch(domain)
         or not any(domain.endswith(f".{suffix}") for suffix in wildcard_suffixes)
     }
 
@@ -3698,11 +3706,12 @@ def _add_livekit_host(domains: set[str], host: str | None) -> None:
     if not host:
         return
     domains.add(host)
-    if host.endswith(".livekit.cloud"):
-        domains.update({"*.livekit.cloud", "*.turn.livekit.cloud"})
-    elif host == "livekit-eu.futureagi.com":
-        # Self-hosted server: rtc.turn_servers (coturn) plus the built-in TURN domain.
-        domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
+    if _EGRESS_HOSTNAME_PATTERN.fullmatch(host) and not host.startswith("*."):
+        if host.endswith(".livekit.cloud"):
+            domains.update({"*.livekit.cloud", "*.turn.livekit.cloud"})
+        elif host == "livekit-eu.futureagi.com":
+            # Self-hosted server: rtc.turn_servers (coturn) and built-in TURN domain.
+            domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
 
 
 def _runs_hosted_entrypoint(
@@ -3885,24 +3894,65 @@ def _connector_egress_domains(
 
 
 def _validate_egress_host(domain: str) -> None:
-    host = domain[2:] if domain.startswith("*.") else domain
-    if _PRIVATE_HOST_PATTERNS.match(host):
+    normalized = domain.strip().lower().rstrip(".")
+    if not normalized or normalized != domain.lower().rstrip("."):
+        raise HostedHarnessError(
+            "egress_domain_invalid",
+            f"invalid egress host {domain!r}",
+            status_code=400,
+        )
+    is_wildcard = normalized.startswith("*.")
+    host = normalized[2:] if is_wildcard else normalized
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None:
+        if is_wildcard:
+            raise HostedHarnessError(
+                "egress_domain_invalid",
+                f"invalid egress host {domain!r}",
+                status_code=400,
+            )
+        mapped = (
+            address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+        )
+        targets: tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...] = (
+            (address, mapped) if mapped is not None else (address,)
+        )
+        if any(
+            item.is_private
+            or item.is_loopback
+            or item.is_link_local
+            or item.is_unspecified
+            or item.is_reserved
+            or item.is_multicast
+            for item in targets
+        ):
+            raise HostedHarnessError(
+                "egress_domain_private",
+                f"private/reserved host {domain!r} is not allowed in egress",
+                status_code=400,
+            )
+        return
+    if host == "localhost":
         raise HostedHarnessError(
             "egress_domain_private",
             f"private/reserved host {domain!r} is not allowed in egress",
             status_code=400,
         )
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return
     if (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_unspecified
-        or address.is_reserved
+        len(host) > 253
+        or not _EGRESS_HOSTNAME_PATTERN.fullmatch(normalized)
+        or host.rsplit(".", 1)[-1].isdigit()
     ):
+        raise HostedHarnessError(
+            "egress_domain_invalid",
+            f"invalid egress host {domain!r}",
+            status_code=400,
+        )
+    if _PRIVATE_HOST_PATTERNS.match(host):
         raise HostedHarnessError(
             "egress_domain_private",
             f"private/reserved host {domain!r} is not allowed in egress",
@@ -3925,8 +3975,10 @@ def _validate_egress_domains(domains: list[str]) -> None:
 def _validate_resolved_egress_domains(
     domains: Iterable[str], *, max_domains: int | None = _MAX_EGRESS_DOMAINS
 ) -> None:
-    """Enforce the selected sandbox provider's resolved-domain limit."""
+    """Enforce the selected sandbox provider's resolved-domain limit and host rules."""
     normalized = _normalize_egress_domains(domains)
+    for domain in normalized:
+        _validate_egress_host(domain)
     if max_domains is not None and len(normalized) > max_domains:
         raise HostedHarnessError(
             "egress_domain_limit_exceeded",
@@ -3935,8 +3987,6 @@ def _validate_resolved_egress_domains(
             f"the selected sandbox provider supports at most {max_domains}",
             status_code=400,
         )
-    for domain in normalized:
-        _validate_egress_host(domain)
 
 
 def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
