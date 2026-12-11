@@ -716,6 +716,68 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("failed to rewrite [program:api]", result.stderr)
 
+    def test_standalone_memory_limits_defaults_overrides_and_validation(self):
+        probe = (
+            'source "$1"; resolve_standalone_memory_limits; '
+            'printf "%s %s\\n" "$AGENTCC_GOMEMLIMIT" "$FI_COLLECTOR_GOMEMLIMIT"'
+        )
+        valid_cases = [
+            ({}, "768MiB 512MiB"),
+            ({"AGENTCC_GOMEMLIMIT": "1GiB"}, "1GiB 512MiB"),
+            (
+                {
+                    "AGENTCC_GOMEMLIMIT": "2GiB",
+                    "FI_COLLECTOR_GOMEMLIMIT": "2GiB",
+                },
+                "2GiB 2GiB",
+            ),
+        ]
+        for overrides, expected in valid_cases:
+            with self.subTest(env=overrides):
+                result = self.run_start_helper(probe, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+        for bad in (
+            {"AGENTCC_GOMEMLIMIT": "0MiB"},
+            {"AGENTCC_GOMEMLIMIT": "abc"},
+            {"FI_COLLECTOR_GOMEMLIMIT": "-512MiB"},
+            {"FI_COLLECTOR_GOMEMLIMIT": "512MB"},
+        ):
+            with self.subTest(invalid=bad):
+                result = self.run_start_helper(probe, env_overrides=bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("[start]", result.stderr)
+
+    def test_supervisord_and_compose_wire_standalone_memory_limits(self):
+        conf = configparser.RawConfigParser()
+        conf.read(self.STOCK_CONF, encoding="utf-8")
+        self.assertIn(
+            'GOMEMLIMIT="%(ENV_FI_COLLECTOR_GOMEMLIMIT)s"',
+            conf["program:collector"]["environment"],
+        )
+        self.assertIn(
+            'GOMEMLIMIT="%(ENV_AGENTCC_GOMEMLIMIT)s"',
+            conf["program:gateway"]["environment"],
+        )
+
+        compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}", compose_text)
+        self.assertIn(
+            "FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}", compose_text
+        )
+        self.assertIn("FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}", compose_text)
+        self.assertIn("FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}", compose_text)
+
+        distributed_text = (ROOT / "docker-compose.distributed.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"',
+            distributed_text,
+        )
+        self.assertIn("image: temporalio/admin-tools:1.29.7", distributed_text)
+
 
 if __name__ == "__main__":
     unittest.main()

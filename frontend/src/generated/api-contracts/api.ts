@@ -946,6 +946,7 @@ import type {
   LangfuseHealthResponseApi,
   LangfuseIngestionRequestApi,
   LangfuseIngestionResponseApi,
+  LangfuseProjectsResponseApi,
   LangfuseTracesResponseApi,
   LastFourDigitsResponseApi,
   LegacyEvalTemplateUpdateResponseApi,
@@ -19595,6 +19596,71 @@ export const apiPublicHealthList = async (
     ...options,
     method: "GET",
   });
+};
+
+export type apiPublicProjectsListResponse200 = {
+  data: LangfuseProjectsResponseApi;
+  status: 200;
+};
+
+export type apiPublicProjectsListResponse401 = {
+  data: ApiDetailErrorResponseApi;
+  status: 401;
+};
+
+export type apiPublicProjectsListResponse403 = {
+  data: ApiDetailErrorResponseApi;
+  status: 403;
+};
+
+export type apiPublicProjectsListResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type apiPublicProjectsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 500>;
+};
+
+export type apiPublicProjectsListResponseSuccess =
+  apiPublicProjectsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type apiPublicProjectsListResponseError = (
+  | apiPublicProjectsListResponse401
+  | apiPublicProjectsListResponse403
+  | apiPublicProjectsListResponse500
+  | apiPublicProjectsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type apiPublicProjectsListResponse =
+  | apiPublicProjectsListResponseSuccess
+  | apiPublicProjectsListResponseError;
+
+export const getApiPublicProjectsListUrl = () => {
+  return `/api/public/projects`;
+};
+
+/**
+ * The Langfuse Python and JS SDKs call ``GET /api/public/projects`` from
+``auth_check()`` to verify credentials before emitting traces. Returns
+the authenticated caller's observe projects scoped to their organization
+(and workspace when bound by the credential).
+ * @summary Langfuse-compatible ``GET /api/public/projects``.
+ */
+export const apiPublicProjectsList = async (
+  options?: RequestInit,
+): Promise<apiPublicProjectsListResponse> => {
+  return apiMutator<apiPublicProjectsListResponse>(
+    getApiPublicProjectsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type apiPublicIngestionCreateResponse207 = {

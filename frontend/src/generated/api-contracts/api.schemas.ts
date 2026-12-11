@@ -5102,6 +5102,17 @@ export interface LangfuseHealthResponseApi {
   version: string;
 }
 
+export interface LangfuseProjectItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface LangfuseProjectsResponseApi {
+  data: LangfuseProjectItemApi[];
+}
+
 export type LangfuseIngestionEventApiBody = { [key: string]: unknown };
 
 export interface LangfuseIngestionEventApi {

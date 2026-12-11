@@ -2227,9 +2227,9 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     row_id=row_id,
                 )
-                prompt_tokens = (None,)
-                completion_tokens = (None,)
-                response_time = (None,)
+                prompt_tokens = None
+                completion_tokens = None
+                response_time = None
                 if value_info:
                     prompt_tokens = (
                         value_info.get("metadata", {})
@@ -3024,10 +3024,14 @@ class DatasetRunPromptStatsView(APIView):
 
             return self._gm.success_response(response)
 
+        except (ValidationError, ValueError) as e:
+            error_message = get_specific_error_message(e)
+            logger.warning(f"Invalid run prompt stats request: {error_message}")
+            return self._gm.bad_request(error_message)
         except Exception as e:
             error_message = get_specific_error_message(e)
             logger.exception(f"Error in fetching run prompt data: {error_message}")
-            return self._gm.bad_request(error_message)
+            return self._gm.internal_server_error_response(error_message)
 
 
 class LiteLLMModelListView(APIView):

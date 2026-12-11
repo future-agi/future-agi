@@ -291,6 +291,15 @@ class LangfuseTracesResponseSerializer(serializers.Serializer):
     meta = LangfuseTracesMetaSerializer()
 
 
+class LangfuseProjectItemSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class LangfuseProjectsResponseSerializer(serializers.Serializer):
+    data = serializers.ListField(child=LangfuseProjectItemSerializer())
+
+
 class RelayMessageField(serializers.DictField):
     """Normalize legacy text without interpreting its contents as structured data."""
 

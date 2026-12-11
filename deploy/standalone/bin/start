@@ -43,6 +43,22 @@ resolve_standalone_worker_mode() {
   esac
 }
 
+# Resolve soft Go memory limits interpolated by supervisord.conf.
+# AGENTCC_GOMEMLIMIT defaults to 768MiB (256MiB starved GC during gateway startup).
+# FI_COLLECTOR_GOMEMLIMIT defaults to 512MiB and may be raised on larger hosts
+# together with FI_INGEST_BUDGET_MIB / FI_INSERT_CONCURRENCY for higher throughput.
+resolve_standalone_memory_limits() {
+  local name val
+  export AGENTCC_GOMEMLIMIT="${AGENTCC_GOMEMLIMIT:-768MiB}"
+  export FI_COLLECTOR_GOMEMLIMIT="${FI_COLLECTOR_GOMEMLIMIT:-512MiB}"
+  for name in AGENTCC_GOMEMLIMIT FI_COLLECTOR_GOMEMLIMIT; do
+    val="${!name}"
+    if [[ ! "$val" =~ ^[1-9][0-9]*(B|KiB|MiB|GiB|TiB)?$ ]]; then
+      fail "${name} must be a positive Go memory limit (e.g. 512MiB, 768MiB, 2GiB), got '${val}'"
+    fi
+  done
+}
+
 # Build a split-worker supervisord config from the stock template when opted in.
 # Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
 # every other section intact) and [program:worker] is appended with autostart=true
@@ -131,6 +147,7 @@ install -d -m 0755 /var/lib/nginx
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
+resolve_standalone_memory_limits
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"

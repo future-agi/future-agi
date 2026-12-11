@@ -15203,6 +15203,51 @@
             },
             "parameters": []
         },
+        "/api/public/projects": {
+            "get": {
+                "operationId": "api_public_projects_list",
+                "summary": "Langfuse-compatible ``GET /api/public/projects``.",
+                "description": "The Langfuse Python and JS SDKs call ``GET /api/public/projects`` from\n``auth_check()`` to verify credentials before emitting traces. Returns\nthe authenticated caller's observe projects scoped to their organization\n(and workspace when bound by the credential).",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/LangfuseProjectsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "api"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/api/public/ingestion": {
             "post": {
                 "operationId": "api_public_ingestion_create",
@@ -137813,6 +137858,39 @@
                     "title": "Version",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "LangfuseProjectItem": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "LangfuseProjectsResponse": {
+            "required": [
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LangfuseProjectItem"
+                    }
                 }
             }
         },
