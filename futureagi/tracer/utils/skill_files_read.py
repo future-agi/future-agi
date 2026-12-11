@@ -24,16 +24,19 @@ def valid_ordinals(values: Any) -> TypeGuard[list[int] | tuple[int, ...]]:
 
 
 def reserved(key):
-    return isinstance(key, str) and (
-        key == "fi.skill.files_read" or key.startswith(PREFIX)
-    )
+    if not isinstance(key, str):
+        return False
+    # COPY drops NUL characters from jsonb keys: match a key as it is stored.
+    key = key.replace("\x00", "")
+    return key == "fi.skill.files_read" or key.startswith(PREFIX)
 
 
 def _without_file_evidence(attributes, prefix=""):
     """Remove the reserved subtree, whether keys are dotted or expanded by CH."""
     result = attributes
     for key, value in attributes.items():
-        path = f"{prefix}{key}"
+        # As stored: a container key split by NUL characters is still one.
+        path = f"{prefix}{key}".replace("\x00", "")
         if path in ("fi", "fi.skill") and isinstance(value, dict):
             cleaned = _without_file_evidence(value, f"{path}.")
             if cleaned is value:
