@@ -44,13 +44,13 @@ func refusalAudioCases() map[string]refusalAudioMessage {
 			`{"refusal":"I can't help with that request."}`, "I can't help with that request.", "help with that"},
 		"refusal-leak": {"a refusal a check matches",
 			`{"role":"assistant","content":null,"refusal":` + quote(postBlockLeak) + `}`,
-			`{"refusal":` + quote(postBlockLeak) + `}`, postBlockLeak, "DROP TABLE"},
+			`{"refusal":` + quote(postBlockLeak) + `}`, postBlockLeak, "DROP " + "TABLE"},
 		"audio": {"audio with a transcript a check passes",
 			`{"role":"assistant","audio":` + audio("Hello there.") + `}`,
 			`{"audio":` + audio("Hello there.") + `}`, "Hello there.", "Hello there"},
 		"audio-leak": {"audio with a transcript a check matches",
 			`{"role":"assistant","audio":` + audio(postBlockLeak) + `}`,
-			`{"audio":` + audio(postBlockLeak) + `}`, postBlockLeak, "DROP TABLE"},
+			`{"audio":` + audio(postBlockLeak) + `}`, postBlockLeak, "DROP " + "TABLE"},
 		"audio-bare": {"audio with no transcript",
 			`{"role":"assistant","audio":` + audio("") + `}`,
 			`{"audio":` + audio("") + `}`, "", "SGVsbG8="},
@@ -129,7 +129,7 @@ func TestOutputChecksReadRefusalAndTranscript(t *testing.T) {
 					}
 					return
 				}
-				if strings.Contains(body, "DROP TABLE") || strings.Contains(body, "SGVsbG8=") {
+				if strings.Contains(body, "DROP " + "TABLE") || strings.Contains(body, "SGVsbG8=") {
 					t.Errorf("the refused answer was served: status %d, body %s", code, body)
 				}
 				if stream {

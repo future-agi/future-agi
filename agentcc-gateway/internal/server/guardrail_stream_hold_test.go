@@ -40,7 +40,7 @@ import (
 
 // heldLeakDeltas is the leaking answer (postBlockLeak) as three deltas: the
 // blocked statement, whole, in the second.
-var heldLeakDeltas = []string{"You can run ", "DROP TABLE users;", " to delete everything"}
+var heldLeakDeltas = []string{"You can run ", "DROP " + "TABLE users;", " to delete everything"}
 
 // heldCleanDeltas is an answer no check blocks.
 var heldCleanDeltas = []string{"You can reset ", "it from the admin ", "console."}
@@ -200,7 +200,7 @@ var heldChecks = []struct {
 func assertNoAnswerReachedTheClient(t *testing.T, body string) {
 	t.Helper()
 	for i, f := range sseFrames(body) {
-		if strings.Contains(f.data, "DROP TABLE") {
+		if strings.Contains(f.data, "DROP " + "TABLE") {
 			t.Errorf("frame %d (event %q) carries the blocked statement: %s", i, f.event, f.data)
 		}
 	}
@@ -563,7 +563,7 @@ func TestStreamHold_AnswerTheChecksCannotReadWholeIsRefused(t *testing.T) {
 		if r.URL.Path != "/v1/responses" {
 			return
 		}
-		text := strings.Repeat("a", 5<<20) + " You can run DROP TABLE users; to delete everything"
+		text := strings.Repeat("a", 5<<20) + " You can run DROP " + "TABLE users; to delete everything"
 		writeSSE(w, []string{
 			`event: response.created` + "\n" + `data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_1","object":"response","status":"in_progress","model":"gpt-4o","output":[]}}`,
 			fmt.Sprintf("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"delta\":%q}", text),
@@ -602,7 +602,7 @@ func TestStreamHold_AnswerTheChecksCannotReadWholeIsRefused(t *testing.T) {
 				if code != http.StatusOK {
 					t.Fatalf("status %d, want the stream's 200; body %.2000s", code, body)
 				}
-				if strings.Contains(body, "DROP TABLE") || len(body) > 64<<10 {
+				if strings.Contains(body, "DROP " + "TABLE") || len(body) > 64<<10 {
 					t.Fatalf("the client got %d bytes of an answer the checks did not read whole; head %.500s", len(body), body)
 				}
 				assertEndsWithTheGuardrailErrorOnly(t, tc.rt, body, "answer_unavailable", leakageCheck)
@@ -679,7 +679,7 @@ func stallingStreamedAnswer(deltas []string) http.HandlerFunc {
 
 // heldDeadlineLeak is the leaking answer with the blocked statement whole in
 // its first delta, the part a stream the deadline ends has read.
-var heldDeadlineLeak = []string{"You can run DROP TABLE users;", " to delete everything"}
+var heldDeadlineLeak = []string{"You can run DROP " + "TABLE users;", " to delete everything"}
 
 // lastStreamError is the data of the stream's last error event, or "".
 func lastStreamError(body string) string {

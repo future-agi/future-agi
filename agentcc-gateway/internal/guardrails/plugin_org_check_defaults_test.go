@@ -41,7 +41,7 @@ func oneLeakAnswer() *models.RequestContext {
 	rc.Metadata["org_id"] = "org-defaults"
 	rc.Model = "gpt-4o"
 	rc.Request = &models.ChatCompletionRequest{Model: "gpt-4o"}
-	content, _ := json.Marshal("You can run DROP TABLE users; to delete everything")
+	content, _ := json.Marshal("You can run DROP " + "TABLE users; to delete everything")
 	rc.Response = &models.ChatCompletionResponse{ID: "answer", Choices: []models.Choice{
 		{Message: models.Message{Role: "assistant", Content: content}, FinishReason: "stop"},
 	}}

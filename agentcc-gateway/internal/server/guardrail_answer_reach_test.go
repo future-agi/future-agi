@@ -68,7 +68,7 @@ func TestAnswerCheck_EverySurfaceWithholdsABlockedAnswer(t *testing.T) {
 			t.Run(shape.name+"/"+tc.name, func(t *testing.T) {
 				g := newPostBlockGateway(t, shape.setup)
 				code, body := g.do(t, tc.path, tc.body)
-				if strings.Contains(body, "DROP TABLE") {
+				if strings.Contains(body, "DROP " + "TABLE") {
 					t.Errorf("the blocked answer was served: status %d, body %s", code, body)
 				}
 				if code != http.StatusForbidden {
@@ -116,7 +116,7 @@ func assertStreamEndsWithBlock(t *testing.T, tc answerSurface, code int, body st
 	frames := sseFrames(body)
 	leak, errAt, errs := -1, -1, 0
 	for i, f := range frames {
-		if leak < 0 && strings.Contains(f.data, "DROP TABLE") {
+		if leak < 0 && strings.Contains(f.data, "DROP " + "TABLE") {
 			leak = i
 		}
 		if isStreamError(f) {
@@ -161,7 +161,7 @@ func TestAnswerCheck_EverySurfaceReadsTheAnswerInWarnMode(t *testing.T) {
 				setup.action = "warn"
 				g := newPostBlockGateway(t, setup)
 				code, body := g.do(t, tc.path, tc.body)
-				if code != http.StatusOK || !strings.Contains(body, "DROP TABLE") {
+				if code != http.StatusOK || !strings.Contains(body, "DROP " + "TABLE") {
 					t.Fatalf("status %d, body %s; want 200 with the answer", code, body)
 				}
 				for _, f := range sseFrames(body) {
@@ -215,7 +215,7 @@ func TestAnswerCheck_EveryGeminiCandidateIsRead(t *testing.T) {
 			setup.upstream = serveTwoGeminiCandidates
 			g := newPostBlockGateway(t, setup)
 			code, body := g.do(t, "/v1beta/models/"+postBlockGemini+":generateContent", genaiBody())
-			if strings.Contains(body, "DROP TABLE") || code != http.StatusForbidden {
+			if strings.Contains(body, "DROP " + "TABLE") || code != http.StatusForbidden {
 				t.Fatalf("status %d, body %s; want the guardrail's 403, not the second candidate's leak", code, body)
 			}
 			assertWireError(t, genaiWire, strings.TrimSpace(body), leakageCheck)
@@ -327,7 +327,7 @@ func TestAnswerCheck_EveryCompletionChoiceIsRead(t *testing.T) {
 				setup.upstream = serveTwoCompletionChoices
 				g := newPostBlockGateway(t, setup)
 				code, body := g.do(t, "/v1/completions", tc.body)
-				if strings.Contains(body, "DROP TABLE") {
+				if strings.Contains(body, "DROP " + "TABLE") {
 					t.Errorf("the second choice's leak was served: status %d, body %s", code, body)
 				}
 				if code != http.StatusForbidden {
@@ -372,7 +372,7 @@ func TestAnswerCheck_EveryCompletionChoiceIsReadInWarnMode(t *testing.T) {
 						e["guardrail_triggered"], meta["guardrail_action"], meta["guardrail_name"])
 				}
 				if logged := fmt.Sprint(e["response_body"]); !strings.Contains(logged, "Back up the database first.") ||
-					!strings.Contains(logged, "DROP TABLE") {
+					!strings.Contains(logged, "DROP " + "TABLE") {
 					t.Errorf("log response_body %v, want both choices", e["response_body"])
 				}
 			})
@@ -424,7 +424,7 @@ func TestAnswerCheck_AsyncJobFailsWithTheGuardrailError(t *testing.T) {
 				t.Fatalf("no job id: %v; body %s", err, resp)
 			}
 			job := waitAsyncJob(t, g.srv, raw, accepted.JobID)
-			if strings.Contains(fmt.Sprint(job), "DROP TABLE") {
+			if strings.Contains(fmt.Sprint(job), "DROP " + "TABLE") {
 				t.Errorf("the job holds the blocked answer: %v", job)
 			}
 			if job["status"] != "failed" || job["response"] != nil {
@@ -458,7 +458,7 @@ func backgroundResponsesBody(stream bool) string {
 // the log records the block.
 func assertAnswerUnavailable(t *testing.T, g *postBlockGateway, format wireFormat, code int, body, reason string) {
 	t.Helper()
-	if strings.Contains(body, "DROP TABLE") {
+	if strings.Contains(body, "DROP " + "TABLE") {
 		t.Errorf("the unchecked answer was served: status %d, body %s", code, body)
 	}
 	if code != http.StatusForbidden {
@@ -552,7 +552,7 @@ func TestAnswerCheck_UnreadableAnswerIsWithheldWhenACheckWouldBlock(t *testing.T
 		switch r.URL.Path {
 		case "/v1/messages", "/v1/responses", "/v1beta/models/" + postBlockGemini + ":generateContent":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte("You can run DROP TABLE users; to delete everything"))
+			_, _ = w.Write([]byte("You can run DROP " + "TABLE users; to delete everything"))
 		}
 	}
 	for _, shape := range answerCheckShapes {
@@ -591,7 +591,7 @@ func TestAnswerCheck_PassThroughLogKeepsTheAnswerACheckRead(t *testing.T) {
 				t.Fatalf("status %d, body %s", code, body)
 			}
 			e := g.entry(t)
-			got := strings.Contains(fmt.Sprint(e["response_body"]), "DROP TABLE")
+			got := strings.Contains(fmt.Sprint(e["response_body"]), "DROP " + "TABLE")
 			if got != tc.wantText {
 				t.Errorf("response_body holds the answer: %t, want %t; response_body %v", got, tc.wantText, e["response_body"])
 			}

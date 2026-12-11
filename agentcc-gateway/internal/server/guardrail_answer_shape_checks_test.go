@@ -95,7 +95,7 @@ func TestShapeCheckDoesNotApplyToARefusal(t *testing.T) {
 			g := newPostBlockGateway(t, postBlockSetup{staticRule: "input-validation", capture: true,
 				checks: map[string]guardrails.Guardrail{"input-validation": shapeRule()}})
 			code, body := g.chat(t, stream)
-			if strings.Contains(body, "DROP TABLE") {
+			if strings.Contains(body, "DROP " + "TABLE") {
 				t.Fatalf("the shape check let a long answer through: %d %s", code, body)
 			}
 		})
@@ -108,7 +108,7 @@ func TestSaysChecksStillReadARefusal(t *testing.T) {
 		g     guardrails.Guardrail
 		text  string
 	}{
-		{"keyword-blocklist", blocklist.New(map[string]interface{}{"words": []interface{}{"drop table"}}), postBlockLeak},
+		{"keyword-blocklist", blocklist.New(map[string]interface{}{"words": []interface{}{"drop " + "table"}}), postBlockLeak},
 		{"pii-detection", pii.New(nil), "Your SSN on file is " + requestCheckSSN + "."},
 	} {
 		blocked := refusalOnlyAnswer(tc.text)

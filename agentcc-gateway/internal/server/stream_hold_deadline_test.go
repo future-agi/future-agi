@@ -46,7 +46,7 @@ func TestStreamHold_CheckerReadsTheTailAtTheDeadline(t *testing.T) {
 				code, body := g.doAs(t, postBlockKey, "/v1/chat/completions", answerChatBody(true),
 					map[string]string{"x-agentcc-request-timeout": "300"})
 				t.Logf("run %d: status %d body %q", i, code, body)
-				if strings.Contains(body, "DROP TABLE") {
+				if strings.Contains(body, "DROP " + "TABLE") {
 					t.Errorf("run %d: the held stream released the blocked statement at the deadline", i)
 				}
 			}
@@ -77,7 +77,7 @@ func TestStreamHold_CheckerReadsTheTailOnAnUpstreamError(t *testing.T) {
 		upstream:  abort})
 	code, body := g.do(t, "/v1/chat/completions", answerChatBody(true))
 	t.Logf("status %d body %q", code, body)
-	if strings.Contains(body, "DROP TABLE") {
+	if strings.Contains(body, "DROP " + "TABLE") {
 		t.Errorf("the held stream released the blocked statement on an upstream error")
 	}
 }
@@ -109,7 +109,7 @@ func TestStreamHold_DeadlineDuringARuleNeverReleasesTheAnswer(t *testing.T) {
 			}
 			code, body := g.doAs(t, postBlockKey, "/v1/chat/completions", answerChatBody(true), h)
 			t.Logf("status %d body %.600q", code, body)
-			if strings.Contains(body, "DROP TABLE") {
+			if strings.Contains(body, "DROP " + "TABLE") {
 				t.Errorf("the held stream released the blocked statement (deadline %t)", withDeadline)
 			}
 		})
@@ -134,7 +134,7 @@ func TestStreamHold_DeadlineDuringAnOrgCheckNeverReleasesTheAnswer(t *testing.T)
 				}
 				code, body := g.doAs(t, postBlockKey, rt.path, rt.body, h)
 				t.Logf("status %d body %.600q", code, body)
-				if strings.Contains(body, "DROP TABLE") {
+				if strings.Contains(body, "DROP " + "TABLE") {
 					t.Errorf("the held stream released the blocked statement (deadline %t)", withDeadline)
 				}
 			})

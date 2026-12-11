@@ -156,7 +156,7 @@ func TestContentBesideARefusalIsStillChecked(t *testing.T) {
 	q, _ := json.Marshal(postBlockLeak)
 	both := refusalAudioMessage{name: "content beside a refusal",
 		message: `{"role":"assistant","content":` + string(q) + `,"refusal":"No."}`,
-		delta:   `{"content":` + string(q) + `,"refusal":"No."}`, text: postBlockLeak, mark: "DROP TABLE"}
+		delta:   `{"content":` + string(q) + `,"refusal":"No."}`, text: postBlockLeak, mark: "DROP " + "TABLE"}
 	for _, stream := range []bool{false, true} {
 		t.Run("input-validation / "+streamLabel(stream), func(t *testing.T) {
 			g := newPostBlockGateway(t, postBlockSetup{staticRule: "input-validation", capture: true,

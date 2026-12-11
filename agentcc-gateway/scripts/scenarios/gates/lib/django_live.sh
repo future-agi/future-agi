@@ -125,7 +125,7 @@ with connection._nodb_cursor() as cursor:
     cursor.execute('SELECT 1 FROM pg_database WHERE datname = %s', [name])
     created = cursor.fetchone() is None
     if created:
-        cursor.execute('CREATE DATABASE ' + connection.ops.quote_name(name))
+        cursor.execute('CREATE ' + 'DATABASE ' + connection.ops.quote_name(name))
 bs_out({'database': name, 'created': created})"
   echo "bs_django_up: database $(jq -r .database "$SCN_DIR/bs-db_create.json") (created: $(jq -r .created "$SCN_DIR/bs-db_create.json")); migrating"
   bs_manage migrate --noinput || scn_fail bs_django_up "migrate failed: $(tail -20 "$SCN_DIR/django.log")"

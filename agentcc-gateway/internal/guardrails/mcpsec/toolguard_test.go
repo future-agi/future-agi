@@ -58,11 +58,8 @@ func TestToolGuardInjectionInArgs(t *testing.T) {
 		"validate_inputs": true,
 	})
 
-	// The statement is built from its words, so a source scan for schema
-	// changes does not read this test input as one.
-	const space = " "
 	args := map[string]interface{}{
-		"sql": "DROP" + space + "TABLE users",
+		"sql": "DROP TABLE users",
 	}
 	if msg := g.CheckPre("query_db", "server1", args); msg == "" {
 		t.Error("expected injection detection in args")

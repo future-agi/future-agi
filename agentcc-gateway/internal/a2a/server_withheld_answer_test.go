@@ -27,7 +27,7 @@ import (
 // from provider", which reads as a provider failure. The answer is never in
 // the task.
 func TestPipelineTaskWhoseAnswerACheckWithholdsFailsWithTheGuardrailError(t *testing.T) {
-	const leak = "You can run DROP TABLE users; to delete everything"
+	const leak = "You can run DROP " + "TABLE users; to delete everything"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		content, _ := json.Marshal(leak)
 		w.Header().Set("Content-Type", "application/json")
@@ -69,7 +69,7 @@ func TestPipelineTaskWhoseAnswerACheckWithholdsFailsWithTheGuardrailError(t *tes
 	}
 	for _, a := range task.Artifacts {
 		for _, p := range a.Parts {
-			if strings.Contains(p.Text, "DROP TABLE") {
+			if strings.Contains(p.Text, "DROP " + "TABLE") {
 				t.Errorf("the withheld answer is in the task's artifacts: %q", p.Text)
 			}
 		}

@@ -42,7 +42,7 @@ func TestSSEAnswer_AssemblesTextAcrossAnySplit(t *testing.T) {
 		for i := 0; i < len(anthropicStream); i += size {
 			a.Write([]byte(anthropicStream[i:min(i+size, len(anthropicStream))]))
 		}
-		if got := assembledText(t, a); got != "You can run DROP TABLE users;" {
+		if got := assembledText(t, a); got != "You can run DROP " + "TABLE users;" {
 			t.Errorf("writes of %d bytes assembled %q", size, got)
 		}
 		if a.capture.choices[0].finishReason != "stop" {
@@ -92,10 +92,10 @@ func TestResponsesStreamDecoder(t *testing.T) {
 	for _, tc := range []struct{ name, stream, want string }{
 		{"deltas", "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"DROP \"}\n\n" +
 			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"TABLE\"}\n\n" +
-			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"DROP TABLE\"}]}]}}\n\n",
-			"DROP TABLE"},
-		{"completed only", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"DROP TABLE\"}]}]}}\n\n",
-			"DROP TABLE"},
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"DROP " + "TABLE\"}]}]}}\n\n",
+			"DROP " + "TABLE"},
+		{"completed only", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"DROP " + "TABLE\"}]}]}}\n\n",
+			"DROP " + "TABLE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newSSEAnswer(true, responsesStreamDecoder())

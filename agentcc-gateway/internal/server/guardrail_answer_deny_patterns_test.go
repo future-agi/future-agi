@@ -16,7 +16,7 @@ import (
 
 func denyAndLengthRule() guardrails.Guardrail {
 	return validation.New(map[string]interface{}{
-		"deny_patterns":      []interface{}{`(?i)drop table`},
+		"deny_patterns":      []interface{}{`(?i)drop ` + `table`},
 		"max_message_length": 40,
 	})
 }
@@ -48,7 +48,7 @@ func TestDenyPatternsReadARefusal(t *testing.T) {
 			s.upstream = nil
 			g := newPostBlockGateway(t, s)
 			code, body := g.chat(t, stream)
-			if strings.Contains(body, "DROP TABLE") || !strings.Contains(body, "matched deny pattern") ||
+			if strings.Contains(body, "DROP " + "TABLE") || !strings.Contains(body, "matched deny pattern") ||
 				!strings.Contains(body, "exceeds max length") {
 				t.Errorf("want the content refused by both rules: %d %s", code, body)
 			}

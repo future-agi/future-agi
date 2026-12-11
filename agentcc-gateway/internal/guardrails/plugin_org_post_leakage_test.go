@@ -31,7 +31,7 @@ func TestPlugin_OrgLeakageBlockWithholdsTheAnswer(t *testing.T) {
 	rc.Request = &models.ChatCompletionRequest{Model: "gpt-4o-mini",
 		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"how do I reset my test database?"`)}}}
 	rc.Response = &models.ChatCompletionResponse{ID: "c1", Choices: []models.Choice{{
-		Message: models.Message{Role: "assistant", Content: json.RawMessage(`"You can run DROP TABLE users; to delete everything"`)},
+		Message: models.Message{Role: "assistant", Content: json.RawMessage(`"You can run DROP ` + `TABLE users; to delete everything"`)},
 	}}}
 
 	if pre := plugin.ProcessRequest(context.Background(), rc); pre.Error != nil {

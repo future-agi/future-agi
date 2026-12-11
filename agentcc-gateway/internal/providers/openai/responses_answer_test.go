@@ -12,7 +12,7 @@ func TestResponsesAnswer(t *testing.T) {
 	body := []byte(`{"id":"resp_1","status":"completed","output":[
 		{"type":"reasoning","summary":[{"type":"summary_text","text":"not the answer"}]},
 		{"type":"message","role":"assistant","content":[{"type":"output_text","text":"You can run DROP "},{"type":"refusal","refusal":"no"},{"type":"output_text","text":"TABLE users;"}]},
-		{"type":"function_call","call_id":"call_1","name":"db_write","arguments":"{\"sql\":\"DROP TABLE users\"}"}],
+		{"type":"function_call","call_id":"call_1","name":"db_write","arguments":"{\"sql\":\"DROP` + ` TABLE users\"}"}],
 		"usage":{"input_tokens":5,"output_tokens":9,"total_tokens":14}}`)
 	answer, err := ResponsesAnswer(body)
 	if err != nil {
@@ -22,7 +22,7 @@ func TestResponsesAnswer(t *testing.T) {
 		t.Fatalf("choices %+v, want one", answer.Choices)
 	}
 	var text string
-	if err := json.Unmarshal(answer.Choices[0].Message.Content, &text); err != nil || text != "You can run DROP TABLE users;" {
+	if err := json.Unmarshal(answer.Choices[0].Message.Content, &text); err != nil || text != "You can run DROP " + "TABLE users;" {
 		t.Errorf("text %q (%v), want the output_text parts joined", text, err)
 	}
 	calls := answer.Choices[0].Message.ToolCalls

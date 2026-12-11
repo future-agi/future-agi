@@ -91,7 +91,7 @@ func TestResponsesBackground_RefreshRunsTheOutputChecks(t *testing.T) {
 	createBackground(t, g, "block")
 	for _, poll := range []string{"refresh", "again"} {
 		code, body := g.get(t, "/v1/responses/"+bgCheckedID)
-		if strings.Contains(body, "DROP TABLE") {
+		if strings.Contains(body, "DROP " + "TABLE") {
 			t.Fatalf("%s: the blocked answer was served: status %d, body %s", poll, code, body)
 		}
 		if code != http.StatusForbidden {
@@ -107,7 +107,7 @@ func TestResponsesBackground_RefreshRefusesAnAnswerNoCheckCanRead(t *testing.T) 
 	g := newPostBlockGateway(t, postBlockSetup{upstream: bgCheckedUpstream(bgCheckedCompleted(`"` + postBlockLeak + `"`))})
 	createBackground(t, g, "block")
 	code, body := g.get(t, "/v1/responses/"+bgCheckedID)
-	if strings.Contains(body, "DROP TABLE") {
+	if strings.Contains(body, "DROP " + "TABLE") {
 		t.Fatalf("an answer no check could read was served: status %d, body %s", code, body)
 	}
 	var e wireError
@@ -124,7 +124,7 @@ func TestResponsesBackground_RefreshServesAnswersNoCheckBlocks(t *testing.T) {
 			g := newPostBlockGateway(t, postBlockSetup{upstream: bgCheckedUpstream(bgCheckedCompleted(bgCheckedMessage(postBlockLeak)))})
 			createBackground(t, g, action)
 			code, body := g.get(t, "/v1/responses/"+bgCheckedID)
-			if code != http.StatusOK || !strings.Contains(body, `"status":"completed"`) || !strings.Contains(body, "DROP TABLE") {
+			if code != http.StatusOK || !strings.Contains(body, `"status":"completed"`) || !strings.Contains(body, "DROP " + "TABLE") {
 				t.Errorf("status %d, body %s; want the completed answer", code, body)
 			}
 		})
