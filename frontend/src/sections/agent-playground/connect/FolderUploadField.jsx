@@ -12,6 +12,7 @@ import {
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
 import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
+import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
 import {
   FOLDER_KIND,
   ZIP_KIND,
@@ -105,6 +106,7 @@ export default function FolderUploadField({
       }}
     >
       <Box
+        id={PREFLIGHT_FIELD.upload}
         component="button"
         type="button"
         data-testid={testId}
