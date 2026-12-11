@@ -680,7 +680,7 @@ describe("index.html one-time sign-in names", () => {
 
   it("reads a path that repeats the connector segment many times", () => {
     const pattern = pagePatterns()["connector-callback"];
-    const repeated = "/mcp-connectors".repeat(20000);
+    const repeated = "/mcp-connectors".repeat(100000);
     for (const [path, matches] of [
       [`${repeated}/oauth/callback`, true],
       [`${repeated}/oauth/x`, false],
