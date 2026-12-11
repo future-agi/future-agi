@@ -937,7 +937,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     );
 
     expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(screen.getByText("Waiting for a sandbox…")).toBeInTheDocument();
+    expect(
+      screen.getByText("Step 1 of 4 · Adapting tasks…"),
+    ).toBeInTheDocument();
 
     rerender(
       <ParityCheckStep
@@ -954,7 +956,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
       />,
     );
 
-    expect(screen.getByText("Preparing a sandbox…")).toBeInTheDocument();
+    expect(
+      screen.getByText("Step 3 of 4 · Preparing the run environment…"),
+    ).toBeInTheDocument();
     // The job's stage is a status badge, not a grey outlined chip.
     expect(screen.getByTestId("benchmark-job-status")).toHaveTextContent(
       "Provisioning",
@@ -976,7 +980,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
       />,
     );
 
-    expect(screen.getByText("Running the parity check…")).toBeInTheDocument();
+    expect(
+      screen.getByText("Step 3 of 4 · Preparing the run environment…"),
+    ).toBeInTheDocument();
 
     rerender(
       <ParityCheckStep
@@ -1128,7 +1134,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Continue to check" }));
 
     expect(
-      await screen.findByText("Running the parity check…"),
+      await screen.findByText("Step 3 of 4 · Preparing the run environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
     await waitFor(() => {
@@ -1287,7 +1293,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Lock release" }));
 
     expect(
-      await screen.findByText("Sealing the locked release…"),
+      await screen.findByText("Step 4 of 4 · Building the environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sealing…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
@@ -1461,7 +1467,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     expect(
       await screen.findByText("Status poll failed (500)"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Running the parity check…")).toBeNull();
+    expect(
+      screen.queryByText("Step 3 of 4 · Preparing the run environment…"),
+    ).toBeNull();
 
     // The drawer stays closable after a poll failure; with an import under
     // way it asks before discarding it.
@@ -1550,7 +1558,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Continue to check" }));
 
     expect(
-      await screen.findByText("Running the parity check…"),
+      await screen.findByText("Step 3 of 4 · Preparing the run environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
 
@@ -1562,7 +1570,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
 
     // Stale parity_passed cache must not overwrite the 202 locking state.
     expect(
-      await screen.findByText("Sealing the locked release…"),
+      await screen.findByText("Step 4 of 4 · Building the environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sealing…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();

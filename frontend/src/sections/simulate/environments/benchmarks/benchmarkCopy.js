@@ -329,29 +329,28 @@ export function benchmarkJobStatusLabelOf(status) {
   return BENCHMARK_JOB_STATUS_LABELS[status] || null;
 }
 
-export function parityProgressCopyOf(status) {
-  if (
-    !status ||
-    status === "received" ||
-    status === "queued" ||
-    status === "admitted"
-  ) {
-    return BENCHMARK_COPY.parityQueuedE2B;
-  }
-  if (status === "provisioning") {
-    return BENCHMARK_COPY.parityProvisioningE2B;
-  }
-  return BENCHMARK_COPY.parityRunningE2B;
+// Plain-language import progress steps (TH-14318), in order. The parity job
+// covers the first three; locking is the build.
+export const IMPORT_PROGRESS_STEPS = [
+  "Adapting tasks",
+  "Setting up graders",
+  "Preparing the run environment",
+  "Building the environment",
+];
+
+const PARITY_STATUS_STEP = { received: 0, queued: 0, admitted: 1 };
+
+function importProgressLine(index) {
+  return `Step ${index + 1} of ${IMPORT_PROGRESS_STEPS.length} · ${IMPORT_PROGRESS_STEPS[index]}…`;
 }
 
-export function lockProgressCopyOf(status) {
-  if (status === "received" || status === "queued" || status === "admitted") {
-    return BENCHMARK_COPY.lockQueuedE2B;
-  }
-  if (status === "provisioning") {
-    return BENCHMARK_COPY.lockProvisioningE2B;
-  }
-  return BENCHMARK_COPY.lockRunningE2B;
+export function parityProgressCopyOf(status) {
+  if (!status) return importProgressLine(0);
+  return importProgressLine(PARITY_STATUS_STEP[status] ?? 2);
+}
+
+export function lockProgressCopyOf() {
+  return importProgressLine(IMPORT_PROGRESS_STEPS.length - 1);
 }
 
 // Maps known verification modes to canonical copy and formats unknown non-empty
