@@ -7,7 +7,7 @@ Old endpoints remain untouched until Phase 4 cutover.
 
 import structlog
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Q
 from django.db.models.functions import Collate, Lower
 from django.utils import timezone
