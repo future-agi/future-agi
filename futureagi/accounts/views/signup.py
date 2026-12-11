@@ -104,7 +104,7 @@ from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
-from tfc.utils.client_ip import get_auth_peer, get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_auth_peer, get_client_ip
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
@@ -486,30 +486,14 @@ def user_signup(request):
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
-                ip=(
-                    get_client_ip(request)[0]
-                    if trusted_proxies_configured()
-                    else request.META.get(
-                        "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
-                    )
-                ),
+                ip=get_client_ip(request)[0],
                 email=email,
                 old_email=bool(request.data.get("old_email")),
             )
 
-        is_local = os.getenv("ENV_TYPE") == "local"
-
-        if is_local or is_oss():
-            logger.debug(
-                "recaptcha verification skipped",
-                reason="local environment" if is_local else "oss deployment",
-            )
-        elif not verify_recaptcha(recaptcha_token, action="signup"):
-            # Client outcome; outages are logged by verify_recaptcha.
+        if not verify_recaptcha(recaptcha_token, action="signup"):
             logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
-        else:
-            logger.info("recaptcha verification passed")
 
         # Check if a user with the provided email already exists
         if User.objects.filter(email=email).exists():
@@ -533,9 +517,8 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
-        # Cap the accounts one client IP or one email domain can create, under
-        # the same condition as reCAPTCHA: an OSS or local install serves its
-        # own users, often from one address, so it is never capped.
+        # Local and OSS installs often serve their users from one address.
+        is_local = os.getenv("ENV_TYPE") == "local"
         reserved_slots = []
         if not (is_local or is_oss()):
             refused, reserved_slots = _reserve_signup_slots(request, email)
@@ -671,16 +654,11 @@ def user_logout(request):
 @permission_classes([AllowAny])
 def activate_account(request, uidb64, token):
     # Rate-limit by IP: 10 requests per minute. Skipped in OSS mode where all
-    # traffic shares a single IP (localhost / Docker gateway).
+    # traffic shares a single IP (localhost / Docker gateway). The address is
+    # the connection's, or the client's behind a proxy listed in
+    # AUTH_TRUSTED_PROXY_CIDRS.
     if not is_oss():
-        if trusted_proxies_configured():
-            ip = get_client_ip(request)[0]
-        else:
-            ip = request.META.get(
-                "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")
-            )
-            if ip:
-                ip = ip.split(",")[0].strip()
+        ip = get_client_ip(request)[0]
         rate_key = f"activate_account_rate:{ip}"
         attempts = cache.get(rate_key, 0)
         if attempts >= 10:
@@ -1085,25 +1063,6 @@ def reset_password_confirm(request, uidb64, token):
         return _gm.internal_server_error_response("An unexpected error occurred.")
 
 
-def _activate_memberships(user):
-    """Activate org & workspace memberships for *user* (fallback when invite is
-    missing or expired)."""
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
-
-    OrganizationMembership.all_objects.filter(
-        user=user,
-        organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
-
-    WorkspaceMembership.no_workspace_objects.filter(
-        user=user,
-        workspace__organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
-
-
 @swagger_auto_schema(
     method="get",
     responses={
@@ -1227,30 +1186,31 @@ def accept_invitation_mail(request, uidb64, token):
             if user.is_deactivated or not link_still_valid:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
+            # Only a pending invite inside its validity window is accepted. An
+            # expired, used or otherwise invalid one activates and creates no
+            # membership and issues no tokens: it gets the invalid link answer.
+            invite = OrganizationInvite.objects.filter(
+                target_email__iexact=user.email,
+                organization=org,
+                status=InviteStatus.PENDING,
+            ).first()
+            if invite is None or invite.is_expired:
+                return _gm.bad_request("Invitation link is invalid or has expired.")
+
             user.password = make_password(new_password)
             user.is_active = True
             user.save()  # this consumes the token
 
             # Accept the invite — activates OrganizationMembership and
             # WorkspaceMembership records created during dual-write.
-            invite = OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=org,
-                status=InviteStatus.PENDING,
-            ).first()
-            if invite:
-                try:
-                    invite.accept(user)
-                except ValueError:
-                    # accept() re-reads the invite under its lock. Only one
-                    # still pending has expired; a cancel or another accept
-                    # committed meanwhile keeps its status and grants nothing.
-                    if invite.status == InviteStatus.PENDING:
-                        invite.status = InviteStatus.EXPIRED
-                        invite.save(update_fields=["status"])
-                        _activate_memberships(user)
-            else:
-                _activate_memberships(user)
+            try:
+                invite.accept(user)
+            except ValueError:
+                # accept() re-reads the invite under its lock. One that expired
+                # or left Pending since the read above grants nothing, and the
+                # password and activation written above are rolled back.
+                transaction.set_rollback(True)
+                return _gm.bad_request("Invitation link is invalid or has expired.")
 
             user.update_config(
                 selected_organization_id=str(org.id),

@@ -599,13 +599,14 @@ class TestLegacySqlFilterBuilderParameters:
         assert _QUOTED_VALUE not in sql
         _assert_values_are_bound(sql, params)
 
-    def test_system_numeric_value_is_bound_as_text_like_before(self):
+    def test_system_numeric_value_is_bound_as_converted_number(self):
         sql, params = _system_sql(
             _system_filter("avg_latency", "number", "greater_than", 100)
         )
 
         assert sql == f"{_BASE_SQL} AND os.latency_ms > %s"
-        assert params == ["100"]
+        assert params == [100]
+        assert type(params[0]) is int
 
     @pytest.mark.parametrize(
         "filter_op,sql_operator",

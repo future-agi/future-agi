@@ -1,5 +1,6 @@
 import { request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
+import { ApiClient } from '../../lib/api-client';
 import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
@@ -69,7 +70,9 @@ test('ERR-E2E-002: every issue trigger sends only after its selected transition'
 
   // API seeding uses SlackInstallSerializer's empty body; the browser flow
   // under test here is the When/If/Then builder, not the OAuth consent page.
-  const install = await actor.api.post<Install>(SLACK_INSTALL_PATH, {});
+  // The callback must present the cookie the install sets, so both legs use req's jar.
+  const installer = new ApiClient(req, E2E.apiUrl).withAuth(actor.tokens, actor.organizationId, actor.workspaceId);
+  const install = await installer.post<Install>(SLACK_INSTALL_PATH, {});
   const callback = await req.get(install.result.authorization_url);
   expect(callback.ok()).toBeTruthy();
 
