@@ -73,6 +73,34 @@ describe("RunCostSection", () => {
     expect(screen.queryByTestId("run-cost-covers")).toBeNull();
   });
 
+  it("shows the total calls next to the estimate", () => {
+    render(
+      <RunCostSection
+        cost={ESTIMATE_COST}
+        value="5000"
+        onChange={vi.fn()}
+        totalCalls={2000}
+      />,
+    );
+
+    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent(
+      "2,000",
+    );
+  });
+
+  it("leaves the total out when the calls are unknown", () => {
+    render(
+      <RunCostSection
+        cost={ESTIMATE_COST}
+        value="5000"
+        onChange={vi.fn()}
+        totalCalls={null}
+      />,
+    );
+
+    expect(screen.queryByTestId("run-cost-total-calls")).toBeNull();
+  });
+
   it("shows honest unavailable reason for no_history and allows starting without a limit", () => {
     const cost: HarnessRunCostEstimateApi = {
       available: false,

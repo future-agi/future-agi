@@ -193,6 +193,7 @@ class BudgetAndInventoryTests(unittest.TestCase):
         unit=workflow.split('\n  unit:\n',1)[1].split('\n  compose:\n',1)[0]
         self.assertIn('uses: ./.github/actions/setup-helm-tools',unit)
         self.assertIn('fetch-depth: 0',unit,'historical data regressions need the release tags')
+        self.assertIn('filter: blob:none',unit)
         self.assertIn('persist-credentials: false',unit)
         self.assertIn('FUTURE_AGI_UPDATE_TEST_COSIGN=%s',unit)
         self.assertLess(unit.index('FUTURE_AGI_UPDATE_TEST_COSIGN=%s'),unit.index('python -m unittest discover'))

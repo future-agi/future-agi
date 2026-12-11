@@ -28,7 +28,11 @@ from litellm import completion
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
-from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    is_blank,
+    require_choice,
+)
 from agentic_eval.core.llm.provider_keys import (
     optional_provider_key,
     required_provider_key,
@@ -900,7 +904,7 @@ class LLM:
                             except Exception as e:
                                 logger.exception(f"An error occurred: {str(e)}")
                                 raise e
-                        empty_verdict = self.is_judge and not response_content
+                        empty_verdict = self.is_judge and is_blank(response_content)
                         status = "error" if empty_verdict else "completed"
                         message["streaming_status"] = status
                         message["chunk"] = response_content
@@ -1311,7 +1315,7 @@ class LLM:
                             finally:
                                 i += 1
 
-                        empty_verdict = self.is_judge and not response_content
+                        empty_verdict = self.is_judge and is_blank(response_content)
                         status = "error" if empty_verdict else "completed"
                         if type in ("improve_id", "improve_prompt"):
                             await ws_manager.send_improve_prompt_activity_message(
@@ -1424,7 +1428,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1459,7 +1464,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
@@ -1747,7 +1753,7 @@ class LLM:
             msg = choice0.get("message") or {}
             content = msg.get("content") or choice0.get("text") or ""
 
-            if not content:
+            if not content or (self.is_judge and is_blank(content)):
                 logger.warning(
                     "protect_response_empty_content",
                     metric=metric,
@@ -1831,7 +1837,9 @@ class LLM:
         if response.status_code == 200:
             result = response.json()
             choices = result.get("choices")
-            if self.is_judge and (not choices or not (choices[0] or {}).get("text")):
+            if self.is_judge and (
+                not choices or is_blank((choices[0] or {}).get("text"))
+            ):
                 raise EmptyCompletionError()
             text = result.get("choices", [{}])[0].get("text", "")
             return text if text is not None else ""
@@ -1906,7 +1914,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1941,7 +1950,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")

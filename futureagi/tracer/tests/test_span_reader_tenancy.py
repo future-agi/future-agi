@@ -699,13 +699,19 @@ def test_org_wide_dataset_child_tree_reads_in_the_orgs_projects(
         assert call["project_id"] is None
         assert set(call["project_ids"]) == expected
         assert str(foreign.id) not in call["project_ids"]
+    # The child trees are read for the organization they are copied into.
+    assert tree_call["owner_org_id"] == str(organization.id)
 
     dataset_tasks._serialize_span_trees_batch(["span-1"], project_id=str(project.id))
     assert reader.trace_map_calls[-1] == {
         "project_id": str(project.id),
         "project_ids": None,
     }
-    assert reader.tree_calls[-1] == {"project_id": str(project.id), "project_ids": None}
+    assert reader.tree_calls[-1] == {
+        "project_id": str(project.id),
+        "project_ids": None,
+        "owner_org_id": None,
+    }
 
 
 def test_span_to_trace_map_binds_the_project_scope():

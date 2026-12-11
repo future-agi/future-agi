@@ -25,6 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
+from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.models import CallExecution, TestExecution
 from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors.call_detail import (
@@ -43,7 +44,7 @@ from simulate.selectors.debug_failures import connected_call_count
 from simulate.selectors.failing_case_evidence import enrich_reliability_rows
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.run_cost import run_cost_summary
-from simulate.selectors.run_resume import ResumeState, resume_state
+from simulate.selectors.run_resume import ResumeState, resume_state, status_reasons
 from simulate.selectors.runs import run_agent_version, user_executions
 from simulate.serializers.call_detail_v3 import (
     CallCallActorSerializer,
@@ -371,6 +372,7 @@ class RunFixRunSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     # The engine's name for the run ("baseline", "c2-target").
     label = serializers.CharField(allow_blank=True)
+    source_execution_id = serializers.UUIDField(allow_null=True, required=False)
 
 
 class RunResumeEntrySerializer(serializers.Serializer):
@@ -411,7 +413,7 @@ class RunExecutionSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
-    ordinal = serializers.IntegerField()
+    ordinal = serializers.IntegerField(allow_null=True)
     agent_version = serializers.CharField(allow_null=True)
     environment_version = RunVersionLabelSerializer(allow_null=True, required=False)
     suite_version = RunVersionLabelSerializer(allow_null=True, required=False)
@@ -455,6 +457,13 @@ class RunExecutionSerializer(serializers.Serializer):
         required=False,
         help_text="The run's Stop and how far it got confirmed; null for a run never"
         " stopped.",
+    )
+    status_reason = serializers.ChoiceField(
+        choices=RUN_STATUS_REASON_CHOICES,
+        allow_null=True,
+        required=False,
+        help_text="Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, "
+        "could_not_start); null for live, completed, or unclassified runs.",
     )
     selected_scenario_keys = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
@@ -1082,6 +1091,7 @@ def _execution_for_request(request, execution_id) -> TestExecution:
             "agent_version",
             "run_test__agent_version",
             "hosted_harness_job",
+            "hosted_harness_job__fix_run__source_run",
         ),
         run_test_workspace_filter(request, "run_test"),
         id=execution_id,
@@ -1118,19 +1128,35 @@ def _execution_payload(
             run_version_labels([execution.id], readiness=True).get(str(execution.id))
             or {}
         )
-    if ordinal is None:
+    # A check run is not counted among the user's runs, so it has no run number and names its fix instead.
+    job = getattr(execution, "hosted_harness_job", None)
+    check_job = job if job is not None and job.fix_run_id else None
+    if check_job is not None:
+        ordinal = None
+    elif ordinal is None:
         ordinal = (
             user_executions()
             .filter(run_test=execution.run_test, created_at__lte=execution.created_at)
             .count()
         )
-    # A check run is not counted among the user's runs, so it names its fix instead.
-    job = getattr(execution, "hosted_harness_job", None)
-    fix_run = (
-        {"id": str(job.fix_run_id), "label": job.fix_label}
-        if job is not None and job.fix_run_id
-        else None
-    )
+    fix_run: dict[str, Any] | None = None
+    if check_job is not None:
+        source_run = (
+            check_job.fix_run.source_run
+            if check_job.fix_run is not None
+            and check_job.fix_run.source_run_id is not None
+            else None
+        )
+        source_execution_id = (
+            str(source_run.test_execution_id)
+            if source_run is not None and source_run.test_execution_id is not None
+            else None
+        )
+        fix_run = {
+            "id": str(check_job.fix_run_id),
+            "label": check_job.fix_label,
+            "source_execution_id": source_execution_id,
+        }
     return {
         "id": str(execution.id),
         "run_test_id": str(execution.run_test_id),
@@ -1174,6 +1200,7 @@ def _execution_payload(
         "fix_run": fix_run,
         "must_pass_failed": must_pass_failures(execution),
         "stop": stop_summary(job) if job is not None else None,
+        "status_reason": status_reasons([execution])[execution.id],
         # Said when the run replayed a build without its environment's actors.
         "build_notice": (
             ((job.payload or {}).get("metadata") or {}).get("assembly") or {}
@@ -1324,7 +1351,7 @@ class RunCallsV3View(APIView):
             version = execution.completed_at or execution.updated_at
             # A deleted call moves the run's total and nothing else in this key.
             facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v5:{execution.id}:{version.timestamp()}"
+                f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}"
                 f":{calls_page['execution_summary']['total']}"
             )
         facets = run_call_facets(
@@ -1409,6 +1436,12 @@ class RunCallsV3View(APIView):
         return Response(response)
 
 
+def _visual_evidence_for_call(call: CallExecution) -> dict[str, Any] | None:
+    from simulate.services.browser_surface import build_visual_evidence
+
+    return build_visual_evidence(call)
+
+
 def build_call_execution_detail(
     call: CallExecution, request=None, workspace=None, *, every_url: bool = False
 ) -> dict[str, Any]:
@@ -1483,6 +1516,7 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "visual_evidence": _visual_evidence_for_call(call),
         }
     )
     if every_url or not _call_detail_recordings_kept(call, recordings_memo):
@@ -1555,6 +1589,8 @@ class CallExecutionV3DetailView(APIView):
             call_execution_id,
             CallExecution.objects.select_related(
                 "scenario",
+                "hosted_harness_execution__source_scenario",
+                "hosted_registration",
                 "test_execution__run_test",
                 "test_execution__agent_definition",
                 "test_execution__simulator_agent",
