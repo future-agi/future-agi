@@ -782,15 +782,6 @@ export const endpoints = {
       }),
   },
   develop: {
-    datasetAccess: (datasetId) =>
-      apiPath("/model-hub/datasets/{dataset_id}/access/", {
-        dataset_id: datasetId,
-      }),
-    workspaceSharingPolicy: (workspaceId) =>
-      apiPath("/model-hub/workspaces/{workspace_id}/sharing-policy/", {
-        workspace_id: workspaceId,
-      }),
-    auditLog: apiPath("/model-hub/audit/"),
     modelList: apiPath("/model-hub/api/models_list/"),
     modelParams: apiPath("/model-hub/api/model_parameters/"),
     getDatasets: () => apiPath("/model-hub/develops/get-datasets/"),

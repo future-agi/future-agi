@@ -25,23 +25,25 @@ export const auditKey = (params) => ["audit", params];
 /**
  * GET /model-hub/datasets/{id}/access/
  */
-export const useDatasetAccessQuery = (datasetId, options = {}) =>
-  useQuery({
+export const useDatasetAccessQuery = (datasetId, options = {}) => {
+  const url = datasetId ? endpoints.develop?.datasetAccess?.(datasetId) : null;
+  return useQuery({
     queryKey: datasetAccessKey(datasetId),
-    queryFn: () => axios.get(endpoints.develop.datasetAccess(datasetId)),
+    queryFn: () => axios.get(url),
     select: (res) => res.data,
     staleTime: 15_000,
     meta: { errorHandled: true },
     ...options,
-    enabled: options.enabled ?? Boolean(datasetId),
+    enabled: Boolean(url) && (options.enabled ?? Boolean(datasetId)),
   });
+};
 
 /** PUT {workspace_level?, grants?, dismiss_requests?} -> the access view. */
 export const useUpdateDatasetAccess = (datasetId) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body) =>
-      axios.put(endpoints.develop.datasetAccess(datasetId), body),
+      axios.put(endpoints.develop?.datasetAccess?.(datasetId), body),
     meta: { errorHandled: true },
     onSuccess: (res) => {
       qc.setQueryData(datasetAccessKey(datasetId), res);
@@ -55,7 +57,9 @@ export const useRequestDatasetAccess = (datasetId) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (perm) =>
-      axios.post(endpoints.develop.datasetAccess(datasetId), { request: perm }),
+      axios.post(endpoints.develop?.datasetAccess?.(datasetId), {
+        request: perm,
+      }),
     meta: { errorHandled: true },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: datasetAccessKey(datasetId) });
@@ -64,35 +68,40 @@ export const useRequestDatasetAccess = (datasetId) => {
   });
 };
 
-/** GET /model-hub/audit/?scope=&action=&actor=&since=&until=&cursor=&page_size= */
-export const useAuditQuery = (params, options = {}) =>
-  useQuery({
+/** GET audit log with scope/action/actor/period filters. */
+export const useAuditQuery = (params, options = {}) => {
+  const url = endpoints.develop?.auditLog;
+  return useQuery({
     queryKey: auditKey(params),
-    queryFn: () => axios.get(endpoints.develop.auditLog, { params }),
+    queryFn: () => axios.get(url, { params }),
     select: (res) => res.data,
-    enabled: Boolean(params?.scope),
+    enabled: Boolean(url && params?.scope),
     meta: { errorHandled: true },
     ...options,
   });
+};
 
-/** GET /model-hub/workspaces/{id}/sharing-policy/ */
-export const useSharingPolicyQuery = (workspaceId, options = {}) =>
-  useQuery({
+/** GET workspace sharing policy. */
+export const useSharingPolicyQuery = (workspaceId, options = {}) => {
+  const url = workspaceId
+    ? endpoints.develop?.workspaceSharingPolicy?.(workspaceId)
+    : null;
+  return useQuery({
     queryKey: sharingPolicyKey(workspaceId),
-    queryFn: () =>
-      axios.get(endpoints.develop.workspaceSharingPolicy(workspaceId)),
+    queryFn: () => axios.get(url),
     select: (res) => res.data,
-    enabled: Boolean(workspaceId),
+    enabled: Boolean(url),
     meta: { errorHandled: true },
     ...options,
   });
+};
 
 /** PUT {public_links?, max_days?} -> the policy. */
 export const useUpdateSharingPolicy = (workspaceId) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body) =>
-      axios.put(endpoints.develop.workspaceSharingPolicy(workspaceId), body),
+      axios.put(endpoints.develop?.workspaceSharingPolicy?.(workspaceId), body),
     meta: { errorHandled: true },
     onSuccess: (res) => {
       qc.setQueryData(sharingPolicyKey(workspaceId), res);
@@ -104,22 +113,26 @@ export const useUpdateSharingPolicy = (workspaceId) => {
 };
 
 /** The audit read page by page (the server's `next_cursor`). */
-export const useAuditInfinite = (params, options = {}) =>
-  useInfiniteQuery({
+export const useAuditInfinite = (params, options = {}) => {
+  const url = endpoints.develop?.auditLog;
+  return useInfiniteQuery({
     queryKey: [...auditKey(params), "pages"],
     queryFn: ({ pageParam }) =>
-      axios.get(endpoints.develop.auditLog, {
+      axios.get(url, {
         params: { ...params, ...(pageParam ? { cursor: pageParam } : {}) },
       }),
     initialPageParam: null,
     getNextPageParam: (last) => last?.data?.next_cursor ?? undefined,
-    enabled: Boolean(params?.scope),
+    enabled: Boolean(url && params?.scope),
     meta: { errorHandled: true },
     ...options,
   });
+};
 
 /** Export every matching entry, or reject without saving a partial file. */
 export async function fetchAllAudit(params, { maxPages = Infinity } = {}) {
+  const url = endpoints.develop?.auditLog;
+  if (!url) throw new Error("Audit log endpoint is not configured.");
   const out = [];
   const cursors = new Set();
   const filters = { ...params };
@@ -128,7 +141,7 @@ export async function fetchAllAudit(params, { maxPages = Infinity } = {}) {
   let total;
   for (let i = 0; i < maxPages; i += 1) {
     // eslint-disable-next-line no-await-in-loop
-    const res = await axios.get(endpoints.develop.auditLog, {
+    const res = await axios.get(url, {
       params: { ...filters, page_size: 100, ...(cursor ? { cursor } : {}) },
     });
     const data = res?.data;
