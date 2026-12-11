@@ -1,8 +1,9 @@
-"""Granular node writes re-authorize under lock and enforce port-reference scope."""
+"""Granular graph-version writes lock owner scope and enforce port-reference scope."""
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, sleep
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -19,10 +20,13 @@ from agent_playground.models.choices import (
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
+from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
+from agent_playground.services import node_crud
 from agent_playground.services.node_crud import create_node, update_node
 from agent_playground.utils.reference_locks import lock_reference_graphs
 from agent_playground.utils.version_content import create_port
+from tfc.utils.error_codes import get_error_message
 
 
 def _node_create_url(graph, version):
@@ -36,6 +40,27 @@ def _node_detail_url(graph, version, node_id):
     return reverse(
         "graph-version-node-detail",
         kwargs={"pk": graph.id, "version_id": version.id, "node_id": node_id},
+    )
+
+
+def _nc_create_url(graph, version):
+    return reverse(
+        "graph-version-nc-create",
+        kwargs={"pk": graph.id, "version_id": version.id},
+    )
+
+
+def _nc_delete_url(graph, version, nc_id):
+    return reverse(
+        "graph-version-nc-delete",
+        kwargs={"pk": graph.id, "version_id": version.id, "nc_id": nc_id},
+    )
+
+
+def _port_update_url(graph, version, port_id):
+    return reverse(
+        "graph-version-port-update",
+        kwargs={"pk": graph.id, "version_id": version.id, "port_id": port_id},
     )
 
 
@@ -258,58 +283,537 @@ def test_granular_node_delete_reauthorizes_after_workspace_move(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("route", ["node-create", "node-patch"])
-def test_granular_node_reference_rejects_target_moved_to_other_workspace_under_lock(
+@pytest.mark.parametrize("route", ["nc-create", "nc-delete", "port-update"])
+def test_connect_and_port_routes_reauthorize_after_workspace_move(
     authenticated_client,
     graph,
     graph_version,
-    referenced_graph,
-    active_referenced_graph_version,
+    node,
+    second_node,
+    input_port,
     separate_workspace,
     route,
 ):
-    existing_node = None
-    if route == "node-patch":
-        existing_node = Node.no_workspace_objects.create(
+    existing_nc = None
+    if route == "nc-delete":
+        existing_nc = NodeConnection.no_workspace_objects.create(
             graph_version=graph_version,
-            type=NodeType.SUBGRAPH,
-            name="Target Move Patch Node",
-            config={},
+            source_node=node,
+            target_node=second_node,
         )
+    new_nc_id = str(uuid.uuid4())
 
-    def move_target_workspace():
+    def move_owner_workspace():
         locked = (
             Graph.no_workspace_objects.using("default")
             .select_for_update()
-            .get(pk=referenced_graph.pk)
+            .get(pk=graph.pk)
         )
         locked.workspace = separate_workspace
         locked.save(update_fields=["workspace"])
+
+    def send_write():
+        if route == "nc-create":
+            return authenticated_client.post(
+                _nc_create_url(graph, graph_version),
+                {
+                    "id": new_nc_id,
+                    "source_node_id": str(node.id),
+                    "target_node_id": str(second_node.id),
+                },
+                format="json",
+            )
+        if route == "nc-delete":
+            assert existing_nc is not None
+            return authenticated_client.delete(
+                _nc_delete_url(graph, graph_version, existing_nc.id)
+            )
+        return authenticated_client.patch(
+            _port_update_url(graph, graph_version, input_port.id),
+            {"display_name": "renamed_after_move"},
+            format="json",
+        )
+
+    _, response = _race_writes(move_owner_workspace, send_write)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    if route == "nc-create":
+        ncs = NodeConnection.all_objects.using("default")
+        assert not ncs.filter(pk=new_nc_id).exists()
+    elif route == "nc-delete":
+        assert existing_nc is not None
+        existing_nc.refresh_from_db(using="default")
+        assert not existing_nc.deleted
+    else:
+        input_port.refresh_from_db(using="default")
+        assert input_port.display_name == "input1"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "route",
+    [
+        "node-create",
+        "node-patch",
+        "node-delete",
+        "nc-create",
+        "nc-delete",
+        "port-update",
+    ],
+)
+def test_granular_writes_reject_version_turned_non_draft_under_version_lock(
+    authenticated_client,
+    graph,
+    graph_version,
+    node_template,
+    node,
+    second_node,
+    input_port,
+    route,
+):
+    existing_nc = None
+    if route == "nc-delete":
+        existing_nc = NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version,
+            source_node=node,
+            target_node=second_node,
+        )
+    new_node_id = str(uuid.uuid4())
+    new_nc_id = str(uuid.uuid4())
+
+    def promote_version_under_version_lock():
+        versions = GraphVersion.no_workspace_objects.using("default")
+        versions.select_for_update().get(pk=graph_version.pk)
+        versions.filter(pk=graph_version.pk).update(status=GraphVersionStatus.ACTIVE)
 
     def send_write():
         if route == "node-create":
             return authenticated_client.post(
                 _node_create_url(graph, graph_version),
                 {
-                    "id": str(uuid.uuid4()),
-                    "type": NodeType.SUBGRAPH,
-                    "name": "Target Moved Subgraph",
-                    "ref_graph_version_id": str(active_referenced_graph_version.id),
+                    "id": new_node_id,
+                    "type": NodeType.ATOMIC,
+                    "name": "Late Draft Node",
+                    "node_template_id": str(node_template.id),
                 },
                 format="json",
             )
-        assert existing_node is not None
+        if route == "node-patch":
+            return authenticated_client.patch(
+                _node_detail_url(graph, graph_version, node.pk),
+                {"name": "Late Draft Rename"},
+                format="json",
+            )
+        if route == "node-delete":
+            return authenticated_client.delete(
+                _node_detail_url(graph, graph_version, node.pk)
+            )
+        if route == "nc-create":
+            return authenticated_client.post(
+                _nc_create_url(graph, graph_version),
+                {
+                    "id": new_nc_id,
+                    "source_node_id": str(node.id),
+                    "target_node_id": str(second_node.id),
+                },
+                format="json",
+            )
+        if route == "nc-delete":
+            assert existing_nc is not None
+            return authenticated_client.delete(
+                _nc_delete_url(graph, graph_version, existing_nc.id)
+            )
         return authenticated_client.patch(
-            _node_detail_url(graph, graph_version, existing_node.pk),
-            {"ref_graph_version_id": str(active_referenced_graph_version.id)},
+            _port_update_url(graph, graph_version, input_port.id),
+            {"display_name": "late_draft_port"},
             format="json",
         )
 
-    _, response = _race_writes(move_target_workspace, send_write)
+    _, response = _race_writes(promote_version_under_version_lock, send_write)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    nodes = Node.no_workspace_objects.using("default")
-    assert not nodes.filter(ref_graph_version=active_referenced_graph_version).exists()
+    body = response.content.decode()
+    assert get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE") in body
+    assert "['" not in body
+    if route == "node-create":
+        assert not Node.all_objects.using("default").filter(pk=new_node_id).exists()
+    elif route == "node-patch":
+        node.refresh_from_db(using="default")
+        assert node.name == "Test Node"
+    elif route == "node-delete":
+        node.refresh_from_db(using="default")
+        assert not node.deleted
+    elif route == "nc-create":
+        ncs = NodeConnection.all_objects.using("default")
+        assert not ncs.filter(pk=new_nc_id).exists()
+    elif route == "nc-delete":
+        assert existing_nc is not None
+        existing_nc.refresh_from_db(using="default")
+        assert not existing_nc.deleted
+    else:
+        input_port.refresh_from_db(using="default")
+        assert input_port.display_name == "input1"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "route", ["node-create", "node-patch", "nc-create", "port-update"]
+)
+def test_granular_writes_land_when_concurrent_owner_update_keeps_scope(
+    authenticated_client,
+    graph,
+    graph_version,
+    node_template,
+    node,
+    second_node,
+    input_port,
+    route,
+):
+    new_node_id = str(uuid.uuid4())
+    new_nc_id = str(uuid.uuid4())
+
+    def rename_owner_in_same_scope():
+        locked = (
+            Graph.no_workspace_objects.using("default")
+            .select_for_update()
+            .get(pk=graph.pk)
+        )
+        locked.name = "Renamed Same Scope Graph"
+        locked.save(update_fields=["name"])
+
+    def send_write():
+        if route == "node-create":
+            return authenticated_client.post(
+                _node_create_url(graph, graph_version),
+                {
+                    "id": new_node_id,
+                    "type": NodeType.ATOMIC,
+                    "name": "Allowed Concurrent Node",
+                    "node_template_id": str(node_template.id),
+                },
+                format="json",
+            )
+        if route == "node-patch":
+            return authenticated_client.patch(
+                _node_detail_url(graph, graph_version, node.pk),
+                {"name": "Allowed Concurrent Rename"},
+                format="json",
+            )
+        if route == "nc-create":
+            return authenticated_client.post(
+                _nc_create_url(graph, graph_version),
+                {
+                    "id": new_nc_id,
+                    "source_node_id": str(node.id),
+                    "target_node_id": str(second_node.id),
+                },
+                format="json",
+            )
+        return authenticated_client.patch(
+            _port_update_url(graph, graph_version, input_port.id),
+            {"display_name": "allowed_concurrent_port"},
+            format="json",
+        )
+
+    _, response = _race_writes(rename_owner_in_same_scope, send_write)
+
+    graph.refresh_from_db(using="default")
+    assert graph.name == "Renamed Same Scope Graph"
+    if route == "node-create":
+        assert response.status_code == status.HTTP_201_CREATED
+        nodes = Node.no_workspace_objects.using("default")
+        assert nodes.filter(pk=new_node_id).exists()
+    elif route == "node-patch":
+        assert response.status_code == status.HTTP_200_OK
+        node.refresh_from_db(using="default")
+        assert node.name == "Allowed Concurrent Rename"
+    elif route == "nc-create":
+        assert response.status_code == status.HTTP_201_CREATED
+        ncs = NodeConnection.no_workspace_objects.using("default")
+        assert ncs.filter(pk=new_nc_id).exists()
+    else:
+        assert response.status_code == status.HTTP_200_OK
+        input_port.refresh_from_db(using="default")
+        assert input_port.display_name == "allowed_concurrent_port"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["node-create", "node-patch"])
+def test_owner_version_deleted_under_race_maps_to_404(
+    authenticated_client,
+    graph,
+    graph_version,
+    node_template,
+    node,
+    route,
+):
+    new_node_id = str(uuid.uuid4())
+
+    def soft_delete_version():
+        versions = GraphVersion.no_workspace_objects.using("default")
+        versions.select_for_update().get(pk=graph_version.pk)
+        versions.filter(pk=graph_version.pk).update(deleted=True)
+
+    def send_write():
+        if route == "node-create":
+            return authenticated_client.post(
+                _node_create_url(graph, graph_version),
+                {
+                    "id": new_node_id,
+                    "type": NodeType.ATOMIC,
+                    "name": "Node On Deleted Version",
+                    "node_template_id": str(node_template.id),
+                },
+                format="json",
+            )
+        return authenticated_client.patch(
+            _node_detail_url(graph, graph_version, node.pk),
+            {"name": "Patch On Deleted Version"},
+            format="json",
+        )
+
+    _, response = _race_writes(soft_delete_version, send_write)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert get_error_message("VERSION_NOT_FOUND") in response.content.decode()
+    if route == "node-create":
+        assert not Node.all_objects.using("default").filter(pk=new_node_id).exists()
+    else:
+        node.refresh_from_db(using="default")
+        assert node.name == "Test Node"
+
+
+@pytest.mark.unit
+def test_create_version_maps_node_save_version_does_not_exist_to_404(
+    authenticated_client,
+    graph,
+    active_referenced_graph_version,
+):
+    before_versions = set(
+        GraphVersion.all_objects.filter(graph=graph).values_list("id", flat=True)
+    )
+    payload = {
+        "nodes": [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.SUBGRAPH,
+                "name": "Race Node",
+                "ref_graph_version_id": str(active_referenced_graph_version.id),
+            }
+        ]
+    }
+    with patch.object(Node, "save", side_effect=GraphVersion.DoesNotExist):
+        response = authenticated_client.post(
+            reverse("graph-versions", kwargs={"pk": graph.pk}),
+            payload,
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert get_error_message("VERSION_NOT_FOUND") in response.content.decode()
+    after_versions = set(
+        GraphVersion.all_objects.filter(graph=graph).values_list("id", flat=True)
+    )
+    assert after_versions == before_versions
+
+
+@pytest.mark.django_db(transaction=True)
+def test_granular_node_patch_relocks_in_pk_order_when_ref_changes_while_waiting(
+    authenticated_client,
+    graph,
+    graph_version,
+    active_referenced_graph_version,
+):
+    target_node = Node(
+        graph_version=graph_version,
+        type=NodeType.SUBGRAPH,
+        name="Unreferenced Subgraph",
+        config={},
+    )
+    target_node.save(skip_validation=True)
+
+    recorded_existing_refs: list[object] = []
+    real_lock_owner = node_crud.lock_owner_for_granular_write
+
+    def spy_lock_owner(*args, **kwargs):
+        recorded_existing_refs.append(kwargs.get("existing_ref_graph_version_id"))
+        return real_lock_owner(*args, **kwargs)
+
+    def attach_ref_while_holding_graph_lock():
+        graphs = Graph.no_workspace_objects.using("default")
+        graphs.select_for_update().get(pk=graph.pk)
+        nodes = Node.no_workspace_objects.using("default")
+        nodes.filter(pk=target_node.pk).update(
+            ref_graph_version_id=active_referenced_graph_version.pk
+        )
+
+    def send_patch():
+        return authenticated_client.patch(
+            _node_detail_url(graph, graph_version, target_node.pk),
+            {"name": "Renamed During Ref Attach"},
+            format="json",
+        )
+
+    with patch.object(
+        node_crud, "lock_owner_for_granular_write", side_effect=spy_lock_owner
+    ):
+        _, response = _race_writes(attach_ref_while_holding_graph_lock, send_patch)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert recorded_existing_refs == [None, active_referenced_graph_version.pk]
+    target_node.refresh_from_db(using="default")
+    assert target_node.name == "Renamed During Ref Attach"
+    assert target_node.ref_graph_version_id == active_referenced_graph_version.pk
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "route",
+    [
+        "node-create",
+        "node-patch",
+        "node-delete",
+        "nc-create",
+        "nc-delete",
+        "port-update",
+    ],
+)
+def test_granular_writes_return_404_when_request_has_no_workspace(
+    api_client,
+    user,
+    organization,
+    graph,
+    graph_version,
+    node_template,
+    node,
+    second_node,
+    input_port,
+    route,
+):
+    existing_nc = None
+    if route == "nc-delete":
+        existing_nc = NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version,
+            source_node=node,
+            target_node=second_node,
+        )
+    api_client.force_authenticate(user=user)
+    api_client.set_organization(organization)
+
+    new_node_id = str(uuid.uuid4())
+    new_nc_id = str(uuid.uuid4())
+    if route == "node-create":
+        response = api_client.post(
+            _node_create_url(graph, graph_version),
+            {
+                "id": new_node_id,
+                "type": NodeType.ATOMIC,
+                "name": "No Workspace Node",
+                "node_template_id": str(node_template.id),
+            },
+            format="json",
+        )
+    elif route == "node-patch":
+        response = api_client.patch(
+            _node_detail_url(graph, graph_version, node.pk),
+            {"name": "No Workspace Rename"},
+            format="json",
+        )
+    elif route == "node-delete":
+        response = api_client.delete(_node_detail_url(graph, graph_version, node.pk))
+    elif route == "nc-create":
+        response = api_client.post(
+            _nc_create_url(graph, graph_version),
+            {
+                "id": new_nc_id,
+                "source_node_id": str(node.id),
+                "target_node_id": str(second_node.id),
+            },
+            format="json",
+        )
+    elif route == "nc-delete":
+        assert existing_nc is not None
+        response = api_client.delete(
+            _nc_delete_url(graph, graph_version, existing_nc.id)
+        )
+    else:
+        response = api_client.patch(
+            _port_update_url(graph, graph_version, input_port.id),
+            {"display_name": "no_workspace_port"},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    if route == "node-create":
+        assert not Node.all_objects.filter(pk=new_node_id).exists()
+    elif route == "node-patch":
+        node.refresh_from_db()
+        assert node.name == "Test Node"
+    elif route == "node-delete":
+        node.refresh_from_db()
+        assert not node.deleted
+    elif route == "nc-create":
+        assert not NodeConnection.all_objects.filter(pk=new_nc_id).exists()
+    elif route == "nc-delete":
+        assert existing_nc is not None
+        existing_nc.refresh_from_db()
+        assert not existing_nc.deleted
+    else:
+        input_port.refresh_from_db()
+        assert input_port.display_name == "input1"
+
+
+@pytest.mark.unit
+def test_granular_write_integrity_errors_return_fixed_messages(
+    authenticated_client,
+    graph,
+    graph_version,
+    node_template,
+    node,
+    second_node,
+    node_connection,
+):
+    dup_node_resp = authenticated_client.post(
+        _node_create_url(graph, graph_version),
+        {
+            "id": str(uuid.uuid4()),
+            "type": NodeType.ATOMIC,
+            "name": node.name,
+            "node_template_id": str(node_template.id),
+        },
+        format="json",
+    )
+    assert dup_node_resp.status_code == status.HTTP_400_BAD_REQUEST
+    dup_node_body = dup_node_resp.content.decode()
+    assert get_error_message("FAILED_TO_CREATE_NODE") in dup_node_body
+    assert "unique_node_name_per_graph_version" not in dup_node_body
+    assert "duplicate key" not in dup_node_body.lower()
+
+    dup_patch_resp = authenticated_client.patch(
+        _node_detail_url(graph, graph_version, second_node.pk),
+        {"name": node.name},
+        format="json",
+    )
+    assert dup_patch_resp.status_code == status.HTTP_400_BAD_REQUEST
+    dup_patch_body = dup_patch_resp.content.decode()
+    assert get_error_message("FAILED_TO_UPDATE_NODE") in dup_patch_body
+    assert "unique_node_name_per_graph_version" not in dup_patch_body
+    assert "duplicate key" not in dup_patch_body.lower()
+
+    dup_nc_resp = authenticated_client.post(
+        _nc_create_url(graph, graph_version),
+        {
+            "id": str(uuid.uuid4()),
+            "source_node_id": str(node_connection.source_node_id),
+            "target_node_id": str(node_connection.target_node_id),
+        },
+        format="json",
+    )
+    assert dup_nc_resp.status_code == status.HTTP_400_BAD_REQUEST
+    dup_nc_body = dup_nc_resp.content.decode()
+    assert get_error_message("FAILED_TO_CREATE_NODE_CONNECTION") in dup_nc_body
+    assert "unique_node_connection" not in dup_nc_body
+    assert "duplicate key" not in dup_nc_body.lower()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -437,107 +941,3 @@ def test_create_port_enforces_owner_scope_like_granular_writes(
         create_port(parent, _fe_port(other_port.id), skip_validation=True)
 
     assert not Port.all_objects.filter(ref_port=other_port).exists()
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("route", ["node-create", "node-patch"])
-def test_granular_node_port_reference_scope_rejects_sibling_workspace_port(
-    authenticated_client,
-    graph,
-    graph_version,
-    active_referenced_graph_version,
-    node_template,
-    organization,
-    user,
-    separate_workspace,
-    route,
-):
-    own_port = _make_port(active_referenced_graph_version, node_template, name="own")
-    sibling_graph = Graph.no_workspace_objects.create(
-        organization=organization,
-        workspace=separate_workspace,
-        name="Sibling Port Graph",
-        created_by=user,
-    )
-    sibling_version = GraphVersion.no_workspace_objects.create(
-        graph=sibling_graph,
-        version_number=1,
-        status=GraphVersionStatus.ACTIVE,
-    )
-    sibling_port = _make_port(sibling_version, node_template, name="sibling")
-
-    if route == "node-create":
-        bad_id = str(uuid.uuid4())
-        bad_resp = authenticated_client.post(
-            _node_create_url(graph, graph_version),
-            {
-                "id": bad_id,
-                "type": NodeType.SUBGRAPH,
-                "name": "Bad Port Ref",
-                "ref_graph_version_id": str(active_referenced_graph_version.id),
-                "ports": [_fe_port(sibling_port.id)],
-            },
-            format="json",
-        )
-        assert bad_resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert f"Referenced port '{sibling_port.id}' not found" in str(bad_resp.data)
-        assert not Node.all_objects.filter(pk=bad_id).exists()
-        assert not Port.all_objects.filter(ref_port=sibling_port).exists()
-
-        ok_id = str(uuid.uuid4())
-        ok_resp = authenticated_client.post(
-            _node_create_url(graph, graph_version),
-            {
-                "id": ok_id,
-                "type": NodeType.SUBGRAPH,
-                "name": "Good Port Ref",
-                "ref_graph_version_id": str(active_referenced_graph_version.id),
-                "ports": [_fe_port(own_port.id)],
-            },
-            format="json",
-        )
-        assert ok_resp.status_code == status.HTTP_201_CREATED
-        assert Port.no_workspace_objects.get(node_id=ok_id).ref_port_id == own_port.id
-    else:
-        target = Node.no_workspace_objects.create(
-            graph_version=graph_version,
-            type=NodeType.SUBGRAPH,
-            name="Patch Port Ref",
-            ref_graph_version=active_referenced_graph_version,
-            config={},
-        )
-        initial_port = Port.no_workspace_objects.create(
-            node=target,
-            key="custom",
-            display_name="initial",
-            direction=PortDirection.OUTPUT,
-            data_schema={"type": "string"},
-            ref_port=own_port,
-        )
-
-        bad_resp = authenticated_client.patch(
-            _node_detail_url(graph, graph_version, target.pk),
-            {"ports": [_fe_port(sibling_port.id)]},
-            format="json",
-        )
-        assert bad_resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert f"Referenced port '{sibling_port.id}' not found" in str(bad_resp.data)
-        assert not Port.all_objects.filter(ref_port=sibling_port).exists()
-        live_ports = list(
-            Port.no_workspace_objects.filter(
-                node=target, direction=PortDirection.OUTPUT
-            ).values_list("id", flat=True)
-        )
-        assert live_ports == [initial_port.id]
-
-        ok_resp = authenticated_client.patch(
-            _node_detail_url(graph, graph_version, target.pk),
-            {"ports": [_fe_port(own_port.id, display_name="updated")]},
-            format="json",
-        )
-        assert ok_resp.status_code == status.HTTP_200_OK
-        updated_port = Port.no_workspace_objects.get(
-            node=target, direction=PortDirection.OUTPUT
-        )
-        assert updated_port.display_name == "updated"
-        assert updated_port.ref_port_id == own_port.id

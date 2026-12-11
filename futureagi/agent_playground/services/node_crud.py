@@ -169,7 +169,12 @@ def _auto_create_edges_for_node(
                         )
 
 
-def _lock_owner_for_granular_write(
+class _RelockNeeded(Exception):
+    def __init__(self, ref_graph_version_id: UUID | None) -> None:
+        self.ref_graph_version_id = ref_graph_version_id
+
+
+def lock_owner_for_granular_write(
     version: GraphVersion,
     organization: Any,
     workspace: Any,
@@ -178,8 +183,8 @@ def _lock_owner_for_granular_write(
     existing_ref_graph_version_id: UUID | str | None = None,
     require_draft_version: bool = False,
 ) -> tuple[Graph, GraphVersion]:
-    """Lock the owning graph and any target reference graph in bulk-delete
-    order, then re-verify caller scope under the lock."""
+    """Lock the owning graph, any target reference graph, and the owner version
+    row in bulk-delete order, then re-verify caller scope and draft status."""
     organization_id = getattr(organization, "id", None)
     workspace_id = getattr(workspace, "id", None)
     owner_graph = Graph.no_workspace_objects.using("default").get(pk=version.graph_id)
@@ -209,6 +214,7 @@ def _lock_owner_for_granular_write(
     )
     locked_version = (
         GraphVersion.no_workspace_objects.using("default")
+        .select_for_update(of=("self",))
         .select_related("graph")
         .get(pk=version.pk, graph_id=owner_graph.pk)
     )
@@ -248,7 +254,7 @@ def create_node(
     )
 
     with transaction.atomic():
-        _, version = _lock_owner_for_granular_write(
+        _, version = lock_owner_for_granular_write(
             version,
             organization,
             workspace,
@@ -353,77 +359,98 @@ def update_node(
     """
     Partially update a node (name, position, prompt_template).
     """
-    if "ref_graph_version_id" in data:
+    changing_ref = "ref_graph_version_id" in data
+    if changing_ref:
         requested_ref_gv_id = data["ref_graph_version_id"] or None
         existing_ref_gv_id = None
     else:
         requested_ref_gv_id = None
         existing_ref_gv_id = node.ref_graph_version_id
 
-    with transaction.atomic():
-        _, locked_version = _lock_owner_for_granular_write(
-            node.graph_version,
-            organization,
-            workspace,
-            ref_graph_version_id=requested_ref_gv_id,
-            existing_ref_graph_version_id=existing_ref_gv_id,
-            require_draft_version=require_draft_version,
-        )
-        node = (
-            Node.no_workspace_objects.using("default")
-            .select_related("graph_version__graph")
-            .get(pk=node.pk, graph_version_id=locked_version.pk)
-        )
-
-        prompt_template_for_name_sync = None
-        if "name" in data:
-            ptn = (
-                PromptTemplateNode.no_workspace_objects.filter(node=node)
-                .select_related("prompt_template")
-                .first()
-            )
-            if ptn:
-                prompt_template_for_name_sync = _resolve_prompt_template(
-                    ptn.prompt_template_id, organization, workspace
+    for _ in range(3):
+        try:
+            with transaction.atomic():
+                _, locked_version = lock_owner_for_granular_write(
+                    node.graph_version,
+                    organization,
+                    workspace,
+                    ref_graph_version_id=requested_ref_gv_id,
+                    existing_ref_graph_version_id=existing_ref_gv_id,
+                    require_draft_version=require_draft_version,
                 )
-
-        if "name" in data:
-            node.name = data["name"]
-        if "position" in data:
-            node.position = data["position"]
-
-        # Handle ref_graph_version_id update (subgraph nodes)
-        if "ref_graph_version_id" in data:
-            if requested_ref_gv_id:
-                node.ref_graph_version = _resolve_ref_graph_version(
-                    requested_ref_gv_id, locked_version, organization, workspace
+                locked_node = (
+                    Node.no_workspace_objects.using("default")
+                    .select_related("graph_version__graph")
+                    .get(pk=node.pk, graph_version_id=locked_version.pk)
                 )
-            else:
-                node.ref_graph_version = None
+                # Keep bulk-delete pk lock order if another writer added or
+                # changed this node's reference while we waited for the lock.
+                if (
+                    not changing_ref
+                    and locked_node.ref_graph_version_id != existing_ref_gv_id
+                    and locked_node.ref_graph_version_id is not None
+                ):
+                    raise _RelockNeeded(locked_node.ref_graph_version_id)
+                node = locked_node
 
-        node.save(skip_validation=True)
+                prompt_template_for_name_sync = None
+                if "name" in data:
+                    ptn = (
+                        PromptTemplateNode.no_workspace_objects.filter(node=node)
+                        .select_related("prompt_template")
+                        .first()
+                    )
+                    if ptn:
+                        prompt_template_for_name_sync = _resolve_prompt_template(
+                            ptn.prompt_template_id, organization, workspace
+                        )
 
-        # Handle input_mappings update (subgraph nodes only)
-        if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
-            _update_subgraph_input_mappings(node, data["input_mappings"])
+                if "name" in data:
+                    node.name = data["name"]
+                if "position" in data:
+                    node.position = data["position"]
 
-        # Handle ports update (output ports only)
-        if "ports" in data:
-            _replace_output_ports(node, data["ports"], organization, workspace)
+                # Handle ref_graph_version_id update (subgraph nodes)
+                if changing_ref:
+                    if requested_ref_gv_id:
+                        node.ref_graph_version = _resolve_ref_graph_version(
+                            requested_ref_gv_id,
+                            locked_version,
+                            organization,
+                            workspace,
+                        )
+                    else:
+                        node.ref_graph_version = None
 
-        # Sync name to linked PromptTemplate (if any)
-        if prompt_template_for_name_sync is not None:
-            prompt_template_for_name_sync.name = data["name"]
-            prompt_template_for_name_sync.save()
+                node.save(skip_validation=True)
 
-        prompt_data = data.get("prompt_template")
-        if prompt_data is not None:
-            _handle_ptv_lifecycle_on_update(
-                node, prompt_data, user, organization, workspace
-            )
+                # Handle input_mappings update (subgraph nodes only)
+                if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
+                    _update_subgraph_input_mappings(node, data["input_mappings"])
 
-        node.refresh_from_db(using="default")
-        return node
+                # Handle ports update (output ports only)
+                if "ports" in data:
+                    _replace_output_ports(node, data["ports"], organization, workspace)
+
+                # Sync name to linked PromptTemplate (if any)
+                if prompt_template_for_name_sync is not None:
+                    prompt_template_for_name_sync.name = data["name"]
+                    prompt_template_for_name_sync.save()
+
+                prompt_data = data.get("prompt_template")
+                if prompt_data is not None:
+                    _handle_ptv_lifecycle_on_update(
+                        node, prompt_data, user, organization, workspace
+                    )
+
+                node.refresh_from_db(using="default")
+                return node
+        except _RelockNeeded as relock:
+            existing_ref_gv_id = relock.ref_graph_version_id
+
+    raise ValidationError(
+        "Referenced graph version changed during update. Please retry."
+    )
 
 
 def cascade_soft_delete_node(node: Node) -> None:

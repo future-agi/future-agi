@@ -74,7 +74,13 @@ def lock_reference_graphs(
 
     if owner_version_id is not None:
         owner_versions = GraphVersion.no_workspace_objects.using("default")
-        if not owner_versions.filter(pk=owner_version_id, graph_id=owner.pk).exists():
+        if (
+            owner_versions.filter(pk=owner_version_id, graph_id=owner.pk)
+            .select_for_update()
+            .values_list("pk", flat=True)
+            .first()
+            is None
+        ):
             raise GraphVersion.DoesNotExist
 
     locked = set(locked_rows)
