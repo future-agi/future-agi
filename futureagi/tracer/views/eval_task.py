@@ -2350,8 +2350,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "id", "project_id"
             )
             if query_data["include_summary"] and not is_aggregation:
-                configured_evals_qs = CustomEvalConfig.objects.select_related(
-                    "eval_template"
+                configured_evals_qs = self._scope_custom_eval_config_queryset(
+                    CustomEvalConfig.objects.select_related("eval_template")
                 ).only(
                     "id",
                     "name",
@@ -3160,7 +3160,23 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Cannot update a deleted evaluation task."
                     )
 
-                original_evals = set(eval_task.evals.values_list("id", flat=True))
+                # Separate evaluators visible in the caller's scope from any
+                # live links pointing outside the caller's workspace: the
+                # caller edits only what their edit form sees, so hidden links
+                # neither trigger false evals_changed nor get dropped on save.
+                original_evals = set(
+                    CustomEvalConfig.objects.using("default")
+                    .filter(eval_tasks=eval_task, project__deleted=False)
+                    .values_list("id", flat=True)
+                )
+                visible_original_evals = set(
+                    self._scope_custom_eval_config_queryset(
+                        CustomEvalConfig.objects.using("default")
+                    )
+                    .filter(eval_tasks=eval_task)
+                    .values_list("id", flat=True)
+                )
+                preserved_hidden_evals = original_evals - visible_original_evals
                 original_run_type = eval_task.run_type
                 update_fields = self._extract_update_fields(validated_data)
                 if edit_type == "fresh_run":
@@ -3186,10 +3202,11 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 new_evals = (
                     set(requested_evals)
                     if requested_evals is not None
-                    else original_evals
+                    else visible_original_evals
                 )
                 evals_changed = (
-                    requested_evals is not None and new_evals != original_evals
+                    requested_evals is not None
+                    and new_evals != visible_original_evals
                 )
                 # Resolve against the locked task once. The guard and save must use
                 # these very same values: a second wire parse can turn an implicit
@@ -3281,6 +3298,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     # validation on percentage-only tasks, as before.
                     task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
+                if requested_evals is not None and preserved_hidden_evals:
+                    eval_task.evals.add(*preserved_hidden_evals)
 
                 effective_run_type = update_fields.get("run_type", original_run_type)
                 if effective_run_type == RunType.CONTINUOUS and (
