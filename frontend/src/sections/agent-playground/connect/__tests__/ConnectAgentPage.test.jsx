@@ -184,9 +184,7 @@ describe("ConnectAgentPage", () => {
         "fagi sim env create --repo . --name my-environment --count 10 --yes --wait",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Nothing runs on your machine\./),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/nothing runs locally\./)).toBeInTheDocument();
     expect(screen.getByText(/--dry-run/)).toBeInTheDocument();
     expect(screen.getByText(/My environments/)).toBeInTheDocument();
     expect(screen.getByText(/billed to your workspace/)).toBeInTheDocument();
@@ -234,6 +232,9 @@ describe("ConnectAgentPage", () => {
     }
     expect(within(supportedGroup).queryByLabelText("Coming soon")).toBeNull();
 
+    // Coming soon starts closed; open it to see the list.
+    expect(screen.queryByRole("group", { name: "Coming soon" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Coming soon/ }));
     const soonGroup = screen.getByRole("group", { name: "Coming soon" });
     expect(
       within(soonGroup).getAllByLabelText("Coming soon", { selector: "span" }),
@@ -866,6 +867,7 @@ describe("ConnectAgentPage", () => {
     const supportedGroup = screen.getByRole("group", {
       name: "Supported now · connect via GitHub or folder upload",
     });
+    fireEvent.click(screen.getByRole("button", { name: /^Coming soon/ }));
     const soonGroup = screen.getByRole("group", { name: "Coming soon" });
     const collectCss = (rules) =>
       Array.from(rules || [])

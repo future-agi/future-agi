@@ -991,3 +991,65 @@ class TestAgentVersionSource:
         data = AgentVersionResponseSerializer(version).data
 
         assert data["source"] == {"kind": "archive", "archive_artifact_id": artifact}
+
+
+@pytest.mark.unit
+class TestAgentTracingSetupUnit:
+    def test_instrumentor_packages_for_setup_maps_and_deduplicates(self):
+        from types import SimpleNamespace
+
+        from simulate.services.agent_tracing_pr import instrumentor_packages_for_setup
+
+        setup = SimpleNamespace(
+            model_provider="anthropic",
+            raw_setup={"framework": {"name": "langgraph", "label": None}},
+        )
+        assert instrumentor_packages_for_setup(setup) == [
+            "traceAI-langchain",
+            "traceAI-anthropic",
+        ]
+
+        other_setup = SimpleNamespace(
+            model_provider="openai",
+            raw_setup={"framework": {"name": "other", "label": "Agno"}},
+        )
+        assert instrumentor_packages_for_setup(other_setup) == [
+            "traceAI-agno",
+            "traceAI-openai",
+        ]
+
+        dup_setup = SimpleNamespace(
+            model_provider="litellm",
+            raw_setup={"framework": {"name": "other", "label": "litellm"}},
+        )
+        assert instrumentor_packages_for_setup(dup_setup) == ["traceAI-litellm"]
+
+        claude_setup = SimpleNamespace(
+            model_provider="anthropic",
+            raw_setup={"framework": {"name": "claude_agent_sdk", "label": None}},
+        )
+        assert instrumentor_packages_for_setup(claude_setup) == [
+            "traceAI-claude-agent-sdk",
+            "traceAI-anthropic",
+        ]
+
+        assert instrumentor_packages_for_setup(None) == []
+
+    def test_entry_language_strips_symbol_suffix(self):
+        from simulate.services.agent_tracing_pr import _entry_language
+
+        assert _entry_language("src/main.py:app") == "python"
+        assert _entry_language("src/server.ts:handler") == "node"
+
+    def test_agent_tracing_setup_serializer_accepts_null_entry(self):
+        from simulate.serializers.response.agent_definition import (
+            AgentTracingSetupSerializer,
+        )
+
+        payload = {
+            "entry": None,
+            "instrumentor_packages": ["traceAI-openai"],
+            "github_write_access": False,
+            "github_app_configured": False,
+        }
+        assert AgentTracingSetupSerializer(payload).data == payload

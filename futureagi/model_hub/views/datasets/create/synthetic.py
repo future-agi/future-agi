@@ -36,6 +36,7 @@ from rest_framework.views import APIView
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
@@ -59,7 +60,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -448,10 +450,6 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     }
                 )
 
-            else:
-                # Remove regenerate flag when regenerate is false or not present
-                task_manager.operation_regenerate_key(str(dataset_id), "remove")
-
             new_dataset_name = validated_data["dataset"]["name"]
             if (
                 new_dataset_name != dataset.name
@@ -461,6 +459,36 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 .exists()
             ):
                 return self._gm.bad_request(get_error_message("DATASET_EXIST_IN_ORG"))
+
+            existing_rows = Row.objects.filter(dataset=dataset, deleted=False)
+            current_row_count = existing_rows.count()
+            new_row_count = validated_data["num_rows"]
+            rows_to_add_count = max(new_row_count - current_row_count, 0)
+
+            # Only charge row-add usage when this edit actually appends rows.
+            # Description-only config saves should not mutate existing status
+            # or consume row capacity. The check runs before any mutation so a
+            # refusal leaves the dataset untouched.
+            if (
+                rows_to_add_count > 0
+                and log_and_deduct_cost_for_resource_request is not None
+            ):
+                call_log_row = log_and_deduct_cost_for_resource_request(
+                    _request_organization(request),
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": rows_to_add_count},
+                    workspace=request.workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
+                ):
+                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
+
+            # Remove regenerate flag when regenerate is false or not present
+            task_manager.operation_regenerate_key(str(dataset_id), "remove")
 
             # Update the dataset name if it changed
             if new_dataset_name != dataset.name:
@@ -546,32 +574,7 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     )
 
             # Handle row changes
-            existing_rows = Row.objects.filter(dataset=dataset, deleted=False)
-            current_row_count = existing_rows.count()
-            new_row_count = validated_data["num_rows"]
             new_rows_id = []
-            rows_to_add_count = max(new_row_count - current_row_count, 0)
-
-            # Only charge row-add usage when this edit actually appends rows.
-            # Description-only config saves should not mutate existing status
-            # or consume row capacity.
-            if (
-                rows_to_add_count > 0
-                and log_and_deduct_cost_for_resource_request is not None
-            ):
-                call_log_row = log_and_deduct_cost_for_resource_request(
-                    _request_organization(request),
-                    api_call_type=APICallTypeChoices.ROW_ADD.value,
-                    config={"total_rows": rows_to_add_count},
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
 
             if new_row_count > current_row_count:
                 last_row = existing_rows.order_by("-order").first()
