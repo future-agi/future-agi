@@ -73,6 +73,9 @@ class HostedHarnessGatewayWorkflow:
     def cancel(self) -> None:
         self.cancel_requested = True
 
+    def _is_cancel_requested(self) -> bool:
+        return self.cancel_requested
+
     @workflow.signal
     def terminal_received(self, attempt_id: str | None = None) -> None:
         if attempt_id is None:
@@ -197,15 +200,20 @@ class HostedHarnessGatewayWorkflow:
                                     ),
                                 )
                             )
-                        if self.cancel_requested:
-                            return await workflow.execute_activity(
-                                "cancel_waiting_hosted_harness_job",
-                                HostedHarnessCancelWaitingInput(job_id=input.job_id),
-                                task_queue=QUEUE_RUNNER,
-                                start_to_close_timeout=timedelta(minutes=2),
-                                retry_policy=RetryPolicy(maximum_attempts=3),
-                                result_type=HostedHarnessGatewayOutput,
+                        if self._is_cancel_requested():
+                            canceled_output: HostedHarnessGatewayOutput = (
+                                await workflow.execute_activity(
+                                    "cancel_waiting_hosted_harness_job",
+                                    HostedHarnessCancelWaitingInput(
+                                        job_id=input.job_id
+                                    ),
+                                    task_queue=QUEUE_RUNNER,
+                                    start_to_close_timeout=timedelta(minutes=2),
+                                    retry_policy=RetryPolicy(maximum_attempts=3),
+                                    result_type=HostedHarnessGatewayOutput,
+                                )
                             )
+                            return canceled_output
                         try:
                             acquired = await workflow.execute_activity(
                                 "acquire_hosted_harness_slot",
@@ -257,7 +265,7 @@ class HostedHarnessGatewayWorkflow:
                             )
                             continue
 
-                        if self.cancel_requested:
+                        if self._is_cancel_requested():
                             await workflow.execute_activity(
                                 "recover_or_release_hosted_harness_launch",
                                 HostedHarnessLaunchRecoveryInput(
@@ -268,14 +276,19 @@ class HostedHarnessGatewayWorkflow:
                                 retry_policy=RetryPolicy(maximum_attempts=3),
                                 result_type=HostedHarnessLaunchRecoveryOutput,
                             )
-                            return await workflow.execute_activity(
-                                "cancel_waiting_hosted_harness_job",
-                                HostedHarnessCancelWaitingInput(job_id=input.job_id),
-                                task_queue=QUEUE_RUNNER,
-                                start_to_close_timeout=timedelta(minutes=2),
-                                retry_policy=RetryPolicy(maximum_attempts=3),
-                                result_type=HostedHarnessGatewayOutput,
+                            canceled_after_admit: HostedHarnessGatewayOutput = (
+                                await workflow.execute_activity(
+                                    "cancel_waiting_hosted_harness_job",
+                                    HostedHarnessCancelWaitingInput(
+                                        job_id=input.job_id
+                                    ),
+                                    task_queue=QUEUE_RUNNER,
+                                    start_to_close_timeout=timedelta(minutes=2),
+                                    retry_policy=RetryPolicy(maximum_attempts=3),
+                                    result_type=HostedHarnessGatewayOutput,
+                                )
                             )
+                            return canceled_after_admit
 
                         try:
                             launch_heartbeat_timeout = (
@@ -315,7 +328,7 @@ class HostedHarnessGatewayWorkflow:
                                 await self._wait_or_cancel(
                                     max(1.0, float(wait_seconds))
                                 )
-                                if self.cancel_requested:
+                                if self._is_cancel_requested():
                                     recovery = await workflow.execute_activity(
                                         "record_hosted_harness_launch_failure",
                                         HostedHarnessLaunchFailureInput(

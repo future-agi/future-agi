@@ -60916,6 +60916,7 @@ export const SimulateApiAgentFixEngineCheckRunsCancelCheckRunResponse =
     state: zod.enum([
       "received",
       "queued",
+      "waiting_for_capacity",
       "admitted",
       "provisioning",
       "running",

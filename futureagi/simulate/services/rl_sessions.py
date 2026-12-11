@@ -2488,7 +2488,9 @@ def _boot(
                     slot_ref["id"] = None
                     if time.monotonic() + 15 >= boot_deadline:
                         raise _BootTimedOut(
-                            "sandbox capacity unavailable during RL boot"
+                            "sandbox_capacity_unavailable",
+                            "sandbox capacity unavailable during RL boot",
+                            status_code=503,
                         )
                     time.sleep(random.uniform(3.0, 8.0))
                     continue
@@ -2518,7 +2520,11 @@ def _boot(
                 )
                 delay = random.uniform(floor * 0.5, floor)
                 if time.monotonic() + delay >= boot_deadline:
-                    raise _BootTimedOut("provider rate limited during RL boot") from exc
+                    raise _BootTimedOut(
+                        "sandbox_provider_rate_limited",
+                        "provider rate limited during RL boot",
+                        status_code=503,
+                    ) from exc
                 time.sleep(delay)
                 continue
             except Exception as exc:

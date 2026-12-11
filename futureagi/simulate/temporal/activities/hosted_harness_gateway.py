@@ -55,7 +55,8 @@ async def acquire_hosted_harness_slot(
         )
 
     try:
-        return await _run_db(_acquire)
+        result: HostedHarnessSlotAcquireOutput = await _run_db(_acquire)
+        return result
     except OrgSandboxLimitDisabled as exc:
         raise ApplicationError(
             exc.message,
@@ -107,7 +108,8 @@ async def cancel_waiting_hosted_harness_job(
         )
         return HostedHarnessGatewayOutput(job_id=input.job_id, state=canceled.state)
 
-    return await _run_db(_cancel_waiting)
+    result: HostedHarnessGatewayOutput = await _run_db(_cancel_waiting)
+    return result
 
 
 @activity.defn(name="recover_or_release_hosted_harness_launch")
@@ -142,6 +144,7 @@ async def recover_or_release_hosted_harness_launch(
                 .first()
             )
             terminal_job: HostedHarnessJob | None = None
+            target_state: str
             if job is None or job.deleted:
                 target_state = HostedHarnessJob.State.CANCELED
                 release_reason = "canceled"
@@ -213,6 +216,10 @@ async def recover_or_release_hosted_harness_launch(
         if gone:
             release_slot(input.slot_id, reason=release_reason, fence_expired=True)
 
+    outcome: HostedHarnessLaunchRecoveryOutput
+    orphan_ref: str | None
+    release_reason: str | None
+    terminal_job: HostedHarnessJob | None
     outcome, orphan_ref, release_reason, terminal_job = await _run_db(_inspect)
     if orphan_ref and release_reason:
         await _run_db(_cleanup_orphan, orphan_ref, release_reason)
@@ -282,7 +289,8 @@ async def launch_hosted_harness_job(
 
     heartbeat_task = asyncio.create_task(_heartbeat_loop())
     try:
-        return await _run_db(_launch)
+        result: HostedHarnessLaunchOutput = await _run_db(_launch)
+        return result
     except CertifyWaitRequired as wait:
         return HostedHarnessLaunchOutput(wait_seconds=wait.wait_seconds)
     except HostedHarnessError as exc:
@@ -424,12 +432,14 @@ async def record_hosted_harness_launch_failure(
                 _release_remote_browser_semaphore_best_effort(terminal_job)
             return outcome
         # No live sandbox: finish the stop outside the row lock.
+        assert job is not None
         job = HostedHarnessGateway(require_provider=False).cancel(
             job, reason=job.cancel_reason or "user_canceled"
         )
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
-    return await _run_db(_recover)
+    result: HostedHarnessLaunchRecoveryOutput = await _run_db(_recover)
+    return result
 
 
 def _bounded_poll_seconds(

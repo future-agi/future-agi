@@ -2489,3 +2489,185 @@ def test_alert_local_cooldown_dedupes_across_ticks_when_redis_unavailable(settin
     assert s2["alerts_queue_length"] == 0
     assert s2["alerts_oldest_wait"] == 0
     assert len(sent) == 2
+
+
+@pytest.mark.django_db
+def test_rl_boot_timeout_raises_typed_boot_timed_out_on_capacity_and_rate_limit(
+    monkeypatch,
+):
+    from unittest.mock import MagicMock
+
+    from simulate.models import RlSession
+    from simulate.services import rl_sessions
+
+    org = _make_org("rl-boot-timeout-org")
+    fake_playable = MagicMock()
+    fake_playable.name = "rl-timeout-env"
+    fake_playable.built_lock = None
+    fake_playable.lock = SimpleNamespace(
+        environment=SimpleNamespace(payload={}, stage_outputs=[])
+    )
+
+    def _run_boot_with_provider(provider, *, session_id: str, acquire_none: bool):
+        fake_session = MagicMock()
+        fake_session.id = session_id
+        fake_session.organization_id = org.id
+        fake_session.state = RlSession.State.STARTING
+        fake_session.provider_ref = ""
+        fake_session.created_at = timezone.now()
+        fake_session.bearer.return_value = "tok-rl-timeout"
+
+        qs = MagicMock()
+        qs.select_related.return_value.get.return_value = fake_session
+
+        monkeypatch.setattr(rl_sessions, "BOOT_SECONDS", 0)
+        patches = [
+            patch.object(rl_sessions.RlSession, "no_workspace_objects", qs),
+            patch.object(
+                rl_sessions.Playable, "of_session", return_value=fake_playable
+            ),
+            patch.object(rl_sessions, "_staged_archives", return_value=[]),
+            patch.object(
+                rl_sessions.hosted_sandbox,
+                "get_sandbox_provider",
+                return_value=provider,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway._platform_simulator_material",
+                return_value={},
+            ),
+        ]
+        if acquire_none:
+            patches.append(
+                patch.object(
+                    sandbox_admission, "acquire_platform_slot", return_value=None
+                )
+            )
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            rl_sessions._boot(session_id)
+
+    provider_cap = MagicMock(max_egress_domains=50, create_timeout_seconds=60)
+    with pytest.raises(rl_sessions._BootTimedOut) as cap_exc:
+        _run_boot_with_provider(
+            provider_cap, session_id=str(uuid.uuid4()), acquire_none=True
+        )
+    assert cap_exc.value.code == "sandbox_capacity_unavailable"
+    assert cap_exc.value.message == "sandbox capacity unavailable during RL boot"
+    assert cap_exc.value.status_code == 503
+    assert (
+        rl_sessions._is_retryable_boot_error(cap_exc.value, has_provider_ref=False)
+        is True
+    )
+
+    rl_session_id = str(uuid.uuid4())
+    provider_429 = MagicMock(max_egress_domains=50, create_timeout_seconds=60)
+    provider_429.create.side_effect = SandboxCapacityError(
+        "429 rate limited", retry_after_seconds=5.0
+    )
+    with pytest.raises(rl_sessions._BootTimedOut) as rl_exc:
+        _run_boot_with_provider(
+            provider_429, session_id=rl_session_id, acquire_none=False
+        )
+    assert rl_exc.value.code == "sandbox_provider_rate_limited"
+    assert rl_exc.value.message == "provider rate limited during RL boot"
+    assert rl_exc.value.status_code == 503
+    assert (
+        rl_sessions._is_retryable_boot_error(rl_exc.value, has_provider_ref=False)
+        is True
+    )
+    slot = SandboxSlot.no_workspace_objects.get(
+        kind=SandboxSlot.Kind.RL_SESSION, owner_id=rl_session_id
+    )
+    assert slot.state == SandboxSlot.State.RELEASED
+    assert slot.release_reason == "rate_limited"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_hosted_harness_launch_returns_attempt_when_mark_running_after_submission_false(
+    monkeypatch,
+):
+    from simulate.services import hosted_harness_gateway as gateway_module
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+    org = _make_org("launch-replaced-org")
+    job = _make_job(org)
+    decision = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+    assert decision.admitted and decision.slot_id
+
+    class _FakeFS:
+        def __init__(self) -> None:
+            self.uploads: dict[str, bytes] = {}
+
+        def upload_file(self, data: bytes, path: str) -> None:
+            self.uploads[path] = data
+
+    class _FakeProcess:
+        def create_session(self, _session_id: str) -> None:
+            return None
+
+        def execute_session_command(self, _session_id: str, _request):
+            return SimpleNamespace(cmd_id="cmd-replaced-1", status="running")
+
+        def exec(self, _command: str, timeout: int | None = None, env=None):
+            del timeout, env
+            return SimpleNamespace(exit_code=0, result="")
+
+    class _FakeProvider:
+        name = "e2b"
+        runtime_name = "alk-hosted-v1"
+        runtime_digest = ""
+        max_egress_domains = 20
+        create_timeout_seconds = 120
+        supports_adjustments = True
+
+        def __init__(self) -> None:
+            self.sandbox = SimpleNamespace(
+                id="sbx-replaced-1",
+                fs=_FakeFS(),
+                process=_FakeProcess(),
+            )
+
+        def create(self, _spec, **_kwargs):
+            return self.sandbox
+
+        def renew_ttl(self, _sandbox, _ttl_seconds: int) -> None:
+            return None
+
+    provider = _FakeProvider()
+    monkeypatch.setattr(
+        gateway_module, "get_sandbox_provider", lambda *_a, **_kw: provider
+    )
+    monkeypatch.setattr(
+        gateway_module.HostedSourceAcquirer,
+        "acquire",
+        lambda *_a, **_kw: (b"source-archive", "a" * 64),
+    )
+    monkeypatch.setattr(gateway_module, "_platform_simulator_material", lambda: {})
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda *_a, **_kw: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.resolve_platform_simulator_secrets",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        gateway_module, "_mark_running_after_submission", lambda *_a, **_kw: False
+    )
+
+    attempt = HostedHarnessGateway().launch(
+        job,
+        endpoint_base_url="https://platform.example.com",
+        slot_id=decision.slot_id,
+    )
+
+    assert isinstance(attempt, HostedHarnessAttempt)
+    assert attempt.job_id == job.id
+    assert attempt.provider_ref == "sbx-replaced-1"
+    slot = SandboxSlot.no_workspace_objects.get(id=decision.slot_id)
+    assert slot.state == SandboxSlot.State.ACTIVE
+    assert slot.provider_ref == "sbx-replaced-1"

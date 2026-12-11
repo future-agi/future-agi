@@ -5683,7 +5683,7 @@ class HostedHarnessGateway:
                     release_slot(slot_id, reason="prelaunch_error")
                     slot_state["handled"] = True
                 try:
-                    capability = register_attempt(
+                    prelaunch_capability = register_attempt(
                         job.id,
                         endpoint_base_url=endpoint_base_url,
                         snapshot_name=selected_snapshot,
@@ -5698,7 +5698,7 @@ class HostedHarnessGateway:
                             settled.attempt.job
                         )
                     return settled.attempt, True
-                attempt = capability.attempt
+                attempt = prelaunch_capability.attempt
                 if commit_sha:
                     attempt.source_digest = (
                         f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
@@ -5996,7 +5996,7 @@ class HostedHarnessGateway:
                     finally:
                         slot_state["transitioning"] = False
                     try:
-                        capability = register_attempt(
+                        failed_capability = register_attempt(
                             job.id,
                             endpoint_base_url=endpoint_base_url,
                             provider_ref=unverified_id,
@@ -6016,7 +6016,7 @@ class HostedHarnessGateway:
                                 settled.attempt.job
                             )
                         return settled.attempt, True
-                    attempt = capability.attempt
+                    attempt = failed_capability.attempt
                     if commit_sha:
                         attempt.source_digest = (
                             f"sha256:{commit_sha}"
@@ -6113,7 +6113,7 @@ class HostedHarnessGateway:
                     job.id, supports_capacity_deferral=supports_capacity_deferral
                 )
             try:
-                capability = register_attempt(
+                live_capability = register_attempt(
                     job.id,
                     endpoint_base_url=endpoint_base_url,
                     provider_ref=str(sandbox.id),
@@ -6173,6 +6173,7 @@ class HostedHarnessGateway:
                 if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
                     _release_remote_browser_semaphore_best_effort(settled.attempt.job)
                 return settled.attempt, True
+            capability = live_capability
         except BaseException:
             if self._owns_launch_slot(slot_state["slot_id"], effective_abort):
                 _release_remote_browser_semaphore_best_effort(job)
@@ -6277,10 +6278,10 @@ class HostedHarnessGateway:
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
             # A Stop that landed during the uploads refuses it (LaunchStopped).
-            capability = activate_attempt_capability(capability)
+            activated_capability = activate_attempt_capability(capability)
             sandbox.fs.upload_file(
                 json.dumps(
-                    capability.document, sort_keys=True, separators=(",", ":")
+                    activated_capability.document, sort_keys=True, separators=(",", ":")
                 ).encode(),
                 "/run/futureagi/capabilities.json",
             )
@@ -6661,7 +6662,7 @@ class HostedHarnessGateway:
                     attempt_id=str(attempt.id),
                     state=str(attempt.state),
                 )
-                return attempt
+                return attempt, True
             if seeded_build:
                 seed_wait, seed_receipt = _await_seed_accepted(
                     sandbox, str(command.cmd_id), deadline=seed_deadline, job_id=job.id

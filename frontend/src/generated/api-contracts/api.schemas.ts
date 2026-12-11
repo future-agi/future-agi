@@ -27733,6 +27733,7 @@ export type AgentFixCheckRunCancelResponseApiState =
 export const AgentFixCheckRunCancelResponseApiState = {
   received: "received",
   queued: "queued",
+  waiting_for_capacity: "waiting_for_capacity",
   admitted: "admitted",
   provisioning: "provisioning",
   running: "running",

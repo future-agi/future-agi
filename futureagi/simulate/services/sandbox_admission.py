@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -164,7 +164,7 @@ def pre_resolve_waiting_org_limits(
     *, extra_org_id: UUID | str | None = None
 ) -> dict[UUID, int]:
     """Read waiting org IDs and resolve their plan limits before taking the advisory lock."""
-    waiting_org_ids = list(
+    waiting_org_ids: list[UUID | str | None] = list(
         SandboxSlot.no_workspace_objects.filter(
             kind=SandboxSlot.Kind.HOSTED_JOB,
             state=SandboxSlot.State.WAITING,
@@ -816,12 +816,12 @@ def get_slot_wait_metadata(
 def is_slot_superseded(
     slot_id: UUID | str | None,
     *,
-    prior: dict[str, Any] | None = None,
+    prior: Mapping[str, Any] | None = None,
 ) -> bool:
     """Return True when a slot has been explicitly released or superseded after lease expiry."""
     if not slot_id:
         return False
-    row = prior
+    row: Mapping[str, Any] | None = prior
     if row is None:
         row = (
             SandboxSlot._base_manager.filter(id=slot_id)
@@ -1585,16 +1585,16 @@ def reconcile_sandbox_slots() -> dict[str, int]:
     live_waiting_hosted: list[SandboxSlot] = []
     for slot in waiting_slots:
         if slot.kind == SandboxSlot.Kind.HOSTED_JOB:
-            job = (
+            waiting_job = (
                 HostedHarnessJob._base_manager.filter(id=slot.owner_id)
                 .values("deleted", "state", "cancel_requested_at")
                 .first()
             )
             if (
-                job is None
-                or job["deleted"]
-                or job["state"] in TERMINAL_JOB_STATES
-                or job["cancel_requested_at"] is not None
+                waiting_job is None
+                or waiting_job["deleted"]
+                or waiting_job["state"] in TERMINAL_JOB_STATES
+                or waiting_job["cancel_requested_at"] is not None
             ):
                 counts["reconciled_waiting"] += release_slot(slot.id, reason="canceled")
             else:
@@ -1866,10 +1866,10 @@ def reconcile_sandbox_slots() -> dict[str, int]:
     # Phase 5: Re-dispatch deferred design readings whose prior workflow ended cleanly.
     hard_cap = timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS * 4)
     for env_id in design_env_ids:
-        job = HostedHarnessJob.no_workspace_objects.filter(
+        design_job = HostedHarnessJob.no_workspace_objects.filter(
             id=env_id, state=HostedHarnessJob.State.RECEIVED
         ).first()
-        review = stored_review(job) if job is not None else None
+        review = stored_review(design_job) if design_job is not None else None
         if review is None or review.get("status") != DESIGN_READING:
             release_waiting_slots_by_prefix(
                 SandboxSlot.Kind.AGENT_READING, f"design:{env_id}:", reason="settled"
