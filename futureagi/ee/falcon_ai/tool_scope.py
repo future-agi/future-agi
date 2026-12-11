@@ -15,14 +15,28 @@ from tfc.middleware.workspace_context import (
 _background_analysis = ContextVar("falcon_background_analysis", default=None)
 
 
+def _set_require_workspace() -> None:
+    import inspect
+
+    from tfc.middleware import workspace_context as wc
+
+    if "require_workspace" in inspect.signature(set_workspace_context).parameters:
+        getattr(wc, "set_workspace_context")(require_workspace=True)
+        return
+    flag = getattr(wc, "_workspace_scope_required", None)
+    if flag is not None:
+        flag.set(True)
+
+
 def current_tool_context():
     """Carry an authenticated caller into nested synchronous tool dispatch."""
-    return ToolContext(
+    ctx = ToolContext(
         get_current_user(),
         get_current_organization(),
         get_current_workspace(),
-        background_analysis=_background_analysis.get(),
     )
+    setattr(ctx, "background_analysis", _background_analysis.get())
+    return ctx
 
 
 @contextmanager
@@ -31,7 +45,7 @@ def authenticated_tool_scope(context):
     with workspace_context(
         context.workspace, context.organization, getattr(context, "user", None)
     ):
-        set_workspace_context(require_workspace=True)
+        _set_require_workspace()
         token = _background_analysis.set(getattr(context, "background_analysis", None))
         try:
             yield

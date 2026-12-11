@@ -48,7 +48,7 @@ def _build_pydantic_model(name: str, json_schema: dict) -> type[PydanticBaseMode
     properties = json_schema.get("properties", {})
     required = set(json_schema.get("required", []))
 
-    field_definitions = {}
+    field_definitions: dict[str, Any] = {}
     for field_name, field_spec in properties.items():
         field_type = _json_type_to_python(field_spec)
         if field_name in required:

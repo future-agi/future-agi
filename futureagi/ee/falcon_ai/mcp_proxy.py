@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -114,6 +115,18 @@ class MCPConnectorProxy:
     # each worker maintains its own cache. This is intentional -- sessions
     # are lightweight and duplicate init is harmless.
     _session_cache: dict = {}
+    background_analysis: Any = None
+
+    @staticmethod
+    def _holds_credentials(connector) -> bool:
+        return any(
+            getattr(connector, field, "")
+            for field in (
+                "auth_header_value",
+                "oauth_access_token",
+                "oauth_refresh_token",
+            )
+        )
 
     def _check_background(self):
         guard = getattr(self, "background_analysis", None)

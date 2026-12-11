@@ -780,8 +780,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
-                interactive_falcon_socket=True,
             )
+            setattr(tool_context, "interactive_falcon_socket", True)
 
             # Resolve skill from DB if skill_id provided
             skill = None

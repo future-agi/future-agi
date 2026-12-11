@@ -16,7 +16,7 @@ import re
 import socket
 import ssl
 import urllib.request
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpcore
@@ -224,7 +224,16 @@ def _operator_link_local_networks() -> tuple[Any, ...]:
         except ValueError:
             continue
         if any(
-            network.version == link_local.version and network.subnet_of(link_local)
+            (
+                isinstance(network, ipaddress.IPv4Network)
+                and isinstance(link_local, ipaddress.IPv4Network)
+                and network.subnet_of(link_local)
+            )
+            or (
+                isinstance(network, ipaddress.IPv6Network)
+                and isinstance(link_local, ipaddress.IPv6Network)
+                and network.subnet_of(link_local)
+            )
             for link_local in _LINK_LOCAL_NETWORKS
         ):
             networks.append(network)
@@ -326,7 +335,8 @@ def _env_proxy_for(url: str) -> str | None:
     proxy = select_proxy(url, proxies)
     if not proxy:
         return None
-    return prepend_scheme_if_needed(proxy, "http")
+    res = prepend_scheme_if_needed(proxy, "http")
+    return str(res) if res is not None else None
 
 
 def _resolution_optional(proxy_url: str | None, policy: Any) -> bool:
@@ -640,7 +650,7 @@ def guarded_httpx_client(
 ) -> httpx.Client:
     fn = getattr(_base_ssrf, "guarded_httpx_client", None)
     if callable(fn):
-        return fn(policy, verify=verify, timeout=timeout)
+        return cast(httpx.Client, fn(policy, verify=verify, timeout=timeout))
     return httpx.Client(
         transport=GuardedHTTPTransport(policy, verify=verify),
         **_endpoint_client_kwargs(timeout),
@@ -652,7 +662,7 @@ def guarded_async_httpx_client(
 ) -> httpx.AsyncClient:
     fn = getattr(_base_ssrf, "guarded_async_httpx_client", None)
     if callable(fn):
-        return fn(policy, verify=verify, timeout=timeout)
+        return cast(httpx.AsyncClient, fn(policy, verify=verify, timeout=timeout))
     return httpx.AsyncClient(
         transport=AsyncGuardedHTTPTransport(policy, verify=verify),
         **_endpoint_client_kwargs(timeout),

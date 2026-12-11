@@ -280,7 +280,7 @@ class AgentLoop:
             from ee.falcon_ai._compat import background_tools
 
             # Neither a mode, a skill nor tools_override may broaden this job.
-            self.tools = background_tools(tool_registry, self.tool_context)
+            self.tools = list(background_tools(tool_registry, self.tool_context))
         elif tools_override is not None:
             self.tools = tools_override
         else:
@@ -1122,9 +1122,9 @@ class AgentLoop:
                 # Cached socket contexts are not proof of current access. MCP
                 # wrappers retain their own live connector gate and error shape.
                 # Background jobs can carry a user without acting as that user.
-                if context.interactive_falcon_socket and not isinstance(
-                    tool, MCPToolWrapper
-                ):
+                if getattr(
+                    context, "interactive_falcon_socket", False
+                ) and not isinstance(tool, MCPToolWrapper):
                     # Recheck after turn admission: a tool can deactivate the
                     # cached user while leaving their memberships active.
                     active_user = (
@@ -1166,15 +1166,20 @@ class AgentLoop:
         from django.core.exceptions import ValidationError as DjangoValidationError
         from django.db import DatabaseError
 
+        validation_types: list[type[BaseException]] = [DjangoValidationError]
         try:
-            from pydantic import ValidationError as PydanticValidationError
+            from pydantic import ValidationError as _PydanticValidationError
+
+            validation_types.append(_PydanticValidationError)
         except ImportError:
-            PydanticValidationError = ()  # type: ignore[assignment]
+            pass
 
         try:
-            from rest_framework.exceptions import ValidationError as DRFValidationError
+            from rest_framework.exceptions import ValidationError as _DRFValidationError
+
+            validation_types.append(_DRFValidationError)
         except ImportError:
-            DRFValidationError = ()  # type: ignore[assignment]
+            pass
 
         if isinstance(exc, DatabaseError):
             return ToolResult.error(
@@ -1193,12 +1198,7 @@ class AgentLoop:
 
         is_validation = isinstance(
             exc,
-            (
-                ValueError,
-                DjangoValidationError,
-                PydanticValidationError,
-                DRFValidationError,
-            ),
+            (ValueError, *validation_types),
         )
         has_schema_hint = "Expected schema:" in raw_message
 

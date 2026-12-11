@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from django.db.models import F, Model, OuterRef, Q, Subquery
@@ -114,7 +114,7 @@ def align_legacy_organization(user: Any, organization: Any) -> None:
 def workspace_scope_q(workspace: Any, field: str = "workspace") -> Q:
     fn = _load_attr("tfc.utils.tenant_scope", "workspace_scope_q")
     if callable(fn):
-        return fn(workspace, field=field)
+        return cast(Q, fn(workspace, field=field))
     if workspace is None:
         return Q()
     if getattr(workspace, "is_default", False):
@@ -319,7 +319,7 @@ async def _httpx_request(request: Any) -> None:
 def async_client_options() -> dict[str, Any]:
     fn = _load_attr("tracer.services.background_transport", "async_client_options")
     if callable(fn):
-        return fn()
+        return cast(dict[str, Any], fn())
     if _fallback_guard.get() is None:
         return {}
     return {"event_hooks": {"request": [_httpx_request]}}
@@ -328,7 +328,7 @@ def async_client_options() -> dict[str, Any]:
 def background_tool_denial(tool: Any, context: Any) -> ToolResult | None:
     fn = _load_attr("ai_tools.background", "background_tool_denial")
     if callable(fn):
-        return fn(tool, context)
+        return cast(ToolResult | None, fn(tool, context))
     if (
         getattr(context, "background_analysis", None) is None
         and current_guard() is None
@@ -336,7 +336,11 @@ def background_tool_denial(tool: Any, context: Any) -> ToolResult | None:
         return None
     cls = type(tool)
     identity = f"{cls.__module__}.{cls.__name__}"
-    if BACKGROUND_TOOL_ALLOWLIST.get(getattr(tool, "name", None)) == identity:
+    tool_name = getattr(tool, "name", None)
+    if (
+        isinstance(tool_name, str)
+        and BACKGROUND_TOOL_ALLOWLIST.get(tool_name) == identity
+    ):
         return None
     return ToolResult.error(
         "This tool is not allowed for background trace analysis.",
@@ -347,7 +351,7 @@ def background_tool_denial(tool: Any, context: Any) -> ToolResult | None:
 def background_tools(registry: Any, context: Any) -> tuple[Any, ...]:
     fn = _load_attr("ai_tools.background", "background_tools")
     if callable(fn):
-        return fn(registry, context)
+        return cast(tuple[Any, ...], fn(registry, context))
     tools = []
     for name in BACKGROUND_TOOL_ALLOWLIST:
         tool = registry.get(name)

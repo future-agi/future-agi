@@ -99,16 +99,6 @@ def _inline_refs(schema, _defs=None, _depth=0):
     }
 
 
-def _seconds_retry_after(value: str | None) -> float | None:
-    """A Retry-After given as seconds, or None (chat ignores HTTP dates)."""
-    if not value:
-        return None
-    try:
-        return max(0.0, float(value))
-    except ValueError:
-        return None
-
-
 _COUNTED_USAGE = ("prompt_tokens", "completion_tokens")
 
 

@@ -67,13 +67,14 @@ def capture_mcp_revocation(connector):
         from ee.falcon_ai.oauth_client import HTTP_TIMEOUT
 
         data = {"token": token, "token_type_hint": hint, "client_id": client_id}
-        kwargs = {}
-        if method == "client_secret_basic":
-            kwargs["auth"] = (client_id, secret)
-        elif secret:
+        use_basic_auth = method == "client_secret_basic"
+        if not use_basic_auth and secret:
             data["client_secret"] = secret
         with guarded_httpx_client(timeout=HTTP_TIMEOUT) as client:
-            response = client.post(endpoint, data=data, **kwargs)
+            if use_basic_auth:
+                response = client.post(endpoint, data=data, auth=(client_id, secret))
+            else:
+                response = client.post(endpoint, data=data)
         # RFC 7009 succeeds even for an already-invalid token. Do not parse or
         # log the body: a provider can echo tokens there, including on failure.
         return (
