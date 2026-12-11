@@ -565,12 +565,20 @@ class HarnessAgentVersionRuntime(BaseModel):
             ),
         ]
 
-    def save(self, *args, **kwargs):
-        from agentcc.services.credential_manager import encrypt_token
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        from agentcc.services.credential_manager import mark_loaded_ciphertexts
 
-        if self.credential_blob and not self.credential_blob.startswith("enc::"):
-            self.credential_blob = encrypt_token(self.credential_blob)
-        super().save(*args, **kwargs)
+        instance = super().from_db(db, field_names, values)
+        mark_loaded_ciphertexts(instance, field_names, ("credential_blob",))
+        return instance
+
+    def save(self, *args, **kwargs):
+        from agentcc.services.credential_manager import save_with_encrypted_fields
+
+        save_with_encrypted_fields(
+            self, ("credential_blob",), super().save, args, kwargs
+        )
 
     def get_credentials(self) -> str | None:
         from agentcc.services.credential_manager import decrypt_token

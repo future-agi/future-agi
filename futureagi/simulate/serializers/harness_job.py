@@ -22,8 +22,10 @@ from simulate.constants.url_gym import (
     UrlGymTrack,
 )
 from simulate.credential_validation import (
+    STORED_PREFIX_ERROR,
     check_credential_values,
     check_variable_values,
+    has_encrypted_prefix,
 )
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
@@ -318,6 +320,11 @@ class HarnessSourceSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
     )
+
+    def validate_environment_values(self, value):
+        if any(has_encrypted_prefix(item) for item in value.values()):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
 
     def validate(self, attrs):
         kind = attrs["kind"]

@@ -95,6 +95,14 @@ def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
         raise serializers.ValidationError(error.message, code=error.code) from error
 
 
+def _validate_credential_input(value):
+    from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+
+    if has_encrypted_prefix(value):
+        raise serializers.ValidationError(STORED_PREFIX_ERROR)
+    return value
+
+
 class AgentDefinitionOperationSerializer(serializers.Serializer):
     """Serializer for operations on agent definition apart from CRUD"""
 
@@ -113,6 +121,9 @@ class AgentDefinitionOperationSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_null=True)
     prompt = serializers.CharField(required=False, allow_null=True)
     commit_message = serializers.CharField(required=False, allow_null=True)
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
 
 
 class AgentDefinitionSerializer(serializers.ModelSerializer):
@@ -259,6 +270,15 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if not value or not value.strip():
             raise serializers.ValidationError("Agent name is required")
         return value
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
 
     def validate_language(self, value):
         """Ensure language is a valid choice"""
@@ -686,3 +706,12 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
         if data.get("knowledge_base") is not None:
             data["knowledge_base"] = str(data["knowledge_base"])
         return data
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)

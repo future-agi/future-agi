@@ -615,9 +615,15 @@ class TestCallLogCredentials:
         agent.provider = "vapi"
         agent.api_key = "definition"
         agent.save(update_fields=["provider", "api_key"])
-        ProviderCredentials.objects.create(
-            agent_version=log_version, provider_type=provider, api_key=stored_key
+        row = ProviderCredentials.objects.create(
+            agent_version=log_version,
+            provider_type=provider,
+            api_key="" if stored_key.startswith("enc::") else stored_key,
         )
+        if stored_key.startswith("enc::"):
+            ProviderCredentials.no_workspace_objects.filter(pk=row.pk).update(
+                api_key=stored_key
+            )
         _assert_log_download(call_execution, expected)
 
     @pytest.mark.parametrize("snapshot_provider", ["bland", ""])
