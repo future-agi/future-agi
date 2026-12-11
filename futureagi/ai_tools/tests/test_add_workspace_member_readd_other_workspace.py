@@ -65,8 +65,11 @@ def test_an_admin_re_adds_a_removed_member_from_another_workspace(tool_context):
         deleted=True, deleted_at=timezone.now(), is_active=False
     )
 
-    # The chat workspace is the non-default A, not the target B.
-    context = ToolContext(user=admin, organization=organization, workspace=ws_a)
+    # The chat workspace is the non-default A, not the target B. The admin's own
+    # sign-in, not a session support started, as the member tools require.
+    context = ToolContext(
+        user=admin, organization=organization, workspace=ws_a, support_session=False
+    )
     result = run_tool(
         "add_workspace_member",
         {
