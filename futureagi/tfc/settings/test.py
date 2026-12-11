@@ -34,6 +34,14 @@ os.environ.setdefault("FUTURE_AGI_TELEMETRY_URL", "http://127.0.0.1:9")
 # AGI's hosted license service. Keep them on a closed loopback port, like
 # telemetry, unless the run chooses a license server explicitly.
 os.environ.setdefault("FUTURE_AGI_LICENSE_URL", "http://127.0.0.1:9")
+# Keep OpenTelemetry auto-instrumentation off during pytest unless explicitly
+# opted in. Importing ASGI/WSGI/worker entrypoints with OTEL_ENABLED=true
+# installs process-global Django/psycopg instrumentors (including SqlCommenter
+# middleware that appends raw str queries to connection.queries_log on debug
+# cursors) and starts an OTLP gRPC exporter against localhost:4317 for the
+# remainder of the xdist worker process.
+if not (os.environ.get("OTEL_ENABLED") or "").strip():
+    os.environ["OTEL_ENABLED"] = "false"
 
 from .settings import *  # noqa: F403,E402
 from .settings import INSTALLED_APPS  # noqa: E402
