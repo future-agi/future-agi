@@ -1258,6 +1258,11 @@ def shared_trace(observe_project, organization, workspace, monkeypatch):
     monkeypatch.setattr(
         shared_link, "_get_shared_trace_project_id", lambda *_: str(observe_project.id)
     )
+    # The evidence read of every stored row of the trace, run for each link,
+    # is stood in as naming nothing: the rows served decide.
+    monkeypatch.setattr(
+        shared_link, "_shared_trace_version_evidence", lambda *_: ((), False)
+    )
     monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: s))
 
     def get(call_id, row=None):
