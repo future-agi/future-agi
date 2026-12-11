@@ -52,6 +52,15 @@ def allow_agentic_eval_feature():
         yield
 
 
+@pytest.fixture(autouse=True)
+def allow_ai_credits():
+    with patch(
+        "ai_tools.tools.evaluations.evaluate_with_agent._usage_refusal",
+        return_value=None,
+    ):
+        yield
+
+
 @pytest.fixture
 def model_clients():
     """Stub every model client the scout and the orchestrator can build."""

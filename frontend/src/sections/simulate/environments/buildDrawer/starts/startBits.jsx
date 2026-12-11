@@ -12,7 +12,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import CopyField from "../../components/CopyField";
-import { HintLine, MONO } from "../forms/formBits";
+import { MONO } from "../forms/formBits";
 import {
   BTN_SX,
   PANEL_SX,
@@ -134,6 +134,7 @@ StartCard.propTypes = {
  */
 export function StartFooter({
   hint,
+  alwaysShowHint = false,
   disabled,
   onClick,
   label = "Build environment",
@@ -157,7 +158,7 @@ export function StartFooter({
         ...sx,
       }}
     >
-      {disabled && hint ? (
+      {(disabled || alwaysShowHint) && hint ? (
         <Typography sx={{ ...T12, color: "text.secondary" }}>{hint}</Typography>
       ) : (
         <Box />
@@ -179,6 +180,7 @@ export function StartFooter({
 }
 StartFooter.propTypes = {
   hint: PropTypes.node,
+  alwaysShowHint: PropTypes.bool,
   disabled: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
   label: PropTypes.node,
@@ -324,10 +326,19 @@ export function LocalSteps({ steps }) {
               component="div"
               sx={{ ...T12, color: "text.secondary", mb: 1 }}
             >
-              {s.hint ? <HintLine text={s.body} hint={s.hint} /> : s.body}
+              {s.body}
             </Typography>
             {s.extra}
-            <CopyField value={s.cmd} wrap />
+            {s.cmd.includes("\n") ? (
+              <CodeBlock code={s.cmd} />
+            ) : (
+              <CopyField value={s.cmd} wrap />
+            )}
+            {s.hint && (
+              <Typography sx={{ ...T12, color: "text.secondary", mt: 0.75 }}>
+                {s.hint}
+              </Typography>
+            )}
           </Box>
         </Stack>
       ))}

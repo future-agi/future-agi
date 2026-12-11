@@ -269,11 +269,10 @@ func TestPostgresResolveProjectsReadsPIIRedaction(t *testing.T) {
 }
 
 // The lookup is by name, so a name can match live projects of several
-// trace_types and the row kept for it is arbitrary. The setting read for the
-// name is on when any of them has it on, whichever row is kept and whatever
-// order the rows were inserted in. The id and trace_type still come from one
-// and the same row. A deleted project, or one in another workspace, does not
-// count.
+// trace_types; the row kept for it is the Observe one, whatever order the rows
+// were inserted in. The setting read for the name is on when any of them has
+// it on. The id and trace_type still come from one and the same row. A deleted
+// project, or one in another workspace, does not count.
 func TestPostgresResolveProjectsPIIRedactionAcrossTraceTypes(t *testing.T) {
 	pool := routingDatabase(t)
 	f := routingFixture{t: t, pool: pool}
@@ -346,6 +345,10 @@ func TestPostgresResolveProjectsPIIRedactionAcrossTraceTypes(t *testing.T) {
 		}
 		if p.TraceType != traceType {
 			t.Errorf("%s: trace_type = %q, want %q, that of the id kept", name, p.TraceType, traceType)
+		}
+		// Every name here has one live Observe project in ws: it is the one kept.
+		if traceType != ProjectTypeObserve {
+			t.Errorf("%s: kept the %s project %s, want the Observe one", name, traceType, p.ID)
 		}
 		if p.PIIRedaction != w {
 			t.Errorf("%s: setting = %v, want %v", name, p.PIIRedaction, w)

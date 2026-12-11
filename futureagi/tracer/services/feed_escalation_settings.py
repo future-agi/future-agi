@@ -128,9 +128,16 @@ def _wake_workspace(workspace_id: str):
     import structlog
 
     try:
+        from temporalio.common import WorkflowIDConflictPolicy
+
         from tracer.services.feed_escalation import sweep_feed_escalations
 
-        sweep_feed_escalations.delay(workspace_id=workspace_id)
+        # One fixed id per workspace: repeated saves join the running sweep.
+        sweep_feed_escalations.apply_async(
+            kwargs={"workspace_id": workspace_id},
+            task_id=f"sweep_feed_escalations-ws-{workspace_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        )
     except Exception:  # noqa: BLE001 - best-effort Temporal wake; the policy revision mismatch is the durable request
         structlog.get_logger(__name__).exception(
             "feed_escalation_wake_failed", workspace_id=workspace_id

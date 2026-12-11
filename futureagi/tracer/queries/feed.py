@@ -11,6 +11,7 @@ import statistics
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 import numpy as np
 import structlog
@@ -96,6 +97,9 @@ from tracer.types.feed_types import (
     TrendPoint,
     TrendsTabResponse,
 )
+
+if TYPE_CHECKING:
+    from tfc.logging.feed_stages import FeedStages
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
@@ -442,8 +446,13 @@ def _fetch_sessions_batch(members: list[_MemberKey]) -> dict:
     return {cid: len(s) for cid, s in sessions_by_cluster.items() if s}
 
 
-def _user_and_session_counts(cluster_pks: list[str]) -> tuple[dict, dict]:
+def _user_and_session_counts(
+    cluster_pks: list[str], stages: "FeedStages | None" = None
+) -> tuple[dict, dict]:
     members = _cluster_member_keys(cluster_pks)
+    if stages is not None:
+        stages.move("member_enrich")
+        stages.members_selected(len(members))
     return _fetch_users_affected_batch(members), _fetch_sessions_batch(members)
 
 
@@ -578,6 +587,7 @@ def list_clusters(
     sort_dir: str = "desc",
     limit: int = 25,
     offset: int = 0,
+    stages: "FeedStages | None" = None,
 ) -> FeedListResponse:
     """Paginated cluster list for the Feed table across the given projects."""
     qs = _base_qs(project_ids)
@@ -621,14 +631,24 @@ def list_clusters(
 
     total = qs.count()
     clusters = list(qs[offset : offset + limit])
+    if stages is not None:
+        stages.page_selected(len(clusters))
+        if clusters:
+            stages.outcome = "ok"
+        else:
+            stages.outcome = "empty_page" if project_ids else "empty_scope"
 
     if not clusters:
         return FeedListResponse(data=[], total=total, limit=limit, offset=offset)
 
     cluster_pks = [str(c.pk) for c in clusters]
     trends_map = _fetch_trends_batch(cluster_pks)
-    users_map, sessions_map = _user_and_session_counts(cluster_pks)
+    users_map, sessions_map = _user_and_session_counts(cluster_pks, stages)
+    if stages is not None:
+        stages.move("latest")
     latest_trace_map = _fetch_latest_trace_id_batch(cluster_pks)
+    if stages is not None:
+        stages.move("build_rows")
     voice_pids = voice_project_ids([str(c.project_id) for c in clusters])
 
     rows = [

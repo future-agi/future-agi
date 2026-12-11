@@ -4,13 +4,16 @@ import (
 	"math"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/rpm"
 )
 
 // Limiter defines the rate limiting interface.
 // Both the in-memory RateLimiter and the Redis-backed redisstate.RateLimiter
 // satisfy this interface, making the backend pluggable.
 type Limiter interface {
-	Allow(key string, limit int) (allowed bool, remaining int, resetSeconds int)
+	// AllowRequests charges one request to each distinct budget or none at all.
+	AllowRequests(budgets ...rpm.Budget) rpm.Decision
 	Stop()
 }
 
@@ -87,30 +90,23 @@ func (r *RateLimiter) evictStale() {
 	}
 }
 
-// window returns the key's current window, starting a new one when the last
-// has run out. Callers hold r.mu.
-func (r *RateLimiter) window(key string, now time.Time) (w *windowState, resetSeconds int) {
-	w, ok := r.windows[key]
-	if !ok {
+// currentWindow inspects a window without starting it. Callers hold r.mu.
+func (r *RateLimiter) currentWindow(key string, now time.Time) (*windowState, int) {
+	w := r.windows[key]
+	if w == nil || now.Sub(w.windowStart) >= windowDuration {
+		return nil, int(windowDuration / time.Second)
+	}
+	// Round up so a caller waiting Retry-After reaches the next window.
+	return w, int(math.Ceil((windowDuration - now.Sub(w.windowStart)).Seconds()))
+}
+
+func (r *RateLimiter) window(key string, now time.Time) (*windowState, int) {
+	w, reset := r.currentWindow(key, now)
+	if w == nil {
 		w = &windowState{windowStart: now}
 		r.windows[key] = w
 	}
-
-	elapsed := now.Sub(w.windowStart)
-	if elapsed >= windowDuration {
-		w.count = 0
-		w.windowStart = now
-		elapsed = 0
-	}
-
-	// Rounded up: a client that waits this long, as Retry-After tells it to,
-	// must land in the next window. Truncating sent it back a fraction of a
-	// second before the reset, to be refused again.
-	resetSeconds = int(math.Ceil((windowDuration - elapsed).Seconds()))
-	if resetSeconds < 1 {
-		resetSeconds = 1
-	}
-	return w, resetSeconds
+	return w, reset
 }
 
 func remainingUnder(limit int, count int64) int {
@@ -124,18 +120,41 @@ func remainingUnder(limit int, count int64) int {
 // Allow checks whether a request is allowed under the given RPM limit.
 // Returns (allowed, remaining, resetSeconds).
 func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
-	now := time.Now()
+	d := r.AllowRequests(rpm.Budget{Key: key, Limit: limit})
+	return d.Allowed, d.Remaining, d.ResetSeconds
+}
 
+// AllowRequests checks all windows under the same lock used to charge them.
+func (r *RateLimiter) AllowRequests(budgets ...rpm.Budget) rpm.Decision {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	w, resetSeconds := r.window(key, now)
-	if w.count >= int64(limit) {
-		return false, 0, resetSeconds
+	now := time.Now()
+	decision := rpm.Decision{Allowed: true}
+	for i, budget := range budgets {
+		w, reset := r.currentWindow(budget.Key, now)
+		var count int64
+		if w != nil {
+			count = w.count
+		}
+		d := rpm.Decision{Limit: budget.Limit, ResetSeconds: reset}
+		if count < int64(budget.Limit) {
+			d.Allowed = true
+			d.Remaining = remainingUnder(budget.Limit, count+1)
+		}
+		if i == 0 {
+			decision = d
+		} else {
+			decision = decision.Binding(d)
+		}
 	}
-
-	w.count++
-	return true, remainingUnder(limit, w.count), resetSeconds
+	if decision.Allowed {
+		for _, budget := range budgets {
+			w, _ := r.window(budget.Key, now)
+			w.count++
+		}
+	}
+	return decision
 }
 
 // AllowTokens reports whether the key's token window still has budget.

@@ -12,7 +12,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from time import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 from django.conf import settings
@@ -71,7 +71,7 @@ def _public_base_url(request) -> str:
             "HARNESS_PUBLIC_BASE_URL is required for hosted callback URLs",
             status_code=500,
         )
-    if not value.startswith("https://"):
+    if not value.startswith("https://") or not _hostname(value):
         raise HostedHarnessError(
             "public_base_url_invalid",
             "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
@@ -79,6 +79,14 @@ def _public_base_url(request) -> str:
         )
     del request
     return value
+
+
+def _hostname(url: str) -> str:
+    """The host name of ``url``, or "" when it names none or does not parse."""
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
 
 
 public_base_url = _public_base_url

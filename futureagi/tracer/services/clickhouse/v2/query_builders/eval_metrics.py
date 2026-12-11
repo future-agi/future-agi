@@ -16,12 +16,12 @@ from tracer.services.clickhouse.query_builders.base import (
     exact_datetime_bounds_in_sql,
 )
 from tracer.services.clickhouse.query_builders.eval_metrics import (
-    EvalMetricsQueryBuilder,
+    EvalMetricsRawQueryBuilder,
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 
 
-class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
+class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsRawQueryBuilder):
     """Direct-write eval metrics builder for the CH25 topology.
 
     The legacy ``eval_metrics_hourly`` rollup is fed from the PeerDB eval

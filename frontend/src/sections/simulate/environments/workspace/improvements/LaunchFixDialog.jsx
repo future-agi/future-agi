@@ -1,7 +1,16 @@
 import PropTypes from "prop-types";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  AlertTitle,
+  Box,
+  Button,
+  Collapse,
+  Link,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
@@ -16,22 +25,20 @@ import {
 } from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../components/SideDrawer";
-import {
-  ChipsInput,
-  LaunchBudget,
-  LaunchGuards,
-  Row,
-  SurfacesRow,
-} from "./LaunchLimits";
+import { ChipsInput, LaunchBudget, LaunchGuards, Row } from "./LaunchLimits";
+import MayChangeRow from "./MayChangeRow";
 import ScenarioPicker from "./ScenarioPicker";
 import {
   NO_MODELS_NOTE,
   UNMEASURED_NOTE,
   UNTRACED_NOTE,
+  approvedModelsOf,
   blockerOf,
   costLimitOf,
   countsLine,
+  excludedWithoutSubGoalNote,
   heldBackNote,
+  initialAllowedModels,
   isTraced,
   callsUnmeasured,
   seesModels,
@@ -39,6 +46,7 @@ import {
   tracesUnreadable,
   guardsError,
   launchError,
+  modelKeyOf,
   mustPassSummaryLine,
   reviewSentence,
   testSplitKeys,
@@ -218,25 +226,56 @@ export function LaunchFixSetup({
       if (!open || seededRun.current !== sourceRunId) seededRun.current = null;
       return;
     }
-    if (seededRun.current === sourceRunId) return;
-    seededRun.current = sourceRunId;
-    setPicking(false);
-    setTargets(
-      initialTargets?.length
-        ? initialTargets
-        : options.suggested.target_scenario_keys,
+    if (seededRun.current !== sourceRunId) {
+      seededRun.current = sourceRunId;
+      setPicking(false);
+      setTargets(
+        initialTargets?.length
+          ? initialTargets
+          : options.suggested.target_scenario_keys,
+      );
+      setProtectedKeys(options.suggested.protected_scenario_keys);
+      setSurfaces(options.defaults.surfaces);
+      setLocked(options.defaults.locked_paths ?? []);
+      setBudget(options.defaults.budget_credits);
+      setMinutes(options.defaults.max_minutes);
+      setModels(initialAllowedModels(options));
+      // `?? 0` (No increase) only covers a backend older than dev, which leaves the
+      // margin defaults out; remove once every environment runs current dev.
+      setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
+      setCostMargin(options.defaults.cost_margin_pct ?? 0);
+      setCostLimit("");
+      return;
+    }
+    // Reconcile against refreshed options (for example after Edit agent rules)
+    // so stale cached rules can never widen surfaces, locks, or models on submit.
+    const allowedIds = new Set(
+      options.surfaces.filter((s) => s.allowed).map((s) => s.id),
     );
-    setProtectedKeys(options.suggested.protected_scenario_keys);
-    setSurfaces(options.defaults.surfaces);
-    setLocked([]);
-    setBudget(options.defaults.budget_credits);
-    setMinutes(options.defaults.max_minutes);
-    setModels(seenModelsOf(options));
-    // `?? 0` (No increase) only covers a backend older than dev, which leaves the
-    // margin defaults out; remove once every environment runs current dev.
-    setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
-    setCostMargin(options.defaults.cost_margin_pct ?? 0);
-    setCostLimit("");
+    setSurfaces((prev) => {
+      const kept = prev.filter((id) => allowedIds.has(id));
+      if (kept.length) return kept;
+      return options.defaults.surfaces.filter((id) => allowedIds.has(id));
+    });
+    const requiredLocks = options.defaults.locked_paths ?? [];
+    if (requiredLocks.length) {
+      setLocked((prev) => [...new Set([...requiredLocks, ...prev])]);
+    }
+    const freshMode = options.agent_constraints?.model?.mode ?? null;
+    const freshApproved = approvedModelsOf(options);
+    const freshSeen = seenModelsOf(options);
+    if (freshMode === "locked") {
+      setModels(initialAllowedModels(options));
+    } else if (Array.isArray(freshApproved)) {
+      const permitted = new Set([
+        ...freshSeen.map(modelKeyOf),
+        ...freshApproved.map(modelKeyOf),
+      ]);
+      setModels((prev) => {
+        const kept = prev.filter((name) => permitted.has(modelKeyOf(name)));
+        return kept.length ? kept : initialAllowedModels(options);
+      });
+    }
   }, [options, open, initialTargets, sourceRunId]);
 
   if (!options) {
@@ -290,20 +329,28 @@ export function LaunchFixSetup({
     (targetSet.size === initialTargets.length &&
       initialTargets.every((key) => targetSet.has(key)));
   const lockable = seesModels(options);
+  const seenModels = seenModelsOf(options);
+  const agentLockedPaths = options.defaults.locked_paths ?? [];
+  const agentModelMode = options.agent_constraints?.model?.mode ?? null;
+  const approvedModels = approvedModelsOf(options);
+  const agentLocksModel = lockable && agentModelMode === "locked";
   const error = launchError({
     targets,
     protectedKeys,
     surfaces,
+    hasAllowedSurfaces: options.surfaces.some((s) => s.allowed),
     limits,
     models,
-    seenModels: seenModelsOf(options),
+    seenModels,
+    approvedModels,
     costLimit,
     testKeys: testSplitKeys(options),
   });
   // A wrong model lock or cost limit keeps More settings open, where it's fixed.
   const guardError = guardsError({
     models,
-    seenModels: seenModelsOf(options),
+    seenModels,
+    approvedModels,
     costLimit,
   });
   const moreOpen = more || !!guardError;
@@ -348,6 +395,9 @@ export function LaunchFixSetup({
     </Row>
   ) : null;
   const sourceRun = options.source_run;
+  const excludedNote = excludedWithoutSubGoalNote(
+    options.excluded_without_sub_goal_count,
+  );
   const lockNote = heldBackNote(options);
   const mustPassLine = mustPassSummaryLine(
     options.must_pass_summary,
@@ -382,6 +432,8 @@ export function LaunchFixSetup({
         reply_latency_margin_pct: latencyMargin,
         cost_margin_pct: costMargin,
         cost_limit_usd: costLimitOf(costLimit),
+        // On by default; the epoch's own header turns it off.
+        notify_me: true,
       });
       onClose();
       go(paths.dashboard.simulate.environments.improvement(envId, fix.id));
@@ -494,6 +546,14 @@ export function LaunchFixSetup({
               {mustPassLine}
             </Typography>
           ) : null}
+          {excludedNote ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-excluded-without-subgoal-note"
+            >
+              {excludedNote}
+            </Typography>
+          ) : null}
           {heldBack.pending && targets.length ? (
             <Typography
               sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
@@ -519,11 +579,18 @@ export function LaunchFixSetup({
             </Typography>
           ) : null}
           {variations && (
-            <Typography
-              sx={{ typography: "s3", color: "text.subtitle", mt: 0.5 }}
+            <Alert
+              severity="warning"
+              data-testid="epoch-variations-warning"
+              sx={{ mt: 1 }}
             >
-              {variations}
-            </Typography>
+              <AlertTitle>
+                {`Writes variations first (below ${limits.cases_min} failing scenarios)`}
+              </AlertTitle>
+              <Typography sx={{ typography: "s2", color: "inherit" }}>
+                {variations}
+              </Typography>
+            </Alert>
           )}
           {picking && (
             <Box id={casesId}>
@@ -546,10 +613,13 @@ export function LaunchFixSetup({
             </Box>
           )}
         </Row>
-        <SurfacesRow
+        <MayChangeRow
           surfaces={options.surfaces}
           value={surfaces}
           onChange={setSurfaces}
+          modelMode={agentModelMode ?? "locked"}
+          agentId={agent?.id ?? null}
+          onEditAgentRules={onClose}
         />
         {/* A winner that can't ship yet needs the person now, not under More. */}
         {ship?.blocked ? shipsAs : null}
@@ -592,6 +662,7 @@ export function LaunchFixSetup({
           <Row k="Locked files" center>
             <ChipsInput
               values={locked}
+              lockedValues={agentLockedPaths}
               onChange={setLocked}
               label="Add a locked file"
               placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
@@ -600,15 +671,17 @@ export function LaunchFixSetup({
           </Row>
           <LaunchGuards
             modelsNote={
-              lockable
-                ? null
-                : tracesUnreadable(options)
-                  ? options.blocked.message
-                  : callsUnmeasured(options)
-                    ? UNMEASURED_NOTE
-                    : isTraced(options)
-                      ? NO_MODELS_NOTE
-                      : UNTRACED_NOTE
+              agentLocksModel
+                ? `Locked to ${seenModels.join(", ")} by this agent's Constraints.`
+                : lockable
+                  ? null
+                  : tracesUnreadable(options)
+                    ? options.blocked.message
+                    : callsUnmeasured(options)
+                      ? UNMEASURED_NOTE
+                      : isTraced(options)
+                        ? NO_MODELS_NOTE
+                        : UNTRACED_NOTE
             }
             models={models}
             onModels={setModels}

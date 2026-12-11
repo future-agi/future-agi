@@ -33,6 +33,8 @@ class VersionOrigin(models.TextChoices):
     BACKFILL = "backfill", "Backfill"
     EXTEND = "extend", "Extend"
     FIX = "fix", "Fix"
+    # Private unnumbered version built to reproduce evidence-import drafts.
+    EVIDENCE_CHECK = "evidence_check", "Evidence check"
     # Indexes a sealed release of an environment started from a prebuilt one.
     RELEASE = "release", "Release"
 
@@ -150,6 +152,15 @@ class HarnessEnvironmentVersion(_HarnessPieceVersion):
     # The per-tool and per-action certification a combined archive holds, kept once
     # read so the archive is not opened for it again.
     certification_files = models.JSONField(null=True, blank=True)
+    # Set on an environment version private to an evidence import's reproduce run
+    # (when drafts introduce new sub-goals). Never becomes the default or is listed.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "simulate_harness_environment_version"
@@ -166,7 +177,9 @@ class HarnessEnvironmentVersion(_HarnessPieceVersion):
             ),
             models.UniqueConstraint(
                 fields=["job", "hash", "hash_kind"],
-                condition=Q(status="active", deleted=False),
+                condition=Q(
+                    status="active", deleted=False, evidence_import__isnull=True
+                ),
                 name="uniq_harness_env_version_hash",
             ),
         ]
@@ -203,6 +216,14 @@ class HarnessSuiteVersion(_HarnessPieceVersion):
         blank=True,
         related_name="+",
     )
+    # Set on a suite version private to an evidence import's reproduce run.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "simulate_harness_suite_version"
@@ -219,7 +240,9 @@ class HarnessSuiteVersion(_HarnessPieceVersion):
             ),
             models.UniqueConstraint(
                 fields=["job", "hash", "hash_kind"],
-                condition=Q(status="active", deleted=False),
+                condition=Q(
+                    status="active", deleted=False, evidence_import__isnull=True
+                ),
                 name="uniq_harness_suite_version_hash",
             ),
         ]
@@ -319,6 +342,13 @@ class HarnessLockedVersion(BaseModel):
     suite_version = models.ForeignKey(
         HarnessSuiteVersion, on_delete=models.RESTRICT, related_name="+"
     )
+    source_release_lock = models.ForeignKey(
+        "simulate.HarnessReleaseLock",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     # "2026.11.1": the month it was locked in, then its count in that month.
     label = models.CharField(max_length=32)
     locked_at = models.DateTimeField()
@@ -341,6 +371,21 @@ class HarnessLockedVersion(BaseModel):
     # these: a read never recounts them.
     train_count = models.PositiveIntegerField()
     test_count = models.PositiveIntegerField()
+    # For an environment started from a ready one: the ready release whose own split the
+    # lock took, and whether its scores are comparable with every other lock of that
+    # release. They are when the environment runs the ready scenarios unchanged; a copy
+    # or an edit of them starts a new comparison line. Both null for any other lock.
+    ready_release = models.ForeignKey(
+        "simulate.HarnessSuiteRelease",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    comparable_with_ready = models.BooleanField(null=True, blank=True)
+    # Live-reported unserved scenarios for this lock (keyed by bundle_digest), written
+    # on sandbox boot so list_environments and POST /tasks reflect live sandbox answers.
+    rl_unserved = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_locked_version"
@@ -430,6 +475,7 @@ class HarnessAgentVersionRuntime(BaseModel):
     class SourceKind(models.TextChoices):
         GITHUB = "github", "GitHub"
         ARCHIVE = "archive", "Archive"
+        BUNDLE = "bundle", "Bundle"
         PROVIDER = "provider", "Provider"
         PHONE = "phone", "Phone"
         LIVEKIT = "livekit", "LiveKit"
@@ -699,6 +745,9 @@ class HarnessAssembledBundle(BaseModel):
     # so readiness never reads the archive for them.
     certification_files = models.JSONField(null=True, blank=True)
     warnings = models.JSONField(default=list, blank=True)
+    # Unserved scenario map and published tools from sealed rl-serve.json, read once from
+    # memory at seed/fill time so lock_version() and RL discovery never read archives.
+    rl_certify_data = models.JSONField(null=True, blank=True)
     built_by_attempt = models.ForeignKey(
         "simulate.HostedHarnessAttempt",
         on_delete=models.SET_NULL,

@@ -578,7 +578,7 @@ def test_voice_list_forces_export_bound_and_retains_csv_fields():
     sentinel = object()
 
     with (
-        patch("tracer.views.trace.Project.objects.get"),
+        patch("tracer.views.trace._project_queryset_for_request"),
         patch("tracer.views.trace.V2AnalyticsQueryService"),
         patch.object(
             TraceView,

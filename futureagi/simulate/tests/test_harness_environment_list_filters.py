@@ -10,7 +10,16 @@ from simulate.models import (
     HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessStageOutput,
+    TestExecution,
 )
+from simulate.services.harness_environment import (
+    _run_link,
+    annotate_for_list,
+    environment_row,
+    environment_run_counts,
+    filter_for_list,
+)
+from simulate.services.hosted_harness_conversation import conversation_runs
 from simulate.tests.test_agent_overview_api import (
     AGENTS,
     ENVIRONMENTS,
@@ -250,6 +259,47 @@ def test_only_a_design_review_reading_the_agent_lists_as_reading(
 
 
 @pytest.mark.django_db
+def test_a_design_waiting_on_its_sources_or_its_proposal_waits_for_approval(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    design = {"design": {"name": "returns desk"}}
+    in_review = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.QUEUED,
+            current_stage="awaiting_source_review",
+        ),
+        metadata=design,
+    )
+    proposed = _payload(
+        _set(_environment(agent, 2), state=State.QUEUED), metadata=design
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=proposed,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"design_proposal": {"name": "returns desk"}},
+    )
+    building = _set(_environment(agent, 3), state=State.QUEUED)
+
+    listed = _get(auth_client, workspace)
+    waiting = _get(auth_client, workspace, status="awaiting_approval")
+
+    assert {row["id"]: row["status"] for row in listed["results"]} == {
+        str(in_review.id): "awaiting_approval",
+        str(proposed.id): "awaiting_approval",
+        str(building.id): "building",
+    }
+    assert _ids(waiting) == {str(in_review.id), str(proposed.id)}
+    assert _ids(_get(auth_client, workspace, status="building")) == {str(building.id)}
+    for wanted, count in listed["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert listed["status_counts"]["awaiting_approval"] == 2
+    assert listed["status_counts"]["building"] == 1
+
+
+@pytest.mark.django_db
 def test_agent_type_filter_matches_the_type_each_row_reports(
     auth_client, organization, workspace
 ):
@@ -279,6 +329,106 @@ def test_agent_type_filter_matches_the_type_each_row_reports(
 
 
 @pytest.mark.django_db
+def test_an_environment_for_a_browser_agent_reads_and_filters_as_browser(
+    auth_client, organization, workspace
+):
+    # A browser agent is stored as chat that needs a browser: the label and the filter read the need.
+    agent = _agent(organization, workspace, "Northwind")
+    from_snapshot = _payload(_environment(agent, 1), agent={"connector": "auto"})
+    _contract(from_snapshot, {"modality": "chat", "environment_needs": ["browser"]})
+    from_version = _payload(_environment(agent, 2), agent={"connector": "auto"})
+    version = _environment_version(from_version, 1)
+    version.documents = {
+        "contract": {"modality": "chat", "environment_needs": ["browser"]}
+    }
+    version.save(update_fields=["documents"])
+    from_version = _set(from_version, environment_version=version)
+    # The default version's contract wins over the snapshot, as it does for voice.
+    superseded = _payload(_environment(agent, 3), agent={"connector": "auto"})
+    _contract(superseded, {"modality": "chat", "environment_needs": ["browser"]})
+    plain = _environment_version(superseded, 1)
+    plain.documents = {"contract": {"modality": "chat"}}
+    plain.save(update_fields=["documents"])
+    superseded = _set(superseded, environment_version=plain)
+    chat_agent = _payload(_environment(agent, 4), agent={"connector": "auto"})
+    _contract(chat_agent, {"modality": "chat"})
+    vapi = _payload(_environment(agent, 5), agent={"connector": "vapi"})
+
+    browser = _get(auth_client, workspace, agent_type="browser")
+    chat = _get(auth_client, workspace, agent_type="chat")
+    voice = _get(auth_client, workspace, agent_type="voice")
+
+    assert _ids(browser) == {str(from_snapshot.id), str(from_version.id)}
+    assert _ids(chat) == {str(superseded.id), str(chat_agent.id)}
+    assert _ids(voice) == {str(vapi.id)}
+    assert {row["agent_type"] for row in browser["results"]} == {"browser"}
+    assert {row["agent_type"] for row in chat["results"]} == {"chat"}
+    every = {
+        row["id"]: row["agent_type"] for row in _get(auth_client, workspace)["results"]
+    }
+    assert every[str(from_snapshot.id)] == "browser"
+
+
+@pytest.mark.django_db
+def test_a_browser_agent_whose_contract_names_no_modality_filters_as_browser(
+    auth_client, organization, workspace
+):
+    # A contract need not name a modality: the row reads browser, so the filter must list it.
+    agent = _agent(organization, workspace, "Northwind")
+    from_snapshot = _payload(_environment(agent, 1), agent={"connector": "auto"})
+    _contract(from_snapshot, {"environment_needs": ["browser"]})
+    from_version = _payload(_environment(agent, 2), agent={"connector": "auto"})
+    version = _environment_version(from_version, 1)
+    version.documents = {"contract": {"environment_needs": ["browser"]}}
+    version.save(update_fields=["documents"])
+    from_version = _set(from_version, environment_version=version)
+    plain = _payload(_environment(agent, 3), agent={"connector": "auto"})
+    no_modality = _environment_version(plain, 1)
+    no_modality.documents = {"contract": {"agent": "support"}}
+    no_modality.save(update_fields=["documents"])
+    plain = _set(plain, environment_version=no_modality)
+
+    browser = _get(auth_client, workspace, agent_type="browser")
+    chat = _get(auth_client, workspace, agent_type="chat")
+
+    assert _ids(browser) == {str(from_snapshot.id), str(from_version.id)}
+    assert _ids(chat) == {str(plain.id)}
+    every = {
+        row["id"]: row["agent_type"] for row in _get(auth_client, workspace)["results"]
+    }
+    assert every[str(from_version.id)] == "browser"
+    assert every[str(plain.id)] == "chat"
+
+
+@pytest.mark.django_db
+def test_an_environment_for_a_computer_use_agent_reads_and_filters_as_computer(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    desktop_snapshot = _payload(_environment(agent, 1), agent={"connector": "auto"})
+    _contract(desktop_snapshot, {"environment_needs": ["desktop"]})
+    computer_version = _payload(_environment(agent, 2), agent={"connector": "auto"})
+    version = _environment_version(computer_version, 1)
+    version.documents = {"contract": {"environment_needs": ["computer"]}}
+    version.save(update_fields=["documents"])
+    computer_version = _set(computer_version, environment_version=version)
+    browser_agent = _payload(_environment(agent, 3), agent={"connector": "auto"})
+    _contract(browser_agent, {"environment_needs": ["browser"]})
+
+    computer = _get(auth_client, workspace, agent_type="computer")
+    browser = _get(auth_client, workspace, agent_type="browser")
+
+    assert _ids(computer) == {str(desktop_snapshot.id), str(computer_version.id)}
+    assert _ids(browser) == {str(browser_agent.id)}
+    assert {row["agent_type"] for row in computer["results"]} == {"computer"}
+    every = {
+        row["id"]: row["agent_type"] for row in _get(auth_client, workspace)["results"]
+    }
+    assert every[str(desktop_snapshot.id)] == "computer"
+    assert every[str(computer_version.id)] == "computer"
+
+
+@pytest.mark.django_db
 def test_a_design_is_filtered_by_its_recorded_type(
     auth_client, organization, workspace
 ):
@@ -296,6 +446,28 @@ def test_a_design_is_filtered_by_its_recorded_type(
     assert _ids(_get(auth_client, workspace, agent_type="chat")) == {str(chat.id)}
     rows = _get(auth_client, workspace)["results"]
     assert {row["id"]: row["agent_type"] for row in rows}[str(undecided.id)] is None
+
+
+@pytest.mark.django_db
+def test_filter_for_list_filters_on_the_projected_agent_type(organization, workspace):
+    agent = _agent(organization, workspace, "Northwind")
+    voice = _payload(_environment(agent, 1), agent={"connector": "vapi"})
+    chat = _payload(_environment(agent, 2), agent={"connector": "http"})
+    undecided = _payload(
+        _environment(agent, 3), metadata={"design": {"modality": None}}
+    )
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[voice.id, chat.id, undecided.id]
+    )
+
+    def filtered(agent_type):
+        # Evaluated, so a lookup the ORM cannot resolve fails here.
+        return set(
+            filter_for_list(jobs, agent_type=agent_type).values_list("id", flat=True)
+        )
+
+    assert filtered("voice") == {voice.id}
+    assert filtered("chat") == {chat.id}
 
 
 @pytest.mark.django_db
@@ -660,3 +832,74 @@ def test_a_listed_row_reads_what_every_other_reader_reads(
         listed.tools_count,
         listed.sub_goals_count,
     ) == read
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bulk", [False, True], ids=["delete", "bulk-delete"])
+def test_a_deleted_run_leaves_the_run_counts_the_chat_runs_and_the_run_link(
+    auth_client, organization, workspace, bulk
+):
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    # Not begun yet: no execution, and it still counts.
+    queued = _job(environment.run_test, minutes=2, environment=environment)
+    older, older_run = _run_of(environment, 10, ["s1"])
+    newer, newer_run = _run_of(environment, 20, ["s1"])
+    for run in (older_run, newer_run):
+        _set(run, state=State.COMPLETED)
+
+    if bulk:
+        response = auth_client.post(
+            f"/simulate/run-tests/{environment.run_test_id}/delete-test-executions/",
+            {"test_execution_ids": [str(newer.id)]},
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+    else:
+        response = auth_client.delete(
+            f"/simulate/test-executions/{newer.id}/delete/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+    annotated = annotate_for_list(
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+    ).get()
+    assert annotated.simulation_run_count == 2
+    assert environment_run_counts([environment.id]) == {environment.id: 2}
+    assert environment_row(environment)["runs_count"] == 2
+    conversation = HostedHarnessConversation.no_workspace_objects.create(
+        job=environment, organization=organization, workspace=workspace
+    )
+    assert {row["run_id"] for row in conversation_runs(conversation)["runs"]} == {
+        str(queued.id),
+        str(older_run.id),
+    }
+    assert _run_link(environment)["test_execution_id"] == str(older.id)
+
+
+@pytest.mark.django_db
+def test_a_bulk_delete_waits_for_a_run_still_finishing(
+    auth_client, organization, workspace
+):
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    older, older_run = _run_of(environment, 10, ["s1"])
+    newer, newer_run = _run_of(environment, 20, ["s1"])
+    _set(older_run, state=State.COMPLETED)
+    # Its calls ended, so its execution reads as done, while the job still winds down.
+    _set(newer_run, state=State.FINALIZING)
+
+    response = auth_client.post(
+        f"/simulate/run-tests/{environment.run_test_id}/delete-test-executions/",
+        {"test_execution_ids": [str(older.id), str(newer.id)]},
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert str(newer.id) in response.content.decode()
+    # Nothing was deleted: both runs still count, and the newest is still linked.
+    assert TestExecution.objects.filter(id__in=[older.id, newer.id]).count() == 2
+    newer_run.refresh_from_db()
+    assert (newer_run.test_execution_id, newer_run.deleted) == (newer.id, False)
+    assert environment_run_counts([environment.id]) == {environment.id: 2}
+    assert _run_link(environment)["test_execution_id"] == str(newer.id)

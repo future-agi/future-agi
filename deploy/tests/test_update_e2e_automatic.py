@@ -24,7 +24,7 @@ from deploy.tests.update_e2e.real_automatic import (
     acceptance_policy, acceptance_reserve_seconds, policy_cli_arguments,
     pending_migration_names, read_attempt_ledger, read_event_records, scheduler_wait_budget,
     replacement_tolerant, scheduler_history, setup_timeout_seconds,
-    data_usage, command_refusal, deactivate_acceptance)
+    data_usage, command_refusal, deactivate_acceptance, require_setup_and_update_budget)
 from deploy.tests.update_e2e.admission_diagnostics import (
     collect_admission_diagnostics, completed_admission_block, finish_acceptance)
 from deploy.update.baseline import BaselineStore
@@ -117,8 +117,8 @@ class AutomaticLifecycleE2E(unittest.TestCase):
             remaining_timeout()
             # Setup observes healthy A four times for the full stability period.
             setup_seconds = setup_timeout_seconds(policy)
-            if deadline-time.monotonic() <= setup_seconds+scheduler_wait_budget(policy, deadline):
-                raise TimeoutError('setup and one scheduled update exceed remaining native job time')
+            remaining = deadline-time.monotonic()
+            require_setup_and_update_budget(remaining, setup_seconds, scheduler_wait_budget(policy, deadline))
             checkout.record('acceptance-budgets.json', dict(required_tick_seconds=policy.required_tick_budget_seconds,
                 configured_tick_seconds=policy.tick_timeout_seconds, source_first_boot_seconds=boot['seconds'],
                 scheduler_delivery_seconds=2*CRON_PERIOD_SECONDS+60, setup_timeout_seconds=setup_seconds,

@@ -33,6 +33,7 @@ def _bound_payload(event: "Event", hint: "Hint") -> "Event | None":
         record = hint.get("log_record")
         _scrub_event(
             payload,
+            feed_pass="early",
             log_record=record,
             vertex_log=_vertex_log_message(
                 getattr(record, "name", None), getattr(record, "msg", None)

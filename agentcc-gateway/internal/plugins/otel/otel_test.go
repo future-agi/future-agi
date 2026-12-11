@@ -189,6 +189,45 @@ func TestPlugin_ErrorSpan(t *testing.T) {
 	}
 }
 
+// A span's error message keeps the diagnosis without a provider credential
+// the upstream quoted back: the request's own, a configured one, or one
+// shaped like a common provider key.
+func TestPlugin_ErrorSpanOmitsProviderCredential(t *testing.T) {
+	ownKey := "span-org-credential-" + strings.Repeat("7", 16)
+	configKey := "span-config-credential-" + strings.Repeat("7", 16)
+	shapedKey := "sk-proj-" + strings.Repeat("Wz3", 12)
+	models.AddConfigSecrets(configKey)
+
+	exp := &captureExporter{}
+	p := NewWithExporter(exp, 1.0, true)
+	ctx := context.Background()
+
+	rc := newTestRC()
+	rc.AddLogSecrets(ownKey)
+	rc.Errors = append(rc.Errors, &models.APIError{
+		Status:  401,
+		Code:    "provider_authentication_error",
+		Message: "invalid key " + ownKey + ", " + configKey + " or " + shapedKey,
+	})
+
+	p.ProcessRequest(ctx, rc)
+	p.ProcessResponse(ctx, rc)
+
+	spans := exp.Spans()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(spans))
+	}
+	got := fmt.Sprint(spans[0].Attributes["error.message"])
+	for name, key := range map[string]string{"request's": ownKey, "configured": configKey, "key-shaped": shapedKey} {
+		if strings.Contains(got, key) {
+			t.Errorf("the %s credential reached the span", name)
+		}
+	}
+	if !strings.Contains(got, "invalid key") {
+		t.Errorf("the span lost the error detail: %q", got)
+	}
+}
+
 func TestPlugin_NilResponse(t *testing.T) {
 	exp := &captureExporter{}
 	p := NewWithExporter(exp, 1.0, true)

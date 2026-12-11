@@ -348,7 +348,11 @@ class User(AbstractBaseUser, PermissionsMixin):
             if not has_any_membership:
                 from tfc.constants.levels import Level
 
-                return Level.STRING_TO_LEVEL.get(self.organization_role, Level.VIEWER)
+                # Organization scope: a workspace role string here reads as
+                # Member at most, never as organization Admin.
+                return Level.ORG_STRING_TO_LEVEL.get(
+                    self.organization_role, Level.VIEWER
+                )
         return None
 
     # --- Organization access ---
@@ -365,9 +369,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     def get_organization_role(self, organization=None):
         """Get user's role in the given organization.
 
-        Queries OrganizationMembership for the target org.
-        Falls back to legacy user.organization_role only for truly legacy accounts
-        (users with no membership records at all for this org).
+        Use the active target membership's effective level, or its role text
+        when no level is set. The primary organization role is a fallback only
+        when there is no membership record for that organization.
         """
         target_org = organization or self.organization
         if not target_org:
@@ -375,6 +379,10 @@ class User(AbstractBaseUser, PermissionsMixin):
 
         membership = self.get_membership(target_org)
         if membership:
+            if membership.level is not None:
+                from tfc.constants.levels import Level
+
+                return Level.LEVEL_TO_ORG_STRING.get(membership.level_or_legacy)
             return membership.role
 
         # Fallback: legacy field (only for truly legacy accounts)
@@ -398,7 +406,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            return membership.level >= Level.ADMIN
+            # level_or_legacy, not the raw level, so the level 8 the old data
+            # migration stored on "workspace_admin" rows does not grant access
+            # to every workspace.
+            return membership.level_or_legacy >= Level.ADMIN
 
         # Without a numeric level, only an organization-wide role grants access.
         role = membership.role if membership else self.get_organization_role(target_org)
@@ -506,6 +517,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class OrgApiKey(BaseModel):
+    disable_auto_workspace_assignment = False
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, default="system_org_key")
     api_key = models.CharField(max_length=255, unique=True)

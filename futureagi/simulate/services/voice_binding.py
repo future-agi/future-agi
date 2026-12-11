@@ -1,6 +1,6 @@
-"""Version-owned voice credentials. Vapi call import and worker call-log fetches
-read through this resolver; recording, verification and other execution reads are
-not switched."""
+"""Version-owned voice credentials. Vapi and Retell call import and worker call-log
+fetches read through this resolver; recording, verification and other execution
+reads are not switched."""
 
 from __future__ import annotations
 
@@ -10,13 +10,15 @@ from enum import StrEnum
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, Q
 
+from accounts.models.workspace import Workspace
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion, AgentVersionSetup
 from simulate.models.agent_definition import ProviderCredentials
 
 MARKER = "_voice_binding"
+RETELL_COPY_BASE = "_retell_import_copy_base"
 CURRENT = object()
 STORAGE = {"vapi": "vapi", "bland": "vapi", "retell": "retell", "livekit": "livekit"}
 
@@ -231,7 +233,7 @@ def lock_source(agent, version):
 def workspace_scope_q(workspace, organization_id):
     """Workspace predicate for explicit, no-workspace-manager re-fetches."""
     if workspace is None:
-        return Q(workspace__isnull=True)
+        return Q(workspace__isnull=True, organization_id=organization_id)
     if workspace.organization_id != organization_id:
         return Q(pk__in=[])
     scope = Q(workspace_id=workspace.pk)
@@ -242,6 +244,22 @@ def workspace_scope_q(workspace, organization_id):
             workspace__organization_id=organization_id,
         )
     return scope
+
+
+def workspace_id_scope_q(
+    workspace_id: UUID | str | None, organization_id: UUID | str
+) -> Q:
+    if workspace_id is None:
+        return Q(workspace__isnull=True, organization_id=organization_id)
+    owned = Workspace.no_workspace_objects.filter(
+        pk=workspace_id, organization_id=organization_id
+    )
+    default = Q(workspace__isnull=True, organization_id=organization_id) | Q(
+        workspace__is_default=True, workspace__organization_id=organization_id
+    )
+    return (Q(workspace_id=workspace_id) & Exists(owned)) | (
+        default & Exists(owned.filter(is_default=True))
+    )
 
 
 def scope_matches(instance, organization_id, workspace):
@@ -299,6 +317,7 @@ def resolve_voice_binding(
     expected_target=None,
     expected_server=None,
     expected_row_id=None,
+    defer_definition_key=False,
     masked_key=None,
     masked_secret=None,
 ) -> Bound | Keyless | Refused:
@@ -371,6 +390,10 @@ def resolve_voice_binding(
         return Refused(Reason.KEY)
     if not target:
         return Refused(Reason.TARGET)
+    if defer_definition_key and version and not row.agent_version_id:
+        # The legacy Retell importer ranks a copy parent's version row first.
+        # Leave both secrets unread until it has selected the authorized row.
+        return Refused(Reason.AMBIGUOUS)
     key = read_secret(row)
     if isinstance(key, Refused):
         return key

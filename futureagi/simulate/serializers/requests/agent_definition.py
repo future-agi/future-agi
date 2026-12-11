@@ -14,12 +14,19 @@ from simulate.models.agent_definition import (
     AgentDefinitionAuthenticationChoices,
     AgentTypeChoices,
 )
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsPatchSerializer,
+)
 from simulate.serializers.harness_job import (
     E164_PATTERN,
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
 )
 from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
+)
+from simulate.services.connected_agent_config import (
+    ConnectionFieldError,
+    validate_connection,
 )
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
@@ -111,8 +118,10 @@ def configured_connector(attrs: Any) -> str | None:
     provider = _text(attrs.get("provider"))
     if provider in ("livekit", "livekit_bridge"):
         return "livekit"
+    if provider == "phone":
+        return "phone"
     if (
-        provider in ("phone", ProviderChoices.OTHERS)
+        provider == ProviderChoices.OTHERS
         and _text(attrs.get("contact_number"))
         and not _text(attrs.get("assistant_id"))
         and not _text(attrs.get("websocket_url"))
@@ -127,6 +136,39 @@ def connect_prompt(attrs: Any) -> str:
     return (attrs.get("system_prompt") or "").strip() or (
         attrs.get("description") or ""
     ).strip()
+
+
+def connection_request_field(field: str, *, prompt_field: str = "description") -> str:
+    return {
+        "agent_name": "livekit_agent_name",
+        "phone_number": "contact_number",
+        "target_system_prompt": prompt_field,
+        "config": "non_field_errors",
+    }.get(field, field)
+
+
+def validate_connect_fields(attrs: Any, *, prompt_field: str = "system_prompt") -> None:
+    """A new LiveKit or phone agent needs what its builds send: a prompt within
+    the limit, and a LiveKit dispatch name or a phone number. Every create path
+    asks this. A prompt error names the field the prompt came from, or
+    ``prompt_field`` (the field the request sends it in) when neither has one."""
+    connector = configured_connector(attrs)
+    if connector is None:
+        return
+    if _text(attrs.get("system_prompt")):
+        prompt_field = "system_prompt"
+    elif _text(attrs.get("description")):
+        prompt_field = "description"
+    config = {"target_system_prompt": connect_prompt(attrs)}
+    if connector == "phone":
+        config["phone_number"] = attrs.get("contact_number")
+    else:
+        config["agent_name"] = attrs.get("livekit_agent_name")
+    try:
+        validate_connection(connector, config)
+    except ConnectionFieldError as exc:
+        field = connection_request_field(exc.field, prompt_field=prompt_field)
+        raise serializers.ValidationError({field: str(exc)}) from exc
 
 
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
@@ -400,22 +442,16 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                     }
                 )
 
-        if configured_connector(attrs):
-            prompt = _text(connect_prompt(attrs))
-            if not prompt:
-                raise serializers.ValidationError(
-                    {"system_prompt": "Add the agent's system prompt"}
-                )
-            if len(prompt) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
-                raise serializers.ValidationError(
-                    {
-                        "system_prompt": (
-                            "The system prompt can be at most "
-                            f"{TARGET_SYSTEM_PROMPT_MAX_CHARS} characters"
-                        )
-                    }
-                )
-
+        # The Agents page sends its prompt as description; the connect flow as
+        # system_prompt.
+        validate_connect_fields(
+            attrs,
+            prompt_field=(
+                "system_prompt"
+                if "system_prompt" in (getattr(self, "initial_data", None) or {})
+                else "description"
+            ),
+        )
         return attrs
 
 
@@ -483,6 +519,9 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     livekit_config_json = serializers.JSONField(required=False, allow_null=True)
     livekit_max_concurrency = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=DEFAULT_ORG_LIMIT
+    )
+    epoch_constraints = AgentEpochConstraintsPatchSerializer(
+        required=False, allow_null=True
     )
 
     def validate_agent_name(self, value):

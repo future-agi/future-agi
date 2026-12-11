@@ -84,6 +84,7 @@ class InstallTestPackagesTest(unittest.TestCase):
             '#!/bin/sh\nprintf "timeout %s\\n" "$1" >> "$CALLS"\nshift\nexec "$@"\n',
         )
         self.tool("sleep", '#!/bin/sh\nprintf "sleep %s\\n" "$1" >> "$CALLS"\n')
+        self.tool("dpkg", '#!/bin/sh\nprintf "dpkg %s\\n" "$*" >> "$CALLS"\n')
         for name in ("ffmpeg", "ffprobe", "xmlsec1", "pgbouncer"):
             self.tool(name, f'#!/bin/sh\necho "{name} stand-in"\n')
 
@@ -92,11 +93,13 @@ class InstallTestPackagesTest(unittest.TestCase):
         path.write_text(source)
         path.chmod(0o755)
 
-    def run_script(self, *failures):
+    def run_script(self, *failures, event="pull_request"):
+        # The event is always set, so a test never depends on the event of
+        # the CI run that executes it.
         self.fail.write_text("".join(f"{line}\n" for line in failures))
         return subprocess.run(
             ["bash", str(self.script), str(self.cache)],
-            env=self.env,
+            env=dict(self.env, GITHUB_EVENT_NAME=event),
             text=True,
             capture_output=True,
             timeout=60,
@@ -203,6 +206,65 @@ class InstallTestPackagesTest(unittest.TestCase):
             self.log(), ["timeout 120s", "runner install lists=runner-index,"]
         )
         self.assertIn("APT cache hit: runner source", result.stdout)
+
+    def cache_hit_run(self, *failures, event):
+        """Fill the cache, then run once more from the cache hit only."""
+        self.assertEqual(self.run_script().returncode, 0)
+        self.calls.unlink()
+        return self.run_script(*failures, event=event)
+
+    def test_a_timed_out_install_gets_one_bounded_retry_in_the_merge_queue(self):
+        result = self.cache_hit_run("runner:install:124", event="merge_group")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.log(),
+            [
+                "timeout 120s",
+                "runner install lists=runner-index,",
+                "timeout 120s",
+                "dpkg --configure -a",
+                "timeout 240s",
+                "runner install lists=runner-index,",
+            ],
+        )
+        self.assertIn("::warning::the cached package install timed out", result.stdout)
+        self.assertIn("ffmpeg stand-in", result.stdout)
+
+    def test_the_install_retry_is_bounded_to_one_and_to_timeouts(self):
+        for name, failures, code, installs in [
+            (
+                "second timeout fails",
+                ("runner:install:124", "runner:install:124"),
+                124,
+                2,
+            ),
+            (
+                "second failure fails",
+                ("runner:install:124", "runner:install:100"),
+                100,
+                2,
+            ),
+            ("other exit is not retried", ("runner:install:100",), 100, 1),
+        ]:
+            with self.subTest(name=name):
+                self.setUp()
+                result = self.cache_hit_run(*failures, event="merge_group")
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(
+                    self.log().count("runner install lists=runner-index,"), installs
+                )
+                self.assertNotIn("ffmpeg stand-in", result.stdout)
+
+    def test_outside_the_merge_queue_a_timed_out_install_is_not_retried(self):
+        for event in ("pull_request", "push", ""):
+            with self.subTest(event=event):
+                self.setUp()
+                result = self.cache_hit_run("runner:install:124", event=event)
+                self.assertEqual(result.returncode, 124)
+                self.assertEqual(
+                    self.log(), ["timeout 120s", "runner install lists=runner-index,"]
+                )
+                self.assertNotIn("::warning::", result.stdout)
 
     def test_package_signatures_stay_checked(self):
         # Both sources are Ubuntu archives checked against the same keyring.

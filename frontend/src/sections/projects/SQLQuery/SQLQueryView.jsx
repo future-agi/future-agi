@@ -388,8 +388,11 @@ export default function SQLQueryView() {
             aria-label="Query library"
             sx={{
               minWidth: 0,
-              borderRight: { md: 1 },
-              borderBottom: { xs: 1, md: 0 },
+              // Width and style only: a responsive border shorthand resets the colour to the text colour.
+              borderStyle: "solid",
+              borderWidth: 0,
+              borderRightWidth: { md: 1 },
+              borderBottomWidth: { xs: 1, md: 0 },
               borderColor: "divider",
               bgcolor: "background.paper",
             }}

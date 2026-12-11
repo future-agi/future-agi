@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import os
 import uuid
 from collections import Counter
 from datetime import timedelta
@@ -19,7 +20,12 @@ from accounts.models.workspace import Workspace
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
-from simulate.models import AgentDefinition, Scenarios, SimulateEvalConfig
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    Scenarios,
+    SimulateEvalConfig,
+)
 from simulate.models.agent_optimiser import AgentOptimiser
 from simulate.models.agent_optimiser_run import AgentOptimiserRun
 from simulate.models.hosted_harness import (
@@ -29,7 +35,11 @@ from simulate.models.hosted_harness import (
 )
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
-from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.models.test_execution import (
+    CallExecution,
+    CallExecutionSnapshot,
+    TestExecution,
+)
 from simulate.selectors.debug_failures import connected_call_count
 from simulate.services.run_dashboard_v3 import CHART_BUCKETS
 from simulate.services.run_results_v3_page import CALL_VALUE_FIELDS, group_call_values
@@ -377,6 +387,145 @@ def _make_other_workspace_test_execution(
         agent_definition=agent_definition,
     )
     return hidden_run_test, hidden_test_execution
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCallReporting:
+    def test_deleting_a_failed_call_updates_run_reports(
+        self, auth_client, run_test, scenario, pass_fail_eval_config
+    ):
+        test_execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            total_calls=3,
+            completed_calls=2,
+            failed_calls=1,
+        )
+        first, second, failed = [
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status=call_status,
+                duration_seconds=duration,
+                avg_agent_latency_ms=latency,
+                eval_outputs={
+                    str(pass_fail_eval_config.id): {
+                        "name": pass_fail_eval_config.name,
+                        "output_type": "Pass/Fail",
+                        "output": verdict,
+                    }
+                },
+            )
+            for call_status, verdict, duration, latency in (
+                ("completed", "Passed", 10, 100),
+                ("completed", "Passed", 20, 200),
+                ("failed", "Failed", 100, 1000),
+            )
+        ]
+        CallExecutionSnapshot.objects.create(
+            call_execution=failed,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=failed.status,
+        )
+        kpis_url = f"/simulate/test-executions/{test_execution.id}/kpis/"
+        before = auth_client.get(kpis_url)
+        assert before.status_code == status.HTTP_200_OK
+        assert (before.data["total_calls"], before.data["failed_calls"]) == (3, 1)
+
+        deleted = auth_client.delete(f"/simulate/call-executions/{failed.id}/delete/")
+        assert deleted.status_code == status.HTTP_204_NO_CONTENT
+
+        after = auth_client.get(kpis_url)
+        assert after.status_code == status.HTTP_200_OK
+        assert (after.data["total_calls"], after.data["failed_calls"]) == (2, 0)
+        assert after.data["total_duration"] == 30
+        assert after.data["avg_quality_gate"] == 100
+
+        params = {"execution_id": str(test_execution.id)}
+        analytics = auth_client.get("/sdk/api/v1/simulation/analytics/", params)
+        assert analytics.status_code == status.HTTP_200_OK
+        result = analytics.json()["result"]
+        assert result["system_summary"]["total_calls"] == 2
+        (summary,) = result["eval_results"]
+        assert summary["total_pass_rate"] == 100
+        assert result["eval_averages"]["avg_quality_gate"] == summary["total_pass_rate"]
+
+        metrics = auth_client.get("/sdk/api/v1/simulation/metrics/", params)
+        assert metrics.status_code == status.HTTP_200_OK
+        live_metrics = metrics.json()["result"]["metrics"]
+        calls = live_metrics["calls"]
+        assert (calls["total"], calls["completed"], calls["failed"]) == (2, 2, 0)
+        percentiles = live_metrics["latency"]["percentiles"]
+        assert percentiles == {"p50": 150, "p95": 195, "p99": 199}
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(first.id), str(second.id)}
+        # The smaller page would come back short if the deleted call used a slot.
+        for limit in (10, 2):
+            response = auth_client.get(url, {"limit": limit})
+            assert response.status_code == status.HTTP_200_OK
+            page = response.json()
+            assert page["count"] == len(page["results"]) == 2
+            assert {row["id"] for row in page["results"]} == expected_ids
+            assert page["next"] is None
+
+    def test_run_call_list_excludes_deleted_snapshots(
+        self, auth_client, test_execution, scenario
+    ):
+        call = CallExecution.objects.create(
+            test_execution=test_execution, scenario=scenario, status="completed"
+        )
+        live_snapshot = CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+        )
+        # The newest snapshot would occupy a page slot if filtered after pagination.
+        CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+            deleted=True,
+        )
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(call.id), str(live_snapshot.id)}
+        response = auth_client.get(url, {"limit": len(expected_ids)})
+        assert response.status_code == status.HTTP_200_OK
+        page = response.json()
+        assert page["count"] == len(page["results"]) == len(expected_ids)
+        assert {row["id"] for row in page["results"]} == expected_ids
+        assert page["next"] is None
+
+    def test_cancelled_call_keeps_its_execution_failure_count(
+        self, auth_client, run_test, scenario
+    ):
+        from simulate.services.alk_simulate_ingestion import _roll_up_external_execution
+
+        execution = TestExecution.objects.create(
+            run_test=run_test, status=TestExecution.ExecutionStatus.RUNNING
+        )
+        for call_status in (
+            CallExecution.CallStatus.CANCELLED,
+            CallExecution.CallStatus.FAILED,
+        ):
+            CallExecution.objects.create(
+                test_execution=execution, scenario=scenario, status=call_status
+            )
+        _roll_up_external_execution(execution.id)
+
+        response = auth_client.get(
+            "/sdk/api/v1/simulation/metrics/", {"execution_id": str(execution.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        calls = result["metrics"]["calls"]
+        assert result["total_calls"] == calls["total"] == 2
+        assert result["completed_calls"] == calls["completed"] == 0
+        # Only the status-specific KPI excludes cancellations from its failed count.
+        assert result["failed_calls"] == 2
+        assert calls["failed"] == 1
 
 
 # ============================================================================
@@ -1485,6 +1634,40 @@ class TestRunResultsV3Views:
             "Inconclusive, a problem of the scenario, not the agent: This environment was sealed "
             "before worker limits, so its checks were not graded. Rebuild the environment to enforce them."
         )
+
+    def test_check_broken_receipt_reports_grading_domain_and_backend_copy(
+        self, auth_client, test_execution, analytics_call_executions
+    ):
+        call = analytics_call_executions[0]
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            "harness_outcome_status": "errored",
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "sub_goals": [],
+                "failure": {
+                    "domain": "simulator",
+                    "code": "check_broken",
+                    "message": "missing column 'refund_id'",
+                },
+            },
+        }
+        call.eval_outputs = {}
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        row = next(
+            item
+            for item in auth_client.get(
+                f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+            ).json()["results"]
+            if item["id"] == str(call.id)
+        )
+        assert row["failure_domain"] == "grading"
+        assert row["failure_code"] == "check_broken"
+        assert row["outcome_reason"] == (
+            "This scenario can't be graded: missing column 'refund_id'. Fix the scenario's sub-goals."
+        )
+        assert "simulator" not in row["outcome_reason"].lower()
 
     def test_a_call_where_nothing_it_tests_happened_reads_no_score(
         self, auth_client, test_execution, analytics_call_executions
@@ -2869,7 +3052,8 @@ class TestRunResultsV3Views:
         assert reliability["scenarios"] == 3
         assert reliability["consistent_pass"] == 1
         assert reliability["passed_at_least_once"] == 2
-        assert reliability["repeated"] == 2
+        # Every scenario ran twice; the errored trial still counts as a run.
+        assert reliability["repeated"] == 3
         assert reliability["flaky"] == 1
         by_key = {row["scenario"]: row for row in reliability["rows"]}
         assert by_key["flips"]["verdict"] == "flaky"
@@ -4602,10 +4786,181 @@ class TestRunTestEvalSummaryComparisonView:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
+# ============================================================================
+# Eval summary payload contract
+# ============================================================================
+
+EVAL_SUMMARY_PAYLOADS = Path(__file__).with_name("eval_summary_payloads.json")
+SUMMARY_EXECUTION_ID = uuid.UUID(int=31)
+
+
+@pytest.fixture
+def eval_summary_payload_run(db, organization, run_test, agent_definition, scenario):
+    """One run with a binding of each family, two of them named null and blank.
+
+    Every id that reaches a response is fixed, so the payloads are stable.
+    """
+    version = agent_definition.create_version(
+        description="Payload version",
+        commit_message="Payload version",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    execution = TestExecution.objects.create(
+        id=SUMMARY_EXECUTION_ID,
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        agent_definition=agent_definition,
+    )
+    templates = {
+        "gate": EvalTemplate.objects.create(
+            id=uuid.UUID(int=11),
+            name="Payload gate",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+            output_type_normalized="pass_fail",
+        ),
+        "score": EvalTemplate.objects.create(
+            id=uuid.UUID(int=12),
+            name="Payload score",
+            organization=organization,
+            config={"output": "score"},
+            output_type_normalized="percentage",
+        ),
+        "choice": EvalTemplate.objects.create(
+            id=uuid.UUID(int=13),
+            name="Payload choice",
+            organization=organization,
+            config={"output": "choices"},
+        ),
+    }
+    bindings = [
+        (21, None, "gate"),
+        (22, "", "gate"),
+        (23, "Score", "score"),
+        (24, "Mood", "choice"),
+    ]
+    ids = {}
+    for number, name, template in bindings:
+        config = SimulateEvalConfig.objects.create(
+            id=uuid.UUID(int=number),
+            name=name,
+            eval_template=templates[template],
+            run_test=run_test,
+        )
+        ids[number] = str(config.id)
+
+    def cell(output, output_type, status="completed"):
+        return {"status": status, "output": output, "output_type": output_type}
+
+    for outputs in (
+        {
+            ids[21]: cell("Passed", "Pass/Fail"),
+            ids[22]: cell("Passed", "Pass/Fail"),
+            ids[23]: cell(0.8, "score"),
+            ids[24]: cell("warm", "choices"),
+        },
+        {
+            ids[21]: cell("Failed", "Pass/Fail"),
+            ids[22]: cell("Not applicable", "Pass/Fail"),
+            ids[23]: cell(0.2, "score", status="skipped"),
+            ids[24]: cell("cold", "choices", status="skipped"),
+        },
+    ):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            agent_version=version,
+            status="completed",
+            eval_outputs=outputs,
+        )
+    return execution, version
+
+
+def _canonical_summary(templates):
+    """Templates and their bindings in id order; the views list them by age."""
+    return sorted(
+        (
+            {**template, "result": sorted(template["result"], key=lambda b: b["id"])}
+            for template in templates
+        ),
+        key=lambda template: template["id"],
+    )
+
+
+def _assert_serializer_keeps_every_key(serializer_class, body):
+    serializer = serializer_class(data=body)
+    assert serializer.is_valid(), serializer.errors
+    results = body["result"]
+    validated = serializer.validated_data["result"]
+    if isinstance(results, dict):
+        pairs = [(results[key], validated[key]) for key in results]
+    else:
+        pairs = [(results, validated)]
+    for sent, kept in pairs:
+        for template, kept_template in zip(sent, kept, strict=True):
+            assert set(kept_template) == set(template)
+            for binding, kept_binding in zip(
+                template["result"], kept_template["result"], strict=True
+            ):
+                assert set(kept_binding) == set(binding)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("endpoint", ["run_test", "comparison", "agent_version"])
+def test_eval_summary_payload_matches_its_serializer(
+    auth_client, run_test, agent_definition, eval_summary_payload_run, endpoint
+):
+    from simulate.serializers.response.run_test_evals import (
+        EvalSummaryComparisonResponseSerializer,
+        EvalSummaryResponseSerializer,
+    )
+
+    execution, version = eval_summary_payload_run
+    if endpoint == "run_test":
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test.id}/eval-summary/",
+            {"execution_id": str(execution.id)},
+        )
+    elif endpoint == "comparison":
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test.id}/eval-summary-comparison/",
+            {"execution_ids": json.dumps([str(execution.id)])},
+        )
+    else:
+        response = auth_client.get(
+            f"/simulate/agent-definitions/{agent_definition.id}"
+            f"/versions/{version.id}/eval-summary/"
+        )
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+
+    serializer_class = (
+        EvalSummaryComparisonResponseSerializer
+        if endpoint == "comparison"
+        else EvalSummaryResponseSerializer
+    )
+    _assert_serializer_keeps_every_key(serializer_class, body)
+
+    if endpoint == "comparison":
+        body["result"] = {
+            key: _canonical_summary(value) for key, value in body["result"].items()
+        }
+    else:
+        body["result"] = _canonical_summary(body["result"])
+    if output_dir := os.environ.get("EVAL_SUMMARY_PAYLOAD_DIR"):
+        (Path(output_dir) / f"{endpoint}.json").write_text(
+            json.dumps(body), encoding="utf-8"
+        )
+    payloads = json.loads(EVAL_SUMMARY_PAYLOADS.read_text(encoding="utf-8"))
+    assert body == payloads[endpoint]
+
+
 @pytest.mark.django_db
 def test_the_aggregate_average_leaves_out_results_that_are_neither_a_pass_nor_a_fail(
     test_execution, scenario
 ):
+    from simulate.services.run_results_v3_scoring import live_eval_specs
     from simulate.utils.test_execution import calculate_aggregate_metrics
 
     for index, value in enumerate(
@@ -4621,7 +4976,8 @@ def test_the_aggregate_average_leaves_out_results_that_are_neither_a_pass_nor_a_
             },
         )
     metrics = calculate_aggregate_metrics(
-        CallExecution.objects.filter(test_execution=test_execution)
+        CallExecution.objects.filter(test_execution=test_execution),
+        live_evals=live_eval_specs(test_execution.run_test_id),
     )
     assert metrics["avg_noticed"] == 50.0
 
@@ -4786,8 +5142,93 @@ def test_cold_analytics_get_runs_a_fixed_number_of_queries(
 ):
     """Pins the cold analytics read's query budget; a new query must update it."""
     cache.clear()
-    with django_assert_num_queries(21):
+    with django_assert_num_queries(20):
         response = auth_client.get(
             f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
         )
     assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_missing_transcript_skipped_required_eval_agrees_across_calls_and_analytics(
+    auth_client, test_execution, scenario, settings
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    template = EvalTemplate.objects.create(
+        name="Conversation hallucination",
+        config={"required_keys": ["conversation"], "output": "Pass/Fail"},
+        organization=test_execution.run_test.organization,
+        output_type_normalized="pass_fail",
+    )
+    required = SimulateEvalConfig.objects.create(
+        name="Conversation hallucination",
+        eval_template=template,
+        run_test=test_execution.run_test,
+        mapping={"conversation": "transcript"},
+        config={"required": True},
+    )
+    reason = "Call transcript is unavailable, so processing was skipped."
+    call = CallExecution.objects.create(
+        test_execution=test_execution,
+        scenario=scenario,
+        status="completed",
+        duration_seconds=51,
+        call_metadata={
+            "harness_outcome_status": "passed",
+            "processing_skipped": True,
+            "processing_skip_reason": reason,
+            "eval_started": True,
+            "eval_completed": True,
+            "csat_status": "skipped",
+            "csat_error": "Nothing to score: the call has no transcript or recording.",
+        },
+        eval_outputs={
+            str(required.id): {
+                "output": None,
+                "reason": reason,
+                "output_type": None,
+                "name": required.name,
+                "status": "skipped",
+                "skipped": True,
+            }
+        },
+    )
+    test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+    test_execution.save(update_fields=["status"])
+
+    assert call_outcome(call, {str(required.id): required}) == "inconclusive"
+    assert (
+        run_calls_queryset(test_execution).get(pk=call.pk).result_outcome
+        == "inconclusive"
+    )
+
+    base = f"/simulate/v3/test-executions/{test_execution.id}"
+    calls_body = auth_client.get(f"{base}/calls/").json()
+    assert calls_body["results"][0]["outcome"] == "inconclusive"
+    assert calls_body["results"][0]["evaluations"][0]["status"] == "skipped"
+    assert calls_body["summary"]["outcomes"]["passed"] == 0
+    assert calls_body["summary"]["outcomes"]["inconclusive"] == 1
+    assert calls_body["summary"]["pass_rate"] is None
+    assert (
+        auth_client.get(
+            f"{base}/calls/", {"filters": json.dumps({"status": ["passed"]})}
+        ).json()["count"]
+        == 0
+    )
+    assert (
+        auth_client.get(
+            f"{base}/calls/", {"filters": json.dumps({"status": ["inconclusive"]})}
+        ).json()["count"]
+        == 1
+    )
+
+    analytics = auth_client.get(f"{base}/analytics/").json()
+    assert analytics["summary"]["outcomes"]["passed"] == 0
+    assert analytics["summary"]["outcomes"]["inconclusive"] == 1
+    assert analytics["summary"]["measured"] == 0
+    assert analytics["summary"]["pass_rate"] is None
+    assert analytics["reliability"]["inconclusive"] == 1
+    assert analytics["reliability"]["consistent_pass"] == 0
+    assert analytics["reliability"]["not_scored"] == 1

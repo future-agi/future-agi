@@ -12,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/rpm"
 )
 
 // Plugin is a pipeline plugin that enforces request and token rate limits.
@@ -47,75 +48,74 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 
 	// Determine key ID and RPM limit.
 	keyID := rc.Metadata["auth_key_id"]
-	rpm := 0
+	keyRPM := 0
 
 	if keyID != "" && p.keyStore != nil {
 		// Look up per-key RPM limit.
 		key := p.keyStore.Get(keyID)
 		if key != nil {
-			rpm = key.RateLimitRPM
+			keyRPM = key.RateLimitRPM
 		}
 	}
 
 	// Per-org per-key RPM override (from tenant config via handler metadata).
-	if rpm == 0 {
-		if v, ok := rc.Metadata["org_rate_limit_per_key_rpm"]; ok {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				rpm = n
-			}
-		}
+	if keyRPM == 0 {
+		keyRPM = metadataRPM(rc.Metadata["org_rate_limit_per_key_rpm"])
 	}
 
 	if keyID == "" {
 		keyID = "global"
 	}
 
-	// Fall back to per-org global RPM if per-key is not set.
-	if rpm == 0 {
-		if v, ok := rc.Metadata["org_rate_limit_rpm"]; ok {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				rpm = n
-			}
+	orgID := rc.Metadata["org_id"]
+	orgRPM := 0
+	if orgID != "" {
+		orgRPM = metadataRPM(rc.Metadata["org_rate_limit_rpm"])
+	}
+	if keyRPM == 0 && orgRPM == 0 {
+		keyRPM = p.cfg.GlobalRPM
+		if keyRPM == 0 {
+			return p.checkTokens(rc, keyID)
 		}
 	}
 
-	// Fall back to gateway-level global RPM.
-	if rpm == 0 {
-		rpm = p.cfg.GlobalRPM
+	budgets := make([]rpm.Budget, 0, 2)
+	if keyRPM != 0 {
+		budgets = append(budgets, rpm.Budget{Key: "key:" + keyID, Limit: keyRPM})
 	}
-
-	// No request limit set. A token limit is independent of one, so it is
-	// still checked: the two are separate budgets and either may stand alone.
-	if rpm == 0 {
-		return p.checkTokens(rc, keyID)
+	if orgRPM > 0 {
+		budgets = append(budgets, rpm.Budget{Key: "org:" + orgID, Limit: orgRPM})
 	}
+	d := p.limiter.AllowRequests(budgets...)
+	rc.Metadata["ratelimit_limit"] = strconv.Itoa(d.Limit)
+	rc.Metadata["ratelimit_remaining"] = strconv.Itoa(d.Remaining)
+	rc.Metadata["ratelimit_reset"] = strconv.Itoa(d.ResetSeconds)
 
-	allowed, remaining, resetSeconds := p.limiter.Allow(keyID, rpm)
-
-	// Store rate limit info in metadata for response headers.
-	rc.Metadata["ratelimit_limit"] = strconv.Itoa(rpm)
-	rc.Metadata["ratelimit_remaining"] = strconv.Itoa(remaining)
-	rc.Metadata["ratelimit_reset"] = strconv.Itoa(resetSeconds)
-
-	if !allowed {
+	if !d.Allowed {
 		return pipeline.ResultError(&models.APIError{
 			Status:     http.StatusTooManyRequests,
 			Type:       "rate_limit_error",
 			Code:       "rate_limit_exceeded",
-			Message:    fmt.Sprintf("Rate limit exceeded. Please retry after %d seconds.", resetSeconds),
-			RetryAfter: strconv.Itoa(resetSeconds),
+			Message:    fmt.Sprintf("Rate limit exceeded. Please retry after %d seconds.", d.ResetSeconds),
+			RetryAfter: strconv.Itoa(d.ResetSeconds),
 		})
 	}
 
 	return p.checkTokens(rc, keyID)
 }
 
+func metadataRPM(raw string) int {
+	if rpm, err := strconv.Atoi(raw); err == nil && rpm > 0 {
+		return rpm
+	}
+	return 0
+}
+
 // tokenWindowKey namespaces the token budget away from the request budget, so
 // the two counters never share a window.
 func tokenWindowKey(keyID string) string { return "tpm:" + keyID }
 
-// tokenLimit resolves the token-per-minute limit for a request, by the same
-// precedence as RPM: the key's own limit, then the organization's.
+// tokenLimit uses the key's own token limit, falling back to the organization's.
 func (p *Plugin) tokenLimit(rc *models.RequestContext, keyID string) int {
 	if keyID != "" && p.keyStore != nil {
 		if key := p.keyStore.Get(keyID); key != nil && key.RateLimitTPM > 0 {

@@ -17,6 +17,7 @@ from rest_framework.exceptions import (
 )
 from rest_framework.permissions import IsAuthenticated
 
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.contracts import MODEL_HUB_TEXT_ERROR_RESPONSES
@@ -93,6 +94,11 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if isinstance(exc, NotAuthenticated):
             return self.gm.unauthorized_response()
         if isinstance(exc, PermissionDenied):
+            # The refusal of a caller with no workspace seat keeps the common
+            # envelope and its code, as on every other route
+            # (accounts.no_workspace_access).
+            if exc.get_codes() == NO_WORKSPACE_ACCESS_CODE:
+                return super().handle_exception(exc)
             return self.gm.forbidden_response(_exception_detail_to_text(exc.detail))
         if isinstance(exc, Http404):
             return self.gm.not_found("Prompt label resource not found")
@@ -242,8 +248,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     f"No version '{version}' found for this template"
                 )
         elif label:
-            # Directly filter through the M2M by label name on this template's versions
-            execution = base_qs.filter(labels__name__iexact=label).first()
+            # Match the label name and its live status on the SAME label row.
+            # Both conditions sit in one filter() call so Django applies them to
+            # one join; a soft-deleted label of the same name (its version links
+            # are not removed on delete) can then never resolve, and another
+            # active label on the version cannot make a deleted one match.
+            execution = base_qs.filter(
+                labels__name__iexact=label, labels__deleted=False
+            ).first()
             if not execution:
                 return self.gm.bad_request(f"No version found for label '{label}'")
         else:
@@ -268,7 +280,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "name": lbl.name,
                     "type": lbl.type,
                 }
-                for lbl in execution.labels.all()
+                for lbl in execution.labels.filter(deleted=False)
             ],
         }
         return self.gm.success_response(response_data)
@@ -379,13 +391,15 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not template_name or not version_name:
             return self.gm.bad_request("'template_name' and 'version' are required")
 
+        # Lock the parent template row so two set-default calls on one template
+        # cannot each clear the other's default and leave two defaults.
         template = get_object_or_404(
             PromptTemplate.objects.filter(
                 name__exact=template_name,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
                 deleted=False,
-            )
+            ).select_for_update(of=("self",))
         )
 
         try:

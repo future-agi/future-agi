@@ -12,8 +12,14 @@ const RUN_STATE = {
   cancelled: "cancelled",
 };
 
-export const runStateFor = (status, stop, outcomes) => {
+export const runStateFor = (status, stop, outcomes, statusReason) => {
   const state = RUN_STATE[status?.toLowerCase()];
+  if (
+    (state === "failed" || state === "cancelled") &&
+    statusReason === "timed_out"
+  ) {
+    return "timed_out";
+  }
   if (state === "cancelled" || state === "cancelling") {
     return stopChipOf(stop) || state;
   }
@@ -90,6 +96,7 @@ export const STATUS_META = {
   // Shared lifecycle "Completed" for the runs list and detail header.
   finished: { role: "neutral", label: "Completed" },
   failed: { role: "danger", label: "Failed" },
+  timed_out: { role: "danger", label: "Timed out" },
   error: { role: "danger", label: "Error" },
   // A stopped run until the backend confirms its sandbox is gone.
   cancelling: { role: "neutral", label: "Cancelling" },
@@ -99,6 +106,21 @@ export const STATUS_META = {
   cleanup_failed: { role: "danger", label: "Cleanup failed" },
   cancelled: { role: "neutral", label: "Cancelled" },
 };
+
+// A scenario's result across its trials, as the server rolls it up: passed
+// only when every scored trial passed, flaky when they disagree. Flaky is
+// warning, never danger.
+export const SCENARIO_RESULT_META = {
+  passed: { role: "success", label: "Passed" },
+  flaky: { role: "warning", label: "Flaky" },
+  failed: { role: "danger", label: "Failed" },
+  running: { role: "info", label: "Running" },
+  not_scored: { role: "neutral", label: "Not scored" },
+  not_run: { role: "neutral", label: "Not run" },
+};
+
+// Trial dots past this many fold into "+N"; the hover still lists every trial.
+export const MAX_TRIAL_DOTS = 10;
 
 // A category colour from the design system's data palette
 // (theme.palette.data, 8 colours), wrapped by index. Used for run identity and

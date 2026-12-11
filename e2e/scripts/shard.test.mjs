@@ -18,8 +18,12 @@ import test from "node:test";
 import { parse as parseYaml } from "yaml";
 import {
   DB_REUSE_LOADS,
+  LAST_SHARD_LOADS,
   SPEC_GLOBS,
+  listEntitledErrorFeedSpecs,
+  listSkillsCohortOnlySpecs,
   listSpecFiles,
+  listStandaloneSkippedSpecs,
   parseShard,
   planShards,
   readDurations,
@@ -38,8 +42,11 @@ import {
   fileDurations,
   checkStackImages,
   ghDownload,
+  ghDownloadAsync,
   ghJson,
   JOBS_PAGE_SIZE,
+  mapConcurrent,
+  RECEIPT_DOWNLOAD_CONCURRENCY,
   readRuntimeSkips,
   receiptArtifact,
   runAttempt,
@@ -95,33 +102,49 @@ test("the split balances time, not test or file count", () => {
   );
 });
 
-test("only a run that restores starts shards 2 and 3 with load", () => {
-  // Shard 2 still boots from zero; shard 3 compares the dump after its suite.
-  assert.deepEqual(startingLoads(8, "distributed", "true"), [
-    0, 660, 870, 0, 0, 0, 0, 0,
-  ]);
+test("the last shard always carries once-per-stack load; restoring runs add shards 2 and 3", () => {
+  // Shard 2 still boots from zero; shard 3 compares the dump after its suite;
+  // the last shard runs the flow catalog check and Python/TS SDK live suites.
+  assert.deepEqual(
+    startingLoads(8, "distributed", "true"),
+    [0, 140, 195, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
+  );
   for (const restores of ["", "false", "TRUE"])
-    assert.deepEqual(startingLoads(8, "distributed", restores), new Array(8).fill(0));
-  // A run restores only with both of those legs.
-  assert.deepEqual(startingLoads(2, "distributed", "true"), [0, 0]);
-  assert.deepEqual(startingLoads(6, "standalone", "true"), [0, 820, 900, 0, 0, 0]);
+    assert.deepEqual(
+      startingLoads(8, "distributed", restores),
+      [0, 0, 0, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
+    );
+  // Two shards carry only the last-shard load; DB reuse requires shards 2 and 3.
+  assert.deepEqual(
+    startingLoads(2, "distributed", "true"),
+    [0, LAST_SHARD_LOADS.distributed],
+  );
+  assert.deepEqual(startingLoads(1, "distributed", "true"), [0]);
+  assert.deepEqual(
+    startingLoads(6, "standalone", "true"),
+    [0, 165, 270, 0, 0, LAST_SHARD_LOADS.standalone],
+  );
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
   assert.deepEqual(Object.keys(DB_REUSE_LOADS), ["distributed", "standalone"]);
+  assert.deepEqual(Object.keys(LAST_SHARD_LOADS), ["distributed", "standalone"]);
 });
 
 test("whether a run restores is read from the environment unless it is given", () => {
   // Set and cleared here: a leg of a restoring run has it set when these tests run.
   const { E2E_DB_RESTORES } = process.env;
-  const none = new Array(8).fill(0);
+  const nonRestore = [0, 0, 0, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed];
   try {
     process.env.E2E_DB_RESTORES = "true";
-    assert.deepEqual(startingLoads(8, "distributed"), startingLoads(8, "distributed", "true"));
-    assert.deepEqual(startingLoads(8, "distributed", "false"), none);
+    assert.deepEqual(
+      startingLoads(8, "distributed"),
+      startingLoads(8, "distributed", "true"),
+    );
+    assert.deepEqual(startingLoads(8, "distributed", "false"), nonRestore);
     process.env.E2E_DB_RESTORES = "false";
-    assert.deepEqual(startingLoads(8, "distributed"), none);
+    assert.deepEqual(startingLoads(8, "distributed"), nonRestore);
     delete process.env.E2E_DB_RESTORES;
-    assert.deepEqual(startingLoads(8, "distributed"), none);
+    assert.deepEqual(startingLoads(8, "distributed"), nonRestore);
   } finally {
     if (E2E_DB_RESTORES === undefined) delete process.env.E2E_DB_RESTORES;
     else process.env.E2E_DB_RESTORES = E2E_DB_RESTORES;
@@ -140,29 +163,48 @@ test("a starting load takes tests off that shard and keeps every file once", () 
   // The legs still end together: load plus tests, within one file.
   const ends = loaded.map((group, index) => time(group) + starting[index]);
   const longest = Math.max(...Object.values(durations));
-  assert.ok(Math.max(...ends) - Math.min(...ends) <= longest, JSON.stringify(ends));
+  assert.ok(
+    Math.max(...ends) - Math.min(...ends) <= longest,
+    JSON.stringify(ends),
+  );
   // No starting load is the even split.
   assert.deepEqual(planShards(files, durations, 4, [0, 0, 0, 0]), even);
 });
 
 test("a starting load never leaves a leg of a small suite without a file", () => {
-  for (const [stack, total] of [["distributed", 8], ["standalone", 6]]) {
+  for (const [stack, total] of [
+    ["distributed", 8],
+    ["standalone", 6],
+  ]) {
     const loads = startingLoads(total, stack, "true");
     for (const count of [total, total + 1, 20, 40]) {
-      const files = Array.from({ length: count }, (_, i) => `flows/${String(i).padStart(2, "0")}.spec.ts`);
+      const files = Array.from(
+        { length: count },
+        (_, i) => `flows/${String(i).padStart(2, "0")}.spec.ts`,
+      );
       const durations = Object.fromEntries(files.map((file) => [file, 10]));
       const groups = planShards(files, durations, total, loads);
-      assert.ok(groups.every((group) => group.length), `${stack} ${count}`);
+      assert.ok(
+        groups.every((group) => group.length),
+        `${stack} ${count}`,
+      );
       assert.deepEqual(flat(groups), files);
       // The same for every leg, whatever the order the files are listed in.
-      assert.deepEqual(planShards([...files].reverse(), durations, total, loads), groups);
+      assert.deepEqual(
+        planShards([...files].reverse(), durations, total, loads),
+        groups,
+      );
     }
     // Fewer files than legs: some leg has none, as without a load.
-    assert.ok(planShards(["flows/a.spec.ts"], {}, total, loads).some((group) => !group.length));
+    assert.ok(
+      planShards(["flows/a.spec.ts"], {}, total, loads).some(
+        (group) => !group.length,
+      ),
+    );
   }
 });
 
-test("a leg's share carries the starting loads only in a run that restores", () => {
+test("a leg's share carries DB reuse loads only in a run that restores, and always carries the last-shard load", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "shard-"));
   const { E2E_STACK, E2E_DB_RESTORES } = process.env;
   try {
@@ -177,18 +219,96 @@ test("a leg's share carries the starting loads only in a run that restores", () 
     const legs = [1, 2, 3, 4];
     process.env.E2E_STACK = "distributed";
     process.env.E2E_DB_RESTORES = "true";
-    const loads = startingLoads(4, "distributed", "true");
-    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4, loads));
-    assert.notDeepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+    const restoreLoads = startingLoads(4, "distributed", "true");
+    assert.deepEqual(
+      legs.map(share),
+      planShards([...files].sort(), durations, 4, restoreLoads),
+    );
+    assert.notDeepEqual(
+      legs.map(share),
+      planShards([...files].sort(), durations, 4),
+    );
     process.env.E2E_DB_RESTORES = "false";
-    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+    const baseLoads = startingLoads(4, "distributed", "false");
+    assert.deepEqual(
+      legs.map(share),
+      planShards([...files].sort(), durations, 4, baseLoads),
+    );
   } finally {
-    for (const [name, value] of Object.entries({ E2E_STACK, E2E_DB_RESTORES })) {
+    for (const [name, value] of Object.entries({
+      E2E_STACK,
+      E2E_DB_RESTORES,
+    })) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("entitled Error Feed specs are excluded and skipped/cohort-only specs carry zero weight", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shard-weights-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { E2E_STACK, E2E_DB_RESTORES, SKILLS_COHORT, E2E_INCLUDE_ERROR_FEED_STACK } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({
+      E2E_STACK,
+      E2E_DB_RESTORES,
+      SKILLS_COHORT,
+      E2E_INCLUDE_ERROR_FEED_STACK,
+    })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const write = (rel, body) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), body);
+  };
+  write("flows/a.spec.ts", "test('ordinary a', () => {});");
+  write("flows/b.spec.ts", "test('ordinary b', () => {});");
+  write("flows/c.spec.ts", "test('ordinary c', () => {});");
+  write(
+    "flows/error-feed/entitled.spec.ts",
+    "import { test } from '../../lib/error-feed-fixtures';",
+  );
+  write(
+    "flows/error-feed/dist-only.spec.ts",
+    "test.skip(process.env.E2E_STACK === 'standalone', 'dist only');",
+  );
+  write("flows/skills/cohort.spec.ts", "test('SKILLS-E2E-001: x', () => {});");
+  write("harness/unit.spec.ts", "test('harness', () => {});");
+  write("scripts/skills-coverage.json", JSON.stringify({ host: ["SKILLS-E2E-001"] }));
+  const recorded = path.join(dir, ".test-durations.json");
+  writeFileSync(
+    recorded,
+    JSON.stringify({
+      "flows/a.spec.ts": 100,
+      "flows/b.spec.ts": 100,
+      "flows/c.spec.ts": 100,
+      "flows/error-feed/dist-only.spec.ts": 500,
+      "harness/unit.spec.ts": 1,
+    }),
+  );
+  assert.deepEqual(listEntitledErrorFeedSpecs(dir), ["flows/error-feed/entitled.spec.ts"]);
+  assert.deepEqual(listStandaloneSkippedSpecs(dir), ["flows/error-feed/dist-only.spec.ts"]);
+  assert.deepEqual(listSkillsCohortOnlySpecs(dir), ["flows/skills/cohort.spec.ts"]);
+
+  process.env.E2E_STACK = "standalone";
+  process.env.E2E_DB_RESTORES = "false";
+  process.env.SKILLS_COHORT = "ordinary";
+  delete process.env.E2E_INCLUDE_ERROR_FEED_STACK;
+  const shares = [1, 2].map((i) => shardTestMatch(`${i}/2`, dir, recorded, [0, 0]));
+  assert.ok(!flat(shares).includes("flows/error-feed/entitled.spec.ts"));
+  assert.ok(flat(shares).includes("flows/error-feed/dist-only.spec.ts"));
+  assert.ok(flat(shares).includes("flows/skills/cohort.spec.ts"));
+  // Because dist-only (500s on dist) and cohort (unrecorded) both weigh 0 here,
+  // the three 100s ordinary specs split 2-vs-1 across the two shards rather than
+  // dumping all three onto one shard opposite dist-only.
+  const ordinaryCounts = shares.map(
+    (g) => g.filter((f) => /^flows\/[abc]\.spec\.ts$/.test(f)).length,
+  );
+  assert.deepEqual(ordinaryCounts.sort(), [1, 2]);
 });
 
 test("the plan does not depend on the order the files are listed in", () => {
@@ -517,7 +637,13 @@ const fakeGh = (...results) => {
       const error = Object.assign(new Error("spawnSync gh ETIMEDOUT"), {
         code: "ETIMEDOUT",
       });
-      return { status: null, signal: "SIGTERM", error, stdout: null, stderr: "" };
+      return {
+        status: null,
+        signal: "SIGTERM",
+        error,
+        stdout: null,
+        stderr: "",
+      };
     }
     if (clock) clock.at += took;
     const [status, out, err] = next;
@@ -609,7 +735,11 @@ test("a 5xx streak shorter than the budget is read out", () => {
   // The jobs listing answered HTTP 502 for minutes on 4 Dec 2026; four tries
   // (14 s) ejected the merge group. A 300 s streak is now read out.
   const clock = fakeClock();
-  const { run, calls } = fakeGh(...Array(13).fill(BAD_GATEWAY), [0, "[{}]", ""]);
+  const { run, calls } = fakeGh(...Array(13).fill(BAD_GATEWAY), [
+    0,
+    "[{}]",
+    "",
+  ]);
   assert.deepEqual(ghJson(["x"], { run, ...quiet(clock) }), [{}]);
   assert.equal(calls.length, 14);
   assert.deepEqual(clock.sleeps, FULL);
@@ -649,10 +779,13 @@ test("the backoff doubles up to its cap, and slow or hung tries count against th
   // Tries of 50 s: 50, +2, 50, +4, 50, +8, 50, +16, 50 = 280 s, and the next
   // pause would end past 300 s.
   let clock = fakeClock();
-  const slow = fakeGh(...Array(5).fill([1, "", "HTTP 503: Service Unavailable"]), {
-    clock,
-    took: 50_000,
-  });
+  const slow = fakeGh(
+    ...Array(5).fill([1, "", "HTTP 503: Service Unavailable"]),
+    {
+      clock,
+      took: 50_000,
+    },
+  );
   assert.throws(
     () => ghJson(["x"], { run: slow.run, ...quiet(clock) }),
     /after 5 tries in 280 s$/,
@@ -673,10 +806,13 @@ test("the backoff doubles up to its cap, and slow or hung tries count against th
 });
 
 test("the receipts cutoff ends every read's retries", () => {
-  assert.equal(API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150);
+  assert.equal(API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60);
   // Only `receipts` sets it, from its own start.
   assert.match(
-    readFileSync(fileURLToPath(new URL("./shard-report.mjs", import.meta.url)), "utf8"),
+    readFileSync(
+      fileURLToPath(new URL("./shard-report.mjs", import.meta.url)),
+      "utf8",
+    ),
     /if \(command === "receipts"\) \{\n    retryDeadline = monotonic\(\) \+ API_RETRY_CUTOFF_SECONDS \* 1000;\n/,
   );
   let clock = fakeClock();
@@ -719,7 +855,9 @@ test("a download cut short is fetched again until it matches its digest, in one 
     // then it fails closed and leaves no mismatching file.
     clock = fakeClock();
     const short = fakeGh(
-      ...Array(7).fill([[0, "whole arch", ""], BAD_GATEWAY]).flat(),
+      ...Array(7)
+        .fill([[0, "whole arch", ""], BAD_GATEWAY])
+        .flat(),
     );
     assert.throws(
       () =>
@@ -739,6 +877,93 @@ test("a download cut short is fetched again until it matches its digest, in one 
       () =>
         ghDownload(["a/zip"], file, digest, {
           run: mismatch.run,
+          hash,
+          ...quiet(clock),
+        }),
+      new RegExp(`does not match ${digest}, after 14 tries in 300 s$`),
+    );
+    assert.equal(existsSync(file), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mapConcurrent caps in-flight work, keeps result order, and waits for in-flight workers on error", async () => {
+  assert.ok(RECEIPT_DOWNLOAD_CONCURRENCY >= 2);
+  let active = 0;
+  let peak = 0;
+  const items = [10, 20, 30, 40, 50, 60, 70, 80];
+  const out = await mapConcurrent(items, 3, async (value, index) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, (items.length - index) * 2));
+    active -= 1;
+    return value * 2;
+  });
+  assert.equal(peak, 3);
+  assert.deepEqual(out, items.map((v) => v * 2));
+
+  // On failure: no new items are claimed after the error, and in-flight work
+  // finishes before mapConcurrent rejects so temp-dir cleanup cannot race.
+  const started = [];
+  let inflightFinished = false;
+  await assert.rejects(
+    () =>
+      mapConcurrent([0, 1, 2, 3, 4], 2, async (item) => {
+        started.push(item);
+        if (item === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          inflightFinished = true;
+          return item;
+        }
+        if (item === 1) throw new Error("boom");
+        return item;
+      }),
+    /boom/,
+  );
+  assert.equal(inflightFinished, true);
+  assert.deepEqual(started, [0, 1]);
+  await assert.rejects(() => mapConcurrent([1], 0, async (x) => x), /positive integer/);
+});
+
+test("ghDownloadAsync retries transient failures and digest mismatches within one budget and cleans up on error", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gh-download-async-"));
+  try {
+    const file = path.join(dir, "artifact.zip");
+    const whole = "whole async archive";
+    const sha = (data) => createHash("sha256").update(data).digest("hex");
+    const digest = `sha256:${sha(whole)}`;
+    const hash = async (target) => sha(readFileSync(target));
+    const asyncClock = () => {
+      const clock = fakeClock();
+      return {
+        ...clock,
+        sleep: async (ms) => {
+          clock.sleep(ms);
+        },
+      };
+    };
+    let clock = asyncClock();
+    const { run, calls } = fakeGh(
+      [1, "", CUT],
+      [0, "cut short", ""],
+      [0, whole, ""],
+    );
+    await ghDownloadAsync(["a/zip"], file, digest, {
+      run: async (...args) => run(...args),
+      hash,
+      ...quiet(clock),
+    });
+    assert.equal(readFileSync(file, "utf8"), whole);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.sleeps, [2000, 4000]);
+
+    clock = asyncClock();
+    const mismatch = fakeGh(...Array(14).fill([0, "bad bytes", ""]));
+    await assert.rejects(
+      () =>
+        ghDownloadAsync(["a/zip"], file, digest, {
+          run: async (...args) => mismatch.run(...args),
           hash,
           ...quiet(clock),
         }),
@@ -824,12 +1049,12 @@ test("the report reads both listings again until they show every shard and recei
   );
   assert.equal(
     SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0),
-    90,
+    180,
   );
   assert.equal(s.reads.length, 2 * (SETTLE_PAUSES.length + 1));
   assert.match(
     s.error.message,
-    /^after 90 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
+    /^after 180 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
   );
   // Every job listed, one receipt not yet: it waits for that receipt too.
   s = settle({
@@ -1285,6 +1510,56 @@ test("parity names a test that no shard ran, ran twice, never started or was not
   assert.equal(checkParity(report(), report(), FILES).ok, false);
 });
 
+test("a test that passed on its CI retry passes parity and is listed as flaky", () => {
+  const one = spec("flows/a.spec.ts", 3, "one", [1]);
+  const two = spec("flows/a.spec.ts", 9, "two", [1]);
+  const attempts = (status, ...results) => ({
+    ...spec("flows/b.spec.ts", 3, "one", []),
+    tests: [
+      {
+        status,
+        results: results.map(([result, retry]) => ({
+          status: result,
+          retry,
+          duration: 1,
+        })),
+      },
+    ],
+  });
+  const flaky = checkParity(
+    listed,
+    report(one, two, attempts("flaky", ["failed", 0], ["passed", 1])),
+    FILES,
+  );
+  assert.equal(flaky.ok, true, JSON.stringify(flaky.problems));
+  assert.deepEqual(flaky.flaky, [
+    JSON.stringify(["flows/b.spec.ts", 3, 1, "one", ""]),
+  ]);
+  // Failing the retry too is a wrong outcome.
+  const failedTwice = checkParity(
+    listed,
+    report(one, two, attempts("unexpected", ["timedOut", 0], ["failed", 1])),
+    FILES,
+  );
+  assert.equal(failedTwice.ok, false);
+  assert.equal(failedTwice.problems.wrongOutcome.length, 1);
+  assert.deepEqual(failedTwice.flaky, []);
+  // A serial group retries its passed and skipped tests with the failed one.
+  for (const first of ["passed", "skipped"]) {
+    const serial = checkParity(
+      listed,
+      report(one, two, attempts("expected", [first, 0], ["passed", 1])),
+      FILES,
+    );
+    assert.equal(
+      serial.ok,
+      true,
+      `${first}: ${JSON.stringify(serial.problems)}`,
+    );
+    assert.deepEqual(serial.flaky, []);
+  }
+});
+
 // --- workflow wiring ---------------------------------------------------------
 
 const workflowText = () =>
@@ -1338,19 +1613,31 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
   assert.ok(jobs.report.steps.every((entry) => !entry["continue-on-error"]));
   assert.equal(
     jobs.report.if,
-    "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
+    "${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
   );
-  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed"]);
+  assert.deepEqual(jobs["e2e-tests"].needs, [
+    "changes",
+    "e2e",
+    "report",
+    "skills-receipts",
+    "error-feed",
+    "error-feed-db-control",
+    "queue-pool",
+  ]);
   // Edits and labels start no run: a run would become this workflow's newest
   // suite for the head commit and hide the required check (#4332). So the
   // check's name and condition are fixed, and no job reads such an event.
+  // ready_for_review does start one: a draft's runs skip the suite, and the
+  // gate runs and fails on them (e2e/scripts/draft-skip.test.mjs).
   assert.equal(jobs["e2e-tests"].name, "E2E Tests Pass");
   assert.equal(jobs["e2e-tests"].if, "${{ always() }}");
-  assert.equal(jobs.changes.if, undefined);
+  // Only !cancelled(): queue-pool (the runner choice) is skipped on every run without the opt-in.
+  assert.equal(jobs.changes.if, "${{ !cancelled() }}");
   assert.deepEqual(workflow().on.pull_request.types, [
     "opened",
     "synchronize",
     "reopened",
+    "ready_for_review",
   ]);
   const text = workflowText();
   for (const expression of [
@@ -1564,8 +1851,9 @@ test("the jobs that retry GitHub reads have room for the retries", () => {
   // The receipts step: no retry pause after 540 s, one try in flight and
   // about 90 s of downloads, inside its own limit and then the job's.
   const receipts = jobs.report.steps.find(
-    (s) => s.run === "node scripts/shard-report.mjs receipts",
+    (s) => s.name === "Download verified shard and once-per-stack receipts",
   );
+  assert.match(receipts.run, /\bnode scripts\/shard-report\.mjs receipts\b/);
   assert.equal(receipts["timeout-minutes"], 13);
   assert.ok(
     API_RETRY_CUTOFF_SECONDS + API_ATTEMPT_TIMEOUT_SECONDS + 90 <= 13 * 60,
@@ -1742,8 +2030,18 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     SKILLS: "${{ needs.skills-receipts.result }}",
   });
   const receipts = workflow().jobs["skills-receipts"];
-  assert.equal(receipts.if, "${{ !cancelled() && needs.changes.outputs.any == 'true' }}");
-  assert.deepEqual(receipts.needs, ["changes", "skill-packages", "application-wheels", "skills", "campaign-executor", "skills-journeys"]);
+  assert.equal(
+    receipts.if,
+    "${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
+  );
+  assert.deepEqual(receipts.needs, [
+    "changes",
+    "skill-packages",
+    "skills",
+    "campaign-executor",
+    "skills-journeys",
+    "queue-pool",
+  ]);
   const cases = [
     // e2e needed, Skills receipts, passes
     ["true", "success", true],
@@ -1760,25 +2058,65 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
       ["--noprofile", "--norc", "-eo", "pipefail", "-c", gate.run],
       { encoding: "utf8", env: { PATH: process.env.PATH, E2E_NEEDED, SKILLS } },
     );
-    assert.equal(run.status === 0, passes, `${E2E_NEEDED}/${SKILLS}: ${run.stdout}`);
+    assert.equal(
+      run.status === 0,
+      passes,
+      `${E2E_NEEDED}/${SKILLS}: ${run.stdout}`,
+    );
   }
   // Every Skills job must pass; the registered journeys only when this run selected any.
   const check = receipts.steps[0];
   const result = (overrides, journeys) => {
-    const needs = Object.fromEntries(receipts.needs.map((id) => [id, { result: "success" }]));
+    const needs = Object.fromEntries(
+      receipts.needs.map((id) => [id, { result: "success" }]),
+    );
+    needs["skill-packages"].outputs = { application_result: "success" };
     needs.changes.outputs = { any: "true", journeys };
     Object.assign(needs, overrides);
-    return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", check.run],
-      { encoding: "utf8", env: { PATH: process.env.PATH, NEEDS: JSON.stringify(needs) } }).status === 0;
+    return (
+      spawnSync(
+        "bash",
+        ["--noprofile", "--norc", "-eo", "pipefail", "-c", check.run],
+        {
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, NEEDS: JSON.stringify(needs) },
+        },
+      ).status === 0
+    );
   };
   assert.equal(result({}, '["j3"]'), true);
-  assert.equal(result({ "skills-journeys": { result: "skipped" } }, "[]"), true);
-  assert.equal(result({ "skills-journeys": { result: "skipped" } }, '["j3"]'), false);
+  assert.equal(
+    result({ "skills-journeys": { result: "skipped" } }, "[]"),
+    true,
+  );
+  assert.equal(
+    result({ "skills-journeys": { result: "skipped" } }, '["j3"]'),
+    false,
+  );
   assert.equal(result({}, "[]"), false);
-  for (const id of ["skill-packages", "application-wheels", "skills", "campaign-executor"]) {
+  for (const id of ["skill-packages", "skills", "campaign-executor"]) {
     for (const outcome of ["failure", "skipped", "cancelled"]) {
-      assert.equal(result({ [id]: { result: outcome } }, '["j3"]'), false, `${id} ${outcome}`);
+      assert.equal(
+        result({ [id]: { result: outcome } }, '["j3"]'),
+        false,
+        `${id} ${outcome}`,
+      );
     }
+  }
+  for (const outcome of ["failure", "skipped", "cancelled", ""]) {
+    assert.equal(
+      result(
+        {
+          "skill-packages": {
+            result: "success",
+            outputs: { application_result: outcome },
+          },
+        },
+        '["j3"]',
+      ),
+      false,
+      `skill-packages.outputs.application_result ${outcome}`,
+    );
   }
 });
 
@@ -1786,36 +2124,88 @@ test("the Error Feed suite keeps both reporter streams private, including on fai
   const dir = mkdtempSync(path.join(tmpdir(), "error-feed-streams-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, "bin"));
-  writeFileSync(path.join(dir, "bin/e2e"), `#!/bin/bash
+  writeFileSync(
+    path.join(dir, "bin/e2e"),
+    `#!/bin/bash
 phase=ran
 for arg in "$@"; do [[ $arg != --list ]] || phase=listed; done
 echo "private-out-$phase"
 echo "private-err-$phase" >&2
 [[ $phase != "$FAIL_PHASE" ]]
-`, { mode: 0o755 });
-  const suite = workflow().jobs["error-feed"].steps.find(step => step.id === "suite");
+`,
+    { mode: 0o755 },
+  );
+  const suite = workflow().jobs["error-feed"].steps.find(
+    (step) => step.id === "suite",
+  );
   // The step refuses to start once setup has used its 45-minute budget.
   const startBy = String(Math.floor(Date.now() / 1000) + 3600);
   const late = path.join(dir, "late");
   mkdirSync(late, { mode: 0o700 });
-  const expired = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
-    env: { PATH: process.env.PATH, ERROR_FEED_DIR: late, SUITE_START_BY: "1" } });
+  const expired = spawnSync("bash", ["-ec", suite.run], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, ERROR_FEED_DIR: late, SUITE_START_BY: "1" },
+  });
   assert.equal(expired.status, 1);
   assert.match(expired.stdout, /Setup exceeded 45 minutes/);
   assert.deepEqual(readdirSync(late), []);
   for (const phase of ["listed", "ran", "neither"]) {
     const privateDir = path.join(dir, phase);
     mkdirSync(privateDir, { mode: 0o700 });
-    const run = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
-      env: { PATH: process.env.PATH, ERROR_FEED_DIR: privateDir, FAIL_PHASE: phase,
-        SUITE_START_BY: startBy } });
+    const run = spawnSync("bash", ["-ec", suite.run], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        ERROR_FEED_DIR: privateDir,
+        FAIL_PHASE: phase,
+        SUITE_START_BY: startBy,
+      },
+    });
     assert.equal(run.status, phase === "neither" ? 0 : 1);
     assert.doesNotMatch(run.stdout + run.stderr, /private-(out|err)-/);
     for (const step of phase === "listed" ? ["listed"] : ["listed", "ran"]) {
-      assert.equal(readFileSync(path.join(privateDir, `${step}.log`), "utf8"),
-        `private-out-${step}\nprivate-err-${step}\n`);
+      assert.equal(
+        readFileSync(path.join(privateDir, `${step}.log`), "utf8"),
+        `private-out-${step}\nprivate-err-${step}\n`,
+      );
     }
   }
+});
+
+test("the Error Feed legs cover 1..N, and each picks its share and keeps its own receipts", () => {
+  const job = workflow().jobs["error-feed"];
+  const legs = job.strategy.matrix.leg;
+  assert.deepEqual(
+    legs,
+    Array.from({ length: legs.length }, (_, i) => i + 1),
+  );
+  assert.ok(legs.length > 1);
+  assert.equal(job.strategy["fail-fast"], false);
+  assert.equal(job.env.E2E_ERROR_FEED_LEG, `\${{ matrix.leg }}/${legs.length}`);
+  assert.equal(job.name, `Error Feed E2E (\${{ matrix.leg }}/${legs.length})`);
+  assert.equal(job.env.E2E_ERROR_FEED_ONLY, "1");
+  // error-feed-receipt.test.mjs checks the real specs split into this many legs.
+  const receiptTests = readFileSync(
+    new URL("./error-feed-receipt.test.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(receiptTests, new RegExp(`^const LEGS = ${legs.length};$`, "m"));
+  const upload = job.steps.find(
+    (step) => step.name === "Upload only the case receipt",
+  );
+  // Upload names are unique in a run: one per leg and attempt, so a re-run keeps the failed receipt.
+  assert.equal(
+    upload.with.name,
+    "error-feed-${{ github.run_id }}-${{ github.run_attempt }}-leg-${{ matrix.leg }}",
+  );
+  assert.equal(upload.with.overwrite, undefined);
+  // Every leg's result, not just one, decides the gate: a matrix job succeeds only when each leg does.
+  assert.equal(
+    workflow().jobs["e2e-tests"].steps[2].env.ERROR_FEED,
+    "${{ needs.error-feed.result }}",
+  );
 });
 
 test("the Error Feed gate requires the exact selected outcome", () => {
@@ -1823,14 +2213,52 @@ test("the Error Feed gate requires the exact selected outcome", () => {
   assert.deepEqual(gate.env, {
     NEEDED: "${{ needs.changes.outputs.error_feed_needed }}",
     ERROR_FEED: "${{ needs.error-feed.result }}",
+    RESTORED:
+      "${{ needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}",
+    CONTROL: "${{ needs.error-feed-db-control.result }}",
   });
+  // Legs that restored the saved dump pass only with their database control.
+  for (const [RESTORED, CONTROL, passes] of [
+    ["true", "success", true],
+    ["false", "skipped", true],
+    ["true", "skipped", false],
+    ["true", "failure", false],
+    ["false", "failure", false],
+  ]) {
+    const { status } = spawnSync("bash", ["-ec", gate.run], {
+      env: {
+        PATH: process.env.PATH,
+        NEEDED: "true",
+        ERROR_FEED: "success",
+        RESTORED,
+        CONTROL,
+      },
+    });
+    assert.equal(status === 0, passes, `${RESTORED}/${CONTROL}`);
+  }
   for (const NEEDED of ["true", "false", ""]) {
-    for (const ERROR_FEED of ["success", "failure", "skipped", "cancelled", ""]) {
+    for (const ERROR_FEED of [
+      "success",
+      "failure",
+      "skipped",
+      "cancelled",
+      "",
+    ]) {
       const { status } = spawnSync("bash", ["-ec", gate.run], {
-        env: { PATH: process.env.PATH, NEEDED, ERROR_FEED },
+        env: {
+          PATH: process.env.PATH,
+          NEEDED,
+          ERROR_FEED,
+          RESTORED: "false",
+          CONTROL: "skipped",
+        },
       });
-      assert.equal(status === 0, (NEEDED === "true" && ERROR_FEED === "success") ||
-        (NEEDED === "false" && ERROR_FEED === "skipped"), `${NEEDED}/${ERROR_FEED}`);
+      assert.equal(
+        status === 0,
+        (NEEDED === "true" && ERROR_FEED === "success") ||
+          (NEEDED === "false" && ERROR_FEED === "skipped"),
+        `${NEEDED}/${ERROR_FEED}`,
+      );
     }
   }
 });
@@ -1867,13 +2295,61 @@ test("the report job requires proof that the once-per-stack steps ran and passed
     "once-per-stack-${{ matrix.stack }}-attempt-${{ github.run_attempt }}",
   );
   assert.equal(upload.with["if-no-files-found"], "error");
+  // Report job uses sparse checkout of e2e/ only (no full monorepo checkout).
+  const checkout = jobs.report.steps.find((entry) =>
+    entry.uses?.startsWith("actions/checkout@"),
+  );
+  assert.equal(checkout.with["sparse-checkout"], "e2e");
   // A missing record fails the download; a record with a skip fails the check.
   const download = step(
     jobs.report,
     "Download verified shard and once-per-stack receipts",
   );
-  assert.equal(download.run, "node scripts/shard-report.mjs receipts");
+  assert.match(download.run, /\bnode scripts\/shard-report\.mjs receipts\b/);
+  assert.match(download.run, /\bnpx playwright test --list --reporter json\b/);
+  assert.match(download.run, /\bnpx playwright merge-reports --reporter html,json all-blob-reports\b/);
   assert.equal(download.if, undefined);
+  // Overlapped receipts + merge-reports + playwright --list must fail closed if
+  // ANY of the three commands exits non-zero.
+  const overlapDir = mkdtempSync(path.join(tmpdir(), "e2e-report-overlap-"));
+  try {
+    mkdirSync(path.join(overlapDir, "bin"));
+    writeFileSync(
+      path.join(overlapDir, "bin", "node"),
+      '#!/usr/bin/env bash\nexit "${FAKE_RECEIPTS_RC:-0}"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      path.join(overlapDir, "bin", "npx"),
+      '#!/usr/bin/env bash\nif [[ "$*" == *"--list"* ]]; then exit "${FAKE_LIST_RC:-0}"; fi\nexit "${FAKE_MERGE_RC:-0}"\n',
+      { mode: 0o755 },
+    );
+    for (const [rcReceipts, rcMerge, rcList, expected] of [
+      [0, 0, 0, 0],
+      [7, 0, 0, 7],
+      [0, 8, 0, 8],
+      [0, 0, 9, 9],
+      [7, 0, 9, 7],
+    ]) {
+      const res = spawnSync("bash", ["-euo", "pipefail", "-c", download.run], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${path.join(overlapDir, "bin")}${path.delimiter}${process.env.PATH}`,
+          FAKE_RECEIPTS_RC: String(rcReceipts),
+          FAKE_MERGE_RC: String(rcMerge),
+          FAKE_LIST_RC: String(rcList),
+        },
+      });
+      assert.equal(
+        res.status,
+        expected,
+        `receipts=${rcReceipts} merge=${rcMerge} list=${rcList}: ${res.stderr}`,
+      );
+    }
+  } finally {
+    rmSync(overlapDir, { recursive: true, force: true });
+  }
   const check = step(
     jobs.report,
     "The flow catalog check and the SDK suites ran and passed",

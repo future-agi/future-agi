@@ -328,6 +328,48 @@ class FaultFixtureTests(unittest.TestCase):
             self.assertIs(actual.exception, failure)
             report.assert_called_once()
 
+    def test_private_registries_keep_one_run_tag_on_their_shared_images(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        prefix = 'fagi-upd-e2e-unit-'
+        harness = e2e.Harness(base=Path(temporary.name), prefix=prefix)
+        calls = []
+
+        def docker(args, **kwargs):
+            calls.append(list(args))
+            return e2e.Result(list(args), 0, '', '')
+
+        registry = e2e.PrivateRegistry
+        for patch in (mock.patch.object(e2e, 'run', side_effect=docker),
+                      mock.patch.object(e2e, 'free_port', side_effect=[1, 2]),
+                      mock.patch.object(registry, '_wait'),
+                      mock.patch.object(registry, '_copy', return_value='sha256:0'),
+                      mock.patch.object(e2e, 'log')):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def images():
+            return [c for c in calls if c[1] in ('pull', 'tag', 'rmi')]
+
+        harness.private_registry('one', ['v1.51.0', 'v1.52.0'])
+        first = images()
+        harness.private_registry('two', ['v1.51.0'])
+        expected, held = [], []
+        for tag in ('v1.51.0', 'v1.52.0'):
+            source = f'localhost:1/{e2e.REPOSITORY}:{tag}'
+            name = e2e.REPOSITORY.replace('/', '-')
+            target = f'{prefix}fakeapp:held-{name}-{tag}'
+            # Tagged before the registry's own tag goes: the image keeps a tag.
+            expected += [['docker', 'pull', '-q', source],
+                         ['docker', 'tag', source, target],
+                         ['docker', 'rmi', source]]
+            held.append(target)
+        self.assertEqual(first, expected)
+        # Another registry of the same image reuses the tag already held.
+        self.assertEqual(images(), expected)
+        # cleanup_leftovers() removes them at the end of the run.
+        self.assertTrue(set(held) <= harness.local_tags)
+
     def test_production_matrices_do_not_share_removable_image_tags(self):
         from deploy.tests import test_update_e2e_faults as matrix
         self.assertNotEqual(matrix.PROD_STAGE, matrix.PROD_FINISH)

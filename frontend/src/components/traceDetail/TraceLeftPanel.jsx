@@ -15,6 +15,13 @@ const GRAPH_VIEW = { STRUCTURE: "structure", AS_IT_RAN: "as_it_ran" };
 
 // Memoized agent graph from span tree — uses buildTraceGraph for grouping.
 // Click cycles through spans belonging to the clicked node.
+/**
+ * @typedef {{
+ *   spans?: Array<object>,
+ *   onSelectSpan?: (spanId: string) => void,
+ * }} TraceAgentGraphProps
+ */
+/** @type {import("react").NamedExoticComponent<TraceAgentGraphProps>} */
 export const TraceAgentGraph = React.memo(({ spans, onSelectSpan }) => {
   const graphData = useMemo(() => buildTraceGraph(spans), [spans]);
   // Local view state only: not saved to the display config, storage or URL.
@@ -133,6 +140,8 @@ const LeftPanelSplit = ({
   setVisibleMetrics,
   showAgentGraph,
   onRefresh,
+  traceSummary = null,
+  summaryRootSpanId,
 }) => {
   const [showTimingSpans, setShowTimingSpans] = useState(false);
   const graphSpans = useMemo(() => showTimingSpans ? spans : withoutTimingSpans(spans || []), [spans, showTimingSpans]);
@@ -210,12 +219,16 @@ const LeftPanelSplit = ({
             onRefresh={onRefresh}
             showTimingSpans={showTimingSpans}
             onTimingVisibilityChange={setShowTimingSpans}
+            traceSummary={traceSummary}
+            summaryRootSpanId={summaryRootSpanId}
           />
         ) : (
           <SpanTreeTimeline
             spans={spans}
             selectedSpanId={selectedSpanId}
             onSelectSpan={onSelectSpan}
+            traceSummary={traceSummary}
+            summaryRootSpanId={summaryRootSpanId}
           />
         )}
       </Box>
@@ -272,6 +285,8 @@ LeftPanelSplit.propTypes = {
   setVisibleMetrics: PropTypes.func,
   showAgentGraph: PropTypes.bool,
   onRefresh: PropTypes.func,
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default LeftPanelSplit;

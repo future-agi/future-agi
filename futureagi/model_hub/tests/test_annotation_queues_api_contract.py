@@ -70,6 +70,9 @@ BODY_CONTRACTS = {
     ("PATCH", "/model-hub/annotation-queues/{id}/"): "AnnotationQueue",
     ("POST", "/model-hub/annotation-queues/{id}/add-label/"): "QueueLabelRequest",
     ("POST", "/model-hub/annotation-queues/{id}/remove-label/"): "QueueLabelRequest",
+    ("POST", "/model-hub/annotation-queues/{id}/remove-member/"): (
+        "QueueRemoveMemberRequest"
+    ),
     ("POST", "/model-hub/annotation-queues/{id}/update-status/"): "QueueStatusRequest",
     ("POST", "/model-hub/annotation-queues/{id}/hard-delete/"): (
         "QueueHardDeleteRequest"
@@ -113,6 +116,9 @@ RESPONSE_CONTRACTS = {
     ),
     ("POST", "/model-hub/annotation-queues/{id}/update-status/", "200"): (
         "QueueStatusResponse"
+    ),
+    ("POST", "/model-hub/annotation-queues/{id}/remove-member/", "200"): (
+        "QueueRemoveMemberResponse"
     ),
     ("GET", "/model-hub/annotation-queues/{id}/progress/", "200"): (
         "QueueProgressResponse"

@@ -5,7 +5,6 @@ import { useFieldArray } from "react-hook-form";
 import { getRandomId } from "src/utils/utils";
 import Iconify from "src/components/iconify";
 import { trackEvent, Events } from "src/utils/Mixpanel";
-import "react-quill/dist/quill.snow.css"; // import styles
 import PropTypes from "prop-types";
 
 import InputPromptBoxV3 from "../../PromptBox/InputPromptBoxV3";

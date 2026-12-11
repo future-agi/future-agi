@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import uuid
 
 from django.db import transaction
@@ -105,6 +106,13 @@ def _connection(connection_id, organization, workspace):
             "Connect an active Slack workspace first.", 400, "slack_connection_id"
         )
     return connection
+
+
+def _same_id(value, stored) -> bool:
+    """Whether a submitted reference ID names the one the rule already stores."""
+    if value in (None, ""):
+        return stored is None
+    return str(value) == str(stored)
 
 
 def _channel(connection, channel_id: str, *, join_public: bool = False) -> str:
@@ -283,18 +291,43 @@ class FeedAlertRuleSerializer(serializers.Serializer):
         try:
             _validate_trigger(trigger_type, trigger_value)
             filters = _validate_filters(merged.get("filters", {}))
-            project = _project(merged.get("project_id"), organization, workspace)
-            connection = _connection(
-                merged.get("slack_connection_id"), organization, workspace
+            # An edit that keeps a rule's project, or its Slack connection and
+            # channel, does not look them up again, so a paused connection or a
+            # deleted project does not lock the rule. Creating a rule, turning
+            # one back on or changing a reference checks each one.
+            recheck = current is None or (
+                merged.get("enabled", True) and not current.enabled
             )
+            if (
+                current is not None
+                and not recheck
+                and _same_id(merged.get("project_id"), current.project_id)
+            ):
+                project = current.project
+            else:
+                project = _project(merged.get("project_id"), organization, workspace)
             channel_id = merged.get("slack_channel_id")
-            channel_name = (
-                current.slack_channel_name
-                if current is not None
-                and current.slack_connection_id == connection.id
-                and current.slack_channel_id == channel_id
-                else _channel(connection, channel_id, join_public=True)
-            )
+            if (
+                current is not None
+                and not recheck
+                and _same_id(
+                    merged.get("slack_connection_id"), current.slack_connection_id
+                )
+                and channel_id == current.slack_channel_id
+            ):
+                connection = current.slack_connection
+                channel_name = current.slack_channel_name
+            else:
+                connection = _connection(
+                    merged.get("slack_connection_id"), organization, workspace
+                )
+                channel_name = (
+                    current.slack_channel_name
+                    if current is not None
+                    and current.slack_connection_id == connection.id
+                    and current.slack_channel_id == channel_id
+                    else _channel(connection, channel_id, join_public=True)
+                )
         except FeedAlertError as exc:
             self._status_code = exc.status_code
             raise serializers.ValidationError(
@@ -435,7 +468,7 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
         result = SlackService().post_message(
             credentials,
             rule.slack_channel_id,
-            f"[Test] Error Feed alert: {rule.name}",
+            f"[Test] Error Feed alert: {html.escape(rule.name, quote=False)}",
         )
     except Exception as exc:
         raise FeedAlertError("Slack test notification failed.", 502) from exc

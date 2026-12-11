@@ -1,0 +1,297 @@
+/* eslint-disable react/prop-types */
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import JwtLoginView from "../jwt-login-view";
+
+const DEFAULT_PATH = "/dashboard/falcon-ai";
+
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(),
+  login: vi.fn(),
+  enqueue: vi.fn(),
+}));
+
+vi.mock("src/routes/hooks", async () => ({
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  useParams: (await import("react-router-dom")).useParams,
+}));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ login: mocks.login }),
+}));
+vi.mock("src/auth/context/jwt/utils", () => ({
+  setSession: vi.fn(),
+  setRefreshToken: vi.fn(),
+}));
+vi.mock("src/utils/axios", () => ({
+  default: { get: mocks.get, post: mocks.post },
+  endpoints: {
+    auth: { login: "/login", service: () => "" },
+    passkey: { authenticateOptions: "/options", authenticateVerify: "/verify" },
+    invite: { accept_invitation: () => "/invite" },
+  },
+}));
+vi.mock("src/utils/recaptchaService", () => ({
+  getRecaptchaToken: vi.fn().mockResolvedValue("token"),
+}));
+vi.mock("src/utils/Mixpanel", () => ({
+  Events: {},
+  PropertyName: {},
+  trackEvent: vi.fn(),
+}));
+vi.mock("src/utils/logger", () => ({
+  default: { info: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isOSS: false, isSuccess: true }),
+  usePostLoginPath: () => DEFAULT_PATH,
+}));
+vi.mock("src/components/snackbar", () => ({
+  useSnackbar: () => ({ enqueueSnackbar: mocks.enqueue }),
+}));
+vi.mock("@simplewebauthn/browser", () => ({
+  browserSupportsWebAuthn: () => true,
+  startAuthentication: vi.fn().mockResolvedValue({ id: "example" }),
+}));
+vi.mock("../RightSectionAuth", () => ({ default: () => null }));
+vi.mock("src/components/RegionSelect", () => ({ default: () => null }));
+vi.mock("src/components/svg-color", () => ({ default: () => null }));
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/components/FormCheckboxField", () => ({
+  FormCheckboxField: () => null,
+}));
+// Keep form validation and submit behavior real, without unrelated widgets.
+vi.mock("src/components/hook-form", async () => {
+  const { Controller, useFormContext } = await import("react-hook-form");
+  const { default: FormProvider } = await import(
+    "src/components/hook-form/form-provider"
+  );
+  return {
+    default: FormProvider,
+    RHFTextField: ({ name, label, type }) => {
+      const { control } = useFormContext();
+      return (
+        <Controller
+          control={control}
+          name={name}
+          render={({ field }) => (
+            <label>
+              {label}
+              <input {...field} type={type} value={field.value ?? ""} />
+            </label>
+          )}
+        />
+      );
+    },
+  };
+});
+
+function renderLogin() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <Routes>
+        <Route path="/auth/jwt/login" element={<JwtLoginView />} />
+        <Route
+          path="/auth/jwt/invitation/accept/:uuid/:token"
+          element={<JwtLoginView />}
+        />
+      </Routes>
+    </QueryClientProvider>,
+  );
+}
+
+async function signIn(method = "password") {
+  renderLogin();
+  const user = userEvent.setup();
+  if (method === "passkey") {
+    await user.click(await screen.findByRole("button", { name: "Sign in with Passkey" }));
+    return;
+  }
+  await user.type(await screen.findByLabelText("Email address"), "user@example.com");
+  await user.type(screen.getByLabelText("Password"), "password");
+  await user.click(screen.getByRole("button", { name: "Log in", exact: true }));
+}
+
+describe("login return path", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mocks.post.mockResolvedValue({ status: 200, data: {} });
+    mocks.login.mockResolvedValue(undefined);
+  });
+
+  it.each([
+    "/\\other.example",
+    "//other.example",
+    "https://other.example",
+    "/\t/other.example",
+  ])(
+    "keeps post-login navigation inside the app (returnTo=%j)",
+    async (returnTo) => {
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(returnTo)}`,
+      );
+      await signIn();
+
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(DEFAULT_PATH);
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+      expect(localStorage.getItem("initial-render")).toBeNull();
+    },
+  );
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["password", true],
+    ["password", false],
+    ["passkey", true],
+    ["passkey", false],
+  ])("returns after %s sign-in (invitation URL: %s)", async (method, invitation) => {
+    const returnTo = "/mcp/authorize?request_id=x";
+    const path = invitation ? "/auth/jwt/invitation/accept/id/example" : "/auth/jwt/login";
+    if (invitation) mocks.get.mockRejectedValueOnce(new Error("Invitation unavailable"));
+    window.history.replaceState({}, "", `${path}?returnTo=${encodeURIComponent(returnTo)}`);
+    const replace = vi.fn(() => localStorage.getItem("redirectUrl"));
+    vi.stubGlobal("location", { ...window.location, replace });
+    await signIn(method);
+
+    if (invitation) {
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(returnTo));
+      expect(replace).toHaveReturnedWith(null);
+      expect(mocks.push).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledExactlyOnceWith(returnTo));
+      expect(replace).not.toHaveBeenCalled();
+    }
+    expect(localStorage.getItem("initial-render")).toBe("done");
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+});
+
+describe("invitation accept step", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it.each([
+    ["an accepted link", () => mocks.get.mockResolvedValueOnce({ data: {} })],
+    [
+      "a link for another signed-in user",
+      () =>
+        mocks.get.mockRejectedValueOnce({ code: "authenticated_user_mismatch" }),
+    ],
+  ])("replaces the accept step in history for %s", async (_, respond) => {
+    window.history.replaceState({}, "", "/auth/jwt/invitation/accept/id/example");
+    const before = window.history.length;
+    respond();
+    renderLogin();
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(
+        "/auth/jwt/invitation/set-password/id/example",
+      ),
+    );
+    // Back from the next page skips the used link.
+    expect(window.history.length).toBe(before);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["/\\other.example", "//other.example", "https://other.example"])(
+    "keeps the full-page exit inside the app (returnTo=%j)",
+    async (returnTo) => {
+      mocks.post.mockResolvedValue({ status: 200, data: {} });
+      mocks.login.mockResolvedValue(undefined);
+      mocks.get.mockRejectedValueOnce(new Error("Invitation unavailable"));
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/invitation/accept/id/example?returnTo=${encodeURIComponent(returnTo)}`,
+      );
+      const replace = vi.fn();
+      vi.stubGlobal("location", { ...window.location, replace });
+      await signIn();
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(DEFAULT_PATH));
+    },
+  );
+});
+
+describe("password success notice on the login page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  it.each([
+    ["/auth/jwt/login", 1],
+    ["/auth/jwt/invitation/accept/id/example", 0],
+  ])("on %s shows a stored notice %i time(s)", async (path, times) => {
+    if (path.includes("invitation")) {
+      mocks.get.mockRejectedValueOnce(new Error("Invitation unavailable"));
+    }
+    sessionStorage.setItem(
+      "passwordSuccessNotice",
+      JSON.stringify({ id: "reset", at: Date.now() }),
+    );
+    window.history.replaceState({}, "", path);
+    renderLogin();
+    await screen.findByRole("button", { name: "Log in", exact: true });
+    // The login card shows the notice inline.
+    expect(
+      screen.queryAllByText("New password set successfully"),
+    ).toHaveLength(times);
+  });
+});
+
+describe("login UTM params", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it("renders the sign-in form when returnTo is a lone percent sign", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/auth/jwt/login?returnTo=%25&utm_source=a",
+    );
+    renderLogin();
+
+    expect(
+      screen.getByRole("button", { name: "Log in", exact: true }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+
+  it("keeps UTM keys from an in-app returnTo path", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/auth/jwt/login?returnTo=%2Fx%3Futm_source%3Da",
+    );
+    renderLogin();
+
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+
+  it("keeps UTM keys when returnTo has a literal percent sign", () => {
+    const returnTo = encodeURIComponent("/x?utm_source=a&d=50%");
+    window.history.replaceState({}, "", `/auth/jwt/login?returnTo=${returnTo}`);
+    renderLogin();
+
+    expect(
+      screen.getByRole("button", { name: "Log in", exact: true }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+});

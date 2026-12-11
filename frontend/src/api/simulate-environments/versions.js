@@ -546,6 +546,10 @@ const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
 // not as a failure worth retrying.
 export const isVersioningDisabled = (error) =>
   errorStatus(error) === 404 && error?.error === "versioning_disabled";
+// An environment started from a ready one plays its sealed release, which was proved
+// when it was sealed: readiness has nothing to check.
+export const isReadinessNotApplicable = (error) =>
+  errorStatus(error) === 404 && error?.error === "readiness_not_applicable";
 // A 404 means versioning is off or the environment is gone; asking again won't help.
 const retryUnlessNotFound = (failureCount, error) =>
   errorStatus(error) !== 404 && failureCount < 2;
@@ -561,6 +565,7 @@ export const versionFromApi = (item = {}) => ({
   label: item.label || null,
   name: item.name || null,
   status: item.status || "active",
+  candidateState: item.candidate_state || null,
   isDefault: Boolean(item.is_default),
   createdAt: item.created_at || null,
   createdBy: item.created_by?.name || null,
@@ -571,6 +576,9 @@ export const versionFromApi = (item = {}) => ({
   derivedFromAgentVersionId: item.derived_from_agent_version_id || null,
   scenarioCount: item.scenario_count ?? null,
   source: item.source || null,
+  sourceKind: item.source_kind || null,
+  bundleDigest: item.bundle_digest || null,
+  builtAt: item.built_at || null,
   prompt: item.prompt ?? null,
   preflightStatus: item.preflight_status || null,
   preflightReport: item.preflight_report || null,
@@ -603,6 +611,17 @@ export const lockedVersionFromApi = (item = {}) => ({
   unlockedBy: item.unlocked_by?.name || null,
   train: item.train ?? 0,
   test: item.test ?? 0,
+  ...readyLine(item),
+});
+
+// For an environment started from a ready one: the ready release whose own split the
+// lock takes, and whether its scores are comparable with every other lock of it
+// (false for a copy or an edit of its scenarios). Null for any other lock.
+const readyLine = (item) => ({
+  readyRelease: item.ready_release
+    ? { ...item.ready_release, name: item.ready_release.name || "" }
+    : null,
+  comparableWithReady: item.comparable_with_ready ?? null,
 });
 
 // The locked version of an environment and scenario version pair, or null.
@@ -628,6 +647,7 @@ export const lockFromApi = (item = {}) => ({
   train: item.train ?? null,
   test: item.test ?? null,
   testTarget: item.test_target ?? null,
+  ...readyLine(item),
 });
 
 // A check still pending after this long is stuck: offered again, not polled.
@@ -853,13 +873,35 @@ export function useRunPlan(
 // The versions (with the drafts) and what follows the defaults: the
 // environment detail, the job and the scenarios. Keys are environment.js's and
 // scenariosHooks.js's literals, which import this module.
-export const refreshFollowers = (queryClient, envId) => {
+export const refreshFollowers = (queryClient, envId) =>
+  Promise.allSettled([
+    queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) }),
+    queryClient.invalidateQueries({ queryKey: ["harness-environment", envId] }),
+    queryClient.invalidateQueries({ queryKey: ["harness-job", envId] }),
+    queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] }),
+    queryClient.invalidateQueries({ queryKey: ["harness-env-sources", envId] }),
+  ]);
+
+// Saving drafts promotes unsaved scenarios into a new saved version.
+// Wait for active scenario queries to land fresh post-save rows BEFORE
+// updating the cached version pill or invalidating drafts (which unmounts the
+// review drawer), so the Scenarios table never paints stale "Unsaved · Save
+// to run" / "0 of N can run" rows next to the saved toast and new version pill.
+async function refreshAfterDraftSave(queryClient, envId, versions) {
+  await queryClient.invalidateQueries({
+    queryKey: ["harness-scenarios", envId],
+  });
+  if (versions) {
+    queryClient.setQueryData(environmentVersionsKey(envId), versions);
+  }
   queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) });
   queryClient.invalidateQueries({ queryKey: ["harness-environment", envId] });
   queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
-  queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] });
   queryClient.invalidateQueries({ queryKey: ["harness-env-sources", envId] });
-};
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-imports", envId],
+  });
+}
 
 // The environment's readiness fix run; its outcome reads the fix's draft.
 export const readinessFixKey = (envId) => ["harness-readiness-fix", envId];
@@ -1292,12 +1334,9 @@ export function useSaveCandidates(envId) {
         idempotencyKey: pending.current.key,
       });
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       pending.current = null;
-      if (data?.versions) {
-        queryClient.setQueryData(environmentVersionsKey(envId), data.versions);
-      }
-      refreshFollowers(queryClient, envId);
+      await refreshAfterDraftSave(queryClient, envId, data?.versions);
     },
     onError: (error) => {
       const status = errorStatus(error);
@@ -1340,12 +1379,9 @@ export function useSaveDrafts(envId) {
         name,
       });
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       pending.current = null;
-      if (data?.versions) {
-        queryClient.setQueryData(environmentVersionsKey(envId), data.versions);
-      }
-      refreshFollowers(queryClient, envId);
+      await refreshAfterDraftSave(queryClient, envId, data?.versions);
     },
     onError: (error) => {
       const status = errorStatus(error);

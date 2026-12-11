@@ -1,0 +1,47 @@
+# Node for the frontend, and a restore-only yarn cache. setup-node's own
+# `cache: yarn` saves a ~1.8 GB entry from every ref that misses (each PR,
+# merge group and feature branch). Those copies filled the repository's 10 GB
+# cache and evicted everyone else's entries. A job that should seed the cache
+# saves it itself with actions/cache/save, from a push to dev only, using the
+# outputs below.
+#
+# Key and path are the ones setup-node uses (node-cache-<os>-<arch>-yarn-<hash>,
+# path from `yarn cache dir` in frontend/), so jobs that still use setup-node's
+# cache share the same entries.
+name: Set up Node for the frontend
+description: Installs Node 22.18 and restores the yarn cache for frontend/yarn.lock without saving it.
+outputs:
+  cache-dir:
+    description: The yarn cache directory.
+    value: ${{ steps.yarn.outputs.dir }}
+  cache-key:
+    description: The cache key for frontend/yarn.lock.
+    value: ${{ steps.yarn.outputs.key }}
+  cache-hit:
+    description: "'true' when the exact key was restored."
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22.18"
+
+    - name: Locate the yarn cache
+      id: yarn
+      shell: bash
+      working-directory: frontend
+      env:
+        LOCK_HASH: ${{ hashFiles('frontend/yarn.lock') }}
+      run: |
+        set -euo pipefail
+        [[ $LOCK_HASH =~ ^[0-9a-f]{64}$ ]]
+        echo "dir=$(yarn cache dir)" >> "$GITHUB_OUTPUT"
+        echo "key=node-cache-$RUNNER_OS-$(node -p process.arch)-yarn-$LOCK_HASH" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the yarn cache
+      id: restore
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.yarn.outputs.dir }}
+        key: ${{ steps.yarn.outputs.key }}

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo } from "react";
 import {
   Alert,
   Box,
@@ -33,9 +33,8 @@ import {
 } from "src/api/errorFeed/epochFromIssue";
 import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { FEED_PAGE_STATE } from "../feedPageState";
-import { groupRowsByProject } from "../groupByProject";
-import ErrorFeedProjectGroupRow from "./ErrorFeedProjectGroupRow";
-import { useErrorFeedStore } from "../store";
+import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
+import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
 
@@ -219,10 +218,179 @@ function SkeletonRow() {
 }
 
 // ── empty state ────────────────────────────────────────────────────────────
-function EmptyState({ filtered }) {
+function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
+  if (!filtered && scanEmptyState?.kind === SCAN_EMPTY_KIND.OFF) {
+    const project = scanEmptyState.singleProject;
+    const body = project
+      ? `Error Feed isn't scanning traces for ${project.label} because its sampling rate is 0%. Turn on sampling to start detecting issues.`
+      : !scanEmptyState.allProjectsOff && scanEmptyState.offCount > 0
+        ? `${scanEmptyState.offCount} ${scanEmptyState.offCount === 1 ? "project" : "projects"} with recent traces ${scanEmptyState.offCount === 1 ? "has" : "have"} 0% sampling. Turn on sampling to start detecting issues there.`
+        : "Error Feed isn't scanning traces for your Observe projects because their sampling rate is 0%. Turn on sampling on a project to start detecting issues.";
+    return (
+      <TableRow>
+        <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+          <Stack
+            alignItems="center"
+            gap={1.5}
+            role="status"
+            data-testid="error-feed-scanning-off"
+          >
+            <Box
+              sx={{
+                width: 48,
+                height: 48,
+                borderRadius: "50%",
+                bgcolor: "action.hover",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Iconify
+                icon="solar:pause-circle-linear"
+                width={24}
+                sx={{ color: "text.secondary" }}
+              />
+            </Box>
+            <Typography
+              typography="m3"
+              color="text.primary"
+              fontWeight="fontWeightMedium"
+            >
+              Scanning is turned off (0% sampling)
+            </Typography>
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ maxWidth: 460 }}
+            >
+              {body}
+            </Typography>
+            <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+              {project && onConfigureProject ? (
+                <>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    onClick={() => onConfigureProject(project.value)}
+                  >
+                    Turn on scanning
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    component={RouterLink}
+                    href={`${paths.dashboard.observe}/${project.value}/llm-tracing`}
+                  >
+                    Open project
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    component={RouterLink}
+                    href={paths.dashboard.observe}
+                  >
+                    Configure in Observe
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    component="a"
+                    href="https://docs.futureagi.com/docs/error-feed/guides/turn-on-error-feed"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Sampling docs
+                  </Button>
+                </>
+              )}
+            </Stack>
+          </Stack>
+        </TableCell>
+      </TableRow>
+    );
+  }
+
+  if (!filtered && scanEmptyState?.kind === SCAN_EMPTY_KIND.SCANNING) {
+    const project = scanEmptyState.singleProject;
+    const rateSuffix =
+      typeof scanEmptyState.samplingRatePercent === "number"
+        ? ` (${scanEmptyState.samplingRatePercent}% sampling)`
+        : "";
+    const body = project
+      ? `Scanning is on${rateSuffix} for ${project.label}. No issues have been surfaced from recent traces yet.`
+      : "Scanning is on for your Observe projects. No issues have been surfaced from recent traces yet.";
+    return (
+      <TableRow>
+        <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+          <Stack
+            alignItems="center"
+            gap={1.5}
+            role="status"
+            data-testid="error-feed-scanning-active"
+          >
+            <Box
+              sx={{
+                width: 48,
+                height: 48,
+                borderRadius: "50%",
+                bgcolor: "status.info.bg",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Iconify
+                icon="solar:radar-2-linear"
+                width={24}
+                sx={{ color: "status.info.fg" }}
+              />
+            </Box>
+            <Typography
+              typography="m3"
+              color="text.primary"
+              fontWeight="fontWeightMedium"
+            >
+              Scanning incoming traces
+            </Typography>
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ maxWidth: 460 }}
+            >
+              {body}
+            </Typography>
+            <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+              {onRetry ? (
+                <Button variant="outlined" size="small" onClick={onRetry}>
+                  Refresh
+                </Button>
+              ) : null}
+              <Button
+                variant="text"
+                size="small"
+                component={RouterLink}
+                href={
+                  project
+                    ? `${paths.dashboard.observe}/${project.value}/llm-tracing`
+                    : paths.dashboard.observe
+                }
+              >
+                Open Observe
+              </Button>
+            </Stack>
+          </Stack>
+        </TableCell>
+      </TableRow>
+    );
+  }
+
   return (
     <TableRow>
-      <TableCell colSpan={9} align="center" sx={{ py: 8 }}>
+      <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
         <Stack alignItems="center" gap={1.5}>
           <Box
             sx={{
@@ -260,7 +428,21 @@ function EmptyState({ filtered }) {
     </TableRow>
   );
 }
-EmptyState.propTypes = { filtered: PropTypes.bool };
+EmptyState.propTypes = {
+  filtered: PropTypes.bool,
+  scanEmptyState: PropTypes.shape({
+    kind: PropTypes.string,
+    allProjectsOff: PropTypes.bool,
+    offCount: PropTypes.number,
+    singleProject: PropTypes.shape({
+      value: PropTypes.string,
+      label: PropTypes.string,
+    }),
+    samplingRatePercent: PropTypes.number,
+  }),
+  onConfigureProject: PropTypes.func,
+  onRetry: PropTypes.func,
+};
 
 // ── no Observe projects (TH-8209) ──────────────────────────────────────────
 // Shown only when the Observe catalog is empty AND the feed itself returned
@@ -360,6 +542,8 @@ export default function ErrorFeedTable({
   totalCount = 0,
   isLoading = false,
   pageState = FEED_PAGE_STATE.FEED,
+  scanEmptyState = null,
+  onConfigureProject,
   onRetry,
   selected,
   onSelect,
@@ -377,17 +561,11 @@ export default function ErrorFeedTable({
     selectedProject,
   } = useErrorFeedStore();
 
-  const isFiltered = useErrorFeedStore(
-    (s) =>
-      !!(
-        s.searchQuery ||
-        s.selectedProject ||
-        s.selectedEnvironment ||
-        s.selectedStatus ||
-        s.selectedSeverity ||
-        s.selectedErrorType
-      ),
-  );
+  const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
+  const isFiltered =
+    hasAttributeFilters ||
+    (Boolean(selectedProject) &&
+      (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
   // Each visible issue's latest epoch, in one read for the page.
@@ -402,30 +580,6 @@ export default function ErrorFeedTable({
       navigate(`/dashboard/error-feed/${clusterId}`);
     },
     [navigate],
-  );
-
-  // With every project in view the page's rows sit under one header per
-  // project; picking a project narrows the list and the headers go.
-  const showGroupHeaders = !selectedProject;
-  const tableGroups = useMemo(
-    () =>
-      showGroupHeaders
-        ? groupRowsByProject(rows)
-        : [{ key: "", label: "", rows }],
-    [rows, showGroupHeaders],
-  );
-
-  // Projects the person folded; all start open. Kept per page view: a refetch
-  // or a page change keeps the fold, a reload resets it.
-  const [foldedProjects, setFoldedProjects] = useState(() => new Set());
-  const toggleProject = useCallback(
-    (key) =>
-      setFoldedProjects((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      }),
-    [],
   );
 
   const hoverBg = theme.palette.action.hover;
@@ -528,204 +682,180 @@ export default function ErrorFeedTable({
             ) : showNoProjects ? (
               <NoProjectsState />
             ) : rows.length === 0 ? (
-              <EmptyState filtered={isFiltered} />
+              <EmptyState
+                filtered={isFiltered}
+                scanEmptyState={scanEmptyState}
+                onConfigureProject={onConfigureProject}
+                onRetry={onRetry}
+              />
             ) : (
-              tableGroups.flatMap((group) => [
-                showGroupHeaders && (
-                  <ErrorFeedProjectGroupRow
-                    key={`group-${group.key}`}
-                    label={group.label}
-                    count={group.rows.length}
-                    colSpan={COLUMN_COUNT}
-                    open={!foldedProjects.has(group.key)}
-                    onToggle={() => toggleProject(group.key)}
-                    projectHref={
-                      group.key
-                        ? `${paths.dashboard.observe}/${group.key}/llm-tracing`
-                        : undefined
-                    }
-                  />
-                ),
-                ...(showGroupHeaders && foldedProjects.has(group.key)
-                  ? []
-                  : group.rows
-                ).map((row) => {
-                  const isSelected = selected.includes(row.cluster_id);
-                  return (
-                    <TableRow
-                      key={row.cluster_id}
-                      hover
-                      selected={isSelected}
-                      onClick={() => handleRowClick(row.cluster_id)}
-                      sx={{
-                        cursor: "pointer",
-                        height: ROW_HEIGHT.twoLine,
-                        "&.MuiTableRow-hover:hover": { bgcolor: hoverBg },
-                        "&.Mui-selected": { bgcolor: selectedBg },
-                        "&.Mui-selected:hover": { bgcolor: selectedBg },
-                        "& .MuiTableCell-body": {
-                          borderBottom: "1px solid",
-                          borderColor: "divider",
-                          px: 1.5,
-                          py: 0,
-                        },
-                      }}
+              rows.map((row) => {
+                const isSelected = selected.includes(row.cluster_id);
+                return (
+                  <TableRow
+                    key={row.cluster_id}
+                    hover
+                    selected={isSelected}
+                    onClick={() => handleRowClick(row.cluster_id)}
+                    sx={{
+                      cursor: "pointer",
+                      height: ROW_HEIGHT.twoLine,
+                      "&.MuiTableRow-hover:hover": { bgcolor: hoverBg },
+                      "&.Mui-selected": { bgcolor: selectedBg },
+                      "&.Mui-selected:hover": { bgcolor: selectedBg },
+                      "& .MuiTableCell-body": {
+                        borderBottom: "1px solid",
+                        borderColor: "divider",
+                        px: 1.5,
+                        py: 0,
+                      },
+                    }}
+                  >
+                    {/* Checkbox */}
+                    <TableCell
+                      padding="checkbox"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {/* Checkbox */}
-                      <TableCell
-                        padding="checkbox"
-                        onClick={(e) => e.stopPropagation()}
+                      <Checkbox
+                        size="small"
+                        checked={isSelected}
+                        onChange={(e) =>
+                          onSelect(row.cluster_id, e.target.checked)
+                        }
+                      />
+                    </TableCell>
+
+                    {/* Error name + type */}
+                    <TableCell>
+                      <Stack
+                        direction="column"
+                        gap={0.5}
+                        justifyContent="center"
                       >
-                        <Checkbox
-                          size="small"
-                          checked={isSelected}
-                          onChange={(e) =>
-                            onSelect(row.cluster_id, e.target.checked)
-                          }
-                        />
-                      </TableCell>
-
-                      {/* Error name + type */}
-                      <TableCell>
-                        <Stack
-                          direction="column"
-                          gap={0.5}
-                          justifyContent="center"
-                        >
-                          <Stack direction="row" alignItems="center" gap={0.75}>
-                            <Tooltip
-                              title={row.error.name}
-                              placement="top-start"
-                              arrow
-                            >
-                              <Typography
-                                typography="s2_1"
-                                fontWeight="fontWeightMedium"
-                                color="text.primary"
-                                sx={{
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                  maxWidth: 420,
-                                  display: "block",
-                                }}
-                              >
-                                {row.error.name}
-                              </Typography>
-                            </Tooltip>
-                            <EpochIssueIcon
-                              status={issueEpochStatus(
-                                epochs[
-                                  issueKey(row.project_id, row.cluster_id)
-                                ],
-                              )}
-                            />
-                          </Stack>
-                          <Stack direction="row" alignItems="center" gap={0.75}>
-                            <SourceTag source={row.source} />
-                            <ErrorTypeTag type={row.error.type} />
-                            {row.eval_score != null && (
-                              <Typography
-                                typography="s3"
-                                color="text.disabled"
-                                sx={{ fontFeatureSettings: "'tnum'" }}
-                              >
-                                eval: {row.eval_score.toFixed(2)}
-                              </Typography>
-                            )}
-                          </Stack>
-                        </Stack>
-                      </TableCell>
-
-                      {/* Severity */}
-                      <TableCell>
-                        <ErrorSeverityBadge
-                          severity={row.severity}
-                          assessmentStatus={row.severity_assessment_status}
-                          source={row.severity_source}
-                          reason={row.severity_reason}
-                        />
-                      </TableCell>
-
-                      {/* Status */}
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <Tooltip title={escalationReasonText(row)} arrow>
-                          <span>
-                            <ErrorStatusChip status={row.status} />
-                          </span>
-                        </Tooltip>
-                      </TableCell>
-
-                      {/* Events */}
-                      <TableCell>
-                        <Typography
-                          typography="s2_1"
-                          fontWeight="fontWeightMedium"
-                          color="text.primary"
-                          sx={{ fontFeatureSettings: "'tnum'" }}
-                        >
-                          {fmt(row.trace_count)}
-                        </Typography>
-                      </TableCell>
-
-                      {/* Users */}
-                      <TableCell>
-                        <Typography
-                          typography="s2_1"
-                          color="text.secondary"
-                          sx={{ fontFeatureSettings: "'tnum'" }}
-                        >
-                          {fmt(row.users_affected)}
-                        </Typography>
-                      </TableCell>
-
-                      {/* Fix Layer */}
-                      <TableCell>
-                        <FixLayerChip layer={row.fix_layer} />
-                      </TableCell>
-
-                      {/* Trend sparkline */}
-                      <TableCell sx={{ p: "0 8px !important" }}>
-                        <ErrorTrendSparkline
-                          data={row.trends}
-                          severity={row.severity}
-                        />
-                      </TableCell>
-
-                      {/* Last seen */}
-                      <TableCell>
-                        <Typography
-                          typography="s3"
-                          color="text.disabled"
-                          noWrap
-                        >
-                          {row.lastSeenHuman ?? humanizeTime(row.last_seen)}
-                        </Typography>
-                      </TableCell>
-
-                      {/* Actions */}
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <Tooltip title="View details" arrow>
-                          <IconButton
-                            size="small"
-                            sx={{
-                              opacity: 0,
-                              transition: "opacity 0.15s",
-                              ".MuiTableRow-root:hover &": { opacity: 1 },
-                            }}
-                            onClick={() => handleRowClick(row.cluster_id)}
+                        <Stack direction="row" alignItems="center" gap={0.75}>
+                          <Tooltip
+                            title={row.error.name}
+                            placement="top-start"
+                            arrow
                           >
-                            <Iconify
-                              icon="solar:arrow-right-linear"
-                              width={16}
-                            />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
-                    </TableRow>
-                  );
-                }),
-              ])
+                            <Typography
+                              typography="s2_1"
+                              fontWeight="fontWeightMedium"
+                              color="text.primary"
+                              sx={{
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                                maxWidth: 420,
+                                display: "block",
+                              }}
+                            >
+                              {row.error.name}
+                            </Typography>
+                          </Tooltip>
+                          <EpochIssueIcon
+                            status={issueEpochStatus(
+                              epochs[issueKey(row.project_id, row.cluster_id)],
+                            )}
+                          />
+                        </Stack>
+                        <Stack direction="row" alignItems="center" gap={0.75}>
+                          <SourceTag source={row.source} />
+                          <ErrorTypeTag type={row.error.type} />
+                          {row.eval_score != null && (
+                            <Typography
+                              typography="s3"
+                              color="text.disabled"
+                              sx={{ fontFeatureSettings: "'tnum'" }}
+                            >
+                              eval: {row.eval_score.toFixed(2)}
+                            </Typography>
+                          )}
+                        </Stack>
+                      </Stack>
+                    </TableCell>
+
+                    {/* Severity */}
+                    <TableCell>
+                      <ErrorSeverityBadge
+                        severity={row.severity}
+                        assessmentStatus={row.severity_assessment_status}
+                        source={row.severity_source}
+                        reason={row.severity_reason}
+                      />
+                    </TableCell>
+
+                    {/* Status */}
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      <Tooltip title={escalationReasonText(row)} arrow>
+                        <span>
+                          <ErrorStatusChip status={row.status} />
+                        </span>
+                      </Tooltip>
+                    </TableCell>
+
+                    {/* Events */}
+                    <TableCell>
+                      <Typography
+                        typography="s2_1"
+                        fontWeight="fontWeightMedium"
+                        color="text.primary"
+                        sx={{ fontFeatureSettings: "'tnum'" }}
+                      >
+                        {fmt(row.trace_count)}
+                      </Typography>
+                    </TableCell>
+
+                    {/* Users */}
+                    <TableCell>
+                      <Typography
+                        typography="s2_1"
+                        color="text.secondary"
+                        sx={{ fontFeatureSettings: "'tnum'" }}
+                      >
+                        {fmt(row.users_affected)}
+                      </Typography>
+                    </TableCell>
+
+                    {/* Fix Layer */}
+                    <TableCell>
+                      <FixLayerChip layer={row.fix_layer} />
+                    </TableCell>
+
+                    {/* Trend sparkline */}
+                    <TableCell sx={{ p: "0 8px !important" }}>
+                      <ErrorTrendSparkline
+                        data={row.trends}
+                        severity={row.severity}
+                      />
+                    </TableCell>
+
+                    {/* Last seen */}
+                    <TableCell>
+                      <Typography typography="s3" color="text.disabled" noWrap>
+                        {row.lastSeenHuman ?? humanizeTime(row.last_seen)}
+                      </Typography>
+                    </TableCell>
+
+                    {/* Actions */}
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      <Tooltip title="View details" arrow>
+                        <IconButton
+                          size="small"
+                          sx={{
+                            opacity: 0,
+                            transition: "opacity 0.15s",
+                            ".MuiTableRow-root:hover &": { opacity: 1 },
+                          }}
+                          onClick={() => handleRowClick(row.cluster_id)}
+                        >
+                          <Iconify icon="solar:arrow-right-linear" width={16} />
+                        </IconButton>
+                      </Tooltip>
+                    </TableCell>
+                  </TableRow>
+                );
+              })
             )}
           </TableBody>
         </Table>
@@ -752,6 +882,8 @@ ErrorFeedTable.propTypes = {
   totalCount: PropTypes.number,
   isLoading: PropTypes.bool,
   pageState: PropTypes.oneOf(Object.values(FEED_PAGE_STATE)),
+  scanEmptyState: PropTypes.object,
+  onConfigureProject: PropTypes.func,
   onRetry: PropTypes.func,
   selected: PropTypes.arrayOf(PropTypes.string),
   onSelect: PropTypes.func,

@@ -1,4 +1,5 @@
 from collections import defaultdict
+from typing import cast
 
 import structlog
 from django.contrib.postgres.aggregates import ArrayAgg
@@ -14,12 +15,16 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce
-from django.http import StreamingHttpResponse
+from django.http import QueryDict
 from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from accounts.utils import get_request_organization
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.models.request_log import RequestLogTag
@@ -31,7 +36,10 @@ from agentcc.serializers.request_log import (
     AgentccRequestLogSerializer,
     AgentccSessionSerializer,
 )
-from agentcc.serializers.request_queries import GatewayRequestLogQuerySerializer
+from agentcc.serializers.request_queries import (
+    GatewayRequestLogQuerySerializer,
+    GatewayRequestLogStatusQuerySerializer,
+)
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -103,6 +111,16 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     serializer_class = AgentccRequestLogSerializer
     queryset = AgentccRequestLog.no_workspace_objects.all()
     _gm = GeneralMethods()
+    _status_codes: list[int] | None = None
+
+    @staticmethod
+    def _validated_status_codes(params: QueryDict) -> list[int] | None:
+        # This filter is shared, but each action has other query parameters.
+        if "status_code" not in params:
+            return None
+        serializer = GatewayRequestLogStatusQuerySerializer(data=params)
+        serializer.is_valid(raise_exception=True)
+        return cast(list[int], serializer.validated_data["status_code"])
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -155,15 +173,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         for key, values in tag_values.items():
             queryset = queryset.filter(_metadata_matches_any(key, values))
 
-        # Status code filter (single or range)
-        parsed = []
-        for code in _parse_csv(params.get("status_code")):
-            try:
-                parsed.append(int(code))
-            except (ValueError, TypeError):
-                pass
-        if parsed:
-            queryset = queryset.filter(status_code__in=parsed)
+        if self._status_codes is not None:
+            queryset = queryset.filter(status_code__in=self._status_codes)
 
         min_status_code = _parse_int(params.get("min_status_code"))
         if min_status_code is not None:
@@ -268,6 +279,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         auto_schema=ExplicitQueryAutoSchema,
     )
     def list(self, request, *args, **kwargs):
+        self._status_codes = request.validated_query_data.get("status_code")
         try:
             queryset = self.get_queryset()
             page = self.paginate_queryset(queryset)
@@ -281,6 +293,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             return self._gm.bad_request(str(e))
 
     def retrieve(self, request, *args, **kwargs):
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             instance = self.get_object()
             return self._gm.success_response(
@@ -293,6 +306,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     @action(detail=False, methods=["get"])
     def search(self, request):
         """Full-text search across model, provider, error_message, request_id."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             q = request.query_params.get("q", "").strip()
             if not q or len(q) < 2:
@@ -325,7 +339,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         pagination_class=None,
     )
     def metadata_values(self, request):
-        """Application, service and custom tag values seen in recent requests."""
+        """Provider, model, application, service and custom tags seen in recent requests."""
         try:
             tag_keys = (
                 AgentccCustomPropertySchema.no_workspace_objects.filter(
@@ -346,6 +360,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     @action(detail=False, methods=["get"])
     def sessions(self, request):
         """Aggregate request logs by session_id."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             queryset = self.get_queryset().exclude(
                 Q(session_id="") | Q(session_id__isnull=True)
@@ -402,6 +417,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     )
     def session_detail(self, request, session_id=None):
         """Get all logs for a specific session."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             queryset = self.get_queryset().filter(session_id=session_id)
             if not queryset.exists():
@@ -420,6 +436,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     @action(detail=False, methods=["get"])
     def export(self, request):
         """Export filtered request logs as CSV or JSON."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             queryset = self.get_queryset()
             count = queryset.count()
@@ -434,18 +451,20 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 )
 
             fmt = request.query_params.get("export_format", "csv").lower()
+            # The export stops once the requester leaves the organization.
+            organization = get_request_organization(request)
 
             if fmt == "json":
-                response = StreamingHttpResponse(
-                    export_json(queryset),
+                response = IncrementalStreamingHttpResponse(
+                    stream_while_member(export_json(queryset), request, organization),
                     content_type="application/x-ndjson",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'
                 )
             else:
-                response = StreamingHttpResponse(
-                    export_csv(queryset),
+                response = IncrementalStreamingHttpResponse(
+                    stream_while_member(export_csv(queryset), request, organization),
                     content_type="text/csv",
                 )
                 response["Content-Disposition"] = (

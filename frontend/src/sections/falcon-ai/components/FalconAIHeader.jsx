@@ -107,9 +107,10 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
 
   const handleHistorySelect = async (conv) => {
     setHistoryAnchor(null);
-    setCurrentConversation(conv.id);
+    const isCurrent = setCurrentConversation(conv.id);
     try {
       const data = await getConversation(conv.id);
+      if (!isCurrent()) return;
       const c = data.result || data;
       const msgs = (c.messages || []).map((m) => ({
         ...m,

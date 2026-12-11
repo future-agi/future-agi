@@ -496,14 +496,34 @@ class TestDownload:
 
 @pytest.mark.django_db
 class TestCommand:
+    @pytest.mark.parametrize(
+        "flags,locking", [([], True), (["--lock"], True), (["--register-only"], False)]
+    )
+    def test_publication_is_the_bootstrap_default(self, monkeypatch, flags, locking):
+        called = []
+
+        def seed(path, **kwargs):
+            called.append(kwargs)
+            return ready.Seeded()
+
+        monkeypatch.setattr(ready, "seed", seed)
+        call_command("seed_ready_environments", *flags, stdout=io.StringIO())
+        assert called == ([{"lock_releases": True}] if locking else [{}])
+
     def test_reports_what_it_registered(self, published, fetched, stored, monkeypatch):
         pinned, _, _ = published
         monkeypatch.setattr(ready, "download", fetched)
         out = io.StringIO()
 
-        call_command("seed_ready_environments", "--list", str(pinned), stdout=out)
+        call_command(
+            "seed_ready_environments",
+            "--register-only",
+            "--list",
+            str(pinned),
+            stdout=out,
+        )
 
-        assert "2 registered, 0 already present, 0 failed" in out.getvalue()
+        assert "2 registered, 0 already present, 0 locked, 0 failed" in out.getvalue()
 
     def test_fails_when_one_was_not_registered(
         self, published, fetched, stored, monkeypatch
@@ -516,13 +536,14 @@ class TestCommand:
         with pytest.raises(CommandError, match="1 ready environment"):
             call_command(
                 "seed_ready_environments",
+                "--register-only",
                 "--list",
                 str(pinned),
                 stdout=out,
                 stderr=err,
             )
 
-        assert "1 registered, 0 already present, 1 failed" in out.getvalue()
+        assert "1 registered, 0 already present, 0 locked, 1 failed" in out.getvalue()
         assert "banking:" in err.getvalue()
 
     def test_a_malformed_list_fails(self, tmp_path):

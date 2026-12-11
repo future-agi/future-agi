@@ -37,13 +37,14 @@ from simulate.services.agent_contracts import (
 )
 from simulate.services.agent_setup import AgentStoreError, store_agent
 from simulate.services.alk_simulate_ingestion import (
+    HOSTED_HARNESS_RESULT_SINK,
     ALKSimulateIngestionError,
     append_alk_sim_scenarios,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
     precreate_alk_sim_call_executions,
     provision_alk_sim_run_test,
-    resolved_agent_version,
+    with_result_sink,
 )
 from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     _json_value,
@@ -60,6 +61,7 @@ from simulate.services.scoring_status import (
     settle_run_after_commit,
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
+from simulate.types import is_worker_subject
 from tracer.services.observability_switch import (
     ObservabilityRefused,
     refusal_body,
@@ -80,13 +82,23 @@ logger = structlog.get_logger(__name__)
 RUN_SECONDS_PER_SCENARIO = 360
 
 
-def run_max_duration_seconds(runtime_seconds: int, scenarios: int) -> int:
-    """A run's time limit: its environment's, or RUN_SECONDS_PER_SCENARIO a scenario when
-    that is longer."""
-    return max(runtime_seconds, scenarios * RUN_SECONDS_PER_SCENARIO)
+def run_max_duration_seconds(
+    runtime_seconds: int, scenarios: int, slots: int = 1
+) -> int:
+    """A run's time limit: its environment's, or RUN_SECONDS_PER_SCENARIO for each wave of
+    ``slots`` scenarios running at once, when that is longer."""
+    waves = -(-scenarios // max(1, slots))
+    return max(runtime_seconds, waves * RUN_SECONDS_PER_SCENARIO)
 
 
-def _validate_provider_runtime(environment_seconds: int, runtime_seconds: int) -> None:
+def max_executions_per_run() -> int:
+    """Most scenarios × trials one simulation run may have, wherever a run is sized."""
+    return int(settings.HARNESS_MAX_EXECUTIONS_PER_RUN)
+
+
+def _validate_provider_runtime(
+    environment_seconds: int, runtime_seconds: int, slots: int = 1
+) -> None:
     """Refuse runs whose derived lifetime cannot fit the selected sandbox plan."""
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
 
@@ -103,7 +115,7 @@ def _validate_provider_runtime(environment_seconds: int, runtime_seconds: int) -
         guidance = (
             "reduce the environment runtime before submitting a run"
             if environment_seconds > max_ttl_seconds
-            else f"select at most {max_ttl_seconds // RUN_SECONDS_PER_SCENARIO} executions (scenarios × trials)"
+            else f"select at most {max_ttl_seconds // RUN_SECONDS_PER_SCENARIO * slots} executions (scenarios × trials)"
         )
         raise HostedHarnessError(
             "run_too_large",
@@ -169,12 +181,34 @@ def is_harness_refusal(error: BaseException) -> TypeGuard[HostedHarnessError]:
 
 
 class NothingToLaunch(HostedHarnessError):
-    """register_attempt registered no attempt; ``attempt`` is the one a launch hands back
-    for the workflow to poll instead."""
+    """register_attempt registered no attempt.
 
-    def __init__(self, attempt: HostedHarnessAttempt, code: str, message: str) -> None:
+    ``attempt`` is the one a launch hands back for the workflow to poll
+    instead, or None when the job has none (see LaunchStopped).
+    """
+
+    def __init__(
+        self, attempt: HostedHarnessAttempt | None, code: str, message: str
+    ) -> None:
         super().__init__(code, message, status_code=409)
         self.attempt = attempt
+
+
+class LaunchStopped(NothingToLaunch):
+    """A launch found the job stopped or settled with no attempt to hand back.
+
+    The job had a Stop requested, or is terminal with no attempt. Nothing is
+    acquired, provisioned or started; the workflow's launch-failure recovery
+    finishes the stop. Raised after the sandbox was created (a Stop during the
+    uploads), it keeps the guest from starting, and the launch deletes the sandbox.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            None,
+            "launch_stopped",
+            "the job was stopped before its attempt was launched",
+        )
 
 
 class RetryAlreadyDelivered(NothingToLaunch):
@@ -259,6 +293,26 @@ def clamp_parallelism(
     return admitted, admitted != value
 
 
+def admitted_slots(payload: Mapping[str, Any], snapshot_digest: str | None) -> int:
+    """The worlds a job with this payload is granted on this image: its request, clamped by
+    the W>1 guard and by the sandbox capacity the gateway selects."""
+    from simulate.services.harness_capacity import configured_capacity
+
+    requested = (payload.get("runtime") or {}).get("parallelism") or 1
+    admitted, _ = clamp_parallelism(requested, snapshot_digest)
+    return min(admitted, configured_capacity(payload).parallelism)
+
+
+def launch_snapshot_digest(payload: Mapping[str, Any]) -> str:
+    """The image digest the gateway registers when it launches this payload."""
+    from simulate.services.harness_capacity import configured_capacity
+    from simulate.services.hosted_sandbox import sandbox_runtime_policy
+
+    return (
+        configured_capacity(payload).snapshot_digest or sandbox_runtime_policy().digest
+    )
+
+
 def find_replayed_job(
     organization,
     payload: dict[str, Any],
@@ -311,6 +365,7 @@ def create_hosted_job(
     on_create: Callable[[HostedHarnessJob], None] | None = None,
     request_digest: str | None = None,
     state: str = HostedHarnessJob.State.QUEUED,
+    job_id: uuid.UUID | None = None,
 ) -> tuple[HostedHarnessJob, bool]:
     """Create the job, or return the one this idempotency key already made.
 
@@ -355,6 +410,7 @@ def create_hosted_job(
         now = timezone.now()
         duration = normalized["runtime"]["max_duration_seconds"]
         job = HostedHarnessJob.no_workspace_objects.create(
+            **({"id": job_id} if job_id is not None else {}),
             organization=organization,
             workspace=workspace,
             run_id=run_id,
@@ -400,6 +456,7 @@ RUN_DROPPED_METADATA = (
     "source_review_receipt",
     "assigned_source_cases",
     "scenario_extend",
+    "provided_bundle_recorded",
     "usage_limit",
     "harness_spend",
     "authoring_usage_reports",
@@ -430,10 +487,14 @@ def create_selected_harness_run(
     coding_agent_key_id: str | None = None,
     for_agent_fix: bool = False,
     split: str | None = None,
+    reproduce_import: Any = None,
+    reproduce_chunk_index: int = 0,
+    reproduce_case_ids: list[str] | None = None,
     extra_metadata: Mapping[str, Any] | None = None,
     max_credits: int | None = None,
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
+    max_trials: int = 20,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -487,6 +548,8 @@ def create_selected_harness_run(
         "verify": verify,
         "for_agent_fix": for_agent_fix,
     }
+    if reproduce_import is not None:
+        request["reproduce_import"] = str(reproduce_import.id)
     if split is not None:
         request["split"] = split
     if max_credits is not None:
@@ -519,7 +582,11 @@ def create_selected_harness_run(
         selection = select_split(
             environment,
             resolve_run_pins(
-                environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+                environment,
+                rerun_of=rerun_of,
+                picks=picks,
+                fix_run=fix_run,
+                reproduce_import=reproduce_import,
             ),
             split,
             requested_keys,
@@ -541,20 +608,25 @@ def create_selected_harness_run(
             "scenario selection must not contain duplicates",
             status_code=400,
         )
-    if trials < 1 or trials > 20:
+    if trials < 1 or trials > max_trials:
         raise HostedHarnessError(
             "trials_out_of_range",
-            "trials must be between 1 and 20",
+            f"trials must be between 1 and {max_trials}",
             status_code=400,
         )
-    from simulate.services.public_benchmarks import enforce_benchmark_run_repeats
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        enforce_benchmark_run_repeats,
+    )
 
     trials = enforce_benchmark_run_repeats(environment, trials)
-    max_executions = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    max_executions = max_executions_per_run()
     if len(scenario_keys) * trials > max_executions:
         raise HostedHarnessError(
             "run_too_large",
-            f"selected scenarios × trials must not exceed {max_executions}",
+            f"a run allows up to {max_executions} calls (scenarios × repeats), and this"
+            f" selection is {len(scenario_keys) * trials}; select fewer scenarios or"
+            " lower the repeats",
             status_code=400,
         )
     from simulate.services.harness_agent_versions import (
@@ -571,9 +643,10 @@ def create_selected_harness_run(
             rerun_of=rerun_of,
             picks=picks,
             fix_run=fix_run,
+            reproduce_import=reproduce_import,
             scenario_keys=scenario_keys,
             trials=trials,
-            for_agent_fix=for_agent_fix,
+            for_agent_fix=for_agent_fix or reproduce_import is not None,
         )
     except HostedHarnessError as exc:
         if exc.code != "readiness_unavailable":
@@ -586,9 +659,16 @@ def create_selected_harness_run(
     # read from storage before the environment is locked.
     gated: Any = None
     generated: set[str] | None = None
+    # The pins the unpaired browser check was made for before the lock, if it was.
+    paired: ResolvedPins | None = None
+    paired_contracts: dict[uuid.UUID, dict[str, Any] | None] = {}
     if existing is None:
         early = resolve_run_pins(
-            environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+            environment,
+            rerun_of=rerun_of,
+            picks=picks,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
         )
         if early is not None:
             from simulate.services.harness_versioning.validation import (
@@ -601,6 +681,14 @@ def create_selected_harness_run(
             # Refused before any validation starts, as a failed or validating
             # pairing is.
             values_gate(early.runtime, generated=generated)
+            # Once, here, before the lock: it reads the agent's contract from storage.
+            refuse_unpaired_pins(
+                environment,
+                early,
+                rerun_of=rerun_of,
+                cached_contracts=paired_contracts,
+            )
+            paired = early
             if planned is not None:
                 require_pair_runnable(environment, early)
         if planned is not None:
@@ -640,7 +728,11 @@ def create_selected_harness_run(
             return existing, False
         idempotency_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
         resolved = resolve_run_pins(
-            environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+            environment,
+            rerun_of=rerun_of,
+            picks=picks,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
         )
         locked_version = None
         if split is not None:
@@ -678,6 +770,16 @@ def create_selected_harness_run(
             values_gate(runtime, generated=generated)
         if unreadable is not None:
             raise unreadable
+        if resolved is not None and (
+            paired is None or not _same_pair(resolved, paired)
+        ):
+            # Checked before the lock unless the pins moved since, or were not resolved then.
+            refuse_unpaired_pins(
+                environment,
+                resolved,
+                rerun_of=rerun_of,
+                cached_contracts=paired_contracts,
+            )
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -778,7 +880,7 @@ def create_selected_harness_run(
             own_credential_set,
         )
 
-        child_payload = json.loads(json.dumps(environment.payload))
+        child_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
         if (
             pins is not None
             and pins.runtime is not None
@@ -802,15 +904,26 @@ def create_selected_harness_run(
                     child_payload[name] = json.loads(json.dumps(value))
         child_payload["scenario_count"] = len(manifest)
         runtime = child_payload["runtime"]
-        environment_seconds = runtime["max_duration_seconds"]
-        runtime["max_duration_seconds"] = run_max_duration_seconds(
-            environment_seconds, len(manifest)
-        )
-        _validate_provider_runtime(environment_seconds, runtime["max_duration_seconds"])
-        if seed is not None:
-            child_payload["seed"] = seed
+        if parallelism is None and benchmark_release_metadata(environment) is not None:
+            # A locked benchmark's agent runs in its sandbox, in parallel worlds.
+            parallelism = int(settings.HARNESS_MAX_WORLD_SLOTS)
         if parallelism is not None:
             runtime["parallelism"] = parallelism
+        try:
+            slots = admitted_slots(child_payload, launch_snapshot_digest(child_payload))
+        except ValueError as exc:
+            raise HostedHarnessError(
+                "sandbox_capacity_unavailable", str(exc), status_code=503
+            ) from exc
+        environment_seconds = runtime["max_duration_seconds"]
+        runtime["max_duration_seconds"] = run_max_duration_seconds(
+            environment_seconds, len(manifest), slots
+        )
+        _validate_provider_runtime(
+            environment_seconds, runtime["max_duration_seconds"], slots
+        )
+        if seed is not None:
+            child_payload["seed"] = seed
         child_metadata = child_payload.setdefault("metadata", {})
         # The run's payload never names which cases are held back; its sandbox still holds
         # every case of the suite.
@@ -844,6 +957,9 @@ def create_selected_harness_run(
                 planned.plan.view, planned.plan.held, released
             )
         if pins is not None:
+            # Only the initial upload certifies the supplied archive. Runs assemble
+            # their recorded pair, including explicit environment and suite picks.
+            child_metadata.pop("provided_bundle", None)
             child_metadata["version_pins"] = pins.as_metadata()
             if pins.assembly is not None:
                 child_metadata["assembly"] = pins.assembly.as_metadata()
@@ -883,20 +999,28 @@ def create_selected_harness_run(
             agent_version=(
                 pins.agent_version
                 if pins is not None and pins.agent_version is not None
-                else _unpinned_agent_version(environment)
+                else unpinned_agent_version(environment)
             ),
-            execution_metadata={
-                "environment_job_id": str(environment.id),
-                "harness_job_id": str(child.id),
-                "selected_scenario_keys": run_keys,
-                "trials": trials,
-                "harness_executions": manifest,
-                **(
-                    {GRADING_SNAPSHOT_KEY: build_grading_snapshot(environment.run_test)}
-                    if environment.run_test is not None
-                    else {}
-                ),
-            },
+            # The hosted harness records this execution's call results.
+            execution_metadata=with_result_sink(
+                {
+                    "environment_job_id": str(environment.id),
+                    "harness_job_id": str(child.id),
+                    "selected_scenario_keys": run_keys,
+                    "trials": trials,
+                    "harness_executions": manifest,
+                    **(
+                        {
+                            GRADING_SNAPSHOT_KEY: build_grading_snapshot(
+                                environment.run_test
+                            )
+                        }
+                        if environment.run_test is not None
+                        else {}
+                    ),
+                },
+                HOSTED_HARNESS_RESULT_SINK,
+            ),
         )
         call_ids = precreate_alk_sim_call_executions(test_execution)
         calls = CallExecution.no_workspace_objects.filter(id__in=call_ids)
@@ -1002,6 +1126,17 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
+        if reproduce_import is not None:
+            from simulate.models import EvidenceReproduceRun
+
+            EvidenceReproduceRun.objects.get_or_create(
+                run=child,
+                defaults={
+                    "evidence_import": reproduce_import,
+                    "chunk_index": reproduce_chunk_index,
+                    "case_ids": list(reproduce_case_ids or []),
+                },
+            )
         return child, True
 
 
@@ -1186,6 +1321,7 @@ def _readiness_plan(
     rerun_of: HostedHarnessJob | None,
     picks: VersionPicks | None,
     fix_run: Any = None,
+    reproduce_import: Any = None,
     scenario_keys: list[str],
     trials: int,
     for_agent_fix: bool = False,
@@ -1200,9 +1336,14 @@ def _readiness_plan(
     """
     from simulate.services.harness_readiness import Pairing, select_for_run
 
-    # The pins the run itself resolves: a fix's check run may pick the suite version private to it.
+    # The pins the run itself resolves: a fix's or evidence reproduce's check run
+    # may pick the private version built for it.
     resolved = resolve_run_pins(
-        environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+        environment,
+        rerun_of=rerun_of,
+        picks=picks,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
     )
     if resolved is None:
         return None
@@ -1479,6 +1620,77 @@ def all_run_keys(
     return [key for key in ordered if key not in left_out]
 
 
+def _resolved_surface_payload(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | _RunPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
+) -> dict[str, Any]:
+    """Return a deep copy of ``environment.payload`` with any rerun surface snapshot applied.
+
+    Shared by ``refuse_unpaired_pins`` and ``create_selected_harness_run`` so the browser
+    pairing guard always inspects the exact site list the run will execute with.
+    """
+    raw_payload = json.loads(json.dumps(getattr(environment, "payload", None) or {}))
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    if (
+        pins is not None
+        and getattr(pins, "rerun_of", None) is not None
+        and rerun_of is not None
+        and getattr(getattr(pins, "environment_version", None), "id", None)
+        == getattr(rerun_of, "environment_version_id", None)
+    ):
+        rerun_payload = rerun_of.payload or {}
+        for key in ("browser", "surface_overrides"):
+            if key in rerun_payload:
+                payload[key] = json.loads(json.dumps(rerun_payload[key]))
+            else:
+                payload.pop(key, None)
+    return payload
+
+
+def refuse_unpaired_pins(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
+    cached_contracts: dict[uuid.UUID, dict[str, Any] | None] | None = None,
+) -> None:
+    """Refuse pins that pair an agent needing a browser with an environment version naming no
+    sites: only a compatible pair runs.
+
+    It reads the pinned agent's stored contract, from storage, so a caller makes it once for a
+    run's pins, before the row lock; only a recheck after the pins moved runs under it.
+    """
+    if pins is None:
+        return
+    from simulate.services.browser_sites import (
+        browser_sites_at_pin,
+        refuse_unpaired_browser_agent,
+    )
+    from simulate.services.browser_surface import detect_surface_kind
+
+    effective_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
+    refuse_unpaired_browser_agent(
+        getattr(pins.agent_version, "id", None),
+        browser_sites_at_pin(effective_payload),
+        desktop_enabled=detect_surface_kind(effective_payload, is_payload=True)
+        == "desktop",
+        cached_contracts=cached_contracts,
+    )
+
+
+def _same_pair(one: ResolvedPins, other: ResolvedPins) -> bool:
+    """Whether two resolutions pin the same agent and environment versions."""
+    return (
+        getattr(one.agent_version, "id", None),
+        getattr(one.environment_version, "id", None),
+    ) == (
+        getattr(other.agent_version, "id", None),
+        getattr(other.environment_version, "id", None),
+    )
+
+
 def exclude_from_suite(
     exclude: list[str] | None,
     *,
@@ -1539,6 +1751,7 @@ def resolve_run_pins(
     rerun_of: HostedHarnessJob | None = None,
     picks: VersionPicks | None = None,
     fix_run: Any = None,
+    reproduce_import: Any = None,
     credential_blob: bool = True,
     documents: bool = True,
 ) -> ResolvedPins | None:
@@ -1560,7 +1773,7 @@ def resolve_run_pins(
 
     chosen = picks is not None and picks.chosen
     if not pins_runs(environment):
-        if chosen:
+        if chosen and not release_defaults_picked(environment, picks):
             raise HostedHarnessError(
                 "version_not_pickable",
                 "Versions can't be picked for this environment",
@@ -1607,7 +1820,13 @@ def resolve_run_pins(
             )
     ids = pin_ids(source)
     if chosen:
-        _check_picks(environment, picks, defaults, fix_run=fix_run)
+        _check_picks(
+            environment,
+            picks,
+            defaults,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
+        )
         picked = tuple(
             pick or kept for pick, kept in zip(picks.ids(), ids, strict=True)
         )
@@ -1670,6 +1889,38 @@ def resolve_run_pins(
     )
 
 
+def release_defaults_picked(
+    environment: HostedHarnessJob, picks: VersionPicks | None
+) -> bool:
+    """Whether every version picked for a run of an environment started from a prebuilt
+    one is its default: the release-backed pair of the releases it runs, and the agent
+    version its release is bound to. Its runs play those releases, so no other version
+    can be picked, but the run dialog's picks of the defaults still run."""
+    from simulate.services.harness_releases import composition_of
+    from simulate.services.harness_versioning.versions import (
+        default_pair,
+        versioning_enabled,
+    )
+
+    if not versioning_enabled() or picks is None or composition_of(environment) is None:
+        return False
+    pair = default_pair(environment)
+    if pair is None:
+        return False
+    bound = (
+        environment.agent_version_id,
+        getattr(environment.run_test, "agent_version_id", None),
+    )
+    for piece, requested, allowed in (
+        ("agent", picks.agent_version_id, {str(one) for one in bound if one}),
+        ("environment", picks.environment_version_id, {str(pair.environment.id)}),
+        ("suite", picks.suite_version_id, {str(pair.suite.id)}),
+    ):
+        if requested is not None and str(requested) not in allowed:
+            raise not_pickable(piece)
+    return True
+
+
 def default_pair_unsealed(environment: HostedHarnessJob) -> bool:
     """Whether the environment's default pair was made without a sealed bundle."""
     metadata = (environment.payload or {}).get("metadata") or {}
@@ -1697,35 +1948,91 @@ def replays_default_pair(
     )
 
 
-def _unpinned_agent_version(environment: HostedHarnessJob) -> Any:
+def unpinned_agent_version(environment: HostedHarnessJob) -> Any:
     """The run test's agent version, else the environment's own for an agent made
-    with environments, else its agent's active version, else its latest; with
-    versioning on, never one with a credential set of its own: those are made for
-    one environment."""
-    from simulate.models import HarnessAgentVersionRuntime
+    with environments, else its agent's current version (``current_agent_versions``)."""
     from simulate.services.harness_agent_versions import environment_owned
-    from simulate.services.harness_versioning.versions import versioning_enabled
 
     run_test = environment.run_test
-    if run_test.agent_version is not None or run_test.agent_definition is None:
+    if run_test is None or run_test.deleted:
+        return environment.agent_version
+    if run_test.agent_version is not None or run_test.agent_definition_id is None:
         return run_test.agent_version
     if environment_owned(run_test.agent_definition_id):
-        # Its versions belong to the environments sharing it: run this one's default.
         return environment.agent_version
-    if not versioning_enabled():
-        return resolved_agent_version(run_test)
-    held = HarnessAgentVersionRuntime.no_workspace_objects.exclude(
-        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.LEGACY
-    ).values("agent_version_id")
-    # TODO: when another environment holds the active version, this falls to the
-    # latest unheld one instead of the active.
-    unheld = run_test.agent_definition.versions.exclude(id__in=held)
-    return (
-        unheld.filter(status=AgentVersion.StatusChoices.ACTIVE)
-        .order_by("-version_number")
-        .first()
-        or unheld.order_by("-version_number").first()
+    return current_agent_versions([run_test.agent_definition_id]).get(
+        run_test.agent_definition_id
     )
+
+
+def current_agent_versions(definition_ids: Iterable[Any]) -> dict[Any, AgentVersion]:
+    """The version an environment with no pin runs when its run test names none, per
+    agent not made with environments: its active version, else its latest; with
+    versioning on, never one with a credential set of its own: those are made for
+    one environment. One query for any number of agents."""
+    from django.db.models import Case, IntegerField, Value, When
+
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_versioning.versions import versioning_enabled
+
+    ids = {definition_id for definition_id in definition_ids if definition_id}
+    if not ids:
+        return {}
+    environment_made = HarnessAgentVersionRuntime._base_manager.filter(
+        agent_definition_id__in=ids, agent_payload__definition_owner="environment"
+    ).values("agent_definition_id")
+    versions = (
+        AgentVersion.no_workspace_objects.filter(agent_definition_id__in=ids)
+        .exclude(agent_definition_id__in=environment_made)
+        .defer("configuration_snapshot")
+    )
+    if versioning_enabled():
+        versions = versions.exclude(
+            id__in=HarnessAgentVersionRuntime.no_workspace_objects.exclude(
+                preflight_status=HarnessAgentVersionRuntime.PreflightStatus.LEGACY
+            ).values("agent_version_id")
+        )
+    current = (
+        versions.alias(
+            _active=Case(
+                When(status=AgentVersion.StatusChoices.ACTIVE, then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("agent_definition_id", "-_active", "-version_number")
+        .distinct("agent_definition_id")
+    )
+    return {version.agent_definition_id: version for version in current}
+
+
+def environment_agent_versions(
+    environments: Iterable[HostedHarnessJob],
+) -> dict[Any, Any]:
+    """The agent version each environment runs: its pin, else the one
+    ``unpinned_agent_version`` picks, read for all of them at once."""
+    environments = list(environments)
+    run_tests = {}
+    for environment in environments:
+        if environment.agent_version_id is None and environment.run_test_id is not None:
+            run_test = environment.run_test
+            if run_test is not None and not run_test.deleted:
+                run_tests[environment.id] = run_test
+    following = current_agent_versions(
+        run_test.agent_definition_id
+        for run_test in run_tests.values()
+        if run_test.agent_version_id is None
+    )
+    versions: dict[Any, Any] = {}
+    for environment in environments:
+        run_test = run_tests.get(environment.id)
+        if run_test is None:
+            versions[environment.id] = environment.agent_version
+        elif run_test.agent_version_id is not None:
+            versions[environment.id] = run_test.agent_version
+        else:
+            versions[environment.id] = following.get(run_test.agent_definition_id)
+    return versions
 
 
 # Why a pick was refused, for the server log only: the response never says.
@@ -1791,22 +2098,39 @@ def require_active_pick(
     *,
     run: bool = False,
     fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse an environment or suite version pick that is not one of this environment's active versions. The
-    default is always pickable; for a ``run``, a suite version private to a fix only by that fix's check runs."""
+    default is always pickable; for a ``run``, a suite or environment version private to a fix or reproduce
+    import is pickable only by that owner's check runs."""
     from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
     from simulate.models.harness_versioning import VersionStatus
 
     if not pick or str(pick) == str(default):
         return
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
-    versions = model.no_workspace_objects.filter(
-        job=environment, id=pick, status=VersionStatus.ACTIVE
+    allowed_repro = reproduce_import is not None and (
+        (
+            piece == "suite"
+            and str(pick)
+            == str(getattr(reproduce_import, "check_suite_version_id", ""))
+        )
+        or (
+            piece == "environment"
+            and str(pick)
+            == str(getattr(reproduce_import, "check_environment_version_id", ""))
+        )
     )
+    filters: dict[str, Any] = {
+        "job": environment,
+        "id": pick,
+        "status": VersionStatus.ACTIVE,
+    }
+    if not (run and allowed_repro):
+        filters["evidence_import__isnull"] = True
     if run and piece == "suite" and pick != getattr(fix_run, "suite_version_id", None):
-        # The model is HarnessSuiteVersion here; mypy checks both models.
-        versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
-    if not versions.exists():
+        filters["fix_run__isnull"] = True
+    if not model.no_workspace_objects.filter(**filters).exists():
         raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
 
 
@@ -1816,20 +2140,32 @@ def _check_picks(
     defaults: tuple[Any, Any, Any],
     *,
     fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse a pick that is not one of this environment's runnable versions.
 
     A pick of the default is the default, so a dialog that sends it back always runs. A
-    suite version private to a fix is the pick of that fix's check runs alone.
+    suite version private to a fix or reproduce import is pickable by its own check runs alone.
     """
     from simulate.services.harness_agent_versions import require_agent_pick
 
     agent_id, environment_id, suite_id = picks.ids()
     require_active_pick(
-        environment, "environment", environment_id, defaults[1], run=True
+        environment,
+        "environment",
+        environment_id,
+        defaults[1],
+        run=True,
+        reproduce_import=reproduce_import,
     )
     require_active_pick(
-        environment, "suite", suite_id, defaults[2], run=True, fix_run=fix_run
+        environment,
+        "suite",
+        suite_id,
+        defaults[2],
+        run=True,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
     )
     if not agent_id or agent_id == defaults[0]:
         return
@@ -2090,16 +2426,32 @@ def load_ids(
     return agent_version, environment_version, suite_version, runtime
 
 
+WORKER_ONLY_UNGRADABLE_MESSAGE = (
+    "This scenario only has worker sub-goals and no task sub-goal, so nothing about the task can be graded. "
+    "Add at least one task sub-goal."
+)
+
+
+def has_sub_goal_catalogue(sub_goals: object) -> bool:
+    """Whether an environment version's ``sub_goals`` document defines any named goals."""
+    return isinstance(sub_goals, list) and any(
+        isinstance(goal, dict) and goal.get("name") for goal in sub_goals
+    )
+
+
 def sub_goal_catalogue(sub_goals: object) -> frozenset[str]:
-    """The sub-goal names an environment version grades, from its ``sub_goals``
-    document: a list of goal objects, each named by ``name``. Empty for a version
-    recorded before the catalogue was, and for any other shape."""
+    """The task sub-goal names an environment version grades, from its ``sub_goals``
+    document: a list of goal objects, each named by ``name``. Worker sub-goals
+    (``subject`` starting with ``worker:``) never make a scenario gradable. Empty for
+    a version recorded before the catalogue was, and for any other shape."""
     if not isinstance(sub_goals, list):
         return frozenset()
     return frozenset(
         str(goal["name"])
         for goal in sub_goals
-        if isinstance(goal, dict) and goal.get("name")
+        if isinstance(goal, dict)
+        and goal.get("name")
+        and not is_worker_subject(goal.get("subject"))
     )
 
 
@@ -2115,15 +2467,155 @@ def _goal_names(sub_goals: object) -> list[str] | None:
     ]
 
 
-def grades_nothing(sub_goals: object, catalogue: Collection[str]) -> bool:
-    """Whether a scenario's ``sub_goals`` name no sub-goal of the catalogue, so a run
-    cannot score it. A scenario without the field predates sub-goals and an empty
-    catalogue grades anything: neither is refused. The catalogue is any collection
-    of goal names, a mapping keyed by name included."""
+def is_worker_only_sub_goals(
+    sub_goals: object,
+    env_sub_goals: object = None,
+) -> bool:
+    """Whether ``sub_goals`` names at least one worker sub-goal and zero task sub-goals."""
+    if not isinstance(sub_goals, list) or not sub_goals:
+        return False
+    worker_names: set[str] = set()
+    if isinstance(env_sub_goals, Mapping):
+        worker_names = {
+            str(name)
+            for name, goal in env_sub_goals.items()
+            if isinstance(goal, Mapping) and is_worker_subject(goal.get("subject"))
+        }
+    elif isinstance(env_sub_goals, list):
+        worker_names = {
+            str(goal["name"])
+            for goal in env_sub_goals
+            if isinstance(goal, Mapping)
+            and goal.get("name")
+            and is_worker_subject(goal.get("subject"))
+        }
+    saw_goal = False
+    for goal in sub_goals:
+        saw_goal = True
+        if isinstance(goal, Mapping):
+            subject = goal.get("subject")
+            name = str(goal.get("name") or "")
+            if not (
+                is_worker_subject(subject) or (not subject and name in worker_names)
+            ):
+                return False
+        elif str(goal) not in worker_names:
+            return False
+    return saw_goal
+
+
+def grades_nothing(
+    sub_goals: object,
+    catalogue: Collection[str],
+    *,
+    has_catalogue: bool | None = None,
+) -> bool:
+    """Whether a scenario's ``sub_goals`` name no task sub-goal of the catalogue, so a run
+    cannot score it. A scenario without the field predates sub-goals and a pre-catalogue
+    environment (``has_catalogue`` false) grades anything: neither is refused. The
+    catalogue is any collection of task goal names, a mapping keyed by name included."""
     names = _goal_names(sub_goals)
-    if not catalogue or names is None:
+    if has_catalogue is None:
+        has_catalogue = bool(catalogue)
+    if not has_catalogue or names is None:
         return False
     return not any(name in catalogue for name in names)
+
+
+def refuse_ungradable_scenarios(
+    scenarios: Iterable[tuple[str, object]],
+    env_sub_goals: object,
+    *,
+    worker_only_only: bool = False,
+) -> None:
+    """Refuse scenarios that grade no task sub-goal of ``env_sub_goals``.
+
+    When ``worker_only_only`` is true, only scenarios that name worker sub-goals and
+    zero task sub-goals are refused.
+    """
+    catalogue = sub_goal_catalogue(env_sub_goals)
+    has_catalogue = has_sub_goal_catalogue(env_sub_goals)
+    worker_only_keys: list[str] = []
+    ungradable_keys: list[str] = []
+    for key, sub_goals in scenarios:
+        if is_worker_only_sub_goals(sub_goals, env_sub_goals):
+            worker_only_keys.append(key)
+        elif (
+            not worker_only_only
+            and has_catalogue
+            and grades_nothing(sub_goals, catalogue, has_catalogue=has_catalogue)
+        ):
+            ungradable_keys.append(key)
+    if not worker_only_keys and not ungradable_keys:
+        return
+    parts: list[str] = []
+    if worker_only_keys:
+        parts.append(
+            ", ".join(worker_only_keys)
+            + (" only has" if len(worker_only_keys) == 1 else " only have")
+            + " worker sub-goals and no task sub-goal, so nothing about the task can be graded. "
+            + "Add at least one task sub-goal."
+        )
+    if ungradable_keys:
+        parts.append(
+            ", ".join(ungradable_keys)
+            + (" grades" if len(ungradable_keys) == 1 else " grade")
+            + " no sub-goal of this environment version, so the run cannot score it"
+        )
+    raise HostedHarnessError(
+        "scenario_ungradable",
+        " ".join(parts),
+        status_code=422,
+    )
+
+
+def refuse_ungradable_suite_version(
+    suite_version: Any,
+    environment_version: Any,
+    *,
+    keys: Iterable[str] | None = None,
+    worker_only_only: bool = True,
+) -> None:
+    """Refuse worker-only (or ungradable) scenarios in ``suite_version`` against ``environment_version``."""
+    from simulate.models import HarnessSuiteMember
+
+    if suite_version is None or environment_version is None:
+        return
+    key_filter = set(keys) if keys is not None else None
+    qs = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite_version)
+    if key_filter is not None:
+        qs = qs.filter(scenario_key__in=key_filter)
+    members = list(qs.values_list("scenario_key", "content"))
+    if members:
+        items: list[tuple[str, object]] = [
+            (
+                key,
+                (content or {}).get("sub_goals")
+                if isinstance(content, Mapping)
+                else None,
+            )
+            for key, content in members
+        ]
+    else:
+        docs = (suite_version.documents or {}).get("scenarios") or []
+        items = [
+            (
+                str(doc.get("scenario_key") or doc.get("name") or ""),
+                doc.get("sub_goals"),
+            )
+            for doc in docs
+            if isinstance(doc, Mapping)
+            and (
+                key_filter is None
+                or doc.get("scenario_key") in key_filter
+                or doc.get("name") in key_filter
+            )
+        ]
+    refuse_ungradable_scenarios(
+        items,
+        (environment_version.documents or {}).get("sub_goals"),
+        worker_only_only=worker_only_only,
+    )
 
 
 def _refuse_ungradable(pins: _RunPins, scenario_keys: list[str]) -> None:
@@ -2132,29 +2624,19 @@ def _refuse_ungradable(pins: _RunPins, scenario_keys: list[str]) -> None:
     Certifying drops them from the bundle, so the run could not play them. A member
     without a ``sub_goals`` field predates them and is left to the run.
     """
-    catalogue = sub_goal_catalogue(
-        (pins.environment_version.documents or {}).get("sub_goals")
+    raw_sub_goals = (pins.environment_version.documents or {}).get("sub_goals")
+    refuse_ungradable_scenarios(
+        (
+            (
+                key,
+                ((pins.members[key].content or {}) if key in pins.members else {}).get(
+                    "sub_goals"
+                ),
+            )
+            for key in scenario_keys
+        ),
+        raw_sub_goals,
     )
-    if not catalogue:
-        return
-    ungradable = [
-        key
-        for key in scenario_keys
-        if grades_nothing(
-            ((pins.members[key].content or {}) if key in pins.members else {}).get(
-                "sub_goals"
-            ),
-            catalogue,
-        )
-    ]
-    if ungradable:
-        raise HostedHarnessError(
-            "scenario_ungradable",
-            ", ".join(ungradable)
-            + (" grades" if len(ungradable) == 1 else " grade")
-            + " no sub-goal of this environment version, so the run cannot score it",
-            status_code=422,
-        )
 
 
 def _member_registrations(
@@ -2190,7 +2672,8 @@ def _member_registrations(
                 raise
             raise HostedHarnessError(
                 "scenario_unavailable",
-                "some selected scenarios can't be run yet; try again in a moment",
+                "some selected scenarios can't be run: the environment's scenario"
+                " dataset is missing its persona, situation or outcome column",
                 status_code=409,
             ) from exc
         rows = load()
@@ -2501,11 +2984,28 @@ def rerun_calls_in_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # An explicit rerun clears a prior certification failure so this run can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
+        # The hosted harness records the rerun calls' results.
+        execution.execution_metadata = with_result_sink(
+            execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
-            update_fields=["status", "completed_at", "error_reason", "updated_at"]
+            update_fields=[
+                "status",
+                "completed_at",
+                "error_reason",
+                "execution_metadata",
+                "updated_at",
+            ]
         )
         update_execution_counts(job)
 
@@ -2777,6 +3277,13 @@ def resume_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # Resuming a failed run clears a prior certification failure so it can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
 
         exec_metadata = dict(execution.execution_metadata or {})
         exec_metadata[RESUMES] = [
@@ -2790,7 +3297,10 @@ def resume_run(
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
-        execution.execution_metadata = exec_metadata
+        # The hosted harness records the resumed calls' results.
+        execution.execution_metadata = with_result_sink(
+            exec_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
             update_fields=[
                 "status",
@@ -3072,12 +3582,9 @@ def _apply_parallelism_admission(
     """
     runtime = job.payload.get("runtime") or {}
     requested = runtime.get("parallelism") or 1
-    admitted, clamped = clamp_parallelism(requested, snapshot_digest)
-    from simulate.services.harness_capacity import configured_capacity
-
     # The marker describes the Run's admission. An in-run re-run or a relaunch of lost
     # calls runs fewer of the Run's calls, and running fewer calls is no clamp.
-    admitted = min(admitted, configured_capacity(job.payload).parallelism)
+    admitted = admitted_slots(job.payload, snapshot_digest)
     clamped = admitted != requested
     metadata = dict(job.payload.get("metadata") or {})
     changed = False
@@ -3095,8 +3602,28 @@ def _apply_parallelism_admission(
         job.payload = payload
         job.save(update_fields=["payload", "updated_at"])
     # An in-run re-run executes only its chosen calls, so W is bounded by those.
+    from simulate.services.harness_capacity import configured_capacity
+
     capacity = configured_capacity(scope_dispatch_to_rerun(job.payload))
     return min(admitted, capacity.parallelism)
+
+
+def _rebudget_for_admitted(job: HostedHarnessJob, admitted: int) -> None:
+    """Give a simulation run the time its admitted slots need when launch grants fewer than
+    submit counted on; refuse it when that no longer fits the sandbox lifetime."""
+    if not (job.payload.get("metadata") or {}).get("simulation_only"):
+        return
+    runtime = job.payload["runtime"]
+    stored = int(runtime["max_duration_seconds"])
+    executions = int(scope_dispatch_to_rerun(job.payload).get("scenario_count") or 1)
+    needed = run_max_duration_seconds(stored, executions, admitted)
+    if needed == stored:
+        return
+    _validate_provider_runtime(stored, needed, admitted)
+    job.payload = {
+        **job.payload,
+        "runtime": {**runtime, "max_duration_seconds": needed},
+    }
 
 
 BUILD_PIN_KEY = "build_agent_version_id"
@@ -3147,6 +3674,7 @@ def _fail_attempt_from_platform(
     code: str,
     message: str,
     retryable: bool = False,
+    details: dict[str, Any] | None = None,
 ) -> None:
     attempt.terminal_stage = "failed"
     attempt.terminal_failure = {
@@ -3155,7 +3683,7 @@ def _fail_attempt_from_platform(
         "code": code,
         "message": message,
         "retryable": retryable,
-        "details": {"set_by": "platform"},
+        "details": {**(details or {}), "set_by": "platform"},
     }
     attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
 
@@ -3164,20 +3692,98 @@ APPROVED_DESIGN_NOT_USED = "approved_design_not_used"
 APPROVED_DESIGN_NOT_USED_MESSAGE = (
     "The build did not use the approved design; try the build again"
 )
+SEED_NOT_ACCEPTED_IN_TIME = "seed_not_accepted_in_time"
+SEED_NOT_ACCEPTED_IN_TIME_MESSAGE = (
+    "The build did not start from the approved design in time; try the build again"
+)
 
 
-def fail_ignored_design(attempt: HostedHarnessAttempt) -> None:
+def fail_ignored_design(
+    attempt: HostedHarnessAttempt, details: dict[str, Any] | None = None
+) -> None:
     _fail_attempt_from_platform(
         attempt,
         stage="understanding_agent",
         code=APPROVED_DESIGN_NOT_USED,
         message=APPROVED_DESIGN_NOT_USED_MESSAGE,
         retryable=True,
+        details=details,
+    )
+
+
+def fail_seed_not_accepted(
+    attempt: HostedHarnessAttempt, details: dict[str, Any] | None = None
+) -> None:
+    """The build command never marked the handed design accepted, so the builder was
+    never asked to build: it would have read the agent itself."""
+    _fail_attempt_from_platform(
+        attempt,
+        stage="understanding_agent",
+        code=SEED_NOT_ACCEPTED_IN_TIME,
+        message=SEED_NOT_ACCEPTED_IN_TIME_MESSAGE,
+        retryable=True,
+        details=details,
+    )
+
+
+BUILD_REQUEST_NOT_SENT = "build_request_not_sent"
+BUILD_REQUEST_NOT_SENT_MESSAGE = (
+    "The build could not be asked to start from the approved design"
+)
+
+
+def fail_build_request_not_sent(
+    attempt: HostedHarnessAttempt, error: HostedHarnessError
+) -> None:
+    """The build request a seeded build owed could not be put into its conversation,
+    so the builder was never asked to build. The error's own code is kept, as a
+    launch keeps it."""
+    _fail_attempt_from_platform(
+        attempt,
+        stage="understanding_agent",
+        code=BUILD_REQUEST_NOT_SENT,
+        message=BUILD_REQUEST_NOT_SENT_MESSAGE,
+        retryable=error.retryable,
+        details={"cause": error.code, "exception_type": type(error).__name__},
     )
 
 
 def design_ignored(attempt: HostedHarnessAttempt) -> bool:
-    return (platform_set_failure(attempt) or {}).get("code") == APPROVED_DESIGN_NOT_USED
+    """A build the platform ended because it did not start from its approved design:
+    the design was not used, or the build was never asked for."""
+    return (platform_set_failure(attempt) or {}).get("code") in {
+        APPROVED_DESIGN_NOT_USED,
+        SEED_NOT_ACCEPTED_IN_TIME,
+        BUILD_REQUEST_NOT_SENT,
+    }
+
+
+# A build whose sandbox stopped reaching the platform: it is failed, not restarted forever.
+PLATFORM_UNREACHABLE = "platform_unreachable"
+CONVERSATION_LEASE_LOST = "conversation_lease_lost"
+_BUILD_LOST_CODES = frozenset({PLATFORM_UNREACHABLE, CONVERSATION_LEASE_LOST})
+
+
+def fail_lost_build(
+    attempt: HostedHarnessAttempt, *, lease_expired: bool, quiet_seconds: int
+) -> None:
+    """Fail a build whose harness has not reached the platform for ``quiet_seconds``. Its lease
+    ran out (nothing renewed it), or the sandbox could no longer call back while the lease held."""
+    minutes = max(1, quiet_seconds // 60)
+    _fail_attempt_from_platform(
+        attempt,
+        stage=attempt.job.current_stage or "running",
+        code=CONVERSATION_LEASE_LOST if lease_expired else PLATFORM_UNREACHABLE,
+        message=(
+            f"The build's conversation lease expired and nothing renewed it for {minutes} min"
+            if lease_expired
+            else f"The build's sandbox has not reached the platform for {minutes} min"
+        ),
+    )
+
+
+def build_lost(attempt: HostedHarnessAttempt) -> bool:
+    return (platform_set_failure(attempt) or {}).get("code") in _BUILD_LOST_CODES
 
 
 def _check_subfolder_echo(
@@ -3307,13 +3913,24 @@ def attempt_already_launched(
     was started has been launched already. An attempt that never got as far as its
     guest (the launch died before the entrypoint ran) ran nothing, and is replaced as
     before.
+
+    A job whose Stop was requested, or that is settled with no attempt at all, has
+    nothing to launch and nothing to hand back: LaunchStopped is raised, so no source is
+    acquired and no sandbox is created for it.
     """
-    if current is None or job.state in _AWAITING_LAUNCH:
-        return None
     if job.state in _TERMINAL_STATES:
+        if current is None:
+            raise LaunchStopped()
         return current
-    if current.state in _GUEST_STARTED and current.cleanup_verified_at is None:
+    if (
+        current is not None
+        and job.state not in _AWAITING_LAUNCH
+        and current.state in _GUEST_STARTED
+        and current.cleanup_verified_at is None
+    ):
         return current
+    if job.cancel_requested_at is not None:
+        raise LaunchStopped()
     return None
 
 
@@ -3395,6 +4012,7 @@ def _register_attempt(
         # admitted value is returned on the capability so the gateway applies it
         # verbatim (single source of truth) instead of re-deriving the guard.
         admitted_parallelism = _apply_parallelism_admission(job, snapshot_digest)
+        _rebudget_for_admitted(job, admitted_parallelism)
         previous_number = job.current_attempt_number
         attempt_number = previous_number + 1
         if previous_number:
@@ -3426,17 +4044,19 @@ def _register_attempt(
             _freeze_build_pin(job)
         else:
             reset_approval(job)
-        job.state = HostedHarnessJob.State.PROVISIONING
-        # A retry is a fresh active attempt. Do not keep presenting the previous
-        # attempt's terminal state while Daytona is launching (or even running)
-        # the replacement guest. Platform-side pre-guest progress (source
-        # acquisition) is kept: the gateway records it just before this call.
-        if job.current_stage not in {
-            "queued",
-            "acquiring_source",
-            "understanding_agent",
-        }:
-            job.current_stage = "queued"
+        if job.cancel_requested_at is not None:
+            # A launch never gets here with a Stop requested (register_attempt raises
+            # LaunchStopped first); a caller that registers anyway keeps the stop.
+            job.state = job.current_stage = HostedHarnessJob.State.CLEANING_UP
+        else:
+            job.state = HostedHarnessJob.State.PROVISIONING
+            # Keep source acquisition progress, but not a prior attempt's ending.
+            if job.current_stage not in {
+                "queued",
+                "acquiring_source",
+                "understanding_agent",
+            }:
+                job.current_stage = "queued"
         job.failure = None
         job.terminal_at = None
         job.deadline_at = runnable_deadline
@@ -3501,6 +4121,8 @@ def activate_attempt_capability(capability: AttemptCapability) -> AttemptCapabil
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=capability.attempt.job_id
         )
+        # A Stop during the uploads before this point gets no token issued.
+        _refuse_stopped_launch(job)
         attempt = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
             id=capability.attempt.id, job_id=job.id
         )
@@ -3533,6 +4155,23 @@ def activate_attempt_capability(capability: AttemptCapability) -> AttemptCapabil
     )
 
 
+def _refuse_stopped_launch(job: HostedHarnessJob) -> None:
+    """Raise LaunchStopped when the locked ``job`` had a Stop requested or settled:
+    a launch past registration then starts nothing more for it."""
+    if job.cancel_requested_at is not None or job.state in _TERMINAL_STATES:
+        raise LaunchStopped()
+
+
+def ensure_launch_not_stopped(attempt: HostedHarnessAttempt) -> None:
+    """Refuse, under the job's lock, to start the guest of a launch whose job had a
+    Stop requested or settled since its sandbox was recorded (LaunchStopped)."""
+    with transaction.atomic():
+        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=attempt.job_id
+        )
+        _refuse_stopped_launch(job)
+
+
 _TERMINAL_STATES = frozenset(
     {
         HostedHarnessJob.State.COMPLETED,
@@ -3553,6 +4192,9 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
+RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
+RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
 
 
 def delete_environment(
@@ -3688,12 +4330,30 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    _hide_run_test(job)
 
 
 def _soft_delete(job: HostedHarnessJob) -> None:
     job.deleted = True
     job.deleted_at = timezone.now()
     job.save(update_fields=["deleted", "deleted_at", "updated_at"])
+    _hide_run_test(job)
+
+
+def _hide_run_test(job: HostedHarnessJob) -> None:
+    """Hide the run test of a deleted environment, and so its runs in Simulate.
+
+    Run and child jobs share the environment's run test, so only the environment
+    job itself may hide it.
+    """
+    if job.environment_id is not None or job.run_test_id is None:
+        return
+    from simulate.models.run_test import RunTest
+
+    now = timezone.now()
+    RunTest.no_workspace_objects.filter(id=job.run_test_id).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
 
 
 def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
@@ -3705,6 +4365,7 @@ def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
         return []
     job.deleted = True
     job.deleted_at = timezone.now()
+    _hide_run_test(job)
     return ["deleted", "deleted_at"]
 
 
@@ -3720,6 +4381,9 @@ def validate_cancellation_reason(reason: str) -> None:
         CHECK_TIMED_OUT_CANCEL_REASON,
         RL_KEY_REVOKED_CANCEL_REASON,
         RL_UNLOCKED_CANCEL_REASON,
+        RL_TRAINER_CANCELLED_REASON,
+        RL_POLICY_NOT_ROUTED_REASON,
+        RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
     }:
         raise HostedHarnessError(
@@ -4174,32 +4838,52 @@ def _environment_definition_for(
         )
         return None, modality
     from simulate.serializers.harness_job import PROVIDER_TARGET_CONNECTORS
-    from simulate.services.harness_agent_versions import _connector_agent_type
+    from simulate.services.harness_agent_versions import (
+        _connector_agent_type,
+        agent_type_fixed,
+        set_agent_type,
+    )
 
     connector = str((job.payload.get("agent") or {}).get("connector") or "")
     Types = AgentDefinition.AgentTypeChoices
-    if connector not in PROVIDER_TARGET_CONNECTORS:
-        wanted = Types.VOICE if modality == "voice" else Types.TEXT
-        if definition.agent_type != wanted:
-            AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
-                agent_type=wanted, updated_at=timezone.now()
+    runs = modality
+    if connector in PROVIDER_TARGET_CONNECTORS:
+        runs = "text" if _connector_agent_type(connector) == Types.TEXT else "voice"
+        if modality != runs:
+            logger.info(
+                "harness_modality_overridden",
+                job_id=str(job.id),
+                from_modality=modality,
+                to_modality=runs,
             )
+    wanted = Types.VOICE if runs == "voice" else Types.TEXT
+    if definition.agent_type != wanted and (
+        connector not in PROVIDER_TARGET_CONNECTORS or not definition.provider
+    ):
+        previous = None
+        with transaction.atomic():
+            locked = (
+                AgentDefinition.no_workspace_objects.select_for_update()
+                .filter(id=definition.id, deleted=False)
+                .only("id", "agent_type", "provider")
+                .first()
+            )
+            if (
+                locked is not None
+                and locked.agent_type != wanted
+                and (connector not in PROVIDER_TARGET_CONNECTORS or not locked.provider)
+                and not agent_type_fixed(locked.id, wanted)
+            ):
+                previous = locked.agent_type
+                set_agent_type(locked.id, wanted)
+        if previous is not None:
             logger.info(
                 "harness_agent_type_aligned",
                 job_id=str(job.id),
                 definition_id=str(definition.id),
-                from_type=definition.agent_type,
+                from_type=previous,
                 to_type=wanted,
             )
-        return str(definition.id), modality
-    runs = "text" if _connector_agent_type(connector) == Types.TEXT else "voice"
-    if modality != runs:
-        logger.info(
-            "harness_modality_overridden",
-            job_id=str(job.id),
-            from_modality=modality,
-            to_modality=runs,
-        )
     return str(definition.id), runs
 
 
@@ -4225,15 +4909,20 @@ def _target_agent_prompt(job: HostedHarnessJob, payload: dict[str, Any]) -> str:
     return str(authored_contract_data(job).get("system_prompt_excerpt") or "").strip()
 
 
-def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
-    """The authored contract body, or empty before the contract stage has landed."""
-    for output in job.stage_outputs or []:
-        if not isinstance(output, dict) or output.get("kind") != "contract":
+def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None:
+    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent."""
+    for output in getattr(job, "stage_outputs", None) or []:
+        if not isinstance(output, dict) or output.get("kind") != kind:
             continue
         data = output.get("data")
         if isinstance(data, dict):
             return data
-    return {}
+    return None
+
+
+def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
+    """The authored contract body, or empty before the contract stage has landed."""
+    return stage_output_data(job, "contract") or {}
 
 
 def _record_target_agent_facts(
@@ -4544,7 +5233,12 @@ def _select_platform_evals(
         if getattr(settings, "HARNESS_EVAL_SUGGESTIONS_ENABLED", False):
             store_suggested_evals(job, run_test, list(chosen), modality)
         else:
-            create_selected_eval_configs(run_test, list(chosen), modality)
+            create_selected_eval_configs(
+                run_test,
+                list(chosen),
+                modality,
+                artifact_level=job.artifact_level,
+            )
     except UnknownEvalSelection as unknown:
         raise HostedHarnessError(
             "eval_selection_unknown",
@@ -4604,7 +5298,14 @@ def begin_scenarios(
             if added_ids:
                 execution.scenario_ids = existing_ids + added_ids
                 execution.total_scenarios = len(execution.scenario_ids)
-                execution.save(update_fields=["scenario_ids", "total_scenarios"])
+            # The hosted harness records this execution's call results, the
+            # calls added here included.
+            execution.execution_metadata = with_result_sink(
+                execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+            )
+            execution.save(
+                update_fields=["scenario_ids", "total_scenarios", "execution_metadata"]
+            )
         try:
             batch = create_alk_sim_call_execution_batch(execution, count=len(unlinked))
         except ALKSimulateIngestionError as exc:
@@ -4636,8 +5337,10 @@ def begin_scenarios(
         agent_version=(
             job.agent_version
             if agent_definition_owner(job) == "environment"
-            else job.agent_version or _unpinned_agent_version(job)
+            else job.agent_version or unpinned_agent_version(job)
         ),
+        # The hosted harness records this execution's call results.
+        result_sink=HOSTED_HARNESS_RESULT_SINK,
     )
     try:
         batch = create_alk_sim_call_execution_batch(
@@ -4672,7 +5375,12 @@ def begin_scenarios(
                 status_code=409,
             )
         locked.test_execution = test_execution
-        locked.state = HostedHarnessJob.State.RUNNING
+        # A Stop that landed meanwhile keeps its cleaning-up (or settled) state.
+        if (
+            locked.state != HostedHarnessJob.State.CLEANING_UP
+            and locked.state not in _TERMINAL_STATES
+        ):
+            locked.state = HostedHarnessJob.State.RUNNING
         locked.content_updated_at = timezone.now()
         locked.save(
             update_fields=[
@@ -4732,10 +5440,24 @@ def record_cleanup(
             },
         )
         now = timezone.now()
-        attempt.cleanup_verified_at = now
+        attempt.cleanup_verified_at = attempt.cleanup_verified_at or now
+        canceled = _keep_accepted_cancel(attempt)
+        if canceled:
+            retry_pending = False
         if attempt.state != HostedHarnessAttempt.State.SUPERSEDED:
             attempt.state = _attempt_terminal_state(attempt)
-        attempt.save(update_fields=["cleanup_verified_at", "state", "updated_at"])
+        attempt.save(
+            update_fields=[
+                "cleanup_verified_at",
+                "state",
+                "updated_at",
+                *(
+                    ["terminal_stage", "terminal_reason", "terminal_failure"]
+                    if canceled
+                    else []
+                ),
+            ]
+        )
         from simulate.services.harness_usage import record_sandbox_runtime
         from simulate.tasks.hosted_harness_usage import schedule_usage_seal
 
@@ -4756,6 +5478,12 @@ def record_cleanup(
         ):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])
+            return job
+        if job.cancel_requested_at is not None:
+            # The sandbox is gone. Stop wins over a retry, even if registration
+            # or the launch failure was recorded after the request.
+            _cancel_completion_missing_results(job, attempt)
+            _settle_job(job, attempt, now)
             return job
         missing = executions_without_result(job, attempt.attempt_number)
         from simulate.selectors.run_resume import job_has_usage_refusal
@@ -4798,6 +5526,35 @@ def record_cleanup(
         return job
 
 
+# The ending a Stop records on an attempt that completed without every result in.
+STOPPED_WITH_RESULTS_MISSING = "stopped_with_results_missing"
+
+
+def _cancel_completion_missing_results(
+    job: HostedHarnessJob, attempt: HostedHarnessAttempt
+) -> None:
+    """Under a Stop, keep the guest's completed ending only when every result it was
+    sent is persisted (the cancel waited for them, bounded). Otherwise the locked
+    attempt is canceled with STOPPED_WITH_RESULTS_MISSING as its reason, and the Run
+    ends CANCELED with the results that did arrive kept."""
+    if attempt.terminal_stage != "completed" or not executions_without_result(
+        job, attempt.attempt_number
+    ):
+        return
+    attempt.terminal_stage = "canceled"
+    attempt.terminal_reason = STOPPED_WITH_RESULTS_MISSING
+    if attempt.state != HostedHarnessAttempt.State.SUPERSEDED:
+        attempt.state = _attempt_terminal_state(attempt)
+    attempt.save(
+        update_fields=["terminal_stage", "terminal_reason", "state", "updated_at"]
+    )
+    logger.warning(
+        "hosted_stop_canceled_completion_with_results_missing",
+        job_id=str(job.id),
+        attempt_id=str(attempt.id),
+    )
+
+
 def _narrow_retry_scope(job: HostedHarnessJob, missing: list[str] | None) -> None:
     """Narrow a retry to the calls left without a result; the caller saves the payload."""
     scope = (job.payload.get("metadata") or {}).get(
@@ -4818,12 +5575,19 @@ def _narrow_retry_scope(job: HostedHarnessJob, missing: list[str] | None) -> Non
 def _settle_job(
     job: HostedHarnessJob, attempt: HostedHarnessAttempt, now: datetime
 ) -> None:
-    """End the locked job with the ending of its last attempt."""
+    """End the locked job, keeping the last attempt's own outcome for diagnostics."""
     metadata = job.payload.get("metadata") or {}
+    # A Stop only overrides an unfinished attempt: one that had already completed
+    # (its sandbox was only being torn down) stays completed, when every result is
+    # in (see _cancel_completion_missing_results).
+    stopped = (
+        job.cancel_requested_at is not None and attempt.terminal_stage != "completed"
+    )
+    stage = "canceled" if stopped else attempt.terminal_stage
     snapshot_missing = (
         job.environment_id is None
         and job.test_execution_id is None
-        and attempt.terminal_stage == "completed"
+        and stage == "completed"
         # An adaptation, a design, a copy, or a benchmark worker is completed by its own flow, not by an authoring archive.
         and not metadata.get("adaptation")
         and not metadata.get("design")
@@ -4838,30 +5602,26 @@ def _settle_job(
     )
     if snapshot_missing:
         job.state = HostedHarnessJob.State.FAILED
-    elif attempt.terminal_stage == "completed":
+    elif stage == "completed":
         job.state = HostedHarnessJob.State.COMPLETED
-    elif attempt.terminal_stage == "canceled":
+    elif stage == "canceled":
         job.state = HostedHarnessJob.State.CANCELED
     else:
         job.state = HostedHarnessJob.State.FAILED
     # Cleanup is an intermediate lifecycle stage. Once absence has been verified, expose the
     # guest's terminal stage so a completed job cannot remain visually stuck on cleaning_up.
     job.current_stage = (
-        HostedHarnessJob.State.FAILED
-        if snapshot_missing
-        else attempt.terminal_stage or job.state
+        HostedHarnessJob.State.FAILED if snapshot_missing else stage or job.state
     )
     job.terminal_at = now
-    job.failure = (
-        {
+    job.failure = None if stopped else attempt.terminal_failure
+    if snapshot_missing:
+        job.failure = {
             "domain": "platform_sync",
             "stage": "validating_scenarios",
             "code": "authoring_snapshot_missing",
             "message": "Validated scenarios or their durable bundle are missing",
         }
-        if snapshot_missing
-        else attempt.terminal_failure
-    )
     job.content_updated_at = now
     job.save(
         update_fields=[
@@ -5139,6 +5899,40 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             completed_calls=calls_completed,
             failed_calls=calls_failed,
         )
+        # When every counted call in the run has reached a terminal state while the run
+        # is still in a transport status (pending/queued/running), transition it cleanly
+        # to EVALUATING and trigger settlement so a missed RUNNING update or terminal job
+        # poll cannot leave the run stuck on Queued with an active Stop button.
+        execution_state = (
+            TestExecution.no_workspace_objects.filter(id=locked_job.test_execution_id)
+            .values("status", "total_calls")
+            .first()
+        )
+        terminal_calls = calls_completed + calls_failed
+        if (
+            execution_state is not None
+            and execution_state["status"] in TRANSPORT_RUN_STATUSES
+            and calls_completed > 0
+            and (execution_state["total_calls"] or 0) > 0
+            and terminal_calls >= int(execution_state["total_calls"])
+            and not CallExecution.no_workspace_objects.filter(
+                test_execution_id=locked_job.test_execution_id,
+                status__in=(
+                    CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
+                    CallExecution.CallStatus.ONGOING,
+                ),
+            ).exists()
+        ):
+            moved = TestExecution.no_workspace_objects.filter(
+                id=locked_job.test_execution_id,
+                status__in=TRANSPORT_RUN_STATUSES,
+            ).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                error_reason=None,
+            )
+            if moved:
+                settle_run_after_commit(locked_job.test_execution_id)
         # A queryset update bypasses ``auto_now``, so the content timestamp is set
         # explicitly here: scenarios finishing is exactly the kind of progress the
         # environments list means by "last updated".
@@ -5149,6 +5943,26 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             failed_count=scenario_failed,
             content_updated_at=timezone.now(),
         )
+
+
+def _keep_accepted_cancel(attempt: HostedHarnessAttempt) -> bool:
+    """Record a cancel the job accepted as the ending of its current attempt, on the
+    attempt read with its job under cleanup's locks: a poll that recorded a failure
+    while the cancel was under way does not end the job failed. A completed ending
+    stands, as does an attempt a later one replaced. True when the cancel is recorded
+    here; the caller saves the attempt."""
+    job = attempt.job
+    if (
+        job.cancel_requested_at is None
+        or attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or attempt.attempt_number != job.current_attempt_number
+        or attempt.terminal_stage in ("completed", "canceled")
+    ):
+        return False
+    attempt.terminal_stage = "canceled"
+    attempt.terminal_reason = job.cancel_reason
+    attempt.terminal_failure = None
+    return True
 
 
 def _attempt_terminal_state(attempt: HostedHarnessAttempt) -> str:

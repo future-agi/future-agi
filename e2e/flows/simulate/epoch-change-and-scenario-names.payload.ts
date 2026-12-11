@@ -293,6 +293,8 @@ export function checkRunCalls(ids: Ids, executionId: string): Json {
       summary,
     },
     summary,
+    // A flat page, one row per call, as the server marks it.
+    rows: 'calls',
     count: 2,
     page: 1,
     page_size: 100,

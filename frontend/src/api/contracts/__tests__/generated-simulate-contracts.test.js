@@ -64,6 +64,16 @@ describe("generated launch options contract", () => {
     expect(blocked.parse(null)).toBeNull();
   });
 
+  it("validates excluded_without_sub_goal_count as an optional non-negative number", () => {
+    const { excluded_without_sub_goal_count: field } =
+      SimulateApiAgentFixRunsLaunchOptionsResponse.shape;
+    expect(field.parse(undefined)).toBeUndefined();
+    expect(field.parse(0)).toBe(0);
+    expect(field.parse(2)).toBe(2);
+    expect(field.safeParse(null).success).toBe(false);
+    expect(field.safeParse(-1).success).toBe(false);
+  });
+
   // An unnumbered, unfinished run of an unversioned environment off a lock, an
   // uploaded agent with no ref, and a scenario with no verdict that no evidence
   // import added.
@@ -81,6 +91,7 @@ describe("generated launch options contract", () => {
         version: null,
       },
       agent: {
+        id: null,
         name: "Support agent",
         kind: "upload",
         version_id: "33333333-3333-4333-8333-333333333333",
@@ -101,6 +112,7 @@ describe("generated launch options contract", () => {
       surfaces: [],
       defaults: {
         surfaces: ["prompt"],
+        locked_paths: [],
         budget_credits: 100,
         max_minutes: 30,
         allowed_models: [],

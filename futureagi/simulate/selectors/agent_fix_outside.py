@@ -47,6 +47,12 @@ from simulate.pydantic_schemas.agent_fix import (
     OutsideAttempts,
     OutsideCandidate,
 )
+from simulate.selectors.agent_epoch_constraints import (
+    agent_for_environment,
+    agent_for_version,
+    merge_locked_paths,
+    read_epoch_constraints,
+)
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     base_commit,
@@ -63,6 +69,7 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     split_held_back,
     split_seed,
+    usage_blocker,
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import (
@@ -78,6 +85,7 @@ from simulate.services.agent_fix_engine import (
     archive_files,
     run_source_archive,
 )
+from simulate.services.agent_fix_tree import tree_blocker
 from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.harness_verify import (
     preview_held_back,
@@ -109,6 +117,12 @@ REASON_CHARS = 300
 # The default budget's room over the worst-case hold: a check run holds its actual cost
 # once that is more than the estimate.
 BUDGET_HEADROOM = Decimal("1.25")
+# What a coding agent is told to do once a run has nothing left for it to fix. Its key
+# may start a run, but none of the routes it fixes with read a run a key started.
+PERSON_RUNS_AGAIN = (
+    "Ask a person to run the environment again, in the Future AGI app or with their"
+    " own key, then fix the new run."
+)
 
 
 def outside_attempts(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
@@ -144,14 +158,21 @@ def used_attempts(source_run: HostedHarnessJob) -> list[AgentFixRun]:
     ]
 
 
-def attempts_used(attempts: int) -> HostedHarnessError | None:
-    """The refusal once a run has had all its outside attempts; None before."""
+def attempts_used(
+    attempts: int, *, reader: CodingAgentReader | None = None
+) -> HostedHarnessError | None:
+    """The refusal once a run has had all its outside attempts; None before. A coding
+    agent (``reader``) is told a person must start the new run (PERSON_RUNS_AGAIN)."""
     if attempts < OUTSIDE_ATTEMPTS_MAX:
         return None
+    then = (
+        PERSON_RUNS_AGAIN
+        if reader is not None
+        else "Run the environment again, then fix the new run."
+    )
     return HostedHarnessError(
         "fix_attempts_used",
-        f"This run has had its {OUTSIDE_ATTEMPTS_MAX} attempts. Run the environment"
-        " again, then fix the new run.",
+        f"This run has had its {OUTSIDE_ATTEMPTS_MAX} attempts. {then}",
         status_code=409,
     )
 
@@ -323,7 +344,8 @@ def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:
 def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
     """``scope`` holding back its targets its caller cannot read (``readable``), and
     protecting none of the other cases it cannot read. Refused when every target is
-    held back, as the coding agent would have nothing to fix."""
+    held back, as the coding agent would have nothing to fix: only a coding agent reads
+    this refusal, so it says a person must start the new run (PERSON_RUNS_AGAIN)."""
     if readable is None:
         return scope.model_copy(update={"held_back_scenario_keys": []})
     held = [key for key in scope.target_scenario_keys if key not in readable]
@@ -331,7 +353,7 @@ def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
         raise HostedHarnessError(
             "fix_targets_held_back",
             "Every failing case of this run is held back from your coding agent, so it"
-            " has nothing to fix. Run the environment again, then fix the new run.",
+            f" has nothing to fix. {PERSON_RUNS_AGAIN}",
             status_code=422,
         )
     return scope.model_copy(
@@ -356,7 +378,17 @@ def _attempt_scope(
     read (readable_cases, _held_from), so a caller that can read every case gets none
     held back. Its budget is sized by outside_attempt_request."""
     if previous is not None:
-        return _held_from(FixRequest.model_validate(previous.request), readable)
+        agent = agent_for_version(
+            previous.base_agent_version_id
+        ) or agent_for_environment(source_run.environment)
+        constraints = read_epoch_constraints(agent)
+        prev_scope = FixRequest.model_validate(previous.request)
+        merged_locked = merge_locked_paths(
+            constraints.locked_paths, prev_scope.locked_paths
+        )
+        if merged_locked != prev_scope.locked_paths:
+            prev_scope = prev_scope.model_copy(update={"locked_paths": merged_locked})
+        return _held_from(prev_scope, readable)
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -375,6 +407,18 @@ def _attempt_scope(
     usage = source_run_usage(source_run)
     seen = models_called(usage)
     targets = list(by_scenario)
+    kind = agent_kind(environment)
+    agent = agent_for_version(
+        kind.base_version_id(source_run)
+    ) or agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
+    allowed_surfaces = [one for one in constraints.surfaces if one in kind.surfaces]
+    if not allowed_surfaces:
+        raise HostedHarnessError(
+            "epoch_wider_than_agent",
+            "This agent's Constraints do not allow any changes.",
+            status_code=400,
+        )
     try:
         scope = FixRequest(
             target_scenario_keys=targets,
@@ -389,8 +433,8 @@ def _attempt_scope(
             failing_sub_goals=list(
                 dict.fromkeys(name for names in by_scenario.values() for name in names)
             ),
-            # The coding agent edits the agent's own files, so every part is open to it.
-            surfaces=sorted(agent_kind(environment).surfaces),
+            surfaces=allowed_surfaces,
+            locked_paths=list(constraints.locked_paths),
             budget_usd=BUDGET_CREDITS_MAX / 100,
             max_minutes=default_max_minutes(len(ran)),
             evidence=evidence_origins(environment, targets),
@@ -475,12 +519,18 @@ def hidden_launch_options(options: LaunchOptions, held_back: set[str]) -> Launch
     and protected cases, and the list of the cases an Epoch would hold back (empty, as on
     a hidden Epoch read)."""
     suggested = options.suggested
+    visible = [one for one in options.scenarios if one.key not in held_back]
     return options.model_copy(
         update={
             "held_back_scenario_keys": (
                 None if options.held_back_scenario_keys is None else []
             ),
-            "scenarios": [one for one in options.scenarios if one.key not in held_back],
+            "scenarios": visible,
+            "excluded_without_sub_goal_count": sum(
+                1
+                for one in visible
+                if one.passed is False and not one.failing_sub_goals
+            ),
             "suggested": suggested.model_copy(
                 update={
                     "target_scenario_keys": [
@@ -539,13 +589,23 @@ def outside_attempt_request(
         previous,
         readable_cases(source_run, reader=reader),
     )
+    environment = source_run.environment
+    base_version_id = (
+        previous.base_agent_version_id
+        if previous
+        else (
+            agent_kind(environment).base_version_id(source_run) if environment else None
+        )
+    )
+    agent = agent_for_version(base_version_id) or agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
     budget_credits = attempt_budget_credits(source_run, scope, previous, budget_credits)
     try:
         return FixRequest.model_validate(
             {
                 **scope.model_dump(mode="json"),
-                "locked_paths": list(
-                    dict.fromkeys([*scope.locked_paths, *(locked_paths or [])])
+                "locked_paths": merge_locked_paths(
+                    constraints.locked_paths, scope.locked_paths, locked_paths
                 ),
                 "budget_usd": budget_credits / 100,
                 "outside_candidate": OutsideCandidate(
@@ -594,6 +654,10 @@ def attempt_budget_credits(
     return credits
 
 
+# An active-epoch lock delays submission, not reading: permanent brief refusals still win.
+_ACTIVE_EPOCH_CODES = frozenset({"fix_run_active", "issue_epoch_measuring"})
+
+
 def coding_agent_brief(
     source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
 ) -> CodingAgentBrief:
@@ -606,19 +670,30 @@ def coding_agent_brief(
     used = len(used_attempts(source_run))
     previous = attempts[-1] if attempts else None
     blocked = options.blocked
+    permanent: HostedHarnessError | None = None
+    if blocked is not None and blocked.code in _ACTIVE_EPOCH_CODES:
+        # launch_blocker stops at an active Epoch before usage_limit and tree_blocker;
+        # check both now so a brief is not shown when launch itself is permanently blocked.
+        permanent = usage_blocker(source_run) or tree_blocker(source_run)
+        if permanent is not None:
+            blocked = LaunchBlocked(code=permanent.code, message=permanent.message)
     request, files = None, []
     try:
-        if source_run.state in FINISHED_RUN_STATES:
-            request = _attempt_scope(
-                source_run,
-                previous,
-                readable_cases(source_run, reader=reader),
-            )
-            attempt_budget_credits(source_run, request, previous)
-        files = sorted(archive_files(run_source_archive(source_run)))
+        if permanent is None:
+            if source_run.state in FINISHED_RUN_STATES:
+                request = _attempt_scope(
+                    source_run,
+                    previous,
+                    readable_cases(source_run, reader=reader),
+                )
+                attempt_budget_credits(source_run, request, previous)
+            files = sorted(archive_files(run_source_archive(source_run)))
     except HostedHarnessError as exc:
-        blocked = blocked or LaunchBlocked(code=exc.code, message=exc.message)
-    if blocked is None and (refused := attempts_used(used)):
+        if blocked is None or blocked.code in _ACTIVE_EPOCH_CODES:
+            blocked = LaunchBlocked(code=exc.code, message=exc.message)
+    if (blocked is None or blocked.code in _ACTIVE_EPOCH_CODES) and (
+        refused := attempts_used(used, reader=reader)
+    ):
         blocked = LaunchBlocked(code=refused.code, message=refused.message)
     held_back = set(request.held_back_scenario_keys) if request else set()
     scenarios = {one.key: one for one in options.scenarios}

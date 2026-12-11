@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
 from tracer.models.derived_metric import (
     MetricGenerationPin,
@@ -12,7 +13,14 @@ from tracer.models.derived_metric import (
     MetricRefreshAttempt,
     MetricStateConflict,
 )
-from tracer.services.derived_metrics.backfill import BackfillRunner, queue_bulk_change
+from tracer.selectors.eval_tasks.continuous_candidates import (
+    ContinuousCandidateOverflow,
+)
+from tracer.services.derived_metrics.backfill import (
+    BackfillRunner,
+    incremental_changes,
+    queue_bulk_change,
+)
 from tracer.services.derived_metrics.deletion_protocol import capture_pin
 from tracer.services.derived_metrics.publication import (
     committed_rows_select,
@@ -30,7 +38,7 @@ from tracer.tests.test_derived_metric_backfill import (
     make_version,
 )
 from tracer.tests.test_derived_metric_changes_clickhouse import Analytics
-from tracer.tests.test_derived_metric_clickhouse import seed_span
+from tracer.tests.test_derived_metric_clickhouse import seed_eval, seed_span
 from tracer.tests.test_derived_metric_publication_clickhouse import (  # noqa: F401
     live_writer,
     metric_ch,
@@ -555,6 +563,84 @@ def test_bulk_repair_covers_old_history_with_independent_persisted_cursor(
     assert [row[2] for row in fields(writer, state.head_manifest, old)] == [11.0]
     assert bucket_value(writer, state.head_manifest, old) == 11
     assert old.backfill_cursor is None  # repair does not reuse a version/day cursor
+
+
+@pytest.mark.django_db(transaction=True)
+def test_all_undated_evals_allow_span_discovery_and_repair_publication(
+    history_writer, workspace, observe_project, settings
+):
+    from tracer.services.derived_metrics.changes import ns
+
+    writer = history_writer
+    scope, runner = context(writer, workspace, observe_project, retention=0)
+    now = writer.lease.clock()
+    at = now - timedelta(hours=2)
+    config = uuid4()
+    definition = make_version(
+        observe_project,
+        workspace,
+        active=True,
+        inputs=[
+            {
+                "alias": "x",
+                "source": "eval",
+                "config_id": str(config),
+                "config_hash": "a" * 64,
+                "reducer": "latest",
+            }
+        ],
+    )
+    spans = (("old", at), ("new", now - timedelta(seconds=1)))
+    for score, (span, arrival) in enumerate(spans, 1):
+        session = uuid4()
+        seed_span_revision(
+            writer, scope, uuid4(), span, session, at, 0, revision=ns(arrival)
+        )
+        seed_eval(writer.store.client, config, session, at, score, 1.0)
+    writer.store.execute(
+        """CREATE TABLE tracer_eval_logger ENGINE = ReplacingMergeTree(_peerdb_version)
+        ORDER BY (custom_eval_config_id, created_at, id) AS
+        SELECT *, _version AS _peerdb_version, is_deleted AS _peerdb_is_deleted,
+            toUInt8(0) AS deleted, toDateTime64(0, 6, 'UTC') AS _peerdb_synced_at
+        FROM tracer_eval_logger_v2"""
+    )
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    cursor = ns(now - timedelta(minutes=1))
+    MetricProjectRefresh.objects.filter(project=observe_project).update(
+        watermark_ns=cursor, eval_watermark_ns=cursor, remap_cursor_ns=cursor
+    )
+    with capture_logs() as logs:
+        batch = incremental_changes(
+            runner.analytics, writer, None, [definition], now=now
+        )
+    assert [key.span_id for key in batch.source_keys] == ["new"]
+    # A dated window excludes undated rows by its lower bound without a probe.
+    assert not any(
+        event["event"] == "metric_eval_arrival_rows_skipped" for event in logs
+    )
+    # An exhaustive eval window must not page or omit them: it requests paged
+    # initial coverage instead.
+    refresh = MetricProjectRefresh.objects.filter(project=observe_project)
+    refresh.update(eval_watermark_ns=0)
+    with capture_logs() as logs:
+        with pytest.raises(ContinuousCandidateOverflow):
+            incremental_changes(runner.analytics, writer, None, [definition], now=now)
+    assert [
+        (event["log_level"], event["project_id"], event["reason"])
+        for event in logs
+        if event["event"] == "metric_eval_arrival_rows_skipped"
+        and event["fallback"] == "paged_initial_coverage"
+    ] == [("warning", str(observe_project.id), "epoch_sync_time")]
+    refresh.update(eval_watermark_ns=cursor)
+
+    queue_bulk_change(observe_project.id, now=now)
+    for _ in range(6):
+        head = runner.run_repair_page()
+        state = MetricProjectRefresh.for_project(observe_project.id)
+        if not state.pending_repair:
+            break
+    assert state.reconciliation_cursor["completed_passes"] == 1
+    assert sorted(row[2] for row in fields(writer, head, definition)) == [1.0, 2.0]
 
 
 @pytest.mark.django_db(transaction=True)

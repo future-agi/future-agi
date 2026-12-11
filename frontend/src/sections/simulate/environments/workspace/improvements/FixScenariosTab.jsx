@@ -23,7 +23,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { useFixScenarioRows } from "src/api/simulate-environments/fixRuns";
 
 import ScenarioCompare from "./ScenarioCompare";
-import { winnerOf } from "./fixRunView";
+import { candidateNumber, winnerOf } from "./fixRunView";
 import {
   OUTCOME_LABEL,
   flakyTooltip,
@@ -122,7 +122,9 @@ export default function FixScenariosTab({ fix, candidateId }) {
   const shown = rows.filter((r) => chosen === "all" || chipOf(r) === chosen);
   // Sorted Broke first; the other way puts it last.
   if (dir === "desc") shown.reverse();
-  const name = candidate ? `Candidate ${candidate.attempt}` : "the candidate";
+  const name = candidate
+    ? `Candidate ${candidateNumber(candidate, fix.candidates)}`
+    : "the candidate";
   const opened = rows.find((r) => r.key === openKey) || null;
 
   return (

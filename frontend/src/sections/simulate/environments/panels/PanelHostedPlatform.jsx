@@ -27,6 +27,7 @@ import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import RuntimePreflight from "./RuntimePreflight";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import ParallelismField from "./ParallelismField";
+import { isParallelismOverLimit } from "../parallelism.constants";
 import BuildTestField from "../buildDrawer/forms/shared/BuildTestField";
 import BuildSourceFields from "../buildDrawer/forms/shared/BuildSourceFields";
 import usePanelBuild from "../hooks/usePanelBuild";
@@ -490,7 +491,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       )}
       <RuntimePreflight
         status={build.status}
-        canRun={canEdit && canGo}
+        canRun={canEdit && canGo && !(build.parallelismEnabled !== false && isParallelismOverLimit(build.parallelismInput))}
         blockedReason={!canEdit ? WORKSPACE_COPY.viewer.create : preflightBlockedReason}
         onRun={() => build.runPreflight(buildSource())}
         result={build.result}

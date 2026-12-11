@@ -31,6 +31,7 @@ func TestRequestContextReleaseClearsFields(t *testing.T) {
 	rc := AcquireRequestContext()
 	rc.RequestID = "test"
 	rc.Model = "gpt-4o"
+	rc.RequestedModel = "org-alias"
 	rc.Metadata["key"] = "value"
 	rc.Timings["test"] = time.Millisecond
 	rc.AddError(ErrInternal("test"))
@@ -47,6 +48,9 @@ func TestRequestContextReleaseClearsFields(t *testing.T) {
 	}
 	if rc2.Model != "" {
 		t.Errorf("Model should be empty, got %q", rc2.Model)
+	}
+	if rc2.RequestedModel != "" {
+		t.Errorf("RequestedModel should be empty, got %q", rc2.RequestedModel)
 	}
 	if len(rc2.Metadata) != 0 {
 		t.Errorf("Metadata should be empty, got %v", rc2.Metadata)

@@ -55,13 +55,27 @@ def _normalize_uuid(raw) -> str | None:
         return None
 
 
-def _blank_fields(version: EvalTemplateVersion) -> list[str]:
-    fields: list[str] = []
+def classify_blank_fields(
+    template: EvalTemplate,
+    version: EvalTemplateVersion,
+) -> tuple[list[str], list[str]]:
+    """Split blank ``config_snapshot`` / ``criteria`` into fillable vs empty-on-row-too."""
+    row_has_value: list[str] = []
+    row_is_empty_too: list[str] = []
+
     if not version.config_snapshot:
-        fields.append("config_snapshot")
+        if isinstance(template.config, dict) and template.config:
+            row_has_value.append("config_snapshot")
+        else:
+            row_is_empty_too.append("config_snapshot")
+
     if not version.criteria:
-        fields.append("criteria")
-    return fields
+        if template.criteria:
+            row_has_value.append("criteria")
+        else:
+            row_is_empty_too.append("criteria")
+
+    return row_has_value, row_is_empty_too
 
 
 def _binding_config_overrides(binding_config) -> tuple[bool, bool]:
@@ -78,22 +92,382 @@ def _binding_config_overrides(binding_config) -> tuple[bool, bool]:
 
 def _record_blank_candidate(
     candidates: dict,
+    template: EvalTemplate,
     version: EvalTemplateVersion,
     reason: str,
 ) -> None:
-    fields = _blank_fields(version)
-    if not fields:
+    row_has_value, row_is_empty_too = classify_blank_fields(template, version)
+    if not row_has_value and not row_is_empty_too:
         return
+    present = set(row_has_value) | set(row_is_empty_too)
+    ordered_fields = [f for f in ("config_snapshot", "criteria") if f in present]
     entry = candidates.get(version.id)
     if entry is None:
         candidates[version.id] = {
             "version_id": str(version.id),
             "template_id": str(version.eval_template_id),
             "reasons": [reason],
-            "fields": fields,
+            "fields": ordered_fields,
+            "row_has_value": row_has_value,
+            "row_is_empty_too": row_is_empty_too,
         }
     elif reason not in entry["reasons"]:
         entry["reasons"].append(reason)
+
+
+def classify_kept_from_row_holes(
+    template: EvalTemplate,
+    version: EvalTemplateVersion,
+) -> tuple[list[str], list[str]]:
+    """Split a version's kept-from-row holes into fillable vs empty-on-row-too.
+
+    A hole on the version is empty text for ``model`` or ``None`` for any
+    snapshot column. An empty list/dict or ``False`` on the row is a value
+    (not empty) and therefore fillable.
+    """
+    row_has_value: list[str] = []
+    row_is_empty_too: list[str] = []
+
+    if not version.model:
+        if template.model:
+            row_has_value.append("model")
+        else:
+            row_is_empty_too.append("model")
+
+    for field_name in _SNAPSHOT_HOLE_FIELDS:
+        if getattr(version, field_name) is None:
+            if getattr(template, field_name) is not None:
+                row_has_value.append(field_name)
+            else:
+                row_is_empty_too.append(field_name)
+
+    return row_has_value, row_is_empty_too
+
+
+def _empty_hole_bucket() -> dict:
+    return {
+        "default": 0,
+        "pinned": 0,
+        "other": 0,
+        "count_per_field": Counter(),
+    }
+
+
+def _finalize_hole_bucket(bucket: dict) -> dict:
+    return {
+        "total": bucket["default"] + bucket["pinned"] + bucket["other"],
+        "default": bucket["default"],
+        "pinned": bucket["pinned"],
+        "other": bucket["other"],
+        "count_per_field": dict(sorted(bucket["count_per_field"].items())),
+    }
+
+
+def _empty_blank_split_bucket() -> dict:
+    return {
+        "default": 0,
+        "pinned": 0,
+        "count_per_field": Counter(),
+    }
+
+
+def _finalize_blank_split_bucket(bucket: dict) -> dict:
+    return {
+        "total": bucket["default"] + bucket["pinned"],
+        "default": bucket["default"],
+        "pinned": bucket["pinned"],
+        "count_per_field": dict(sorted(bucket["count_per_field"].items())),
+    }
+
+
+def _empty_pinned_blank_bucket() -> dict:
+    return {
+        "total": 0,
+        "count_per_field": Counter(),
+    }
+
+
+def _finalize_pinned_blank_bucket(bucket: dict) -> dict:
+    return {
+        "total": bucket["total"],
+        "count_per_field": dict(sorted(bucket["count_per_field"].items())),
+    }
+
+
+def _live_pinned_bindings_qs(*, template_id: uuid.UUID | None = None):
+    qs = (
+        UserEvalMetric.no_workspace_objects.filter(
+            deleted=False,
+            column_deleted=False,
+            dataset__deleted=False,
+            pinned_version__isnull=False,
+            pinned_version__deleted=False,
+            pinned_version__eval_template__deleted=False,
+            template__deleted=False,
+        )
+        .exclude(template__template_type=COMPOSITE)
+        .exclude(pinned_version__eval_template__template_type=COMPOSITE)
+    )
+    if template_id is not None:
+        qs = qs.filter(pinned_version__eval_template_id=template_id)
+    return qs
+
+
+def _live_pinned_children_qs(*, template_id: uuid.UUID | None = None):
+    qs = (
+        CompositeEvalChild.no_workspace_objects.filter(
+            deleted=False,
+            parent__deleted=False,
+            pinned_version__isnull=False,
+            pinned_version__deleted=False,
+            pinned_version__eval_template__deleted=False,
+            child__deleted=False,
+        )
+        .exclude(child__template_type=COMPOSITE)
+        .exclude(pinned_version__eval_template__template_type=COMPOSITE)
+    )
+    if template_id is not None:
+        qs = qs.filter(pinned_version__eval_template_id=template_id)
+    return qs
+
+
+def get_pinned_version_ids(*, template_id: uuid.UUID | None = None) -> set[uuid.UUID]:
+    """Return live pinned version IDs on single templates of any owner."""
+    pinned_version_ids: set[uuid.UUID] = set()
+    for row in _iter_chunks(
+        _live_pinned_bindings_qs(template_id=template_id).values(
+            "id", "pinned_version_id"
+        )
+    ):
+        pinned_version_ids.add(row["pinned_version_id"])
+
+    for row in _iter_chunks(
+        _live_pinned_children_qs(template_id=template_id).values(
+            "id", "pinned_version_id"
+        )
+    ):
+        pinned_version_ids.add(row["pinned_version_id"])
+
+    return pinned_version_ids
+
+
+def count_pinned_blanks(
+    *,
+    pinned_version_ids: set[uuid.UUID] | None = None,
+    template_id: uuid.UUID | None = None,
+) -> dict:
+    """Count blank config_snapshot/criteria on pinned live versions of single user templates.
+
+    Returns counts only (no ids), split into ``row_has_value`` and
+    ``row_is_empty_too``. A version with both kinds counts under
+    ``row_has_value``. Read-only (SELECT queries only).
+    """
+    if pinned_version_ids is None:
+        pinned_version_ids = get_pinned_version_ids(template_id=template_id)
+
+    overall = _empty_pinned_blank_bucket()
+    row_has_value = _empty_pinned_blank_bucket()
+    row_is_empty_too = _empty_pinned_blank_bucket()
+
+    if pinned_version_ids:
+        sorted_ids = sorted(pinned_version_ids)
+        for offset in range(0, len(sorted_ids), _CHUNK_SIZE):
+            batch_ids = sorted_ids[offset : offset + _CHUNK_SIZE]
+            qs = (
+                EvalTemplateVersion.objects.filter(
+                    id__in=batch_ids,
+                    deleted=False,
+                    eval_template__deleted=False,
+                    eval_template__owner=OwnerChoices.USER.value,
+                )
+                .exclude(eval_template__template_type=COMPOSITE)
+                .select_related("eval_template")
+                .only(
+                    "id",
+                    "config_snapshot",
+                    "criteria",
+                    "eval_template__id",
+                    "eval_template__config",
+                    "eval_template__criteria",
+                )
+            )
+            if template_id is not None:
+                qs = qs.filter(eval_template_id=template_id)
+            for version in qs:
+                fillable, empty_too = classify_blank_fields(
+                    version.eval_template, version
+                )
+                if not fillable and not empty_too:
+                    continue
+                overall["total"] += 1
+                if fillable:
+                    row_has_value["total"] += 1
+                else:
+                    row_is_empty_too["total"] += 1
+                for field_name in fillable:
+                    overall["count_per_field"][field_name] += 1
+                    row_has_value["count_per_field"][field_name] += 1
+                for field_name in empty_too:
+                    overall["count_per_field"][field_name] += 1
+                    row_is_empty_too["count_per_field"][field_name] += 1
+
+    result = _finalize_pinned_blank_bucket(overall)
+    result["row_has_value"] = _finalize_pinned_blank_bucket(row_has_value)
+    result["row_is_empty_too"] = _finalize_pinned_blank_bucket(row_is_empty_too)
+    return result
+
+
+def format_pinned_blanks(section: dict, *, indent: str = "   ") -> list[str]:
+    """Format pinned blank counts for single user templates (counts only)."""
+    lines: list[str] = []
+    if section["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in section["count_per_field"].items())
+        lines.append(f"{indent}count_per_field: {per_field}")
+
+    rhv = section["row_has_value"]
+    lines.append(f"{indent}row_has_value (total={rhv['total']})")
+    if rhv["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in rhv["count_per_field"].items())
+        lines.append(f"{indent}  count_per_field: {per_field}")
+
+    empty_too = section["row_is_empty_too"]
+    lines.append(
+        f"{indent}row_is_empty_too (not fillable) (total={empty_too['total']})"
+    )
+    if empty_too["count_per_field"]:
+        per_field = ", ".join(
+            f"{k}={v}" for k, v in empty_too["count_per_field"].items()
+        )
+        lines.append(f"{indent}  count_per_field: {per_field}")
+
+    return lines
+
+
+def count_kept_from_row_holes(
+    *,
+    default_version_ids: set | None = None,
+    pinned_version_ids: set | None = None,
+    template_id: uuid.UUID | None = None,
+) -> dict:
+    """Count kept-from-row holes on live versions of single user templates.
+
+    Returns counts only (no ids), keeping total/default/pinned/other and
+    count_per_field alongside the split into ``row_has_value`` and
+    ``row_is_empty_too``. A version with both kinds counts under
+    ``row_has_value``. Read-only (SELECT queries only).
+    """
+    if default_version_ids is None:
+        best_by_template: dict[uuid.UUID, tuple[bool, int, uuid.UUID]] = {}
+        versions_for_default = EvalTemplateVersion.objects.filter(
+            deleted=False,
+            eval_template__deleted=False,
+            eval_template__owner=OwnerChoices.USER.value,
+        ).exclude(eval_template__template_type=COMPOSITE)
+        if template_id is not None:
+            versions_for_default = versions_for_default.filter(
+                eval_template_id=template_id
+            )
+        for row in _iter_chunks(
+            versions_for_default.values(
+                "id", "eval_template_id", "is_default", "version_number"
+            )
+        ):
+            tid = row["eval_template_id"]
+            cand = (bool(row["is_default"]), row["version_number"], row["id"])
+            prev = best_by_template.get(tid)
+            if prev is None or (cand[0], cand[1]) > (prev[0], prev[1]):
+                best_by_template[tid] = cand
+        default_version_ids = {entry[2] for entry in best_by_template.values()}
+
+    if pinned_version_ids is None:
+        pinned_version_ids = get_pinned_version_ids(template_id=template_id)
+
+    overall = _empty_hole_bucket()
+    row_has_value = _empty_hole_bucket()
+    row_is_empty_too = _empty_hole_bucket()
+
+    live_user_versions = (
+        EvalTemplateVersion.objects.filter(
+            deleted=False,
+            eval_template__deleted=False,
+            eval_template__owner=OwnerChoices.USER.value,
+        )
+        .exclude(eval_template__template_type=COMPOSITE)
+        .select_related("eval_template")
+        .only(
+            "id",
+            "model",
+            *_SNAPSHOT_HOLE_FIELDS,
+            "eval_template__id",
+            "eval_template__model",
+            *(f"eval_template__{f}" for f in _SNAPSHOT_HOLE_FIELDS),
+        )
+    )
+    if template_id is not None:
+        live_user_versions = live_user_versions.filter(eval_template_id=template_id)
+
+    for version in _iter_chunks(live_user_versions):
+        fillable, empty_too = classify_kept_from_row_holes(
+            version.eval_template, version
+        )
+        if not fillable and not empty_too:
+            continue
+
+        if version.id in default_version_ids:
+            role_key = "default"
+        elif version.id in pinned_version_ids:
+            role_key = "pinned"
+        else:
+            role_key = "other"
+
+        overall[role_key] += 1
+        if fillable:
+            row_has_value[role_key] += 1
+        else:
+            row_is_empty_too[role_key] += 1
+
+        for field_name in fillable:
+            overall["count_per_field"][field_name] += 1
+            row_has_value["count_per_field"][field_name] += 1
+        for field_name in empty_too:
+            overall["count_per_field"][field_name] += 1
+            row_is_empty_too["count_per_field"][field_name] += 1
+
+    result = _finalize_hole_bucket(overall)
+    result["row_has_value"] = _finalize_hole_bucket(row_has_value)
+    result["row_is_empty_too"] = _finalize_hole_bucket(row_is_empty_too)
+    return result
+
+
+def format_kept_from_row_holes(section: dict, *, indent: str = "   ") -> list[str]:
+    """Format kept-from-row hole counts (both split blocks, counts only)."""
+    lines: list[str] = []
+    if section["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in section["count_per_field"].items())
+        lines.append(f"{indent}count_per_field: {per_field}")
+
+    rhv = section["row_has_value"]
+    lines.append(
+        f"{indent}row_has_value (total={rhv['total']}, "
+        f"default={rhv['default']}, pinned={rhv['pinned']}, other={rhv['other']})"
+    )
+    if rhv["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in rhv["count_per_field"].items())
+        lines.append(f"{indent}  count_per_field: {per_field}")
+
+    empty_too = section["row_is_empty_too"]
+    lines.append(
+        f"{indent}row_is_empty_too (not fillable) (total={empty_too['total']}, "
+        f"default={empty_too['default']}, pinned={empty_too['pinned']}, "
+        f"other={empty_too['other']})"
+    )
+    if empty_too["count_per_field"]:
+        per_field = ", ".join(
+            f"{k}={v}" for k, v in empty_too["count_per_field"].items()
+        )
+        lines.append(f"{indent}  count_per_field: {per_field}")
+
+    return lines
 
 
 def build_report() -> dict:
@@ -105,7 +479,7 @@ def build_report() -> dict:
     other_class_items: list[dict] = []
 
     default_version_ids: set = set()
-    pinned_version_ids: set = set()
+    pinned_version_ids = get_pinned_version_ids()
     blank_candidates: dict = {}
 
     has_live_version = EvalTemplateVersion.objects.filter(
@@ -123,7 +497,7 @@ def build_report() -> dict:
             continue
 
         default_version_ids.add(default_version.id)
-        _record_blank_candidate(blank_candidates, default_version, "default")
+        _record_blank_candidate(blank_candidates, template, default_version, "default")
 
         diffs = differing_graded_fields(template, default_version)
         if counts_as_differing(diffs):
@@ -183,24 +557,17 @@ def build_report() -> dict:
     # live composite children with live pinned versions on single templates.
     pin_diff_items: list[dict] = []
 
-    bindings_qs = (
-        UserEvalMetric.no_workspace_objects.filter(
-            deleted=False,
-            column_deleted=False,
-            dataset__deleted=False,
-            pinned_version__isnull=False,
-            pinned_version__deleted=False,
-            template__deleted=False,
-        )
-        .exclude(template__template_type=COMPOSITE)
-        .select_related("template", "pinned_version")
+    bindings_qs = _live_pinned_bindings_qs().select_related(
+        "template", "pinned_version", "pinned_version__eval_template"
     )
     for binding in _iter_chunks(bindings_qs):
         pin = EvalTemplateVersion.objects.resolve_for_metric(binding)
         if pin is None:
             continue
-        pinned_version_ids.add(pin.id)
-        _record_blank_candidate(blank_candidates, pin, "binding_pin")
+        if pin.id in pinned_version_ids:
+            _record_blank_candidate(
+                blank_candidates, pin.eval_template, pin, "binding_pin"
+            )
 
         diffs = differing_graded_fields(binding.template, pin)
         if counts_as_differing(diffs):
@@ -217,23 +584,17 @@ def build_report() -> dict:
                 }
             )
 
-    children_qs = (
-        CompositeEvalChild.no_workspace_objects.filter(
-            deleted=False,
-            parent__deleted=False,
-            pinned_version__isnull=False,
-            pinned_version__deleted=False,
-            child__deleted=False,
-        )
-        .exclude(child__template_type=COMPOSITE)
-        .select_related("child", "pinned_version")
+    children_qs = _live_pinned_children_qs().select_related(
+        "child", "pinned_version", "pinned_version__eval_template"
     )
     for child_link in _iter_chunks(children_qs):
         pin = child_link.pinned_version
         if pin is None:
             continue
-        pinned_version_ids.add(pin.id)
-        _record_blank_candidate(blank_candidates, pin, "child_pin")
+        if pin.id in pinned_version_ids:
+            _record_blank_candidate(
+                blank_candidates, pin.eval_template, pin, "child_pin"
+            )
 
         diffs = differing_graded_fields(child_link.child, pin)
         if counts_as_differing(diffs):
@@ -248,38 +609,12 @@ def build_report() -> dict:
             )
 
     # Section 4b: counts only (no ids) of live versions on single user-owned
-    # templates with any kept-from-row hole.
-    hole_default = 0
-    hole_pinned = 0
-    hole_other = 0
-    hole_count_per_field: Counter[str] = Counter()
-
-    live_user_versions = (
-        EvalTemplateVersion.objects.filter(
-            deleted=False,
-            eval_template__deleted=False,
-            eval_template__owner=OwnerChoices.USER.value,
-        )
-        .exclude(eval_template__template_type=COMPOSITE)
-        .only("id", "model", *_SNAPSHOT_HOLE_FIELDS)
+    # templates with any kept-from-row hole, split into row_has_value and
+    # row_is_empty_too.
+    kept_from_row_holes = count_kept_from_row_holes(
+        default_version_ids=default_version_ids,
+        pinned_version_ids=pinned_version_ids,
     )
-    for version in _iter_chunks(live_user_versions):
-        holes: list[str] = []
-        if not version.model:
-            holes.append("model")
-        for field_name in _SNAPSHOT_HOLE_FIELDS:
-            if getattr(version, field_name) is None:
-                holes.append(field_name)
-        if not holes:
-            continue
-        if version.id in default_version_ids:
-            hole_default += 1
-        elif version.id in pinned_version_ids:
-            hole_pinned += 1
-        else:
-            hole_other += 1
-        for field_name in holes:
-            hole_count_per_field[field_name] += 1
 
     # Section 7: composites with at least one live version.
     composites_qs = (
@@ -300,6 +635,23 @@ def build_report() -> dict:
     ]
 
     blank_items = list(blank_candidates.values())
+    blank_row_has_value = _empty_blank_split_bucket()
+    blank_row_is_empty_too = _empty_blank_split_bucket()
+    for item in blank_items:
+        # Pinned wins over default when a version is both, so the pinned gate
+        # never misses a pinned version that also happens to be default.
+        is_pinned = any(
+            reason in ("binding_pin", "child_pin") for reason in item["reasons"]
+        )
+        role_key = "pinned" if is_pinned else "default"
+        if item["row_has_value"]:
+            blank_row_has_value[role_key] += 1
+        else:
+            blank_row_is_empty_too[role_key] += 1
+        for field_name in item["row_has_value"]:
+            blank_row_has_value["count_per_field"][field_name] += 1
+        for field_name in item["row_is_empty_too"]:
+            blank_row_is_empty_too["count_per_field"][field_name] += 1
 
     return {
         "templates_differing_from_default": {
@@ -318,15 +670,11 @@ def build_report() -> dict:
         },
         "versions_that_blank": {
             "count": len(blank_items),
+            "row_has_value": _finalize_blank_split_bucket(blank_row_has_value),
+            "row_is_empty_too": _finalize_blank_split_bucket(blank_row_is_empty_too),
             "items": blank_items,
         },
-        "versions_with_a_kept_from_row_hole": {
-            "total": hole_default + hole_pinned + hole_other,
-            "default": hole_default,
-            "pinned": hole_pinned,
-            "other": hole_other,
-            "count_per_field": dict(sorted(hole_count_per_field.items())),
-        },
+        "versions_with_a_kept_from_row_hole": kept_from_row_holes,
         "default_names_another_class": {
             "count": len(other_class_items),
             "items": other_class_items,
@@ -373,10 +721,29 @@ def format_report(report: dict) -> str:
 
     sec4a = report["versions_that_blank"]
     lines.append(f"4a. versions_that_blank (count={sec4a['count']})")
+    rhv4a = sec4a["row_has_value"]
+    lines.append(
+        f"   row_has_value (total={rhv4a['total']}, "
+        f"default={rhv4a['default']}, pinned={rhv4a['pinned']})"
+    )
+    if rhv4a["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in rhv4a["count_per_field"].items())
+        lines.append(f"     count_per_field: {per_field}")
+    empty4a = sec4a["row_is_empty_too"]
+    lines.append(
+        f"   row_is_empty_too (not fillable) (total={empty4a['total']}, "
+        f"default={empty4a['default']}, pinned={empty4a['pinned']})"
+    )
+    if empty4a["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in empty4a["count_per_field"].items())
+        lines.append(f"     count_per_field: {per_field}")
     for item in sec4a["items"]:
+        rhv_fields = ",".join(item["row_has_value"]) or "-"
+        empty_fields = ",".join(item["row_is_empty_too"]) or "-"
         lines.append(
             f"   version_id={item['version_id']} template_id={item['template_id']} "
-            f"reasons={','.join(item['reasons'])} fields={','.join(item['fields'])}"
+            f"reasons={','.join(item['reasons'])} fields={','.join(item['fields'])} "
+            f"row_has_value={rhv_fields} row_is_empty_too={empty_fields}"
         )
 
     sec4b = report["versions_with_a_kept_from_row_hole"]
@@ -384,9 +751,7 @@ def format_report(report: dict) -> str:
         f"4b. versions_with_a_kept_from_row_hole (total={sec4b['total']}, "
         f"default={sec4b['default']}, pinned={sec4b['pinned']}, other={sec4b['other']})"
     )
-    if sec4b["count_per_field"]:
-        per_field = ", ".join(f"{k}={v}" for k, v in sec4b["count_per_field"].items())
-        lines.append(f"   count_per_field: {per_field}")
+    lines.extend(format_kept_from_row_holes(sec4b, indent="   "))
 
     sec5 = report["default_names_another_class"]
     lines.append(f"5. default_names_another_class (count={sec5['count']})")

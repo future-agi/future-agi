@@ -10,9 +10,11 @@
 //
 //   node scripts/shard-report.mjs parity --listed list.json --merged merged.json
 //   node scripts/shard-report.mjs durations --merged merged.json
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
+  createReadStream,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -20,7 +22,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -140,6 +142,11 @@ export function collectSpecs(report) {
         throw new Error(`no project test at ${spec.file}:${spec.line}`);
       for (const test of spec.tests) {
         const results = test.results ?? [];
+        // CI retries a failed test once (playwright.config.ts), and a serial
+        // group retries all of its tests, passed or skipped. A result with
+        // retry > 0 continues the run before it; the last result of a run is
+        // its outcome.
+        const continues = (index) => results[index]?.retry > 0;
         const annotations = (test.annotations ?? []).map((entry) => entry.type);
         specs.push({
           // The catalogue id (OBS-E2E-031) from the flow annotation, if any.
@@ -152,7 +159,9 @@ export function collectSpecs(report) {
             test.projectId ?? test.projectName ?? "",
           ]),
           file: spec.file,
-          results: results.length,
+          results: results.filter((_, index) => !continues(index)).length,
+          // Failed, then passed on retry (Playwright's own test status).
+          flaky: test.status === "flaky",
           // Only the independent listing declares an intentional skip/xfail.
           // A worker changing its own expectedStatus after a runtime skip is
           // not evidence that the test was ineligible.
@@ -163,7 +172,9 @@ export function collectSpecs(report) {
             : annotations.includes("fail")
               ? "failed"
               : test.expectedStatus ?? "passed",
-          statuses: results.map((result) => result.status),
+          statuses: results
+            .filter((_, index) => !continues(index + 1))
+            .map((result) => result.status),
           seconds:
             results.reduce((sum, result) => sum + (result.duration ?? 0), 0) /
             1000,
@@ -245,7 +256,7 @@ export function checkParity(
       .filter(([, entries]) => entries.every((spec) => spec.results === 0))
       .map(([key]) => key)
       .sort(),
-    // Ran in more than one shard. Retries are off, so one test has one result.
+    // Ran in more than one shard, or twice in one (a retry is not a run).
     duplicated: [...seen]
       .filter(
         ([, entries]) =>
@@ -275,6 +286,11 @@ export function checkParity(
     // Listed for this stack, and the test ran its body and passed.
     staleAllowances: allowedRuntimeSkips
       .filter((id) => !usedAllowances.has(id) && passedAllowances.has(id))
+      .sort(),
+    // Failed, then passed on retry: not a problem, but reported.
+    flaky: actual
+      .filter((spec) => spec.flaky)
+      .map((spec) => spec.key)
       .sort(),
     listed: expected.length,
     reported: actual.length,
@@ -392,7 +408,9 @@ export function checkStackImages(records, attempts) {
   if (new Set(attempts).size === 1) return;
   const refs = new Set(pulled.flatMap((map) => [...map.keys()]));
   const drift = [...refs]
-    .filter((ref) => new Set(pulled.map((map) => map.get(ref) ?? "absent")).size > 1)
+    .filter(
+      (ref) => new Set(pulled.map((map) => map.get(ref) ?? "absent")).size > 1,
+    )
     .sort();
   if (drift.length)
     throw new Error(
@@ -423,17 +441,19 @@ export const API_BACKOFF_CAP_SECONDS = 30;
 export const API_ATTEMPT_TIMEOUT_SECONDS = 60;
 // `receipts` makes many reads (both listings in each settle round, then up to
 // 17 downloads), so their budgets must not add up: no retry pause may end
-// later than this many seconds after it starts (90 s of settle pauses, a 300 s
-// outage, 150 s of margin). After that a transient failure fails at once.
+// later than this many seconds after it starts (180 s of settle pauses, a 300 s
+// outage, 60 s of margin). After that a transient failure fails at once.
 // retryDeadline holds that instant (performance.now(), in ms); only `receipts`
 // sets it, so a lone read (and a unit test) has no process cutoff.
 export const API_RETRY_CUTOFF_SECONDS = 540;
+export const RECEIPT_DOWNLOAD_CONCURRENCY = 6;
 let retryDeadline = null;
 const TRANSIENT =
   /unexpected end of JSON input|HTTP 5\d\d|HTTP 429|rate limit|timed? ?out|connection (?:reset|refused)|\bEOF\b|TLS handshake|temporarily unavailable|Bad Gateway|Service Unavailable|Gateway Timeout|stream error: stream ID \d+|RST_STREAM|context deadline exceeded|INTERNAL_ERROR|error connecting to/i;
 
 const sleepSync = (ms) =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const sleepAsync = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const monotonic = () => performance.now();
 
@@ -482,6 +502,182 @@ function withRetries(read, attempt, { sleep, now, deadline, log }) {
     sleep(delay);
     slept += delay;
   }
+}
+
+async function withRetriesAsync(read, attempt, { sleep, now, deadline, log }) {
+  const started = now();
+  let slept = 0;
+  for (let tries = 1; ; tries++) {
+    const outcome = await attempt();
+    if (!("error" in outcome)) return outcome.value;
+    const elapsed = Math.max(now() - started, slept);
+    const delay = apiBackoff(tries) * 1000;
+    if (
+      !outcome.transient ||
+      elapsed + delay > API_RETRY_BUDGET_SECONDS * 1000 ||
+      (deadline != null && now() + delay > deadline)
+    )
+      throw new Error(
+        `${read} ${outcome.error}, after ${tries} tries in ${Math.round(elapsed / 1000)} s`,
+      );
+    log(
+      `::warning title=GitHub API read retried::${annotation(`${read} ${outcome.error.slice(-500)}; try ${tries + 1} in ${delay / 1000} s`)}`,
+    );
+    await sleep(delay);
+    slept += delay;
+  }
+}
+
+function runProcessAsync(
+  command,
+  args,
+  { stdoutFd = null, collectStdout = false, timeoutMs = 0 } = {},
+) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      stdio: ["ignore", stdoutFd ?? (collectStdout ? "pipe" : "ignore"), "pipe"],
+    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let timedOut = false;
+    let settled = false;
+    let killTimer = null;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve(result);
+    };
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill("SIGTERM");
+            killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+            killTimer.unref?.();
+          }, timeoutMs)
+        : null;
+    if (collectStdout && child.stdout)
+      child.stdout.on("data", (chunk) => stdoutChunks.push(chunk));
+    if (child.stderr)
+      child.stderr.on("data", (chunk) => stderrChunks.push(chunk));
+    child.on("error", (error) => {
+      done({
+        status: null,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        error,
+      });
+    });
+    child.on("close", (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
+      if (timedOut) {
+        const error = new Error(
+          `${command} timed out after ${Math.round(timeoutMs / 1000)} s`,
+        );
+        error.code = "ETIMEDOUT";
+        done({ status: code, stdout, stderr, error });
+        return;
+      }
+      done({ status: code, stdout, stderr });
+    });
+  });
+}
+
+function sha256FileAsync(file) {
+  return new Promise((resolve, reject) => {
+    const digest = createHash("sha256");
+    const stream = createReadStream(file);
+    stream.on("data", (chunk) => digest.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolve(digest.digest("hex")));
+  });
+}
+
+/**
+ * Async mirror of ghDownload for bounded-concurrency receipt fetching: keeps
+ * the same retry budget, process cutoff, sha256 verification and cleanup.
+ */
+export async function ghDownloadAsync(
+  args,
+  file,
+  digest,
+  {
+    run = (command, argv, options) =>
+      runProcessAsync(command, argv, {
+        stdoutFd: options.stdio[1],
+        timeoutMs: options.timeout,
+      }),
+    sleep = sleepAsync,
+    hash = sha256FileAsync,
+    now = monotonic,
+    deadline = retryDeadline,
+    log = console.log,
+  } = {},
+) {
+  const command = ["api", ...args];
+  try {
+    await withRetriesAsync(
+      `gh ${command.join(" ")}`,
+      async () => {
+        rmSync(file, { force: true });
+        const fd = openSync(file, "wx");
+        let result;
+        try {
+          result = await run("gh", command, {
+            stdio: ["ignore", fd, "pipe"],
+            encoding: "utf8",
+            timeout: API_ATTEMPT_TIMEOUT_SECONDS * 1000,
+          });
+        } finally {
+          closeSync(fd);
+        }
+        if (result.status !== 0) return failure(result);
+        if (`sha256:${await hash(file)}` === digest)
+          return { value: undefined };
+        return { error: `does not match ${digest}`, transient: true };
+      },
+      { sleep, now, deadline, log },
+    );
+  } catch (error) {
+    rmSync(file, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Runs `worker(item, index)` over `items` with at most `limit` in flight.
+ * Preserves output order, stops claiming new items after the first error, and
+ * waits for in-flight work to settle before rethrowing so temp cleanup is safe.
+ */
+export async function mapConcurrent(items, limit, worker) {
+  if (!Number.isSafeInteger(limit) || limit < 1)
+    throw new Error("concurrency limit must be a positive integer");
+  const results = new Array(items.length);
+  let next = 0;
+  let firstError = null;
+  let failed = false;
+  const runWorker = async () => {
+    while (!failed) {
+      const index = next++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await worker(items[index], index);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+  const count = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: count }, () => runWorker()));
+  if (failed) throw firstError;
+  return results;
 }
 
 /** `gh api ARGS` parsed as JSON, read again from scratch on a transient failure. */
@@ -583,9 +779,9 @@ export function receiptArtifact(artifacts, name) {
 // merge group run 45343675711 read its jobs without a shard that had finished
 // about four seconds earlier). The report knows every shard
 // and receipt it needs, so it reads both listings again, in full, until they
-// show all of them, pausing this many seconds between reads (90 in all). Then
+// show all of them, pausing this many seconds between reads (180 in all). Then
 // it fails closed, naming what is still missing.
-export const SETTLE_PAUSES = [5, 10, 15, 30, 30];
+export const SETTLE_PAUSES = [5, 10, 15, 30, 30, 45, 45];
 
 /** This run attempt (GITHUB_RUN_ATTEMPT), or 0 outside Actions. */
 export function runAttempt(env) {
@@ -599,7 +795,14 @@ export function runAttempt(env) {
  * a copy), and then the receipts the report reads, from the attempt that
  * produced each. Without a known attempt, a shard's latest job counts.
  */
-export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 0) {
+export function unsettled(
+  stack,
+  total,
+  jobs,
+  artifacts,
+  prefix = "",
+  attempt = 0,
+) {
   const missing = [];
   for (let i = 1; i <= total; i++) {
     const name = `${prefix}e2e (${stack}, ${i}/${total})`;
@@ -607,7 +810,10 @@ export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 
     const current = attempt
       ? listed.filter((job) => job.run_attempt === attempt)
       : listed.sort((a, b) => b.run_attempt - a.run_attempt).slice(0, 1);
-    if (!current.length || !current.every((job) => job.started_at && job.completed_at))
+    if (
+      !current.length ||
+      !current.every((job) => job.started_at && job.completed_at)
+    )
       missing.push(`job ${name}`);
   }
   if (missing.length) return missing;
@@ -628,14 +834,20 @@ export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 
       `stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`,
     );
   wanted.push(`once-per-stack-${stack}-attempt-${attempts[total - 1]}`);
-  return wanted.filter((name) => !listed.has(name)).map((name) => `artifact ${name}`);
+  return wanted
+    .filter((name) => !listed.has(name))
+    .map((name) => `artifact ${name}`);
 }
 
 /**
  * Both listings, `read("jobs")` and `read("artifacts")`, each read again in
  * full until `unsettled` finds nothing missing; fails closed after the pauses.
  */
-export function settledListings(read, plan, { sleep = sleepSync, log = console.log } = {}) {
+export function settledListings(
+  read,
+  plan,
+  { sleep = sleepSync, log = console.log } = {},
+) {
   const { stack, total, prefix = "", attempt = 0 } = plan;
   // A plan that cannot name the shards fails now, not after the pauses.
   checkPlan(stack, total, prefix);
@@ -648,13 +860,15 @@ export function settledListings(read, plan, { sleep = sleepSync, log = console.l
       throw new Error(
         `after ${SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0)} s of reading, the run's listings still do not show ${missing.join(", ")}`,
       );
-    log(`The run's listings do not show ${missing.join(", ")} yet; reading them again in ${wait} s`);
+    log(
+      `The run's listings do not show ${missing.join(", ")} yet; reading them again in ${wait} s`,
+    );
     sleep(wait * 1000);
   }
   throw new Error("unreachable");
 }
 
-function downloadReceipts(stack, total) {
+async function downloadReceipts(stack, total) {
   const repo = `repos/${process.env.GITHUB_REPOSITORY}/actions`;
   const run = `${repo}/runs/${process.env.GITHUB_RUN_ID}`;
   const prefix = process.env.E2E_JOB_PREFIX ?? "";
@@ -672,60 +886,72 @@ function downloadReceipts(stack, total) {
   // The last shard writes the once-per-stack record.
   const recordAttempt = attempts[total - 1];
   const temp = mkdtempSync(path.join(tmpdir(), "e2e-receipts-"));
-  const stream = (command, args, file) => {
+  const streamAsync = async (command, args, file) => {
     const fd = openSync(file, "wx");
     try {
-      execFileSync(command, args, { stdio: ["ignore", fd, "inherit"] });
+      const result = await runProcessAsync(command, args, { stdoutFd: fd });
+      if (result.status !== 0) {
+        const detail = String(
+          result.stderr || result.error?.message || "",
+        ).trim();
+        throw new Error(`${command} failed (exit ${result.status}): ${detail}`);
+      }
     } finally {
       closeSync(fd);
     }
   };
-  const unpack = (name, member, target, attempt) => {
+  const unpackAsync = async ({ name, member, target, attempt }) => {
     const { id, digest } = receiptArtifact(artifacts, name);
     const archive = path.join(temp, String(id));
-    ghDownload([`${repo}/artifacts/${id}/zip`], archive, digest);
-    if (
-      execFileSync("unzip", ["-Z1", archive], {
-        encoding: "utf8",
-      }).trimEnd() !== member
-    )
+    await ghDownloadAsync([`${repo}/artifacts/${id}/zip`], archive, digest);
+    const listing = await runProcessAsync("unzip", ["-Z1", archive], {
+      collectStdout: true,
+    });
+    if (listing.status !== 0 || listing.stdout.trimEnd() !== member)
       throw new Error(`unexpected archive members in ${name}`);
     mkdirSync(path.dirname(target), { recursive: true });
-    stream("unzip", ["-p", archive, member], target);
+    await streamAsync("unzip", ["-p", archive, member], target);
     console.log(`${name}: attempt ${attempt}, artifact ${id} ${digest}`);
-    rmSync(archive);
+    rmSync(archive, { force: true });
   };
+  const tasks = [];
+  for (let i = 1; i <= total; i++) {
+    const blob = `report-${i}-of-${total}.zip`;
+    tasks.push({
+      name: `blob-report-${stack}-${i}-attempt-${attempts[i - 1]}`,
+      member: blob,
+      target: `all-blob-reports/${blob}`,
+      attempt: attempts[i - 1],
+    });
+  }
+  const imageTargets = [];
+  for (let i = 1; i <= total; i++) {
+    const target = path.join(temp, `stack-images-${i}.json`);
+    imageTargets.push(target);
+    tasks.push({
+      name: `stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`,
+      member: "images.json",
+      target,
+      attempt: attempts[i - 1],
+    });
+  }
+  tasks.push({
+    name: `once-per-stack-${stack}-attempt-${recordAttempt}`,
+    member: "record.json",
+    target: "once-per-stack/record.json",
+    attempt: recordAttempt,
+  });
   try {
-    for (let i = 1; i <= total; i++) {
-      const blob = `report-${i}-of-${total}.zip`;
-      unpack(
-        `blob-report-${stack}-${i}-attempt-${attempts[i - 1]}`,
-        blob,
-        `all-blob-reports/${blob}`,
-        attempts[i - 1],
-      );
-    }
+    mkdirSync("all-blob-reports", { recursive: true });
+    mkdirSync("once-per-stack", { recursive: true });
+    await mapConcurrent(tasks, RECEIPT_DOWNLOAD_CONCURRENCY, unpackAsync);
     // A re-run of failed jobs combines shards of different attempts: only
     // when every shard pulled the same images does the report describe one
     // stack. Every record is still read and validated on a single attempt.
-    const images = [];
-    for (let i = 1; i <= total; i++) {
-      const target = path.join(temp, `stack-images-${i}.json`);
-      unpack(
-        `stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`,
-        "images.json",
-        target,
-        attempts[i - 1],
-      );
-      images.push(JSON.parse(readFileSync(target, "utf8")));
-    }
-    checkStackImages(images, attempts);
-    unpack(
-      `once-per-stack-${stack}-attempt-${recordAttempt}`,
-      "record.json",
-      "once-per-stack/record.json",
-      recordAttempt,
+    const images = imageTargets.map((target) =>
+      JSON.parse(readFileSync(target, "utf8")),
     );
+    checkStackImages(images, attempts);
     const record = JSON.parse(
       readFileSync("once-per-stack/record.json", "utf8"),
     );
@@ -752,11 +978,11 @@ function option(args, name) {
   return args[at + 1];
 }
 
-function main([command, ...args]) {
+async function main([command, ...args]) {
   const read = (name) => JSON.parse(readFileSync(option(args, name), "utf8"));
   if (command === "receipts") {
     retryDeadline = monotonic() + API_RETRY_CUTOFF_SECONDS * 1000;
-    downloadReceipts(process.env.E2E_STACK, Number(process.env.SHARD_TOTAL));
+    await downloadReceipts(process.env.E2E_STACK, Number(process.env.SHARD_TOTAL));
     return 0;
   }
   if (command === "parity") {
@@ -786,6 +1012,10 @@ function main([command, ...args]) {
       console.log(
         `::warning title=E2E run-time skip list is out of date::${annotation(`${id} ran and passed on ${stack}; remove its entry from e2e/.runtime-skips.json`)}`,
       );
+    for (const key of result.flaky)
+      console.log(
+        `::warning title=E2E test passed on retry (flaky)::${annotation(key)}`,
+      );
     if (args.includes("--out"))
       writeFileSync(
         option(args, "--out"),
@@ -801,6 +1031,10 @@ function main([command, ...args]) {
           `Listed to pass but skipped at runtime: **${skipped.length + result.allowedRuntimeSkips.length}** (${result.allowedRuntimeSkips.length} allowed by e2e/.runtime-skips.json, ${skipped.length} unexpected; ${mode}).`,
           "",
           ...skipped.map((key) => `    ${key}`),
+          "",
+          `Passed on retry (flaky): **${result.flaky.length}** (the \`flaky\` list in shard-parity.json).`,
+          "",
+          ...result.flaky.map((key) => `    ${key}`),
           "",
         ].join("\n"),
       );
@@ -854,5 +1088,5 @@ if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 }

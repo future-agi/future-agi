@@ -1,5 +1,27 @@
 {{- $c := .Values.fiCollector -}}
 {{- $ctx := dict "root" . "component" "fi-collector" -}}
+{{- $pv := $c.persistence | default dict -}}
+{{- $claim := $pv.existingClaim | default (printf "%s-data" (include "futureagi.component" $ctx)) -}}
+{{- $rwo := ne ($pv.accessMode | default "ReadWriteOnce") "ReadWriteMany" -}}
+{{- if and $pv.enabled (not $pv.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    # Dead letters are kept for replay: helm uninstall leaves the claim.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $pv.accessMode | default "ReadWriteOnce" | quote }}]
+  {{- include "futureagi.storageClass" (dict "root" . "storageClass" $pv.storageClass) | nindent 2 }}
+  resources:
+    requests:
+      storage: {{ $pv.size | default "1Gi" }}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -16,8 +38,14 @@ spec:
   strategy:
     type: RollingUpdate
     rollingUpdate:
+      {{- if and $pv.enabled $rwo }}
+      # One ReadWriteOnce volume: the old pod must let go of it first.
+      maxSurge: 0
+      maxUnavailable: 1
+      {{- else }}
       maxSurge: 1
       maxUnavailable: 0
+      {{- end }}
   selector:
     matchLabels:
       {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
@@ -59,6 +87,13 @@ spec:
               protocol: TCP
           {{- include "futureagi.block" (dict "text" (include "futureagi.preStop" (dict "root" . "seconds" $c.preStopSleepSeconds "native" true)) "indent" 10) }}
           env:
+            {{- if $pv.enabled }}
+            # Each pod writes its own directory on the volume (see _env.tpl).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
             {{- include "futureagi.env.collector" (dict "root" .) | trim | nindent 12 }}
           # /healthz turns 503 while most ClickHouse writes fail: stop routing
           # spans to the pod, but do not restart it (spans are dead-lettered).
@@ -88,8 +123,13 @@ spec:
             {{- end }}
       volumes:
         - name: data
+          {{- if $pv.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $claim }}
+          {{- else }}
           emptyDir:
             sizeLimit: 1Gi
+          {{- end }}
         {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" $) "indent" 8) }}
         {{- with $c.extraVolumes }}
         {{- toYaml . | nindent 8 }}

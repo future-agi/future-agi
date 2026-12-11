@@ -108,14 +108,19 @@ def test_python_setup_and_instrumentor_snippets_run_against_sdk(
     assert_python_snippet_runs_against_sdk(code)
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("project_type", sorted(SETUP_CODEBLOCKS))
-def test_typescript_setup_snippets_use_fi_core_register_options(project_type):
-    code = SETUP_CODEBLOCKS[project_type]["TypeScript"]
+def assert_typescript_snippet_uses_fi_core_register_options(code):
     options = re.search(r"register\(\{(.*?)\}\)", code, re.S)
     assert options, "snippet should call register({...})"
     keys = set(re.findall(r"^\s*(\w+)\s*:", options.group(1), re.M))
     assert keys and keys <= TS_REGISTER_OPTIONS, keys - TS_REGISTER_OPTIONS
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("project_type", sorted(SETUP_CODEBLOCKS))
+def test_typescript_setup_snippets_use_fi_core_register_options(project_type):
+    assert_typescript_snippet_uses_fi_core_register_options(
+        SETUP_CODEBLOCKS[project_type]["TypeScript"]
+    )
 
 
 @pytest.mark.django_db
@@ -132,3 +137,15 @@ def test_prompt_metrics_empty_screen_python_snippet_runs_against_sdk(auth_client
 
     assert response.status_code == status.HTTP_200_OK
     assert_python_snippet_runs_against_sdk(response.json()["result"]["python"])
+
+
+@pytest.mark.django_db
+def test_prompt_metrics_empty_screen_typescript_snippet_registers_with_fi_core(
+    auth_client,
+):
+    response = auth_client.get("/model-hub/prompt/metrics/empty-screen")
+
+    assert response.status_code == status.HTTP_200_OK
+    assert_typescript_snippet_uses_fi_core_register_options(
+        response.json()["result"]["typescript"]
+    )

@@ -11,15 +11,20 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
+import { safeInAppPath } from "src/utils/safeInAppPath";
+
+// The one definition of the deployment-info entry: every observer of the key
+// (this hook, useSdkUrls) caches the same response and reads it the same way.
+export const deploymentInfoQueryOptions = () => ({
+  queryKey: ["deployment-info"],
+  queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
+  select: (res) => res.data?.result,
+  staleTime: Infinity,
+  retry: 1,
+});
 
 export function useDeploymentMode() {
-  const { data, isLoading, isSuccess } = useQuery({
-    queryKey: ["deployment-info"],
-    queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
-    select: (res) => res.data?.result,
-    staleTime: Infinity,
-    retry: 1,
-  });
+  const { data, isLoading, isSuccess } = useQuery(deploymentInfoQueryOptions());
 
   const mode = data?.mode || "oss";
 
@@ -37,7 +42,7 @@ export function useDeploymentMode() {
 export function usePostLoginPath() {
   const { isOSS } = useDeploymentMode();
 
-  const returnTo = localStorage.getItem("redirectUrl");
+  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
   if (returnTo) return returnTo;
   return isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 }

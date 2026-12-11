@@ -41,6 +41,7 @@ PRODUCTION_ENV = {
     "MINIO_ROOT_PASSWORD": "startup-contract-minio-password",
     "PROPERTY_CATALOG_API_PASSWORD": "startup-contract-catalog-reader",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD": "startup-contract-catalog-writer",
+    "BASE_URL": "https://api.example.com",
     "FRONTEND_URL": "https://app.example.com",
     "VITE_HOST_API": "https://api.example.com",
 }

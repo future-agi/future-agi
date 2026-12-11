@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from accounts.authentication import decrypt_message
 from accounts.models import User
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import PASSWORD_RESET_PURPOSE, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -251,6 +251,42 @@ class TestLogoutInvalidatesTokens:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestRefreshKeepsSessionKind:
+    """A refresh issues an access token of the same kind as the session."""
+
+    def test_refreshed_support_session_is_still_one(self, api_client, user):
+        """The access token a support session's refresh issues is still turned
+        away where the user's own sign-in is needed; a refresh of the user's
+        own session issues an ordinary access token."""
+        from accounts.models.auth_token import SOS_ORIGIN
+        from accounts.services.sos_service import start_sos_session
+
+        own_tokens = _login(api_client, user.email).json()
+        sos_tokens = start_sos_session(user, source="test")
+
+        own_resp = _refresh(api_client, own_tokens["refresh"])
+        sos_resp = _refresh(api_client, sos_tokens["refresh"])
+        assert own_resp.status_code == status.HTTP_200_OK
+        assert sos_resp.status_code == status.HTTP_200_OK
+        sos_access = sos_resp.json()["access"]
+
+        own_row = AuthToken.objects.get(id=_token_id(own_resp.json()["access"]))
+        sos_row = AuthToken.objects.get(id=_token_id(sos_access))
+        assert own_row.auth_origin is None
+        assert sos_row.auth_origin == SOS_ORIGIN
+
+        refused = api_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "refreshed-support-session"},
+            format="json",
+            **_auth_header(sos_access),
+        )
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestPasswordResetRetiresSessions:
     """A completed password reset ends every session the account had."""
 
@@ -276,7 +312,11 @@ class TestPasswordResetRetiresSessions:
             last_used_at=timezone.now(),
         )
         reset_token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(reset_row.id)}
+            {
+                "user_id": str(user.id),
+                "id": str(reset_row.id),
+                "purpose": PASSWORD_RESET_PURPOSE,
+            }
         )
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         new_password = "BrandNewPass123!"
@@ -467,56 +507,33 @@ class TestWorkspaceMembershipRemoval:
         ):
             cache.delete(f"access_token_{token.id}")
 
-        # The DB error below escapes DRF, and Django's test client re-raises
-        # rather than returning the response by default. Ask for the response so
-        # the status code can be asserted instead of the exception propagating.
-        api_client.raise_request_exception = False
-
-        # Attempt to access the workspace - should be denied
+        # Asking for the removed workspace by id is refused: the member can no
+        # longer open it.
         resp = api_client.get(
             "/accounts/user-info/",
             **_auth_header(access),
             HTTP_X_WORKSPACE_ID=str(workspace.id),
             HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
         )
-        # The security property under test is that the removed member does NOT
-        # get workspace access. Any of these satisfies it: 200 (the workspace
-        # context changed to one they still hold), 403 (denied), 401 (token
-        # invalidated), or 500.
-        #
-        # 500 is included deliberately, and it is worth knowing why. Deactivating
-        # a WorkspaceMembership leaves the row in place, but
-        # _get_or_create_default_workspace checks `.filter(..., is_active=True)`
-        # and inserts when that is empty -- while the unique constraint is on
-        # (workspace_id, user_id) and ignores is_active. The IntegrityError is
-        # swallowed inside an atomic block, poisoning the transaction, so the
-        # next query raises TransactionManagementError. That function is
-        # byte-identical on origin/dev: the bug predates this branch.
-        #
-        # What this branch changed is only the symptom. Authentication used to
-        # convert every non-PermissionDenied error to 401; it now re-raises
-        # DatabaseError, and TransactionManagementError subclasses
-        # ProgrammingError subclasses DatabaseError -- so it escapes DRF and
-        # Django's own handler returns 500. That is the specified contract:
-        # scripts/qa/test_authentication_database.py::
-        # test_nonavailability_database_errors_remain_unhandled_server_errors
-        # asserts these stay unhandled, since only OperationalError and
-        # InterfaceError map to a 503.
-        #
-        # TODO: fix the pre-existing is_active existence check so that removing a
-        # workspace membership -- an ordinary admin action -- stops surfacing as
-        # a server error. Tracked separately; it is not this branch's regression.
-        assert resp.status_code in [
-            status.HTTP_200_OK,
-            status.HTTP_401_UNAUTHORIZED,
-            status.HTTP_403_FORBIDDEN,
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ]
-        # Whatever the status, the response must never hand back a usable
-        # workspace context for the workspace they were removed from.
-        if resp.status_code == status.HTTP_200_OK:
-            body = resp.json()
-            assert str(body.get("default_workspace_id") or "") != str(workspace.id)
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.content
+
+        # Without a selection, the member has no seat left in the organization,
+        # so authentication resolves no workspace (only an organization Admin
+        # or Owner gets the default one bootstrapped).
+        resp = api_client.get(
+            "/accounts/user-info/",
+            **_auth_header(access),
+            HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+        )
+
+        # user-info still answers, and names no workspace at all: neither the
+        # one they were removed from nor the organization's default one.
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        body = resp.json()
+        assert body["default_workspace_id"] is None
+        assert body["default_workspace_name"] is None
+        assert body["default_workspace_role"] is None
+        assert body["ws_level"] is None
 
 
 @pytest.mark.integration
@@ -775,6 +792,75 @@ class TestLoginAfterPasswordReset:
         resp = _login(api_client, user.email, new_password)
         assert resp.status_code == status.HTTP_200_OK
         assert "access" in resp.json()
+
+    @pytest.mark.parametrize("two_factor", [False, True], ids=["tokens", "challenge"])
+    def test_password_changed_after_the_check_issues_nothing(
+        self, api_client, user, two_factor
+    ):
+        """A password change that commits between the password check and
+        issuance leaves that sign-in with no tokens and no challenge."""
+        from django.contrib.auth.hashers import check_password, make_password
+
+        from accounts.models.totp_device import UserTOTPDevice
+
+        if two_factor:
+            UserTOTPDevice.objects.create(
+                user=user, secret_encrypted="synthetic-secret", confirmed=True
+            )
+        new_password = "ReplacementPass123!"
+        new_hash = make_password(new_password)
+        tokens_before = AuthToken.objects.filter(user=user).count()
+
+        def change_password_after_check(submitted, encoded):
+            # A reset that commits right after the check has passed.
+            verified = check_password(submitted, encoded)
+            User.objects.filter(pk=user.pk).update(password=new_hash)
+            return verified
+
+        with patch(
+            "accounts.views.user.check_password",
+            side_effect=change_password_after_check,
+        ):
+            refused = _login(api_client, user.email)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        body = refused.json()
+        assert body["result"]["error_code"] == "LOGIN_INVALID_CREDENTIALS"
+        issued = {"access", "refresh", "challenge_token"}
+        assert not issued & (set(body) | set(body["result"]))
+        assert AuthToken.objects.filter(user=user).count() == tokens_before
+
+        retry = _login(api_client, user.email, new_password)
+        assert retry.status_code == status.HTTP_200_OK
+        if two_factor:
+            assert retry.json()["requires_two_factor"] is True
+        else:
+            assert retry.json()["access"] and retry.json()["refresh"]
+
+    def test_password_is_read_again_under_the_account_lock(self, api_client, user):
+        """Before any token row is written, the account row is locked the way
+        a password reset locks it."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as queries:
+            resp = _login(api_client, user.email)
+
+        assert resp.status_code == status.HTTP_200_OK
+        sql = [query["sql"] for query in queries.captured_queries]
+        account_rows = f'FROM "{User._meta.db_table}"'
+        token_insert = f'INSERT INTO "{AuthToken._meta.db_table}"'
+        account_locks = [
+            i
+            for i, text in enumerate(sql)
+            if account_rows in text and "FOR NO KEY UPDATE" in text
+        ]
+        token_writes = [
+            i for i, text in enumerate(sql) if text.startswith(token_insert)
+        ]
+        assert account_locks, sql
+        assert token_writes, sql
+        assert account_locks[0] < token_writes[0], sql
 
 
 @pytest.mark.integration

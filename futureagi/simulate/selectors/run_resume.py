@@ -9,7 +9,7 @@ from django.db.models import OuterRef, QuerySet, Subquery
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 
 from simulate.constants.hosted_harness import USER_CANCELED
-from simulate.constants.run_unfinished import UnfinishedReason
+from simulate.constants.run_unfinished import RUN_STATUS_REASONS, UnfinishedReason
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -40,6 +40,13 @@ SETTLED_RUN_STATUSES = (
     TestExecution.ExecutionStatus.FAILED,
     TestExecution.ExecutionStatus.CANCELLED,
 )
+NON_COMPLETED_SETTLED_STATUSES = (
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
+_RUN_STATUS_REASON_SET = frozenset(RUN_STATUS_REASONS)
+_RUN_STATUS_REASON_VALUES = {reason.value: reason for reason in RUN_STATUS_REASONS}
+_METADATA_STATUS_REASON = "status_reason"
 # Where a Run's resumes are recorded, on the run itself: the job's payload goes to the sandbox.
 RESUMES = "resumes"
 
@@ -119,6 +126,7 @@ def _run_jobs(execution_ids: list[Any]) -> QuerySet[HostedHarnessJob]:
         test_execution_id__in=execution_ids,
         environment__isnull=False,
         fix_run__isnull=True,
+        evidence_reproducing__isnull=True,
     ).order_by("pk")
 
 
@@ -162,18 +170,32 @@ def _job_unfinished_reason(job: dict[str, Any]) -> UnfinishedReason:
     failure_code = _str_or_none(job.get("failure_code"))
     failure_domain = _str_or_none(job.get("failure_domain"))
     usage_limit_allowed = _str_or_none(job.get("usage_limit_allowed"))
+    usage_error_code = _str_or_none(job.get("usage_limit_error_code")) or None
     state = job.get("state")
 
     if cancel_reason == USER_CANCELED or attempt_reason == USER_CANCELED:
         return UnfinishedReason.STOPPED
     if cancel_reason == _TTL_EXCEEDED or attempt_reason == _TTL_EXCEEDED:
         return UnfinishedReason.TIMED_OUT
+    usage_refused = usage_limit_allowed == "false" or usage_error_code is not None
+    usage_kind = (
+        _classify_usage_limit(
+            {
+                "allowed": False if usage_limit_allowed == "false" else None,
+                "error_code": usage_error_code,
+            }
+        )
+        if usage_refused
+        else None
+    )
     if (
         job.get("limit_reached_at") is not None
-        or usage_limit_allowed == "false"
+        or usage_kind is not None
         or failure_code in _JOB_USAGE_FAILURE_CODES
     ):
         return UnfinishedReason.USAGE_LIMIT
+    if usage_refused or failure_code == "usage_check_failed":
+        return UnfinishedReason.PLATFORM_ERROR
     if (
         failure_domain in PLATFORM_FAILURE_DOMAINS
         or attempt_reason == _TERMINAL_EVENT_LOST
@@ -186,22 +208,9 @@ def _job_unfinished_reason(job: dict[str, Any]) -> UnfinishedReason:
     return UnfinishedReason.OTHER
 
 
-def unfinished_summaries(
-    executions: Iterable[TestExecution],
-) -> dict[Any, UnfinishedSummary | None]:
-    """Unfinished calls of each settled hosted run, grouped by reason, in at most two queries."""
-    execution_list = list(executions)
-    summaries: dict[Any, UnfinishedSummary | None] = {
-        execution.id: None for execution in execution_list
-    }
-    settled_ids = [
-        execution.id
-        for execution in execution_list
-        if execution.status in SETTLED_RUN_STATUSES
-    ]
-    if not settled_ids:
-        return summaries
-
+def _settled_job_rows(
+    execution_ids: list[Any], *, run_jobs_only: bool = True
+) -> list[dict[str, Any]]:
     attempt_reason_subquery = HostedHarnessAttempt.no_workspace_objects.filter(
         job=OuterRef("pk"),
         attempt_number=OuterRef("current_attempt_number"),
@@ -209,9 +218,20 @@ def unfinished_summaries(
     usage_limit_transform = KeyTransform(
         "usage_limit", KeyTransform("metadata", "payload")
     )
-    job_rows = list(
-        _run_jobs(settled_ids)
-        .filter(state__in=TERMINAL_JOB_STATES)
+    base_qs = (
+        _run_jobs(execution_ids)
+        if run_jobs_only
+        else HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id__in=execution_ids
+        ).order_by("pk")
+    )
+    extra_fields = (
+        ()
+        if run_jobs_only
+        else ("environment_id", "fix_run_id", "evidence_reproducing")
+    )
+    return list(
+        base_qs.filter(state__in=TERMINAL_JOB_STATES)
         .annotate(
             failure_domain=KeyTextTransform("domain", "failure"),
             failure_code=KeyTextTransform("code", "failure"),
@@ -232,9 +252,27 @@ def unfinished_summaries(
             "usage_limit_allowed",
             "usage_limit_error_code",
             "attempt_reason",
+            *extra_fields,
         )
         .order_by()
     )
+
+
+def _is_resumable_scope_row(row: dict[str, Any]) -> bool:
+    return (
+        row.get("environment_id") is not None
+        and row.get("fix_run_id") is None
+        and row.get("evidence_reproducing") is None
+    )
+
+
+def _unfinished_from_job_rows(
+    execution_list: list[TestExecution],
+    job_rows: list[dict[str, Any]],
+) -> dict[Any, UnfinishedSummary | None]:
+    summaries: dict[Any, UnfinishedSummary | None] = {
+        execution.id: None for execution in execution_list
+    }
     if not job_rows:
         return summaries
 
@@ -298,6 +336,100 @@ def unfinished_summaries(
             ),
         )
     return summaries
+
+
+def _fallback_status_reason(execution: TestExecution) -> UnfinishedReason | None:
+    metadata = execution.execution_metadata
+    if isinstance(metadata, dict):
+        recorded = _RUN_STATUS_REASON_VALUES.get(metadata.get(_METADATA_STATUS_REASON))  # type: ignore[arg-type]
+        if recorded is not None:
+            return recorded
+    if native_stopped_by_usage_limit(execution) is not None:
+        return UnfinishedReason.USAGE_LIMIT
+    if native_has_usage_refusal(execution):
+        return UnfinishedReason.PLATFORM_ERROR
+    return None
+
+
+def _status_reasons_from_job_rows(
+    execution_list: list[TestExecution],
+    job_rows: Iterable[dict[str, Any]],
+) -> dict[Any, UnfinishedReason | None]:
+    reasons: dict[Any, UnfinishedReason | None] = {
+        execution.id: None for execution in execution_list
+    }
+    jobs_by_execution = {row["test_execution_id"]: row for row in job_rows}
+    for execution in execution_list:
+        if execution.status not in NON_COMPLETED_SETTLED_STATUSES:
+            continue
+        job_row = jobs_by_execution.get(execution.id)
+        if job_row is not None:
+            reason = _job_unfinished_reason(job_row)
+            reasons[execution.id] = reason if reason in _RUN_STATUS_REASON_SET else None
+        else:
+            reasons[execution.id] = _fallback_status_reason(execution)
+    return reasons
+
+
+def unfinished_summaries(
+    executions: Iterable[TestExecution],
+) -> dict[Any, UnfinishedSummary | None]:
+    """Unfinished calls of each settled hosted run, grouped by reason, in at most two queries."""
+    execution_list = list(executions)
+    settled_ids = [
+        execution.id
+        for execution in execution_list
+        if execution.status in SETTLED_RUN_STATUSES
+    ]
+    if not settled_ids:
+        return {execution.id: None for execution in execution_list}
+    job_rows = _settled_job_rows(settled_ids, run_jobs_only=True)
+    return _unfinished_from_job_rows(execution_list, job_rows)
+
+
+def status_reasons(
+    executions: Iterable[TestExecution],
+) -> dict[Any, UnfinishedReason | None]:
+    """Run-level reason a failed or cancelled run ended, in at most one query."""
+    execution_list = list(executions)
+    ended_ids = [
+        execution.id
+        for execution in execution_list
+        if execution.status in NON_COMPLETED_SETTLED_STATUSES
+    ]
+    if not ended_ids:
+        return {execution.id: None for execution in execution_list}
+    job_rows = _settled_job_rows(ended_ids, run_jobs_only=False)
+    return _status_reasons_from_job_rows(execution_list, job_rows)
+
+
+def unfinished_and_status_reasons(
+    executions: Iterable[TestExecution],
+) -> tuple[
+    dict[Any, UnfinishedSummary | None],
+    dict[Any, UnfinishedReason | None],
+]:
+    """Both ``unfinished_summaries`` and ``status_reasons`` over one shared job query."""
+    execution_list = list(executions)
+    settled_ids = [
+        execution.id
+        for execution in execution_list
+        if execution.status in SETTLED_RUN_STATUSES
+    ]
+    if not settled_ids:
+        empty_unfinished: dict[Any, UnfinishedSummary | None] = {
+            execution.id: None for execution in execution_list
+        }
+        empty_reasons: dict[Any, UnfinishedReason | None] = {
+            execution.id: None for execution in execution_list
+        }
+        return empty_unfinished, empty_reasons
+    all_job_rows = _settled_job_rows(settled_ids, run_jobs_only=False)
+    resumable_scope_rows = [row for row in all_job_rows if _is_resumable_scope_row(row)]
+    return (
+        _unfinished_from_job_rows(execution_list, resumable_scope_rows),
+        _status_reasons_from_job_rows(execution_list, all_job_rows),
+    )
 
 
 def resumable_job(test_execution: TestExecution) -> HostedHarnessJob | None:

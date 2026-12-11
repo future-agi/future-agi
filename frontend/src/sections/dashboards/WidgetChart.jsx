@@ -202,7 +202,6 @@ export default function WidgetChart({
   const [acknowledgedRequest, setAcknowledgedRequest] = useState(() =>
     queryMutation.data ? { signature: querySignature, refreshRequestId } : null,
   );
-  const previousSignatureRef = useRef(null);
   const previousRefreshRequestRef = useRef(refreshRequestId);
   const onQuerySettledRef = useRef(onQuerySettled);
   onQuerySettledRef.current = onQuerySettled;
@@ -210,10 +209,10 @@ export default function WidgetChart({
   useEffect(() => {
     if (!queryConfig?.metrics?.length) return undefined;
 
-    const signatureChanged = previousSignatureRef.current !== querySignature;
+    // Refresh can also move the dashboard window, so a new request id counts
+    // as a manual refresh even when the query signature changed with it.
     const isManualRefresh =
-      !signatureChanged && refreshRequestId > previousRefreshRequestRef.current;
-    previousSignatureRef.current = querySignature;
+      refreshRequestId > previousRefreshRequestRef.current;
     previousRefreshRequestRef.current = refreshRequestId;
     let active = true;
     let pollTimer = null;
@@ -487,8 +486,9 @@ export default function WidgetChart({
     return series.filter((_, i) => visibleSeries.has(i));
   }, [series, visibleSeries]);
 
-  // chartSeries[i] came from series[chartSeriesIndices[i]]. series_axis is keyed
-  // by that original index, so the dual-axis branch must map through this.
+  // chartSeries[i] came from series[chartSeriesIndices[i]]. A saved side is read
+  // by stable series key (getSeriesAxisKey); a series_axis map with only numeric
+  // keys, as older widgets carry, is read by this unfiltered index instead.
   const chartSeriesIndices = useMemo(
     () => getVisibleIndices(series, visibleSeries),
     [series, visibleSeries],

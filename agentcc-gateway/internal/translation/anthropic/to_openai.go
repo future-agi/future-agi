@@ -72,6 +72,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 					Name:        name,
 					Description: at.Description,
 					Parameters:  at.InputSchema,
+					Strict:      at.Strict,
 				},
 			})
 		}
@@ -560,8 +561,9 @@ func translateAnthropicToolChoice(
 		}
 		return wrapped, drops, nil
 	default:
-		// Unknown type — best-effort drop rather than crash.
-		drops = append(drops, "unknown_tool_choice_type:"+obj.Type)
-		return nil, drops, nil
+		if string(raw) == "null" {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("unsupported tool_choice type")
 	}
 }

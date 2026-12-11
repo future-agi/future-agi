@@ -19,7 +19,9 @@ import { enqueueSnackbar } from "notistack";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import {
+  CHECK_ACTIONS,
   GUARDRAIL_CHECKS,
+  MASK_ACTION_WARNING,
   canonicalCheckName,
   hasBuiltinConfigEditor,
   hasDuplicateCheckIdentity,
@@ -42,6 +44,13 @@ const initial = {
   checks: [],
   is_active: true,
 };
+// The gateway writes PII remediation back only to a request it forwards
+// itself under an Enforce policy: Monitor checks a private copy, and a
+// pass-through route forwards the client's own request.
+const REMEDIATION_MONITOR_NOTE =
+  "Monitor mode only logs, so content is not redacted.";
+const REMEDIATION_ENFORCE_NOTE =
+  "Content is not redacted on pass-through routes, which forward the request unchanged.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -77,6 +86,10 @@ const thresholdForEditor = (check) =>
     ...check,
     confidence_threshold: check.threshold ?? check.confidence_threshold,
   };
+
+// The policy API accepts a check with no action, or with Block, Warn or Log.
+const hasUnsupportedAction = (check) =>
+  check?.action !== undefined && !CHECK_ACTIONS.includes(check.action);
 
 export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
   const [form, setForm] = useState(initial);
@@ -183,6 +196,25 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         });
         return;
       }
+    }
+    // The policy API refuses any action other than Block, Warn or Log on every
+    // check, a check turned off and an inactive policy included. The gateway
+    // runs Mask as Log.
+    const unsupported = form.checks.find(hasUnsupportedAction);
+    if (unsupported) {
+      const name = canonicalCheckName(unsupported.name);
+      const label = GUARDRAIL_CHECKS.find((item) => item.name === name)?.label;
+      const rows = form.checks.filter(
+        (check) => canonicalCheckName(check.name) === name,
+      );
+      // This dialog changes the action of a listed check stored once; any
+      // other check is changed through the policy API.
+      const message =
+        label && rows.length === 1
+          ? `${label}: choose Block, Warn or Log as its action to save this policy.`
+          : `${label ?? unsupported.name}: set its action to Block, Warn or Log using the policy API to save this policy.`;
+      setErrors({ checks: message });
+      return;
     }
     const payload = {
       name: form.name.trim(),
@@ -353,6 +385,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                     hasBuiltinConfigEditor(item.name)
                       ? check && check.enabled !== false
                       : check?.enabled;
+                  // A check turned off still shows an action that Save
+                  // refuses, so it can be changed here.
+                  const showAction = enabled || hasUnsupportedAction(check);
                   return (
                     <Stack
                       key={item.name}
@@ -376,26 +411,36 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           <Typography variant="s1">{item.label}</Typography>
                         }
                       />
+                      {showAction && (
+                        <TextField
+                          label={`${item.label} action`}
+                          select
+                          size="small"
+                          value={check.action}
+                          onChange={(event) =>
+                            setCheck(item.name, {
+                              action: event.target.value,
+                            })
+                          }
+                          sx={{ minWidth: 110 }}
+                        >
+                          {/* A saved Mask is shown, never offered. */}
+                          {(check.action === "mask"
+                            ? [...CHECK_ACTIONS, "mask"]
+                            : CHECK_ACTIONS
+                          ).map((action) => (
+                            <MenuItem
+                              key={action}
+                              value={action}
+                              disabled={action === "mask"}
+                            >
+                              {action[0].toUpperCase() + action.slice(1)}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      )}
                       {enabled && (
                         <>
-                          <TextField
-                            label={`${item.label} action`}
-                            select
-                            size="small"
-                            value={check.action}
-                            onChange={(event) =>
-                              setCheck(item.name, {
-                                action: event.target.value,
-                              })
-                            }
-                            sx={{ minWidth: 110 }}
-                          >
-                            {["block", "warn", "log"].map((action) => (
-                              <MenuItem key={action} value={action}>
-                                {action[0].toUpperCase() + action.slice(1)}
-                              </MenuItem>
-                            ))}
-                          </TextField>
                           {item.name === "pii-detection" && (
                             <TextField
                               label="Remediation"
@@ -445,6 +490,27 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           )}
                         </>
                       )}
+                      {check?.action === "mask" && (
+                        <Typography
+                          variant="s3"
+                          color="status.warning.fg"
+                          data-testid={`policy-mask-warning-${item.name}`}
+                        >
+                          {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
+                        </Typography>
+                      )}
+                      {enabled && item.name === "pii-detection" && (
+                        <Typography
+                          variant="s3"
+                          color="text.secondary"
+                          data-testid="pii-remediation-mode-note"
+                          sx={{ flexBasis: "100%" }}
+                        >
+                          {form.mode === "monitor"
+                            ? REMEDIATION_MONITOR_NOTE
+                            : REMEDIATION_ENFORCE_NOTE}
+                        </Typography>
+                      )}
                     </Stack>
                   );
                 })}
@@ -467,11 +533,10 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
           selectedPolicyEditor
           selectedPolicyActive={form.is_active}
           onSave={(_, { confidence_threshold: threshold, ...data }) =>
+            // The dialog refuses an unsupported action in policy mode, so the
+            // action applied here is one the operator chose.
             setCheck(editingCheck.name, {
               ...data,
-              action: ["block", "warn", "log"].includes(data.action)
-                ? data.action
-                : "log",
               // Policies store one spelling, `threshold`, which the gateway
               // payload reads first.
               threshold,

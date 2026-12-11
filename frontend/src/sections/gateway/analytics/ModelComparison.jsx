@@ -18,6 +18,7 @@ import {
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
+import { providerDisplayName } from "../providers/providerDisplayName";
 
 // ---------------------------------------------------------------------------
 // Column definitions
@@ -36,7 +37,8 @@ const COLUMNS = [
     label: "Provider",
     align: "left",
     sortable: true,
-    format: (v) => v || "--",
+    // Named as on the provider pages; sorting keeps the raw ID.
+    format: (v) => (v ? providerDisplayName({ name: v }) : "--"),
   },
   {
     id: "request_count",

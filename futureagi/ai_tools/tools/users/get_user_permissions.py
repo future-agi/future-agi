@@ -37,13 +37,16 @@ class GetUserPermissionsTool(BaseTool):
 
         from accounts.models.user import User
         from accounts.models.workspace import Workspace
+        from ai_tools.tools.users._membership import org_member_user_ids
 
         org = context.organization
 
-        # Determine target user
+        # Determine target user: a current member of the organization, as
+        # User.get_membership_level
         if params.user_id:
+            members = User.objects.filter(id__in=org_member_user_ids(org))
             try:
-                target_user = User.objects.get(id=params.user_id, organization=org)
+                target_user = members.get(id=params.user_id)
             except User.DoesNotExist:
                 return ToolResult.not_found("User", str(params.user_id))
         else:

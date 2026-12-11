@@ -6,6 +6,22 @@ import (
 	"fmt"
 )
 
+// ToolChoiceBool decodes a native tool-choice flag. An omitted flag defaults
+// to false, but an explicit null (which encoding/json accepts for bool) is invalid.
+type ToolChoiceBool bool
+
+func (b *ToolChoiceBool) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case "true":
+		*b = true
+	case "false":
+		*b = false
+	default:
+		return fmt.Errorf("tool_choice flag must be a boolean")
+	}
+	return nil
+}
+
 // AllowedToolsChoice is OpenAI's restricted tool-choice form.
 type AllowedToolsChoice struct {
 	Mode  string

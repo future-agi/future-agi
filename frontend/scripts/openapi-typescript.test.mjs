@@ -123,8 +123,9 @@ test("nullability is scoped to named fields of the selected object", () => {
 
 test("a nullable field's null union keeps its readOnly and writeOnly", () => {
   const person = { $ref: "#/components/schemas/HarnessVersionPerson" };
+  const ready = { $ref: "#/components/schemas/HarnessReadyRelease" };
   const nullType = { type: "null" };
-  // HarnessLockedVersion names locked_by and unlocked_by as nullable refs.
+  // HarnessLockedVersion names locked_by, unlocked_by and ready_release as nullable refs.
   const schema = {
     type: "object",
     "x-nullable": true,
@@ -152,6 +153,7 @@ test("a nullable field's null union keeps its readOnly and writeOnly", () => {
       },
       locked_by: { ...person, readOnly: true },
       unlocked_by: person,
+      ready_release: ready,
     },
   };
   const before = structuredClone(schema);
@@ -190,6 +192,7 @@ test("a nullable field's null union keeps its readOnly and writeOnly", () => {
       },
       locked_by: { readOnly: true, anyOf: [person, nullType] },
       unlocked_by: { anyOf: [person, nullType] },
+      ready_release: { anyOf: [ready, nullType] },
     },
   });
   for (const field of ["environment_label", "unlocked_by"]) {
@@ -205,5 +208,160 @@ test("a nullable field's null union keeps its readOnly and writeOnly", () => {
       created_by: { type: "string", readOnly: true, "x-nullable": true },
     },
   };
-  assert.equal(withNullableFields("PromptFolder", unlisted), unlisted);
+  assert.equal(withNullableFields("UnlistedDefinition", unlisted), unlisted);
+});
+
+// Shaped like the published PromptFolder definition after the OpenAPI 3 upgrade.
+function promptFolderSchema() {
+  return {
+    required: ["name"],
+    type: "object",
+    properties: {
+      id: { title: "Id", type: "string", format: "uuid", readOnly: true },
+      name: { title: "Name", type: "string", maxLength: 255, minLength: 1 },
+      organization: {
+        title: "Organization",
+        type: "string",
+        format: "uuid",
+        readOnly: true,
+        "x-nullable": true,
+      },
+      workspace: {
+        title: "Workspace",
+        type: "string",
+        format: "uuid",
+        readOnly: true,
+        "x-nullable": true,
+      },
+      created_at: {
+        title: "Created at",
+        type: "string",
+        format: "date-time",
+        readOnly: true,
+      },
+      updated_at: {
+        title: "Updated at",
+        type: "string",
+        format: "date-time",
+        readOnly: true,
+      },
+      is_sample: { title: "Is sample", type: "boolean", readOnly: true },
+      parent_folder: {
+        title: "Parent folder",
+        type: "string",
+        format: "uuid",
+        "x-nullable": true,
+      },
+      created_by: {
+        title: "Created by",
+        description: "Return the name of the user who created this folder.",
+        type: "string",
+        readOnly: true,
+        minLength: 1,
+        "x-nullable": true,
+      },
+    },
+  };
+}
+
+test("a global sample prompt folder's owner fields accept null", () => {
+  const nullType = { type: "null" };
+  const schema = promptFolderSchema();
+  const before = structuredClone(schema);
+  const result = withNullableFields("PromptFolder", schema);
+  assert.deepEqual(result, {
+    required: ["name"],
+    type: "object",
+    properties: {
+      id: { title: "Id", type: "string", format: "uuid", readOnly: true },
+      name: { title: "Name", type: "string", maxLength: 255, minLength: 1 },
+      organization: {
+        readOnly: true,
+        anyOf: [
+          { title: "Organization", type: "string", format: "uuid" },
+          nullType,
+        ],
+      },
+      workspace: {
+        readOnly: true,
+        anyOf: [
+          { title: "Workspace", type: "string", format: "uuid" },
+          nullType,
+        ],
+      },
+      created_at: {
+        title: "Created at",
+        type: "string",
+        format: "date-time",
+        readOnly: true,
+      },
+      updated_at: {
+        title: "Updated at",
+        type: "string",
+        format: "date-time",
+        readOnly: true,
+      },
+      is_sample: { title: "Is sample", type: "boolean", readOnly: true },
+      parent_folder: {
+        anyOf: [
+          { title: "Parent folder", type: "string", format: "uuid" },
+          nullType,
+        ],
+      },
+      created_by: {
+        readOnly: true,
+        anyOf: [
+          {
+            title: "Created by",
+            description: "Return the name of the user who created this folder.",
+            type: "string",
+            minLength: 1,
+          },
+          nullType,
+        ],
+      },
+    },
+  });
+  assert.deepEqual(schema, before);
+});
+
+// The create and update operations send the same PromptFolder definition as their
+// body, and Orval leaves out of a body the fields whose own schema is readOnly. The
+// bodies stay name and parent_folder if, after the null union, exactly the fields
+// that were read-only before still read readOnly at the top level. Orval's omission
+// itself shows only in the generated client.
+test("prompt folder owner fields keep readOnly after the null union", () => {
+  const schema = promptFolderSchema();
+  const result = withNullableFields("PromptFolder", schema);
+  const readOnlyFields = (properties) =>
+    Object.entries(properties)
+      .filter(([, property]) => property.readOnly === true)
+      .map(([key]) => key);
+  assert.deepEqual(readOnlyFields(result.properties), [
+    "id",
+    "organization",
+    "workspace",
+    "created_at",
+    "updated_at",
+    "is_sample",
+    "created_by",
+  ]);
+  assert.deepEqual(
+    readOnlyFields(result.properties),
+    readOnlyFields(schema.properties),
+  );
+  // Writable fields stay writable, and parent_folder may be sent as null.
+  for (const field of ["name", "parent_folder"]) {
+    assert.equal(Object.hasOwn(result.properties[field], "readOnly"), false);
+    assert.equal(Object.hasOwn(result.properties[field], "writeOnly"), false);
+  }
+  assert.ok(
+    result.properties.parent_folder.anyOf.some((one) => one.type === "null"),
+  );
+  // A scalar branch moves readOnly to the wrapper, where Orval reads it.
+  for (const field of ["organization", "workspace", "created_by"]) {
+    for (const branch of result.properties[field].anyOf) {
+      assert.equal(Object.hasOwn(branch, "readOnly"), false);
+    }
+  }
 });

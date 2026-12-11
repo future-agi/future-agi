@@ -12,6 +12,42 @@ import {
 const mockNavigate = vi.hoisted(() => vi.fn());
 const startScan = vi.hoisted(() => vi.fn());
 const scan = vi.hoisted(() => ({ data: null }));
+const defaultReleases = vi.hoisted(() => [
+  {
+    id: "rel-1",
+    digest: "sha256:" + "ab".repeat(32),
+    name: "retail",
+    system: true,
+    parent: null,
+    tools: [{ name: "get_order", description: "", mutates_state: false }],
+    policy: {
+      parameters: [],
+      agent_rules: [{ id: "verify_first", text: "Verify first." }],
+    },
+    suites: [
+      {
+        id: "suite-1",
+        digest: "sha256:" + "cd".repeat(32),
+        name: "retail_base",
+        scenario_count: 100,
+        origins: { base: 100, specialized: 0, custom: 0 },
+        policy_profile: {},
+      },
+    ],
+    catalogue: {
+      title: "Retail",
+      summary: "An online clothing store.",
+      channel: "chat",
+      records: { orders: 38 },
+      apps: [],
+      example_requests: ["Where is my order?"],
+    },
+  },
+]);
+const releasesState = vi.hoisted(() => ({
+  data: null,
+  isLoading: false,
+}));
 vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
   ...(await importOriginal()),
   useStartScan: () => ({ mutate: startScan }),
@@ -74,41 +110,11 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   }),
 }));
 
-vi.mock("src/api/harness/releases", () => ({
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
   useHarnessReleases: () => ({
-    data: [
-      {
-        id: "rel-1",
-        digest: "sha256:" + "ab".repeat(32),
-        name: "retail",
-        system: true,
-        parent: null,
-        tools: [{ name: "get_order", description: "", mutates_state: false }],
-        policy: {
-          parameters: [],
-          agent_rules: [{ id: "verify_first", text: "Verify first." }],
-        },
-        suites: [
-          {
-            id: "suite-1",
-            digest: "sha256:" + "cd".repeat(32),
-            name: "retail_base",
-            scenario_count: 100,
-            origins: { base: 100, specialized: 0, custom: 0 },
-            policy_profile: {},
-          },
-        ],
-        catalogue: {
-          title: "Retail",
-          summary: "An online clothing store.",
-          channel: "chat",
-          records: { orders: 38 },
-          apps: [],
-          example_requests: ["Where is my order?"],
-        },
-      },
-    ],
-    isLoading: false,
+    data: releasesState.data,
+    isLoading: releasesState.isLoading,
   }),
   createHarnessAdaptation: vi.fn(),
   useHarnessReleaseFit: () => ({}),
@@ -146,13 +152,58 @@ const render = (props = {}, readingEnabled = true) => {
   }
   onClose.enableReading = () =>
     client.setQueryData(availabilityKey, { reading_enabled: true });
+  onClose.resetReading = () => {
+    client.removeQueries({ queryKey: availabilityKey });
+    client.setQueryDefaults(availabilityKey, { enabled: false });
+  };
   const view = baseRender(
     <QueryClientProvider client={client}>
       <BuildEnvironmentDrawer open onClose={onClose} {...props} />
     </QueryClientProvider>,
   );
+  onClose.rerender = (nextProps = {}) =>
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDrawer open onClose={onClose} {...nextProps} />
+      </QueryClientProvider>,
+    );
   onClose.unmount = view.unmount;
   return onClose;
+};
+
+const observeFolderInputs = () => {
+  // Deduplicate by DOM node reference: portal attachment can report the same
+  // connected <input> across ancestor insertions, while a transient catalog
+  // input followed by the setup-layer input produces two distinct nodes.
+  const mounted = new Set();
+  const collect = (records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if (node.matches?.('input[type="file"][webkitdirectory]')) {
+          mounted.add(node);
+        }
+        for (const input of node.querySelectorAll?.(
+          'input[type="file"][webkitdirectory]',
+        ) || []) {
+          mounted.add(input);
+        }
+      }
+    }
+  };
+  const observer = new MutationObserver(collect);
+  observer.observe(document.body, { childList: true, subtree: true });
+  return {
+    get mounted() {
+      return [...mounted];
+    },
+    flush: () => collect(observer.takeRecords()),
+    reset: () => {
+      observer.takeRecords();
+      mounted.clear();
+    },
+    disconnect: () => observer.disconnect(),
+  };
 };
 
 const row = (name) => screen.getByRole("listitem", { name });
@@ -160,7 +211,10 @@ const connect = (name) =>
   fireEvent.click(screen.getByRole("button", { name: `Connect ${name}` }));
 
 beforeEach(() => {
+  delete window.__FUTURE_AGI_CONFIG__;
   scan.data = null;
+  releasesState.data = defaultReleases;
+  releasesState.isLoading = false;
   sessionStorage.clear();
   resetEnvironmentsStore();
   preflightHarnessJob.mockReset();
@@ -202,6 +256,107 @@ describe("agent reading availability", () => {
     expect(
       await screen.findByRole("button", { name: "Continue" }),
     ).toBeDisabled();
+  });
+
+  it("never mounts the catalog folder input while resuming an upload link", async () => {
+    const inputs = observeFolderInputs();
+    try {
+      const drawer = render({ way: "upload" }, null);
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
+      drawer.enableReading();
+      await screen.findByTestId("connect-upload-dropzone");
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(1);
+      expect(inputs.mounted[0].isConnected).toBe(true);
+      drawer.unmount();
+      inputs.reset();
+
+      const cached = render({ way: "upload" }, true);
+      await screen.findByTestId("connect-upload-dropzone");
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(1);
+      expect(inputs.mounted[0].isConnected).toBe(true);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Back to build environment" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen
+            .getByTestId("connect-upload-folder")
+            .parentElement.querySelector('input[type="file"][webkitdirectory]'),
+        ).not.toBeNull(),
+      );
+      cached.unmount();
+    } finally {
+      inputs.disconnect();
+    }
+  });
+
+  it("never mounts the catalog folder input while resuming a ready environment link", async () => {
+    const inputs = observeFolderInputs();
+    try {
+      releasesState.data = undefined;
+      releasesState.isLoading = true;
+      const drawer = render({ way: "world:rel-1:start" }, null);
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
+
+      releasesState.data = defaultReleases;
+      releasesState.isLoading = false;
+      drawer.enableReading();
+      expect(
+        await screen.findByRole("tab", { name: "Use with my agent" }),
+      ).toBeVisible();
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Back to build environment" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen
+            .getByTestId("connect-upload-folder")
+            .parentElement.querySelector('input[type="file"][webkitdirectory]'),
+        ).not.toBeNull(),
+      );
+      drawer.unmount();
+    } finally {
+      inputs.disconnect();
+    }
+  });
+
+  it("resets resume state on close so reopening an upload link stays covered", async () => {
+    const inputs = observeFolderInputs();
+    try {
+      const drawer = render({ way: "" }, true);
+      expect(
+        screen
+          .getByTestId("connect-upload-folder")
+          .parentElement.querySelector('input[type="file"][webkitdirectory]'),
+      ).not.toBeNull();
+
+      drawer.rerender({ open: false, way: null });
+      await waitFor(() =>
+        expect(screen.queryByTestId("connect-upload-folder")).toBeNull(),
+      );
+      drawer.resetReading();
+      inputs.reset();
+
+      drawer.rerender({ open: true, way: "upload" });
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
+      drawer.enableReading();
+      await screen.findByTestId("connect-upload-dropzone");
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(1);
+      expect(inputs.mounted[0].isConnected).toBe(true);
+      drawer.unmount();
+    } finally {
+      inputs.disconnect();
+    }
   });
 
   it("opens the persisted connection sidebar inside the ready world", async () => {
@@ -290,9 +445,10 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(row("Vapi")).toBeInTheDocument();
     expect(row("Retell AI")).toBeInTheDocument();
     expect(screen.queryByRole("listitem", { name: "ElevenLabs" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: /Other ways 2/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways 3/ }));
     expect(row("LiveKit project")).toBeInTheDocument();
     expect(row("Phone number")).toBeInTheDocument();
+    expect(row("Remote CUA endpoint")).toBeInTheDocument();
     expect(
       screen.queryByRole("listitem", { name: "Agent endpoint" }),
     ).toBeNull();
@@ -321,7 +477,7 @@ describe("BuildEnvironmentDrawer catalog", () => {
   it("lists the published ready environments, each with its two ways in", () => {
     render();
     const card = screen.getByRole("listitem", { name: "Retail" });
-    expect(card).toHaveTextContent("100 scenarios · 1 tools");
+    expect(card).toHaveTextContent("100 tasks · Not locked");
     expect(
       within(card).getByRole("button", { name: "Use with my agent" }),
     ).toBeEnabled();
@@ -340,11 +496,35 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(screen.queryByRole("listitem", { name: "Returns chat" })).toBeNull();
   });
 
-  it("hides Build from code", () => {
-    render();
+  it("always shows Build from code and gates From your container image behind CONTAINER_IMAGE_WORLDS_ENABLED", () => {
+    const first = render();
+    const fromCodeRow = row("Build from code");
+    expect(within(fromCodeRow).queryByText("UI only")).toBeNull();
     expect(
-      screen.queryByRole("listitem", { name: "Build from code" }),
+      within(fromCodeRow).getByRole("button", { name: "Open setup" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("listitem", { name: "From your container image" }),
     ).toBeNull();
+    first.unmount();
+
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_CONTAINER_IMAGE_WORLDS_ENABLED: "true",
+    };
+    render();
+    expect(row("Build from code")).toBeInTheDocument();
+    const imageRow = row("From your container image");
+    expect(within(imageRow).queryByText("UI only")).toBeNull();
+    expect(
+      within(imageRow).getByRole("button", { name: "Inspect an image" }),
+    ).toBeEnabled();
+  });
+
+  it("ignores container-image deep links while CONTAINER_IMAGE_WORLDS_ENABLED is off", () => {
+    const onWayChange = vi.fn();
+    render({ way: "container-image", onWayChange });
+    expect(screen.queryByText("World from your image")).toBeNull();
+    expect(onWayChange).toHaveBeenLastCalledWith("");
   });
 
   it("closes from its own close button", () => {
@@ -480,6 +660,94 @@ describe("BuildEnvironmentDrawer setup", () => {
       expect(chooseScannedAgent(way, ["support"], "support")).toBeEnabled();
     },
   );
+
+  it("allows a github build when two agents live in separate subfolders and sends source.subfolder", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 2, requirements: [], probe: [] },
+    });
+    const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
+      agents: [
+        {
+          name: "support",
+          entry: "agents/support/agent.py",
+          subfolder: "agents/support",
+          envNames: [],
+        },
+        {
+          name: "billing",
+          entry: "agents/billing/agent.py",
+          subfolder: "agents/billing",
+          envNames: [],
+        },
+      ],
+    });
+    expect(preflight).toBeEnabled();
+    fireEvent.click(preflight);
+    await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
+    expect(preflightHarnessJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({
+          kind: "github",
+          repository: "acme/agent",
+          subfolder: "agents/billing",
+        }),
+        metadata: expect.objectContaining({
+          agent_entry: "agents/billing/agent.py",
+        }),
+      }),
+    );
+  });
+
+  it("blocks a github build when two agents share the same subfolder", () => {
+    const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
+      agents: [
+        {
+          name: "support",
+          entry: "agents/shared/support.py",
+          subfolder: "agents/shared",
+          envNames: [],
+        },
+        {
+          name: "billing",
+          entry: "agents/shared/billing.py",
+          subfolder: "agents/shared",
+          envNames: [],
+        },
+      ],
+    });
+    expect(preflight).toBeDisabled();
+    expect(screen.getByText(/single agent/i)).toBeInTheDocument();
+  });
+
+  it.each(["upload", "github"])(
+    "goes back from a picked %s agent to the agents it found",
+    (way) => {
+      chooseScannedAgent(way, ["support", "billing"], "billing");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Back to the agents we found" }),
+      );
+      expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+      expect(screen.getByTestId("found-agent-billing")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Run preflight" }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps the agents a way found when it is picked again", () => {
+    chooseScannedAgent("github", ["support"], "support");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to the agents we found" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to build environment" }),
+    );
+    connect("GitHub");
+    expect(
+      JSON.parse(sessionStorage.getItem("environments.build.github.flow")),
+    ).toMatchObject({ scanId: "scan-1" });
+  });
 
   it.each([
     ["upload", "Connect the uploaded folder anyway"],

@@ -1,5 +1,20 @@
 # Overlay on docker-compose.distributed.yml (the distributed topology) for the futureagi-e2e stack.
 services:
+  postgres:
+    # Preserves docker-compose.distributed.yml's CDC/connection settings and
+    # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
+    # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
+    command: >
+      postgres
+      -c wal_level=logical
+      -c max_wal_senders=25
+      -c max_replication_slots=25
+      -c max_connections=300
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
+      -c checkpoint_timeout=1h
+      -c max_wal_size=2GB
   clickhouse:
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
@@ -29,7 +44,10 @@ services:
           "peerdb-temporal:7233",
         ]
   backend:
-    networks: [default, link-public]
+    # Here the executor is on link-public instead of the base file's executor
+    # network; !override keeps each caller's membership exact (managed-mock
+    # attests it), as on the workers below.
+    networks: !override [default, link-public]
     depends_on:
       mock-google:
         condition: service_healthy
@@ -37,6 +55,13 @@ services:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 2s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 2s
+      retries: 3
     restart: "no"
     # Replace the production outbox: the ONLY application mount permitted by
     # managed-mock is this public, read-only status directory (never the worker).
@@ -76,6 +101,7 @@ services:
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: "2026-10-01T00:00:00Z"
       # Environment versions and drafts, as production runs them. Evidence imports and
       # the suite's unsaved changes exist only with versioning on.
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Actors and test conditions, which the actor flows cover.
@@ -94,13 +120,29 @@ services:
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
+      # E2E throughput & latency tuning (production defaults stay unchanged).
+      # postgres-schema-bootstrap already migrated Postgres and depends_on gates
+      # postgres: service_healthy, so backend skips redundant wait_for_db (and
+      # collect_static skips when the image baked /etc/futureagi/static-collected).
+      FAST_STARTUP: "true"
+      GRANIAN_RELOAD: "false"
+      ENABLE_GRPC: "false"
+      GRANIAN_WORKERS: "2"
+      GRANIAN_THREADS: "2"
+      CH_POOL_SIZE: "16"
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   worker:
     # Async code evals use the same isolated executor as the playground.
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     # Keep the worker mount-free for the managed-mock attestation as well.
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
@@ -116,19 +158,22 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
       METRICS_ENABLED: "1"
+      # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
+      FALCON_AI_LLM_URL: http://agentcc-gateway:8080
+      FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
     depends_on:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
   # Keep explicit queue workers connected too when a profile selects them.
   # Their base YAML anchor is expanded before this overlay is merged.
   worker-default:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       METRICS_ENABLED: "1"
   worker-tasks-s:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -137,7 +182,7 @@ services:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
   worker-tasks-l:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -146,13 +191,13 @@ services:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
   worker-tasks-xl:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       METRICS_ENABLED: "1"
   worker-exact-aggregation:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
@@ -169,17 +214,17 @@ services:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
   worker-trace-ingestion:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   worker-agent-compass:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   worker-simulation-runner:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -187,10 +232,11 @@ services:
     extends:
       file: ./docker-compose.distributed.yml
       service: worker
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
@@ -222,7 +268,7 @@ services:
       - "127.0.0.1:28084:8080"
     restart: "no"
   worker-sql-workbench:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
@@ -269,13 +315,20 @@ services:
   fi-collector:
     # Collector and consumer must run the same checked-out transport protocol.
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+    environment:
+      FI_BATCH_MAX_AGE: "200ms"
   fi-property-catalog-consumer:
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+  agentcc-gateway:
+    environment:
+      AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
+      AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
   peerdb-init:
     environment:
       # Root compose never passes the flag to peerdb-init, so the setup script
       # attempts the retired tracer_observation_span mirror.
       CH25_DROP_LEGACY_CDC_CHAIN: "true"
+      PEERDB_IDLE_TIMEOUT_SECONDS: "2"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
@@ -309,6 +362,11 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   clickhouse-native-bootstrap:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
@@ -328,8 +386,11 @@ services:
 
   # Dedicated executor selection/fallback policy reuses the executor harness.
   # Its only networks are internal: no default route to real destinations.
+  # !override drops the base file's executor network instead of adding to it.
   code-executor:
-    networks: [link-public, link-private]
+    networks: !override
+      link-public: {}
+      link-private: {}
     extra_hosts:
       - "allowed.example:11.23.0.10"
       - "worker-allowed.example:11.23.0.11"
@@ -398,6 +459,13 @@ services:
       timeout: 3s
       retries: 30
     restart: "no"
+
+  frontend:
+    # Runtime UI feature flags written to /config.js by docker-entrypoint.sh so
+    # ordinary, Skills and Error Feed E2E legs share one frontend image.
+    environment:
+      VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
 
 networks:
   link-public:

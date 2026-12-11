@@ -266,6 +266,25 @@ This branch ships as a **read-path swap on top of an already-running
 write-path**. It is not a write-path change — fi-collector deployment
 is independent and doesn't gate this PR.
 
+### Before changing a hosted PeerDB CDC table
+
+The CDC definitions in `tracer/services/clickhouse/schema.py` bootstrap legacy
+OSS tables; do not use them to recreate hosted tables. A Keeper path identifies
+replicated storage. Changing the path in a `CREATE` statement does not migrate
+an existing table. The v2 table path prefix is separate from the CDC paths.
+
+- **US:** Read `system.tables.engine_full` on both replicas and resolve the
+  shard and replica macros. Both must use the reviewed Keeper path for that
+  table, have distinct replica names, and match the expected version and
+  delete arguments. For example, hosted `usage_apicalllog` uses
+  `/clickhouse/tables/{shard}/default/usage_apicalllog` with `_peerdb_version`
+  and `_peerdb_is_deleted`. Do not infer another table's path from this example.
+- **EU:** Check the table against its reviewed non-replicated engine and
+  arguments; no Keeper metadata is expected.
+
+If metadata is missing, a replica is unreachable, or a check differs from the
+reviewed expectation, stop before issuing DDL and report the affected table.
+
 ### Rolling-deploy compatibility
 
 - Old pods (pre-PR) read `tracer_observation_span` + `span_metrics_hourly`
