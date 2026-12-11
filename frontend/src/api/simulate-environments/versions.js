@@ -10,6 +10,7 @@ import { camelCase } from "lodash";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
@@ -311,10 +312,16 @@ export const answerNudge = async (envId, nudgeId, answer) =>
 export const stopNudge = async (envId, nudgeId) =>
   (await axios.post(stopNudgePath(envId, nudgeId), {})).data;
 
-export const getDrafts = async (envId) =>
+// A read that never answers would hold every later poll behind it, so it times out.
+export const getDrafts = async (envId, { signal } = {}) =>
   isDesignEnvId(envId)
     ? designDraftsOf(envId)
-    : (await axios.get(draftsPath(envId))).data;
+    : (
+        await axios.get(draftsPath(envId), {
+          signal,
+          timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+        })
+      ).data;
 
 // Each draft carries the default it started from and the revision the user
 // saw; a newer edit or default refuses the save (409).
@@ -1243,12 +1250,12 @@ export const toDrafts = (data = {}) => {
   };
 };
 
-// Not polled: the edits that change it (a chat turn, a Scenarios-tab edit, a
-// save or discard) ask for it again.
+// Polled only while a validation runs: the edits that change it (a chat turn, a
+// Scenarios-tab edit, a save or discard) ask for it again.
 export function useDrafts(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: draftsKey(envId),
-    queryFn: () => getDrafts(envId),
+    queryFn: ({ signal }) => getDrafts(envId, { signal }),
     select: toDrafts,
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
