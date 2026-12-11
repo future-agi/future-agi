@@ -99,7 +99,7 @@ def recipients(ep: Endpoint) -> list[str]:
 
 def _deliver(subject: str, template: str, context: dict, to: list[str]) -> None:
     """``email_helper`` on its own daemon thread, waited for at most ``SEND_TIMEOUT_S``; its error is raised here."""
-    global _stuck
+    global _stuck  # noqa: PLW0603
     from tfc.utils.email import email_helper
 
     if _stuck is not None and _stuck.is_alive():

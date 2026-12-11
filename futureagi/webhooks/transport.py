@@ -19,7 +19,7 @@ _lock = threading.Lock()
 
 
 def watchdog() -> Watchdog:
-    global _watchdog
+    global _watchdog  # noqa: PLW0603
     with _lock:
         if _watchdog is None:
             _watchdog = Watchdog(time.monotonic)

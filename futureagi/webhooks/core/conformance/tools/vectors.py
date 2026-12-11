@@ -75,15 +75,15 @@ def main(argv: list[str]) -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists() or path.read_bytes() != data:
                 path.write_bytes(data)
-                print("wrote", rel)
+                print("wrote", rel)  # noqa: T201
         elif not path.exists() or path.read_bytes() != data:
             stale.append(rel)
     if mode == "--write":
         return 0
     if stale:
-        print("STALE (run tools/vectors.py --write):", *stale, sep="\n  ")
+        print("STALE (run tools/vectors.py --write):", *stale, sep="\n  ")  # noqa: T201
         return 1
-    print(f"conformance {CONFORMANCE_VERSION}: {len(files)} files match")
+    print(f"conformance {CONFORMANCE_VERSION}: {len(files)} files match")  # noqa: T201
     return 0
 
 

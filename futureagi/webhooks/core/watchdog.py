@@ -81,5 +81,5 @@ class Watchdog:
             for cb in due:
                 try:
                     cb()
-                except Exception:  # noqa: BLE001 - a failed shutdown must not stop the watchdog
+                except Exception:  # noqa: BLE001, S110 - a failed shutdown must not stop the watchdog
                     pass

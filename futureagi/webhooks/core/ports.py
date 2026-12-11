@@ -61,7 +61,7 @@ class AbortHandle:
         for cb in callbacks:
             try:
                 cb()
-            except Exception:  # noqa: BLE001 - closing an already closed socket is fine
+            except Exception:  # noqa: BLE001, S110 - closing an already closed socket is fine
                 pass
 
 
