@@ -185,10 +185,20 @@ describe("Replay after the committed frame", () => {
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
-      block: [
-        "[data-sentry-block]",
-        '[data-replay-block-links] a[href]:not([href^="#"])',
+      maskAttributes: [
+        "title",
+        "placeholder",
+        "aria-label",
+        "href",
+        "src",
+        "action",
+        "formaction",
+        "cite",
+        "longdesc",
+        "poster",
+        "ping",
       ],
+      block: ["[data-sentry-block]"],
       beforeAddRecordingEvent: expect.any(Function),
     });
     const clean = historyFrame("/dashboard?keep=1");

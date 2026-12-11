@@ -37,6 +37,7 @@ import {
   scrubInsightsSpan,
 } from "./utils/insights-telemetry";
 import { applyReplayRouteRule } from "./utils/sentry-replay-routes";
+import { withoutViewerSrc } from "./utils/replay-link-events";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
@@ -132,13 +133,16 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
-  // Each hook runs the SAML projection first, then the Insights one.
+  // Each hook runs the SAML projection first, then the Insights one. Events,
+  // transactions and spans then lose the Office viewer's document address
+  // (withoutViewerSrc); breadcrumbs lose it inside the events that send them.
   beforeBreadcrumb: (breadcrumb, hint) =>
     scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
   // Standalone SDK span envelopes are sent without beforeSendTransaction.
-  beforeSendSpan: (span) => scrubInsightsSpan(scrubSamlSpan(span)),
+  beforeSendSpan: (span) =>
+    withoutViewerSrc(scrubInsightsSpan(scrubSamlSpan(span))),
   beforeSendTransaction: (event) =>
-    scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    withoutViewerSrc(scrubInsightsEvent(scrubSamlTelemetryEvent(event))),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
   // be null (e.g. "Cannot read properties of null (reading 'useContext')").
@@ -163,7 +167,7 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return scrubInsightsEvent(scrubSamlTelemetryEvent(event));
+    return withoutViewerSrc(scrubInsightsEvent(scrubSamlTelemetryEvent(event)));
   },
 });
 

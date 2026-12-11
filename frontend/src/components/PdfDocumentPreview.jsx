@@ -8,7 +8,7 @@ import openjpegWasmUrl from "pdfjs-dist/wasm/openjpeg.wasm?url";
 // unavailable; vite.config.js emits both decoder files there unhashed.
 import "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
 import { safePdfDocumentOptions } from "./pdf-document-options.mjs";
-import { REPLAY_BLOCK_LINKS_PROPS } from "src/utils/replay-block";
+import { replayBlockProps } from "src/utils/replay-block";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 
@@ -119,14 +119,8 @@ export default function PdfDocumentPreview({ fileUrl, onLoad, onError }) {
     return () => observer.disconnect();
   }, []);
 
-  // PDF.js writes the document's links into the page's link layer; Sentry
-  // Replay records each one that leaves the page as a blocked box.
   return (
-    <Box
-      ref={container}
-      {...REPLAY_BLOCK_LINKS_PROPS}
-      sx={{ height: "100%", overflow: "auto" }}
-    >
+    <Box ref={container} sx={{ height: "100%", overflow: "auto" }}>
       <Document
         file={fileUrl}
         options={documentOptions}
@@ -176,20 +170,27 @@ export default function PdfDocumentPreview({ fileUrl, onLoad, onError }) {
                 Next page
               </Button>
             </Stack>
-            <Page
-              pageNumber={pageNumber}
-              inputRef={pageElement}
-              width={width}
-              renderTextLayer
-              renderAnnotationLayer
-              filterAnnotations={keepLinkAnnotations}
-              onRenderSuccess={(page) => {
-                paintedPage.current = page;
-                scrollToPendingLink();
-              }}
-              onRenderError={onError}
-              loading={<Typography role="status">Rendering page…</Typography>}
-            />
+            {/* The page holds the document's text and the links PDF.js
+                writes into its link layer, so both recorders record it as a
+                blocked box; the page buttons above stay recorded. A plain
+                wrapper carries the marks, as react-pdf's Page may not pass
+                data attributes on. */}
+            <div {...replayBlockProps()}>
+              <Page
+                pageNumber={pageNumber}
+                inputRef={pageElement}
+                width={width}
+                renderTextLayer
+                renderAnnotationLayer
+                filterAnnotations={keepLinkAnnotations}
+                onRenderSuccess={(page) => {
+                  paintedPage.current = page;
+                  scrollToPendingLink();
+                }}
+                onRenderError={onError}
+                loading={<Typography role="status">Rendering page…</Typography>}
+              />
+            </div>
           </>
         )}
       </Document>

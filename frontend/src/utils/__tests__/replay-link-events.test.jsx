@@ -1,0 +1,197 @@
+import React from "react";
+import { render, screen } from "@testing-library/react";
+import { htmlTreeAsString } from "@sentry/core";
+import { describe, expect, it, vi } from "vitest";
+import { replayIntegration } from "@sentry-internal/replay";
+import { replayBlockProps } from "../replay-block";
+import { FILTERED_URL_MARKER } from "../replay-link-events";
+import { createSentryReplay } from "../sentry-replay";
+
+vi.mock("@sentry-internal/replay", () => ({
+  replayIntegration: vi.fn((options) => ({ name: "Replay", options })),
+}));
+
+// Each event goes through the beforeAddRecordingEvent Replay is created with.
+const record = (event) => {
+  createSentryReplay();
+  const options = vi.mocked(replayIntegration).mock.calls.at(-1)[0];
+  return options.beforeAddRecordingEvent(event);
+};
+
+// Synthetic signed document URL.
+const documentUrl = "https://files.example.test/doc/report.docx?sig=synth-sig";
+
+const breadcrumb = (payload) => ({
+  type: 5,
+  timestamp: 1,
+  data: { tag: "breadcrumb", payload: { timestamp: 1, ...payload } },
+});
+
+const span = (payload) => ({
+  type: 5,
+  timestamp: 1,
+  data: {
+    tag: "performanceSpan",
+    payload: { startTimestamp: 1, endTimestamp: 2, ...payload },
+  },
+});
+
+// A ui.click event as Replay builds it: the message written from the live
+// element by htmlTreeAsString, as Replay calls it, and the given node.
+const replayClick = (element, node) =>
+  breadcrumb({
+    type: "default",
+    category: "ui.click",
+    message: htmlTreeAsString(element, { maxStringLength: 200 }),
+    data: { nodeId: 7, node: { id: 7, tagName: "p", ...node } },
+  });
+
+describe("Replay click breadcrumbs inside a replay block", () => {
+  const renderBlock = () =>
+    render(
+      <div title="Share">
+        <p {...replayBlockProps()} title={documentUrl}>
+          <span title={documentUrl}>Report</span>
+        </p>
+        <button type="button" title="Copy">Copy</button>
+      </div>,
+    );
+
+  it("drops the title of a blocked element from its message and node", () => {
+    renderBlock();
+    const blocked = screen.getByText("Report").parentElement;
+    const event = replayClick(blocked, {
+      textContent: "Report",
+      attributes: { class: "ph-no-capture", title: documentUrl },
+    });
+    const { message } = event.data.payload;
+    expect(message).toContain(`p.ph-no-capture[title="${documentUrl}"]`);
+
+    const { payload } = record(event).data;
+    // The parts naming elements outside the block stay as they were.
+    const outside = message.slice(0, message.indexOf("p.ph-no-capture"));
+    expect(outside).toContain('div[title="Share"]');
+    expect(payload.message).toBe(`${outside}p.ph-no-capture`);
+    expect(payload.data.node).toEqual({
+      id: 7,
+      tagName: "p",
+      textContent: "",
+      attributes: { class: "ph-no-capture" },
+    });
+    expect(JSON.stringify(payload)).not.toContain("synth-sig");
+  });
+
+  it("drops the elements inside the block from a click inside it", () => {
+    renderBlock();
+    const inner = screen.getByText("Report");
+    const event = replayClick(inner, {
+      tagName: "span",
+      textContent: "Report",
+      attributes: { title: documentUrl },
+    });
+    expect(event.data.payload.message).toMatch(/ > span\[title="/);
+
+    const { payload } = record(event).data;
+    expect(payload.message).toMatch(/ > p\.ph-no-capture$/);
+    expect(payload.message).not.toContain('title="https');
+    expect(payload.data.node.attributes).toEqual({});
+    expect(payload.data.node.textContent).toBe("");
+    expect(JSON.stringify(payload)).not.toContain("synth-sig");
+  });
+
+  it("keeps the breadcrumb of an element outside any block as it is", () => {
+    renderBlock();
+    const button = screen.getByRole("button", { name: "Copy" });
+    const event = replayClick(button, {
+      tagName: "button",
+      textContent: "Copy",
+      attributes: { title: "Copy" },
+    });
+    expect(event.data.payload.message).toContain('button[type="button"]');
+    expect(record(event)).toEqual(event);
+  });
+});
+
+describe("Office viewer URL in Replay spans and breadcrumbs", () => {
+  // The address PdfPreviewDrawer.jsx loads the Office viewer with.
+  const viewer = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(documentUrl)}`;
+  const filtered = `https://view.officeapps.live.com/op/embed.aspx?src=${FILTERED_URL_MARKER}`;
+
+  it("uses the existing filtered URL marker", () => {
+    expect(FILTERED_URL_MARKER).toBe("[Filtered protocol URL]");
+  });
+
+  it("filters the src of the frame's resource span description", () => {
+    const event = span({
+      op: "resource.iframe",
+      description: viewer,
+      data: { size: 10, statusCode: 200 },
+    });
+    const { payload } = record(event).data;
+    expect(payload.description).toBe(filtered);
+    expect(payload.data).toEqual({ size: 10, statusCode: 200 });
+  });
+
+  it("filters the src in a span's URL fields", () => {
+    const event = span({
+      op: "resource.other",
+      description: "https://app.invalid/dashboard",
+      data: { url: viewer, "http.url": viewer, "url.full": viewer },
+    });
+    const { payload } = record(event).data;
+    expect(payload.description).toBe("https://app.invalid/dashboard");
+    expect(payload.data).toEqual({
+      url: filtered,
+      "http.url": filtered,
+      "url.full": filtered,
+    });
+  });
+
+  it("filters the src in breadcrumb URL fields, messages and arguments", () => {
+    const navigation = breadcrumb({
+      category: "navigation",
+      data: { from: "/dashboard", to: viewer },
+    });
+    expect(record(navigation).data.payload.data).toEqual({
+      from: "/dashboard",
+      to: filtered,
+    });
+
+    const logged = `opening ${viewer} now`;
+    const logLine = breadcrumb({
+      category: "console",
+      level: "log",
+      message: logged,
+      data: { logger: "console", arguments: [logged, { url: viewer }] },
+    });
+    const { payload } = record(logLine).data;
+    expect(payload.message).toBe(`opening ${filtered} now`);
+    expect(payload.data.arguments).toEqual([
+      `opening ${filtered} now`,
+      { url: filtered },
+    ]);
+  });
+
+  it("matches the viewer URL in any letter case and keeps other URLs", () => {
+    const upper = viewer.replace(
+      "https://view.officeapps.live.com",
+      "HTTPS://VIEW.OFFICEAPPS.LIVE.COM",
+    );
+    const other = `https://example.test/op/embed.aspx?src=${encodeURIComponent(documentUrl)}`;
+    const event = span({
+      op: "resource.other",
+      description: upper,
+      data: { url: other },
+    });
+    const { payload } = record(event).data;
+    expect(payload.description).toBe(
+      `HTTPS://VIEW.OFFICEAPPS.LIVE.COM/op/embed.aspx?src=${FILTERED_URL_MARKER}`,
+    );
+    expect(payload.data.url).toBe(other);
+  });
+
+  it("changes nothing in an event already filtered", () => {
+    const once = record(span({ op: "resource.iframe", description: viewer }));
+    expect(record(once)).toEqual(once);
+  });
+});

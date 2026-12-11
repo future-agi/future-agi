@@ -312,10 +312,11 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     : "Share link not available"}
               </Typography>
             ) : (
-              // The link names its share token, so replay leaves it out.
+              // The link names its share token, so replay records it as a
+              // blocked box. It has no title or label: Replay writes those
+              // into its click breadcrumbs from the live element.
               <Typography
                 noWrap
-                title={shareUrl}
                 {...replayBlockProps()}
                 sx={{
                   flex: 1,

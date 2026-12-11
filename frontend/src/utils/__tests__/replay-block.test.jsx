@@ -5,23 +5,22 @@ import { describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
 import {
   REPLAY_BLOCK_ATTRIBUTE,
-  REPLAY_BLOCK_LINKS_PROPS,
   REPLAY_BLOCK_SELECTOR,
   replayBlockProps,
 } from "../replay-block";
 import { REPLAY_BLOCK_CLASS } from "../sessionReplayPolicy";
-import { createSentryReplay } from "../sentry-replay";
+import { createSentryReplay, REPLAY_MASK_ATTRIBUTES } from "../sentry-replay";
 
 vi.mock("@sentry-internal/replay", () => ({
   replayIntegration: vi.fn((options) => ({ name: "Replay", options })),
 }));
 
 // Replay bundles its DOM recorder without exporting it, so these tests check
-// the marks on each element and the selectors Replay is created with. Both
-// recorders record a matching element as a blocked box.
-const sentryBlockSelector = () => {
+// the marks on each element and the options Replay is created with. Both
+// recorders record a marked element as a blocked box.
+const replayOptions = () => {
   createSentryReplay();
-  return vi.mocked(replayIntegration).mock.calls.at(-1)[0].block.join(",");
+  return vi.mocked(replayIntegration).mock.calls.at(-1)[0];
 };
 
 // Synthetic signed document URL.
@@ -50,7 +49,7 @@ describe("replayBlockProps", () => {
         <Typography>Invoices</Typography>
       </>,
     );
-    const selector = sentryBlockSelector();
+    const selector = replayOptions().block.join(",");
     expect(selector.split(",")).toContain(REPLAY_BLOCK_SELECTOR);
     const link = screen.getByText(signed);
     expect(link).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE, "");
@@ -63,22 +62,24 @@ describe("replayBlockProps", () => {
   });
 });
 
-describe("PDF link layer in Sentry Replay", () => {
-  it("blocks links in the preview container, not a # anchor or a link elsewhere", () => {
-    render(
-      <>
-        <div {...REPLAY_BLOCK_LINKS_PROPS}>
-          <section>
-            <a href={signed}>outgoing</a>
-            <a href="#">in-page</a>
-          </section>
-        </div>
-        <a href={signed}>elsewhere</a>
-      </>,
-    );
-    const selector = sentryBlockSelector();
-    expect(screen.getByText("outgoing").matches(selector)).toBe(true);
-    expect(screen.getByText("in-page").matches(selector)).toBe(false);
-    expect(screen.getByText("elsewhere").matches(selector)).toBe(false);
+describe("Sentry Replay attribute masking", () => {
+  it("masks the listed attributes, URL-valued ones included", () => {
+    const options = replayOptions();
+    expect(options.maskAttributes).toBe(REPLAY_MASK_ATTRIBUTES);
+    expect(REPLAY_MASK_ATTRIBUTES).toEqual([
+      "title",
+      "placeholder",
+      "aria-label",
+      "href",
+      "src",
+      "action",
+      "formaction",
+      "cite",
+      "longdesc",
+      "poster",
+      "ping",
+    ]);
+    // Replay applies the list only with maskAllText.
+    expect(options.maskAllText).toBe(true);
   });
 });
