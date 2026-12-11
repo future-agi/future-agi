@@ -140,3 +140,41 @@ class WorkspaceAccessGate:
         ):
             return None
         return workspace.organization_id if workspace else None
+
+
+@database_sync_to_async
+def has_global_workspace_access(user, organization_id) -> bool:
+    """Return whether ``user`` has global workspace access in ``organization_id``."""
+    from accounts.models import Organization
+
+    if user is None or organization_id is None:
+        return False
+    try:
+        organization = Organization.objects.filter(id=organization_id).first()
+    except (ValueError, ValidationError):
+        return False
+    if organization is None:
+        return False
+    return bool(user.has_global_workspace_access(organization))
+
+
+def workspace_membership_is_active(user_id, organization_id, workspace_id) -> bool:
+    """Return whether ``user_id`` can still access active ``workspace_id``."""
+    if user_id is None or organization_id is None or workspace_id is None:
+        return False
+    from accounts.models.user import User
+
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    if user is None:
+        return False
+    try:
+        workspace = Workspace.no_workspace_objects.filter(
+            id=workspace_id,
+            organization_id=organization_id,
+            is_active=True,
+        ).first()
+    except (ValueError, ValidationError):
+        return False
+    if workspace is None:
+        return False
+    return bool(user.can_access_workspace(workspace))
