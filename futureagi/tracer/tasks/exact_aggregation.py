@@ -12,11 +12,12 @@ from contextlib import contextmanager
 from inspect import unwrap
 from threading import Event, Thread
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
 from tfc.temporal import temporal_activity
+from tracer.constants.dashboard import eval_snapshot_semantics
 from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_ACTIVITY_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
@@ -38,6 +39,13 @@ logger = structlog.get_logger(__name__)
 
 EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
 EXACT_AGGREGATION_LEASE_RENEW_INTERVAL_SECONDS = 60
+# Every namespace that publishes a dashboard query result.
+DASHBOARD_QUERY_NAMESPACES = (
+    "dashboard-query",
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+)
 
 
 def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
@@ -50,16 +58,18 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
     project_id = identity.get("project_id")
     if not organization_id or not project_id:
         raise ValueError("exact Observe tenant scope is unavailable")
+    workspace_id = identity.get("workspace_id")
+    if not workspace_id:
+        # An Observe refresh reads one workspace; reads without one are served
+        # directly and schedule none.
+        raise ValueError("Observe refresh needs a workspace")
 
     organization = Organization.objects.get(id=organization_id)
-    workspace = None
-    workspace_id = identity.get("workspace_id")
-    if workspace_id:
-        workspace = Workspace.no_workspace_objects.get(
-            id=workspace_id,
-            organization=organization,
-            is_active=True,
-        )
+    workspace = Workspace.no_workspace_objects.get(
+        id=workspace_id,
+        organization=organization,
+        is_active=True,
+    )
     scope_request = SimpleNamespace(
         organization=organization,
         workspace=workspace,
@@ -220,6 +230,9 @@ def _dashboard_payload(identity: dict[str, Any]) -> Any:
     payload = getattr(response, "data", {}).get("result")
     if not exact_payload_is_complete(payload):
         raise RuntimeError("dashboard exact refresh did not complete")
+    semantics = identity.get("eval_snapshot_semantics")
+    if semantics is not None:
+        return {**cast(dict[str, Any], payload), "eval_snapshot_semantics": semantics}
     return payload
 
 
@@ -321,12 +334,7 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
             identity.get("metric_id"),
             _observe_payload(namespace, identity),
         )
-    if namespace in (
-        "dashboard-query",
-        GROUPED_FILTER_DASHBOARD_NAMESPACE,
-        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
-        ORDERED_DASHBOARD_NAMESPACE,
-    ):
+    if namespace in DASHBOARD_QUERY_NAMESPACES:
         return _dashboard_payload(identity)
     if namespace == "eval-usage":
         return _eval_usage_payload(identity)
@@ -378,6 +386,11 @@ def refresh_exact_aggregation_snapshot(
         deferred = outcome == "deferred"
         if outcome != "started":
             return
+        if namespace in DASHBOARD_QUERY_NAMESPACES:
+            supported = eval_snapshot_semantics(identity.get("query_config") or {})
+            if identity.get("eval_snapshot_semantics") != supported:
+                # The publication key belongs to the enqueuing reader.
+                return
         renewal_stop = Event()
         renewal_thread = Thread(
             target=_renew_exact_refresh_lease_until_stopped,
