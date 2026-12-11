@@ -605,6 +605,7 @@ class TestV2TenantGate:
             "ev_read_overflow": "throw",
             "ev_leaf_overflow": "throw",
             "ev_timeout_overflow": "throw",
+            "ev_timeout_leaf_overflow": "throw",
         }
         analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
         with ExitStack() as stack:

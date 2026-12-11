@@ -1679,6 +1679,7 @@ PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
     ("ev_read_overflow", "read_overflow_mode"),
     ("ev_leaf_overflow", "read_overflow_mode_leaf"),
     ("ev_timeout_overflow", "timeout_overflow_mode"),
+    ("ev_timeout_leaf_overflow", "timeout_overflow_mode_leaf"),
 )
 
 

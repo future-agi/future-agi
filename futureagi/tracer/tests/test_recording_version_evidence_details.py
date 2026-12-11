@@ -33,8 +33,9 @@ included, but ignores the count: the probe's rows are read without
 ``ev_rows``, so a trace no stored row of which is a candidate is then skipped
 however many rows it has. Revert D keeps the probe but drops its read of the
 statement's columns (``ev_read``). Revert E keeps the probe but drops its
-overflow modes (``ev_read_overflow``, ``ev_leaf_overflow`` and
-``ev_timeout_overflow``): the statement returns none of them, and a probe
+overflow modes (``ev_read_overflow``, ``ev_leaf_overflow``,
+``ev_timeout_overflow`` and ``ev_timeout_leaf_overflow``): the statement
+returns none of them, and a probe
 that may have stopped reading early is read as one that read every row. A
 test labelled "Guard:" passes on revert A: it keeps the read from being
 lost, but does not pin the gate. Each test says too whether it fails on
@@ -293,6 +294,7 @@ _OVERFLOW_MODES = (
     ("ev_read_overflow", "read_overflow_mode"),
     ("ev_leaf_overflow", "read_overflow_mode_leaf"),
     ("ev_timeout_overflow", "timeout_overflow_mode"),
+    ("ev_timeout_leaf_overflow", "timeout_overflow_mode_leaf"),
 )
 _OVERFLOW_COLUMNS = tuple(name for name, _ in _OVERFLOW_MODES)
 
