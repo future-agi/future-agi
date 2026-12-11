@@ -33,18 +33,61 @@ class ListApiKeysTool(BaseTool):
     input_model = ListApiKeysInput
 
     def execute(self, params: ListApiKeysInput, context: ToolContext) -> ToolResult:
+        from django.db.models import Q
 
         from accounts.models.user import OrgApiKey
+        from tfc.constants.levels import Level
+        from tfc.permissions.utils import is_read_only_user, viewer_denied_message
+        from tfc.utils.base_model import workspace_scope_q
 
+        actor = context.user
         org = context.organization
+        workspace = context.workspace
+
+        if (
+            org is None
+            or actor is None
+            or not getattr(actor, "is_authenticated", False)
+        ):
+            return ToolResult.permission_denied(viewer_denied_message("see API keys"))
+
+        if workspace is not None:
+            if (
+                workspace.organization_id != org.id
+                or workspace.deleted
+                or not workspace.is_active
+                or is_read_only_user(actor, workspace)
+            ):
+                return ToolResult.permission_denied(
+                    viewer_denied_message("see API keys")
+                )
+        else:
+            org_level = actor.get_membership_level(org)
+            if org_level is None or org_level < Level.MEMBER:
+                return ToolResult.permission_denied(
+                    viewer_denied_message("see API keys")
+                )
+            if not actor.has_global_workspace_access(org):
+                return ToolResult.permission_denied(
+                    "Ask an admin to add you to a workspace."
+                )
 
         # Sandbox ingest keys and the platform's own emit keys belong to the
         # platform, so they are never listed, whatever ``key_type`` asks for.
-        qs = (
-            OrgApiKey.no_workspace_objects.filter(organization=org)
-            .exclude(type__in=("ingest", "platform_emit"))
-            .order_by("-created_at")
-        )
+        # Ordinary keys follow the active workspace's visibility rules, matching
+        # REST, while coding-agent keys stay organization-wide so they remain
+        # discoverable and revocable from any workspace.
+        qs = OrgApiKey.no_workspace_objects.filter(
+            organization=org,
+            deleted=False,
+        ).exclude(type__in=("ingest", "platform_emit"))
+
+        if workspace is not None:
+            qs = qs.filter(
+                workspace_scope_q(OrgApiKey, workspace) | Q(type="coding_agent")
+            )
+
+        qs = qs.select_related("workspace", "user").order_by("-created_at")
 
         if params.key_type:
             qs = qs.filter(type=params.key_type.lower())
