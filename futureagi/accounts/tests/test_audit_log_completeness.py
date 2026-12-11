@@ -154,9 +154,7 @@ def test_workspace_lifecycle_signals_log_create_update_and_delete():
 
             # 4. Muted signals emit nothing
             with mute_audit_signals():
-                workspace_post_save_audit(
-                    sender=fake_sender, instance=ws, created=True
-                )
+                workspace_post_save_audit(sender=fake_sender, instance=ws, created=True)
             assert mock_log.call_count == 3
     finally:
         clear_workspace_context()
@@ -190,7 +188,10 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
         patch.object(OrganizationInvite, "pending_for") as mock_pending,
         patch.object(OrganizationInvite, "save"),
         patch.object(OrganizationInvite, "refresh_from_db"),
-        patch("accounts.models.organization_invite.transaction.atomic", return_value=mock_atomic),
+        patch(
+            "accounts.models.organization_invite.transaction.atomic",
+            return_value=mock_atomic,
+        ),
         patch("accounts.models.user.User.objects.select_for_update") as mock_user_lock,
         patch(
             "accounts.models.organization_invite.OrganizationInvite.objects.select_for_update"
@@ -205,9 +206,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
         mock_inv_lock.return_value.get.return_value = invite
         mock_inv_lock.return_value.filter.return_value.first.return_value = invite
         mock_pending.return_value.filter.return_value.exists.return_value = True
-        mock_om_lock.return_value.filter.return_value.order_by.return_value.first.return_value = (
-            mock_org_membership
-        )
+        mock_om_lock.return_value.filter.return_value.order_by.return_value.first.return_value = mock_org_membership
 
         invite.accept(invitee)
 

@@ -58,11 +58,7 @@ def get_current_actor():
     from tfc.middleware.workspace_context import get_current_user
 
     ctx_user = get_current_user()
-    if (
-        ctx_user
-        and hasattr(ctx_user, "is_authenticated")
-        and ctx_user.is_authenticated
-    ):
+    if ctx_user and hasattr(ctx_user, "is_authenticated") and ctx_user.is_authenticated:
         return ctx_user
     return None
 
