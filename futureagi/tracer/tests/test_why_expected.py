@@ -18,6 +18,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.authentication import APIKeyAuthentication
+from accounts.models.workspace import WorkspaceMembership
 from tfc.temporal.why import client as why_client
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 from tracer.models.why import (
@@ -35,6 +36,7 @@ from tracer.services.why import events, lanes
 from tracer.services.why.collectors import agent
 from tracer.tests.test_why_markers import (
     EDITOR,
+    NO_SEAT_REFUSED,
     VIEWER,
     WRITE_REFUSED,
     _key,
@@ -347,11 +349,20 @@ def test_workspace_members_need_a_resolved_workspace_to_read_the_mark(
     owner = _session(user, organization, workspace)
     explanation = _explained(observe_project)
     assert _mark(owner, explanation).status_code == status.HTTP_201_CREATED
+    # No workspace resolves for either caller; below Admin that leaves the
+    # member with no seat, which is refused before the view runs.
+    WorkspaceMembership.no_workspace_objects.filter(user=member).update(is_active=False)
     for method in ("_get_requested_workspace", "_get_user_default_workspace"):
-        monkeypatch.setattr(APIKeyAuthentication, method, lambda *args: None)
+        monkeypatch.setattr(APIKeyAuthentication, method, lambda *_, **__: None)
     assert _detail(owner, explanation)["marked_expected"] is True
-    assert editor.get(f"{EXPLANATIONS}{explanation.id}/").status_code == 404
-    assert _mark(editor, explanation).status_code == status.HTTP_403_FORBIDDEN
+    read = editor.get(f"{EXPLANATIONS}{explanation.id}/")
+    assert read.status_code == status.HTTP_403_FORBIDDEN, read.content
+    assert read.json()["code"] == NO_SEAT_REFUSED, read.content
+    assert b"marked_expected" not in read.content
+    marked = _mark(editor, explanation)
+    assert marked.status_code == status.HTTP_403_FORBIDDEN, marked.content
+    assert marked.json()["code"] == NO_SEAT_REFUSED, marked.content
+    assert _expected(observe_project).count() == 1
 
 
 def test_a_viewer_reads_the_explanation_but_cannot_mark_it(

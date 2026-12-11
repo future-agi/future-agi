@@ -2547,12 +2547,14 @@ def test_catalog_verifies_a_fixed_number_of_urls_per_read_and_continues_by_curso
     for url in urls:
         catalog_sources.span(project, uuid4().hex, at=_AT, value=url)
     catalog_sources.index(scope, dict.fromkeys([*urls, "plain"], (_AT, _AT)))
-    reader = catalog_sources.reader(organization)
 
     pages = []
     cursor = None
     for _ in range(10):
         catalog_sources.sent.clear()
+        # Each page is read by a reader of its own, as each request builds one:
+        # a reader's read budget is one request's.
+        reader = catalog_sources.reader(organization)
         page = reader.read_page(
             scope=scope, query=_URL_QUERY, page_size=10, cursor_token=cursor
         )

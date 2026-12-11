@@ -26,7 +26,8 @@ from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from analytics.posthog_util import posthog_tracker
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -1093,11 +1094,12 @@ def test_a_member_outside_the_projects_workspace_reads_no_summary_or_split(
     _summary(auth_client, observe_project, task)
     _split(auth_client, observe_project, task, model)
     member = _member_without_a_workspace(organization)
-    # No workspace resolves for the member's requests.
+    # No workspace resolves for the member's requests, so a member below Admin
+    # with no seat is refused before the view runs.
     monkeypatch.setattr(
         APIKeyAuthentication,
         "_get_user_default_workspace",
-        lambda self, user, organization: None,
+        lambda self, user, organization, **_: None,
     )
     params = {
         "project_id": str(observe_project.id),
@@ -1106,7 +1108,111 @@ def test_a_member_outside_the_projects_workspace_reads_no_summary_or_split(
     }
     for extra in ({}, {"split": json.dumps(model)}):
         response = member.get(SUMMARY, {**params, **extra})
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.json()["code"] == NO_WORKSPACE_ACCESS_CODE, response.content
+        assert str(task.id).encode() not in response.content
+
+
+def _elsewhere(organization, user):
+    """Another workspace of the same organization."""
+    return Workspace.no_workspace_objects.create(
+        name="Elsewhere",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+
+
+def _member_seated_in(organization, workspace):
+    """An organization Member whose only workspace seat is in ``workspace``."""
+    member = User.objects.create_user(
+        email=f"seated-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Seated member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=member,
+        workspace=workspace,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+        organization_membership=membership,
+    )
+    return member
+
+
+@pytest.mark.django_db
+def test_only_a_member_seated_in_the_projects_workspace_reads_its_runs(
+    user, observe_project, organization
+):
+    """The summary's own workspace check, on its own: a member seated only in
+    another workspace may not read the project's runs; one seated in the
+    project's workspace may."""
+    from tracer.views.instant_eval_scale import _can_read_workspace
+
+    outside = _member_seated_in(organization, _elsewhere(organization, user))
+    inside = _member_seated_in(organization, observe_project.workspace)
+    assert _can_read_workspace(outside, observe_project) is False
+    assert _can_read_workspace(inside, observe_project) is True
+
+
+@pytest.mark.django_db
+def test_a_member_seated_in_another_workspace_reads_no_summary_or_split(
+    auth_client, user, observe_project, answered_run, organization, monkeypatch
+):
+    """A member of the same organization whose only seat is in another
+    workspace gets past sign-in, and the view's own workspace check refuses
+    the project's run. The project lookup is made unscoped here, so the
+    request reaches that check instead of stopping at the scoped lookup."""
+    from tracer.models.project import Project
+
+    monkeypatch.setattr("ee.licensing.activation_client._activate", lambda: None)
+    monkeypatch.setattr(
+        "tracer.views.instant_eval_scale._project",
+        lambda request, project_id: Project.no_workspace_objects.filter(
+            id=project_id, organization=organization, deleted=False
+        ).first(),
+    )
+    task, _ = answered_run
+    model = {"by": "model", "value": "gpt-4.1"}
+    # Counted and kept for someone who reads the project's workspace.
+    _summary(auth_client, observe_project, task)
+    _split(auth_client, observe_project, task, model)
+    elsewhere = _elsewhere(organization, user)
+    member = _member_seated_in(organization, elsewhere)
+    client = APIClient()
+    login = client.post(
+        "/accounts/token/",
+        {"email": member.email, "password": "testpassword123"},
+        format="json",
+    )
+    assert login.status_code == status.HTTP_200_OK, login.content
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {login.data['access']}",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(elsewhere.id),
+    )
+    params = {
+        "project_id": str(observe_project.id),
+        "eval_task_id": str(task.id),
+        "tz": "UTC",
+    }
+    for extra in ({}, {"split": json.dumps(model)}):
+        response = client.get(SUMMARY, {**params, **extra})
         assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+        assert str(task.id).encode() not in response.content
 
 
 # ─── The switch ──────────────────────────────────────────────────────────────

@@ -154,6 +154,9 @@ def test_c36_monitor_accepts_just_created_config_and_keeps_project_check(
     project,
     eval_template,
 ):
+    # Alerts refuse an eval whose template has no supported output.
+    eval_template.config = {**eval_template.config, "output": "score"}
+    eval_template.save(update_fields=["config"])
     lagging_replica.freeze()
     config_id = _create_config(auth_client, observe_project, eval_template)
     assert not CustomEvalConfig.objects.filter(pk=config_id).exists()

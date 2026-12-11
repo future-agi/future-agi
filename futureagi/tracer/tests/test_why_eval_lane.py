@@ -752,7 +752,8 @@ def test_a_budget_error_in_the_hash_read_keeps_the_versions(
             raise ReadDeadlineExceeded("budget")
         if "system.columns" in query:
             return [ALL_COLUMNS]
-        if "prompt_version_id" in query:
+        # The prompt and tool lanes find nothing; the model lane answers.
+        if "prompt_version_id" in query or "observation_type = 'tool'" in query:
             return []
         return [
             {"hour": H0, "model": "gpt-4o", "provider": "openai", "n": 2},

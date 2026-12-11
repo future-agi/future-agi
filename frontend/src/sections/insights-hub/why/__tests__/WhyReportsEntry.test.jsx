@@ -387,7 +387,7 @@ describe("The rail's saved explanations, by keyboard", () => {
     const rows = await screen.findAllByTestId("why-rail-row");
     await user.tab();
     expect(
-      screen.getByRole("link", { name: "See all change explanations" }),
+      screen.getByRole("link", { name: "Open list of change explanations" }),
     ).toHaveFocus();
     await user.tab();
     expect(rows[0]).toHaveFocus();

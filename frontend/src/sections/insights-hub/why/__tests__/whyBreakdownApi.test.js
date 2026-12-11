@@ -1021,6 +1021,7 @@ describe("ruledOutRows", () => {
       label: "Evals",
       at: null,
       comparison: null,
+      grid: null,
       reason: "Tone v4, Nov 27, after it started",
       notes: [],
     });

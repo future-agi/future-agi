@@ -26,6 +26,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from analytics.posthog_util import posthog_tracker
 from model_hub.models.ai_model import AIModel
 from tfc.constants.levels import Level
@@ -54,6 +55,8 @@ CHANGE_POINTS = "/tracer/why/change-points/"
 PASSWORD = "testpassword123"
 WRITE_REFUSED = "Write access denied to this workspace"
 WORKSPACE_REFUSED = "Access denied to this workspace"
+# The code of the refusal a member below Admin with no workspace seat gets.
+NO_SEAT_REFUSED = NO_WORKSPACE_ACCESS_CODE
 EDITOR = {
     "org_role": OrganizationRoles.MEMBER,
     "org_level": Level.MEMBER,
@@ -442,16 +445,28 @@ def test_a_key_naming_a_workspace_its_user_cannot_access_is_refused(
     assert not _rows(project).exists()
 
 
-def test_a_key_whose_user_has_no_workspace_falls_back_to_the_default_one(
+def test_a_key_whose_user_has_no_workspace_seat_is_refused(
     organization, user, licensed, explainer_on
 ):
+    """A key whose user, a Member, has no workspace seat gets no workspace to
+    fall back to: naming a workspace the user cannot access is refused, and
+    naming none is refused as a member with no seat. Neither reaches the
+    project."""
     other = _other_workspace(organization, user)
     project = _project_in(organization, other)
     member = _member(organization, None, **EDITOR)
-    client = _key_client(_key(organization, "user", user=member), other)
+    key = _key(organization, "user", user=member)
 
-    response = client.post(MARKERS, _release(project, _recent()), format="json")
-    assert response.status_code == status.HTTP_404_NOT_FOUND
+    named = _key_client(key, other).post(
+        MARKERS, _release(project, _recent()), format="json"
+    )
+    assert named.status_code == status.HTTP_403_FORBIDDEN, named.content
+    assert WORKSPACE_REFUSED in str(named.data)
+    unnamed = _key_client(key).post(
+        MARKERS, _release(project, _recent()), format="json"
+    )
+    assert unnamed.status_code == status.HTTP_403_FORBIDDEN, unnamed.content
+    assert unnamed.json()["code"] == NO_SEAT_REFUSED, unnamed.content
     assert not _rows(project).exists()
 
 

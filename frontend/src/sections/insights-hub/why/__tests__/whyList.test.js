@@ -365,8 +365,8 @@ describe("Share", () => {
 
   it("copies three lines: the question, the headline with how sure, the link", () => {
     expect(shareLines(explanation(), LINK)).toEqual([
-      "Why did Task completion drop?",
-      "Prompt v2.4 · 30 of 31 points · Likely",
+      "Why did Task completion drop from 92% to 61%?",
+      "Prompt v2.4 · 30.2 of 31 points · Likely",
       LINK,
     ]);
     expect(shareText(explanation(), LINK).split("\n")).toHaveLength(3);
@@ -411,7 +411,7 @@ describe("Share", () => {
       }),
       LINK,
     );
-    expect(lines[1]).toBe("Prompt v2.4 · 30 of 31 points · Likely");
+    expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
   });
 
   it("does not repeat how sure when the headline says it", () => {
@@ -430,7 +430,7 @@ describe("Share", () => {
     const summary = { ...explanation(), result: undefined };
     expect(shareLines(summary, LINK)).toEqual([
       "Why did Task completion change?",
-      "Prompt v2.4 · 30 of 31 points · Likely",
+      "Prompt v2.4 · 30.2 of 31 points · Likely",
       LINK,
     ]);
   });

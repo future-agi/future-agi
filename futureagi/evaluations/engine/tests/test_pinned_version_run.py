@@ -134,7 +134,8 @@ def test_a_pinned_futureagi_eval_runs_the_versions_model_and_criteria(setup, own
     from tfc.constants.api_calls import APICallTypeChoices
 
     template = EvalTemplate.objects.create(
-        name="Pinned rules",
+        # A user-owned template's name must pass validate_eval_name.
+        name="pinned-rules",
         organization=setup.org,
         workspace=setup.ws,
         owner=owner,

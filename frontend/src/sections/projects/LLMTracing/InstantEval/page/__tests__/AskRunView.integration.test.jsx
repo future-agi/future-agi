@@ -12,6 +12,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
 import { statusColors } from "src/utils/runStatus";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 
@@ -64,7 +65,7 @@ const QUESTION = {
   answerType: "yes_no",
   labels: ["Yes", "No"],
 };
-const theme = createTheme({ palette: palette("light") });
+const theme = createTheme({ palette: palette("light"), typography });
 const row = (i, answer = "Yes") => ({
   id: `s${i}`,
   time: "2026-10-13T14:00:00Z",

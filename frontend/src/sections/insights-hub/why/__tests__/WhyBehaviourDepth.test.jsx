@@ -217,6 +217,9 @@ describe("The path's times and marked last step", () => {
       }),
     });
     renderPage();
+    // The rows, the path and the flip bar pass the word cap, so the path
+    // starts folded behind its button.
+    fireEvent.click(screen.getByRole("button", { name: "Top path" }));
     const failing = within(pathList("Prompt v2.4")).getByRole("listitem", {
       name: LAST_STEP,
     });
@@ -255,6 +258,7 @@ describe("The path's times and marked last step", () => {
       }),
     });
     renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Top path" }));
     const failing = within(pathList("Prompt v2.4")).getByRole("listitem", {
       name: LAST_STEP,
     });

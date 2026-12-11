@@ -359,6 +359,11 @@ def test_the_quote_matches_the_worker_events_for_both_pins(
     monkeypatch.setattr(
         "tfc.capabilities.service.check_or_raise", lambda *a, **kw: None
     )
+    # No feedback is stored, so the lookup finds no examples; it would also
+    # close the test's database connection when it finishes.
+    monkeypatch.setattr(
+        "evaluations.engine.params._get_few_shot_examples", lambda **kw: []
+    )
 
     def answer(client, model, state, questions, **kwargs):
         client.attempt = 1

@@ -10,7 +10,15 @@ import {
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { palette } from "src/theme/palette";
 import { TracerDashboardMetricsResponse } from "src/generated/api-contracts/api.zod";
 
@@ -23,6 +31,7 @@ vi.mock("notistack", async (importOriginal) => ({
 vi.mock("src/components/snackbar", () => ({ enqueueSnackbar: vi.fn() }));
 
 import { AxiosError } from "axios";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
@@ -40,6 +49,9 @@ import {
 
 const theme = createTheme({ palette: palette("light") });
 const PROJECT_ID = "p1";
+// A start sent through the real POST is checked against the API contract,
+// which takes a project by its UUID.
+const UUID_PROJECT_ID = "3b6f0c2a-0000-4000-8000-000000000010";
 const START_PATH = "/tracer/why/explanations/";
 
 // Per-eval rows as the catalog writes them for one eval config.
@@ -104,11 +116,15 @@ function menuTree({ client, role, projectId, saved }) {
 
 // `moveTo` shows the menu for another explanation, as the page does when
 // the user opens one.
-function renderMenu({ role = "Member", saved = explanation() } = {}) {
+function renderMenu({
+  role = "Member",
+  saved = explanation(),
+  projectId = PROJECT_ID,
+} = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
   });
-  const view = render(menuTree({ client, role, projectId: PROJECT_ID, saved }));
+  const view = render(menuTree({ client, role, projectId, saved }));
   const moveTo = (projectId, next) =>
     view.rerender(menuTree({ client, role, projectId, saved: next }));
   return { ...view, moveTo };
@@ -192,6 +208,10 @@ function realPost() {
   vi.mocked(axios.post).mockRestore();
   return heldTransport();
 }
+
+// The real POST's contract check would otherwise load the contract on the
+// first start and hold it back.
+beforeAll(() => loadOpenApiContract());
 
 beforeEach(() => {
   vi.spyOn(axios, "get").mockResolvedValue({ data: CATALOG_PAGE });
@@ -521,9 +541,9 @@ describe("Measure", () => {
     async (code) => {
       // The refusal comes back through the app's own interceptors.
       const said = MEASURE_REFUSALS[code];
-      const saved = explanation({ project_id: PROJECT_ID });
+      const saved = explanation({ project_id: UUID_PROJECT_ID });
       const transport = realPost();
-      renderMenu({ saved });
+      renderMenu({ projectId: UUID_PROJECT_ID, saved });
       const menu = await openMenu();
       fireEvent.click(
         within(menu).getByRole("menuitem", { name: "Error rate" }),
@@ -610,7 +630,8 @@ describe("Measure", () => {
     async (_label, deliver) => {
       const transport = realPost();
       const { moveTo } = renderMenu({
-        saved: explanation({ project_id: PROJECT_ID }),
+        projectId: UUID_PROJECT_ID,
+        saved: explanation({ project_id: UUID_PROJECT_ID }),
       });
       const menu = await openMenu();
       fireEvent.click(
@@ -618,7 +639,10 @@ describe("Measure", () => {
       );
       await waitFor(() => expect(transport.requests).toHaveLength(1));
       // The same project, another explanation, while the start is still out.
-      moveTo(PROJECT_ID, explanation({ id: "e9", project_id: PROJECT_ID }));
+      moveTo(
+        UUID_PROJECT_ID,
+        explanation({ id: "e9", project_id: UUID_PROJECT_ID }),
+      );
       expect(trigger()).toBeEnabled();
       await settle(() => deliver(transport));
       expect(screen.queryByText(/^opened/)).toBeNull();

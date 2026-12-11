@@ -13,7 +13,8 @@ from rest_framework import status
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.ai_model import AIModel
 from tfc.constants.levels import Level
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -241,7 +242,7 @@ class TestTraceWorkspaceScopeAPI:
             user=user, organization=organization
         ).update(level=level)
         monkeypatch.setattr(
-            APIKeyAuthentication, "_get_user_default_workspace", lambda *_: None
+            APIKeyAuthentication, "_get_user_default_workspace", lambda *_, **__: None
         )
         eval_template.config = {"output": "Pass/Fail"}
         eval_template.choices = ["Passed", "Failed"]
@@ -256,17 +257,23 @@ class TestTraceWorkspaceScopeAPI:
         lookup = catalog.return_value.get_eval_config_ids_with_data_ch
         lookup.return_value = [str(selected.pk), str(other.pk)]
         monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+        # No workspace resolves: the caller holds no seat, and none is chosen.
+        WorkspaceMembership.no_workspace_objects.filter(user=user).update(
+            is_active=False
+        )
 
         response = api_client.get(
             "/tracer/trace/get_eval_names/",
             {"project_id": str(observe_project.pk), "eval_id": str(selected.pk)},
         )
         if level == Level.MEMBER:
-            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            # Below Admin with no seat: refused before the view runs.
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+            assert response.json()["code"] == NO_WORKSPACE_ACCESS_CODE
             catalog.assert_not_called()
             return
 
-        assert response.status_code == status.HTTP_200_OK
+        assert response.status_code == status.HTTP_200_OK, response.content
         lookup.assert_called_once_with(
             str(observe_project.pk),
             candidate_config_ids=[str(selected.pk)],

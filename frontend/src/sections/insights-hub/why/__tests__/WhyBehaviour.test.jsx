@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -65,23 +66,31 @@ function TracePage() {
   return <div data-testid="trace-page">{`${observeId} ${traceId}`}</div>;
 }
 
-const renderPage = () =>
-  render(
-    <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[URL]}>
-        <Routes>
-          <Route
-            path="/dashboard/insights/:observeId/reports/why/:explanationId"
-            element={<WhyPage />}
-          />
-          <Route
-            path="/dashboard/observe/:observeId/trace/:traceId"
-            element={<TracePage />}
-          />
-        </Routes>
-      </MemoryRouter>
-    </ThemeProvider>,
+// The page reads its release markers and the changed prompt's version
+// through react-query.
+const renderPage = () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={[URL]}>
+          <Routes>
+            <Route
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
+              element={<WhyPage />}
+            />
+            <Route
+              path="/dashboard/observe/:observeId/trace/:traceId"
+              element={<TracePage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
+};
 
 // Words in an element as the budget counts them, text node by text node.
 function wordsIn(element) {

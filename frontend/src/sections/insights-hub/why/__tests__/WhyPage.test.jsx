@@ -28,8 +28,8 @@ const state = vi.hoisted(() => ({
   deployment: { isCloud: false },
   promptVersion: { data: undefined, isPending: true, isError: false },
   promptVersionIds: [],
-  // Tabs a test gives the hub before the hub has them.
-  extraTabs: [],
+  // Tabs a test takes away from the hub, as before the hub had them.
+  missingTabs: [],
   releases: [],
   releaseCalls: [],
   // A flag answer to use instead of the real one, e.g. still pending.
@@ -80,7 +80,7 @@ vi.mock("../../insightsHubLinks", async (importOriginal) => {
   return {
     ...actual,
     isHubTab: (value) =>
-      state.extraTabs.includes(value) || actual.isHubTab(value),
+      !state.missingTabs.includes(value) && actual.isHubTab(value),
   };
 });
 // Mark as expected reports through the app's snackbar module.
@@ -226,7 +226,7 @@ beforeEach(() => {
   // Prompts has not answered yet.
   state.promptVersion = { data: undefined, isPending: true, isError: false };
   state.promptVersionIds = [];
-  state.extraTabs = [];
+  state.missingTabs = [];
   state.releases = [];
   state.releaseCalls = [];
   state.flag = null;
@@ -1368,9 +1368,10 @@ describe("The breadcrumb", () => {
     },
   );
 
-  // Not the way back to Topics: the hub has no Topics tab to go back to
-  // yet, so the crumb never links to a page that is not there.
+  // Not the way back to Topics while the hub has no Topics tab to go back
+  // to, so the crumb never links to a page that is not there.
   it("falls back to Reports from Topics while the hub has no Topics tab", () => {
+    state.missingTabs = ["topics"];
     renderPage({ pathname: URL, state: { from: "topics" } });
     expect(screen.queryByRole("link", { name: "Back to Topics" })).toBeNull();
     for (const link of screen.getAllByRole("link")) {
@@ -1382,7 +1383,6 @@ describe("The breadcrumb", () => {
   });
 
   it("goes back to Topics once the hub has a Topics tab", () => {
-    state.extraTabs = ["topics"];
     renderPage({ pathname: URL, state: { from: "topics" } });
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     const back = within(nav).getByRole("link", { name: "Back to Topics" });
@@ -1586,6 +1586,7 @@ describe("The verdict's action", () => {
     [
       "a change in how it is measured",
       () => explanation({ result: { family: "measurement" } }),
+      true,
     ],
     [
       "a change for the better",
@@ -1602,6 +1603,7 @@ describe("The verdict's action", () => {
             },
           },
         }),
+      true,
     ],
     [
       "a prompt version Prompts does not know",
@@ -1613,14 +1615,17 @@ describe("The verdict's action", () => {
             ),
           },
         }),
+      false,
     ],
-  ])("hides the actions not built yet (%s)", (_label, make) => {
+  ])("hides the actions not built yet (%s)", (_label, make, markable) => {
     state.query = loaded(make());
     renderPage();
     expect(action()).toBeNull();
+    // Mark as expected is never the verdict's action: it is a button of its
+    // own, for a change in how it is measured or a change for the better.
     expect(
-      screen.queryByRole("button", { name: "Mark as expected" }),
-    ).toBeNull();
+      screen.queryAllByRole("button", { name: "Mark as expected" }),
+    ).toHaveLength(markable ? 1 : 0);
   });
 
   it("offers no replay before it is built, and records a release instead", () => {
@@ -2153,8 +2158,9 @@ describe("Share", () => {
     const [text] = vi.mocked(copyToClipboard).mock.calls[0];
     const lines = text.split("\n");
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe("Why did Task completion drop?");
-    expect(lines[1]).toBe("Prompt v2.4 · 30 of 31 points · Likely");
+    // The question as the page titles it, and its headline as saved.
+    expect(lines[0]).toBe("Why did Task completion drop from 92% to 61%?");
+    expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
     expect(lines[2]).toMatch(/\/dashboard\/insights\/p1\/reports\/why\/e1$/);
   });
 
