@@ -7096,7 +7096,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     )
     @action(detail=True, methods=["get"], url_path="annotations")
     def annotations_list(self, request, queue_id=None, pk=None):
-        """List annotations for a queue item the caller is authorized to view."""
+        """List all annotations for a queue item (across all annotators)."""
         try:
             item = QueueItem.objects.select_related("queue").get(
                 pk=pk,
