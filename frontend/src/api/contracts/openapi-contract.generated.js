@@ -128251,6 +128251,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Variations per case",
           type: "integer",
         },
+        variations_per_case_max: {
+          title: "Variations per case max",
+          type: "integer",
+        },
         verified_cases_min: {
           title: "Verified cases min",
           type: "integer",

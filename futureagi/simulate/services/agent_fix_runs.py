@@ -31,6 +31,7 @@ from simulate.pydantic_schemas.agent_fix import (
     FixRequest,
     Surface,
     model_key,
+    variations_per_case_for,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
@@ -277,26 +278,26 @@ def launch_fix_run(
     ):
         raise all_held_back(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
-    variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
-    if failing_cases < fewest_failing_cases():
+    floor = settings.AGENT_FIX_MIN_FAILING_CASES
+    variations = failing_cases < floor
+    if failing_cases < (fewest := fewest_failing_cases()):
         raise HostedHarnessError(
             "fix_targets_too_few",
-            f"an epoch needs at least {settings.AGENT_FIX_MIN_FAILING_CASES} failing cases "
-            f"to be proven; these have {failing_cases}, too few to reach it even with "
-            f"{VARIATIONS_PER_CASE} variations of each",
+            f"an epoch needs at least {floor} failing cases "
+            f"to be proven; these have {failing_cases}, and it starts from at least "
+            f"{fewest} failing cases",
             status_code=422,
         )
+    per_case = variations_per_case_for(failing_cases, floor)
     if variations:
         if blocked := variations_blocker(source_run):
             raise blocked
-        _require_variation_room(source_run, failing_cases)
+        _require_variation_room(source_run, failing_cases, per_case=per_case)
     if max_minutes is None:
         max_minutes = (
             constraints.max_minutes
             if constraints.max_minutes is not None
-            else default_max_minutes(
-                len(ran) + (VARIATIONS_PER_CASE * failing_cases if variations else 0)
-            )
+            else default_max_minutes(len(ran) + failing_cases * per_case)
         )
     usage = source_run_usage(source_run)
     seen = models_called(usage)
@@ -337,6 +338,7 @@ def launch_fix_run(
         max_minutes=max_minutes,
         evidence=evidence_origins(environment, target_scenario_keys),
         variations_pending=variations,
+        variations_per_case=per_case or VARIATIONS_PER_CASE,
         allowed_models=allowed,
         reply_latency_margin_pct=(
             constraints.reply_latency_margin_pct
@@ -374,7 +376,12 @@ def launch_fix_run(
     )
 
 
-def _require_variation_room(source_run: HostedHarnessJob, failing_cases: int) -> None:
+def _require_variation_room(
+    source_run: HostedHarnessJob,
+    failing_cases: int,
+    *,
+    per_case: int | None = None,
+) -> None:
     """Refuse variations that would not fit: the builder saves the environment's suite with
     them, the fix's suite holds the run's suite with them, and one run plays every failing
     case and its variations once."""
@@ -388,13 +395,23 @@ def _require_variation_room(source_run: HostedHarnessJob, failing_cases: int) ->
         HarnessSuiteMember.no_workspace_objects.filter(suite_version_id=one).count()
         for one in suites
     )
-    require_variation_room(largest, failing_cases)
+    require_variation_room(largest, failing_cases, per_case=per_case)
 
 
-def require_variation_room(largest: int, failing_cases: int) -> None:
+def require_variation_room(
+    largest: int, failing_cases: int, *, per_case: int | None = None
+) -> None:
     """Refuse variations of ``failing_cases`` that would not fit a suite of ``largest``
     scenarios, or one run of the cases and their variations."""
-    added = VARIATIONS_PER_CASE * failing_cases
+    resolved = (
+        per_case
+        if per_case is not None
+        else (
+            variations_per_case_for(failing_cases, settings.AGENT_FIX_MIN_FAILING_CASES)
+            or (VARIATIONS_PER_CASE if failing_cases > 0 else 0)
+        )
+    )
+    added = failing_cases * resolved
     if largest + added > CHAT_CHECKPOINT_MAX_SCENARIOS:
         raise HostedHarnessError(
             "scenario_limit_exceeded",
@@ -434,17 +451,19 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     if blocked := launch_blocker(source_run, usage=False, defer_tree=True):
         raise blocked
     require_agent_fix_usage(str(original.organization_id))
-    if (
-        FixRequest.model_validate(original.request).variations_pending
-        and original.suite_version_id is None
-    ):
+    original_request = FixRequest.model_validate(original.request)
+    if original_request.variations_pending and original.suite_version_id is None:
         # Imported here: the variations step imports this module.
         from simulate.services.agent_fix_variations import failing_targets
 
         # The retry asks the builder again, so the launch's checks for that hold again.
         if blocked := variations_blocker(source_run):
             raise blocked
-        _require_variation_room(source_run, len(failing_targets(original)))
+        _require_variation_room(
+            source_run,
+            len(failing_targets(original)),
+            per_case=original_request.variations_per_case,
+        )
         require_harness_authoring(str(original.organization_id))
     require_tree_within_limits(source_run)
     # The models the failed fix lost recently, with when: the retry's first launch starts
@@ -536,15 +555,17 @@ def continue_fix_run(
         raise blocked
     # Outside the transaction: checks org AI credits against billing at call time.
     require_agent_fix_usage(str(original.organization_id))
-    if (
-        FixRequest.model_validate(original.request).variations_pending
-        and original.suite_version_id is None
-    ):
+    original_request = FixRequest.model_validate(original.request)
+    if original_request.variations_pending and original.suite_version_id is None:
         from simulate.services.agent_fix_variations import failing_targets
 
         if blocked := variations_blocker(source_run):
             raise blocked
-        _require_variation_room(source_run, len(failing_targets(original)))
+        _require_variation_room(
+            source_run,
+            len(failing_targets(original)),
+            per_case=original_request.variations_per_case,
+        )
         require_harness_authoring(str(original.organization_id))
     require_tree_within_limits(source_run)
 
