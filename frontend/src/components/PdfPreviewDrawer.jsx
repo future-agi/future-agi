@@ -9,6 +9,7 @@ import SvgColor from "./svg-color";
 
 import logger from "src/utils/logger";
 import { replayBlockProps } from "src/utils/replay-block";
+import { notePreviewedDocument } from "src/utils/replay-link-events";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
@@ -35,6 +36,11 @@ const PdfPreviewDrawer = () => {
   const isPublic = openPdfPreviewDrawer?.isPublic;
 
   const fetchedUrlsRef = useRef();
+
+  // The preview loads the document from its address, so Sentry replaces the
+  // address in what it sends while the preview is open and, for the most
+  // recent previews, after it closes (replay-link-events.js).
+  useEffect(() => notePreviewedDocument(fileUrl), [fileUrl]);
 
   const handleCustomDownload = async () => {
     try {

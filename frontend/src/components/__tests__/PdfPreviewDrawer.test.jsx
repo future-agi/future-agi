@@ -444,6 +444,41 @@ describe("PDF preview rendering", () => {
       );
       expect(JSON.stringify(recorded)).not.toContain("files.example.test");
     });
+
+    it("keeps the previewed address out of Replay while open and after close", () => {
+      const address =
+        "https://files.example.test/doc/drawer.pdf?sig=drawer-sig";
+      createSentryReplay();
+      const { beforeAddRecordingEvent } =
+        vi.mocked(replayIntegration).mock.calls.at(-1)[0];
+      // The network span Replay records when pdf.js fetches the document.
+      const description = () =>
+        beforeAddRecordingEvent({
+          type: 5,
+          timestamp: 1,
+          data: {
+            tag: "performanceSpan",
+            payload: {
+              op: "resource.fetch",
+              description: address,
+              startTimestamp: 1,
+              endTimestamp: 2,
+            },
+          },
+        }).data.payload.description;
+      expect(description()).toBe(address);
+
+      preview.url = address;
+      const { rerender } = render(<PdfPreviewDrawer />);
+      // pdf.js is given the address to fetch.
+      expect(viewer.props.file).toBe(address);
+      expect(description()).toBe(FILTERED_URL_MARKER);
+
+      // A span sent after the preview has closed is filtered too.
+      preview.open = false;
+      rerender(<PdfPreviewDrawer />);
+      expect(description()).toBe(FILTERED_URL_MARKER);
+    });
   });
 
   it("reports unreadable documents without rendering a stale page", () => {

@@ -4,7 +4,10 @@ import { htmlTreeAsString } from "@sentry/core";
 import { describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
 import { replayBlockProps } from "../replay-block";
-import { FILTERED_URL_MARKER } from "../replay-link-events";
+import {
+  FILTERED_URL_MARKER,
+  notePreviewedDocument,
+} from "../replay-link-events";
 import { createSentryReplay } from "../sentry-replay";
 
 vi.mock("@sentry-internal/replay", () => ({
@@ -110,6 +113,43 @@ describe("Replay click breadcrumbs inside a replay block", () => {
     expect(event.data.payload.message).toContain('button[type="button"]');
     expect(record(event)).toEqual(event);
   });
+
+  it("drops a deep PDF link's title when the message stops before the block", () => {
+    // A link as PDF.js draws it into a previewed page: the page's block
+    // wrapper (PdfDocumentPreview.jsx), react-pdf's page and link layer, and
+    // PDF.js's link section and anchor, here with a long title.
+    const title = `Open ${documentUrl} in a new tab`.padEnd(120, ".");
+    render(
+      <div {...replayBlockProps()}>
+        <div className="react-pdf__Page" data-page-number="1">
+          <div className="react-pdf__Page__annotations annotationLayer">
+            <section className="linkAnnotation" data-annotation-id="7R">
+              <a href={documentUrl} title={title}>Report</a>
+            </section>
+          </div>
+        </div>
+      </div>,
+    );
+    const message = htmlTreeAsString(screen.getByText("Report"), {
+      maxStringLength: 200,
+    });
+    expect(message).toContain(title);
+    expect(message).toContain("linkAnnotation");
+    expect(message).not.toContain("ph-no-capture");
+
+    // Replay records nothing inside the block, so the click has no node.
+    const event = breadcrumb({
+      type: "default",
+      category: "ui.click",
+      message,
+      data: {},
+    });
+    const { payload } = record(event).data;
+    expect(payload.message).toMatch(/(?:linkAnnotation|annotationLayer)$/);
+    expect(message.startsWith(payload.message)).toBe(true);
+    expect(payload.message).not.toContain("title=");
+    expect(JSON.stringify(payload)).not.toContain("synth-sig");
+  });
 });
 
 describe("Office viewer URL in Replay spans and breadcrumbs", () => {
@@ -193,5 +233,49 @@ describe("Office viewer URL in Replay spans and breadcrumbs", () => {
   it("changes nothing in an event already filtered", () => {
     const once = record(span({ op: "resource.iframe", description: viewer }));
     expect(record(once)).toEqual(once);
+  });
+});
+
+describe("previewed document addresses in Replay events", () => {
+  // Synthetic signed address of a previewed PDF, which pdf.js fetches.
+  const previewed = "https://files.example.test/doc/replay.pdf?sig=replay-sig";
+  // The network span Replay records for pdf.js's fetch.
+  const fetchSpan = (url) =>
+    span({
+      op: "resource.fetch",
+      description: url,
+      data: { method: "GET", statusCode: 200 },
+    });
+
+  it("filters the address while the preview is open and after it closes", () => {
+    expect(record(fetchSpan(previewed))).toEqual(fetchSpan(previewed));
+
+    const close = notePreviewedDocument(previewed);
+    expect(record(fetchSpan(previewed)).data.payload.description).toBe(
+      FILTERED_URL_MARKER,
+    );
+    close();
+    expect(record(fetchSpan(previewed)).data.payload.description).toBe(
+      FILTERED_URL_MARKER,
+    );
+  });
+
+  it("filters the address percent-encoded once, and keeps other URLs", () => {
+    const close = notePreviewedDocument(previewed);
+    const logged = `loading https://viewer.example.test/?file=${encodeURIComponent(previewed)}`;
+    const logLine = breadcrumb({
+      category: "console",
+      level: "log",
+      message: logged,
+      data: { logger: "console", arguments: [logged] },
+    });
+    const { payload } = record(logLine).data;
+    close();
+    const filteredLine = `loading https://viewer.example.test/?file=${FILTERED_URL_MARKER}`;
+    expect(payload.message).toBe(filteredLine);
+    expect(payload.data.arguments).toEqual([filteredLine]);
+
+    const other = "https://files.example.test/doc/other.pdf?sig=other-sig";
+    expect(record(fetchSpan(other))).toEqual(fetchSpan(other));
   });
 });

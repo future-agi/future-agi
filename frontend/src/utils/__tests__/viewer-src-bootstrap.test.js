@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { htmlTreeAsString } from "@sentry/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
 import * as linkEvents from "../replay-link-events";
@@ -141,7 +142,7 @@ describe("Office viewer src in the configured Sentry callbacks", () => {
       data: { "url.full": "https://app.invalid/dashboard?keep=1" },
     };
     expect(options.beforeSendSpan(span)).toEqual(span);
-    expect(linkEvents.withoutViewerSrc(span)).toBe(span);
+    expect(linkEvents.withoutDocumentAddresses(span)).toBe(span);
     const event = {
       message: "Preview failed",
       breadcrumbs: [
@@ -149,21 +150,222 @@ describe("Office viewer src in the configured Sentry callbacks", () => {
       ],
     };
     expect(options.beforeSend(event)).toEqual(event);
-    expect(linkEvents.withoutViewerSrc(event)).toBe(event);
+    expect(linkEvents.withoutDocumentAddresses(event)).toBe(event);
   });
 
   it.each([
     ["beforeSendSpan", "scrubInsightsSpan"],
     ["beforeSendTransaction", "scrubInsightsEvent"],
     ["beforeSend", "scrubInsightsEvent"],
-  ])("runs %s's viewer filter after %s", (hook, last) => {
+  ])("runs %s's address filter after %s", (hook, last) => {
     const scrub = vi.fn(insights[last]);
-    const filter = vi.fn(linkEvents.withoutViewerSrc);
-    const options = sentryOptions({ [last]: scrub, withoutViewerSrc: filter });
+    const filter = vi.fn(linkEvents.withoutDocumentAddresses);
+    const options = sentryOptions({
+      [last]: scrub,
+      withoutDocumentAddresses: filter,
+    });
     const result = options[hook]({ description: viewer });
     expect(filter).toHaveBeenCalledWith(scrub.mock.results[0].value);
     expect(result).toBe(filter.mock.results[0].value);
     expect(result.description).toBe(filtered);
+  });
+});
+
+describe("previewed document addresses in the configured Sentry callbacks", () => {
+  const marker = linkEvents.FILTERED_URL_MARKER;
+  // Synthetic signed address of a previewed PDF, which pdf.js fetches.
+  const previewed =
+    "https://files.example.test/doc/preview.pdf?sig=preview-sig-1";
+  const bare = "https://files.example.test/doc/preview.pdf";
+  // The fetch span Sentry records when pdf.js loads the document: its name
+  // without the query, its URL fields, and the query on its own.
+  const fetchSpan = (url) => ({
+    op: "http.client",
+    description: `GET ${url.split("?")[0]}`,
+    data: {
+      url,
+      "http.url": url,
+      "http.query": url.slice(url.indexOf("?")),
+      "server.address": "files.example.test",
+    },
+  });
+
+  it("filters the address of an open preview", () => {
+    const options = sentryOptions();
+    // Before the preview opens, the address is sent as it is.
+    expect(options.beforeSendSpan(fetchSpan(previewed))).toEqual(
+      fetchSpan(previewed),
+    );
+
+    const close = linkEvents.notePreviewedDocument(previewed);
+    expect(options.beforeSendSpan(fetchSpan(previewed))).toEqual({
+      op: "http.client",
+      description: `GET ${marker}`,
+      data: {
+        url: marker,
+        "http.url": marker,
+        "http.query": marker,
+        "server.address": "files.example.test",
+      },
+    });
+    close();
+  });
+
+  it("filters a transaction with pdf.js's fetch span sent after the preview closes", () => {
+    const address =
+      "https://files.example.test/doc/closed.pdf?sig=closed-sig-7";
+    const options = sentryOptions();
+    const close = linkEvents.notePreviewedDocument(address);
+    // pdf.js fetches the document while the preview is open; the page's
+    // transaction, with that fetch span, is sent once the preview has closed.
+    const span = fetchSpan(address);
+    close();
+    const transaction = options.beforeSendTransaction({
+      type: "transaction",
+      transaction: "/dashboard/datasets",
+      spans: [span],
+    });
+    expect(transaction.spans).toEqual([
+      {
+        op: "http.client",
+        description: `GET ${marker}`,
+        data: {
+          url: marker,
+          "http.url": marker,
+          "http.query": marker,
+          "server.address": "files.example.test",
+        },
+      },
+    ]);
+    expect(JSON.stringify(transaction)).not.toContain("closed-sig-7");
+  });
+
+  it("filters the address percent-encoded once, in an error event", () => {
+    const close = linkEvents.notePreviewedDocument(previewed);
+    const event = sentryOptions().beforeSend({
+      message: `Preview failed: https://viewer.example.test/?file=${encodeURIComponent(previewed)}`,
+      breadcrumbs: [{ category: "fetch", data: { url: previewed } }],
+    });
+    close();
+    expect(event).toEqual({
+      message: `Preview failed: https://viewer.example.test/?file=${marker}`,
+      breadcrumbs: [{ category: "fetch", data: { url: marker } }],
+    });
+  });
+
+  it("keeps unrelated URLs, including ones that start the same way", () => {
+    const close = linkEvents.notePreviewedDocument(previewed);
+    const options = sentryOptions();
+    for (const url of [
+      "https://files.example.test/doc/other.pdf?sig=other-sig-22",
+      `${bare}2?sig=other-sig-22`,
+    ]) {
+      expect(options.beforeSendSpan(fetchSpan(url))).toEqual(fetchSpan(url));
+    }
+    // A longer value that starts with the whole address is another value.
+    const longer = { description: "x", data: { url: `${previewed}2` } };
+    expect(options.beforeSendSpan(longer)).toEqual(longer);
+    close();
+  });
+
+  it("keeps at most KEEP_CLOSED_PREVIEWS closed addresses, oldest out first", () => {
+    expect(linkEvents.KEEP_CLOSED_PREVIEWS).toBe(20);
+    const options = sentryOptions();
+    const sent = (address) =>
+      options.beforeSendSpan({ description: address }).description;
+    const addresses = Array.from(
+      { length: 25 },
+      (_, n) => `https://files.example.test/doc/kept-${n}.pdf?sig=kept-sig-${n}`,
+    );
+    addresses.forEach((address, n) => {
+      linkEvents.notePreviewedDocument(address)();
+      expect(linkEvents.closedPreviewCount()).toBeLessThanOrEqual(20);
+      // The address just closed is still filtered.
+      expect(sent(address)).toBe(marker);
+      if (n >= 20) {
+        // The 21st and later push the oldest one out.
+        expect(linkEvents.closedPreviewCount()).toBe(20);
+        expect(sent(addresses[n - 20])).toBe(addresses[n - 20]);
+      }
+    });
+    // The last 20 are kept, and nothing older.
+    expect(addresses.slice(0, 5).map(sent)).toEqual(addresses.slice(0, 5));
+    expect(addresses.slice(5).map(sent)).toEqual(Array(20).fill(marker));
+  });
+});
+
+describe("core click breadcrumbs inside a replay block", () => {
+  afterEach(() => document.body.replaceChildren());
+
+  // A link as PDF.js draws it into a previewed page: the page's block wrapper
+  // (PdfDocumentPreview.jsx), react-pdf's page and link layer, and PDF.js's
+  // link section and anchor.
+  function pdfLink(attributes) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "ph-no-capture";
+    wrapper.setAttribute("data-sentry-block", "");
+    let parent = wrapper;
+    for (const className of [
+      "react-pdf__Page",
+      "react-pdf__Page__annotations annotationLayer",
+    ]) {
+      const layer = document.createElement("div");
+      layer.className = className;
+      parent.append(layer);
+      parent = layer;
+    }
+    const section = document.createElement("section");
+    section.className = "linkAnnotation";
+    parent.append(section);
+    const link = document.createElement("a");
+    link.setAttribute("href", documentUrl);
+    for (const [name, value] of Object.entries(attributes)) {
+      link.setAttribute(name, value);
+    }
+    section.append(link);
+    document.body.append(wrapper);
+    return link;
+  }
+
+  it("drops a deep PDF link's title when the message stops before the block", () => {
+    const link = pdfLink({ title: documentUrl });
+    // The core breadcrumbs write the message as the SDK does.
+    const message = htmlTreeAsString(link);
+    expect(message).toBe(`a[title="${documentUrl}"]`);
+    const breadcrumb = sentryOptions().beforeBreadcrumb(
+      { category: "ui.click", message },
+      { event: { target: link }, name: "click" },
+    );
+    expect(breadcrumb).toEqual({ category: "ui.click", message: "a" });
+  });
+
+  it("cuts the message at the first page layer it names", () => {
+    const link = pdfLink({ "aria-label": "Report" });
+    const message = htmlTreeAsString(link);
+    expect(message).toContain("section.linkAnnotation > a[aria-label=");
+    expect(message).not.toContain("ph-no-capture");
+    // Judged on the message alone, without the live element.
+    const breadcrumb = sentryOptions().beforeBreadcrumb({
+      category: "ui.click",
+      message,
+    });
+    expect(breadcrumb.message).toMatch(/(?:linkAnnotation|annotationLayer)$/);
+    expect(message.startsWith(breadcrumb.message)).toBe(true);
+    expect(breadcrumb.message).not.toContain("aria-label");
+  });
+
+  it("keeps a click outside any block as it is", () => {
+    const button = document.createElement("button");
+    button.setAttribute("title", "Download file");
+    document.body.append(button);
+    const message = htmlTreeAsString(button);
+    const breadcrumb = { category: "ui.click", message };
+    expect(
+      sentryOptions().beforeBreadcrumb(breadcrumb, {
+        event: { target: button },
+      }),
+    ).toEqual(breadcrumb);
+    expect(message).toContain('[title="Download file"]');
   });
 });
 
