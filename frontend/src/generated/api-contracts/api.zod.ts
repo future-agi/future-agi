@@ -13675,6 +13675,22 @@ export const IntegrationsGithubInstallCompleteCreateResponse = zod.object({
   }),
 });
 
+export const IntegrationsGithubInstallRequestListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    requested: zod.boolean(),
+    requested_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
+export const IntegrationsGithubInstallRequestDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    requested: zod.boolean(),
+    requested_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
 export const IntegrationsSlackInstallCreateBody = zod.object({
   connection_id: zod.string().uuid().optional(),
 });

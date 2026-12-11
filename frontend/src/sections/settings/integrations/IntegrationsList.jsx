@@ -18,17 +18,21 @@ import { LoadingScreen } from "src/components/loading-screen";
 import {
   integrationKeys,
   useIntegrationConnections,
+  useCancelGitHubInstallRequest,
   useCompleteGitHubInstall,
+  useGitHubInstallRequest,
   useStartGitHubInstall,
   useStartSlackInstall,
 } from "src/api/integrations";
 import IntegrationCard from "./IntegrationCard";
+import StatusBadge from "./StatusBadge";
 import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
 import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { fToNow } from "src/utils/format-time";
 import { getErrorMessage } from "./utils";
 import { reportInstallOutcome } from "./useGitHubInstallWindow";
 
@@ -48,6 +52,11 @@ export default function IntegrationsList() {
     useStartGitHubInstall();
   const { mutate: completeGitHubInstall, isPending: finishingGitHub } =
     useCompleteGitHubInstall();
+  const { data: githubRequest } = useGitHubInstallRequest();
+  const { mutate: cancelGitHubRequest, isPending: cancelingGitHubRequest } =
+    useCancelGitHubInstallRequest();
+  const githubRequested = Boolean(githubRequest?.requested);
+  const wasGitHubRequested = useRef(false);
   const completingGitHub = useRef(false);
   const autoStartedInstall = useRef(false);
   const [installMessage, setInstallMessage] = useState(null);
@@ -56,6 +65,15 @@ export default function IntegrationsList() {
 
   const wizardOpen = selectedPlatform !== null;
   const connections = Array.isArray(data) ? data : [];
+
+  useEffect(() => {
+    if (wasGitHubRequested.current && !githubRequested) {
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      });
+    }
+    wasGitHubRequested.current = githubRequested;
+  }, [githubRequested, queryClient]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -369,10 +387,33 @@ export default function IntegrationsList() {
                         variant="outlined"
                       />
                     )}
+                    {platform.id === "github" && githubRequested && (
+                      <StatusBadge status="requested" />
+                    )}
                   </Box>
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                    {platform.description}
+                    {platform.id === "github" && githubRequested
+                      ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
+                      : platform.description}
                   </Typography>
+                  {platform.id === "github" &&
+                    githubRequested &&
+                    RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][
+                      role
+                    ] && (
+                      <Button
+                        variant="text"
+                        size="small"
+                        disabled={cancelingGitHubRequest}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          cancelGitHubRequest();
+                        }}
+                        sx={{ mt: 0.5, ml: -1 }}
+                      >
+                        Cancel request
+                      </Button>
+                    )}
                 </Box>
                 {platform.available && (
                   <Iconify
