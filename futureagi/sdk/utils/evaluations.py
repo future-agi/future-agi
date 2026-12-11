@@ -298,7 +298,9 @@ def _run_composite_eval(
         raise
     except Exception as e:
         logger.exception(
-            f"Standalone Composite Eval | Failed: user: {user.id}, error: {e}"
+            "standalone_composite_eval_failed",
+            user_id=str(user.id),
+            error=str(e),
         )
         raise StandaloneEvaluationError(e) from e
 
@@ -327,7 +329,7 @@ def _run_composite_eval(
     if jury_report is not None:
         data["jury"] = jury_report
 
-    logger.info(f"Standalone Composite Eval | Completed: user: {user.id}")
+    logger.info("standalone_composite_eval_completed", user_id=str(user.id))
     return {
         "data": data,
         "failure": failure,
