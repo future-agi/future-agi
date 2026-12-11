@@ -54,6 +54,8 @@ SMART_FILTER_VALUE_READ_WALL_MS = settings.SMART_FILTER_VALUE_READ_WALL_MS
 SMART_FILTER_VALUE_LIMIT = settings.SMART_FILTER_VALUE_LIMIT
 SMART_FILTER_SEARCH_MAX_BYTES = settings.SMART_FILTER_SEARCH_MAX_BYTES
 SMART_FILTER_PROJECT_SCOPE_LIMIT = settings.SMART_FILTER_PROJECT_SCOPE_LIMIT
+
+
 # What a value read leaves of the request wall for the work after it: the
 # recording check inside a custom attribute's value read may use what is left
 # of the request wall less this. Once the last value is fetched, the same wall
