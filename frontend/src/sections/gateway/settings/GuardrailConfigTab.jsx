@@ -1171,9 +1171,16 @@ const GuardrailConfigTab = ({
     const threshold = storedThreshold(check, absent.threshold);
     const hasMeta = Boolean(meta);
     const summary = meta?.provider ? getProviderSummary(check, meta) : null;
+    const canEnable =
+      !meta?.provider || enabled || partnerConfigured(meta, check);
 
     return (
-      <Section key={name} variant="panel" className="MuiCard-root">
+      <Section
+        key={name}
+        variant="panel"
+        className="MuiCard-root"
+        data-testid={`guardrail-card-${name}`}
+      >
         <Stack
           direction="row"
           justifyContent="space-between"
@@ -1205,6 +1212,15 @@ const GuardrailConfigTab = ({
                   {meta.description}
                 </Typography>
               )}
+              {meta?.provider && !canEnable && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  data-testid={`partner-needs-setup-${name}`}
+                >
+                  Configure required credentials to enable
+                </Typography>
+              )}
             </Stack>
             <InheritedBadge variant={isCustom ? "custom" : "inherited"} />
           </Stack>
@@ -1215,6 +1231,7 @@ const GuardrailConfigTab = ({
             <Switch
               size="small"
               checked={enabled}
+              disabled={!canEnable}
               inputProps={{ "aria-label": `Turn ${label} on or off` }}
               onChange={(e) => handleToggleCheck(name, e.target.checked, meta)}
             />
@@ -1267,8 +1284,7 @@ const GuardrailConfigTab = ({
   const partnerCards = MODEL_GUARDRAIL_CHECKS.filter(
     (item) =>
       !NOT_OFFERED_CHECKS.has(item.name) &&
-      !STORED_ONLY_CHECKS.has(item.name) &&
-      partnerConfigured(item, checks[item.name]),
+      !STORED_ONLY_CHECKS.has(item.name),
   );
 
   return (
@@ -1370,9 +1386,9 @@ const GuardrailConfigTab = ({
         </Typography>
       </Section>
 
-      {/* Partner and Future AGI checks: each calls a service outside the
-          gateway, and is listed only once the organization's config holds
-          that service's account (partnerConfigured). */}
+      {/* Partner and Future AGI checks: always listed so fresh organizations
+          can discover and configure them; enabling requires credentials
+          (partnerConfigured). */}
       {partnerCards.length > 0 && (
         <>
           <Typography
