@@ -507,10 +507,13 @@ def _run_eval(
                     UsageEvent(
                         org_id=str(organization.id),
                         event_type=event_type,
-                        amount=1 if is_code_check else credits,
+                        amount=1,
                         properties={
                             "source": "standalone_v2",
                             "source_id": str(eval_template.id),
+                            "unit": "check" if is_code_check else "run",
+                            "count_is_runs": True,
+                            "legacy_credits": str(credits),
                             "raw_cost_usd": str(actual_cost),
                             "log_id": str(api_call_log_row.log_id)
                             if api_call_log_row
@@ -963,10 +966,13 @@ def _run_protect(
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
-                            amount=credits,
+                            amount=1,
                             properties={
                                 "source": "standalone_v2",
                                 "source_id": str(eval_template.id),
+                                "unit": "check",
+                                "count_is_runs": True,
+                                "legacy_credits": str(credits),
                                 "raw_cost_usd": str(actual_cost),
                                 **token_usage_properties(token_usage),
                             },

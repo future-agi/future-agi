@@ -159,13 +159,18 @@ runs:
         fi
 
         # EE's default branch trails its own dev, so never settle for whatever
-        # the checkout landed on. Release/* branches and allow-fallback=false
-        # runs never fall back to base-ref (even dev), dev, or main: they only
+        # the checkout landed on. Release/* branches (head or base) and
+        # allow-fallback=false runs never fall back to dev or main: they only
         # accept an explicit SHA pin (handled above) or an exact matching EE branch.
-        if [ "${EE_ALLOW_FALLBACK:-true}" != "true" ] || is_release_branch "${EE_REPO_BRANCH}"; then
+        if [ "${EE_ALLOW_FALLBACK:-true}" != "true" ] || is_release_branch "${EE_REPO_BRANCH}" || is_release_branch "${EE_BASE_REF}"; then
           if [ -n "${EE_REPO_BRANCH}" ] && ! is_release_head "${EE_REPO_BRANCH}"; then
             if git ls-remote --exit-code --heads origin "${EE_REPO_BRANCH}" >/dev/null 2>&1; then
               use "refs/heads/${EE_REPO_BRANCH}" "branch ${EE_REPO_BRANCH}"
+            fi
+          fi
+          if is_release_branch "${EE_BASE_REF}" && ! is_release_branch "${EE_REPO_BRANCH}" && [ "${EE_ALLOW_FALLBACK:-true}" = "true" ]; then
+            if git ls-remote --exit-code --heads origin "${EE_BASE_REF}" >/dev/null 2>&1; then
+              use "refs/heads/${EE_BASE_REF}" "branch ${EE_BASE_REF}"
             fi
           fi
           echo "::error::No matching EE branch or SHA pin found (branch=${EE_REPO_BRANCH}, base=${EE_BASE_REF}, allow-fallback=${EE_ALLOW_FALLBACK:-true}); refusing fallback to dev/main"
