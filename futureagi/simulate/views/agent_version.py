@@ -1,6 +1,6 @@
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,6 +9,10 @@ from rest_framework.views import APIView
 from accounts.authentication import viewer_denied
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.serializers.requests.agent_definition import (
+    stored_livekit_url,
+    validate_livekit_url_value,
+)
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
@@ -179,6 +183,24 @@ class CreateAgentVersionView(APIView):
                 if refused is not None:
                     return refused
                 validated = dict(request.validated_data)
+                if "livekit_url" in validated:
+                    cleaned_url = str(validated.get("livekit_url") or "").strip()
+                    if cleaned_url:
+                        is_unchanged = cleaned_url == stored_livekit_url(agent)
+                        try:
+                            validated["livekit_url"] = validate_livekit_url_value(
+                                cleaned_url,
+                                allow_legacy_schemes=is_unchanged,
+                            )
+                        except serializers.ValidationError as exc:
+                            return Response(
+                                build_error_envelope(
+                                    "Invalid data for agent update",
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    details={"livekit_url": exc.detail},
+                                ),
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
                 commit_message = validated.get("commit_message", "")
                 observability_enabled = validated.get("observability_enabled")
                 source = writer_source(

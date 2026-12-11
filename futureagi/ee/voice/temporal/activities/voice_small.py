@@ -381,6 +381,28 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
                     input.call_id,
                     ", ".join(_missing_creds),
                 )
+            import asyncio
+
+            from simulate.services.livekit_url_policy import (
+                LiveKitUrlRefused,
+                validate_livekit_call_url,
+            )
+
+            try:
+                await asyncio.to_thread(
+                    validate_livekit_call_url,
+                    call_metadata["customer_livekit_url"],
+                )
+            except LiveKitUrlRefused as exc:
+                activity.logger.warning(
+                    "LiveKit bridge URL refused for call %s: %s",
+                    input.call_id,
+                    exc.message,
+                )
+                return PrepareCallOutput(
+                    is_outbound=is_outbound,
+                    error=exc.message,
+                )
             # Use livekit_agent_name as the assistant_id
             client_assistant_id = (
                 snapshot.get("livekit_agent_name") or client_assistant_id
