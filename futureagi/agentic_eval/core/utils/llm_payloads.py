@@ -95,7 +95,7 @@ def _safe_download_remote_bytes(url: str, *, key: str = "file_id") -> bytes:
             status_code=resp.status_code,
         )
         raise MediaNotAccessibleError(key=key)
-    return resp.content
+    return bytes(resp.content)
 
 
 def normalize_to_bytes(input_value: Any) -> bytes | None:
