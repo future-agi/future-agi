@@ -114,7 +114,13 @@ from simulate.tests.e2b_commands import (
     fake_e2b_module,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
-from simulate.tests.sandbox_reads import Oversized, answer_read, reading_exec
+from simulate.tests.sandbox_reads import (
+    Oversized,
+    RefusedRead,
+    answer_read,
+    reading_exec,
+    refuse_read,
+)
 from simulate.tests.test_agent_setup_service import source_agent
 from tfc.ee_loader import has_ee
 
@@ -2334,7 +2340,7 @@ class _Filesystem:
         # Guest files are read capped or streamed, so a whole read is a call site that
         # went back to download_file: it must not get the bytes a test serves.
         if type(self).download_file is _Filesystem.download_file:
-            raise AssertionError(f"a sandbox file was read whole: {path}")
+            raise RefusedRead(f"a sandbox file was read whole: {path}")
         # A subclass that answers whole reads itself (the seed filesystem in
         # test_build_lifecycle_fixes) still falls back to the command id here.
         return b"command-1"
@@ -5333,7 +5339,7 @@ def _failed_poll(organization, monkeypatch, files, key):
     whole = client.sandbox.fs.download_file
 
     def download(path, timeout=None):
-        # Recorded before the fake raises: the poll may swallow its AssertionError.
+        # Recorded before the fake raises its RefusedRead.
         downloads.append(path)
         return whole(path, timeout)
 
@@ -11659,10 +11665,14 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     )
 
     def _sandbox(files: dict[str, bytes], reads: list) -> SimpleNamespace:
-        # Stage files are read through bounded execs, recorded in ``reads``; the
-        # file system offers no download, so a whole-file read fails the test.
+        # Stage files are read through bounded execs, recorded in ``reads``. There
+        # is no archive to stream, so any download fails the test, past any broad
+        # except in the gateway.
         return SimpleNamespace(
-            fs=SimpleNamespace(),
+            fs=SimpleNamespace(
+                download_file=refuse_read,
+                download_file_stream=refuse_read,
+            ),
             process=SimpleNamespace(exec=reading_exec(files, reads=reads)),
         )
 

@@ -20,14 +20,16 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     authoring_stage_outputs_from_archive,
 )
-from simulate.tests.sandbox_reads import reading_exec
+from simulate.tests.sandbox_reads import reading_exec, refuse_read
 
 
 def _make_sandbox(files: dict[str, bytes]) -> SimpleNamespace:
-    # Progress documents are read through bounded execs. The file system
-    # offers no download, so a whole-file read fails the test.
+    # Progress documents are read through bounded execs. A whole-file read
+    # fails the test, past any broad except in the gateway.
     return SimpleNamespace(
-        fs=SimpleNamespace(),
+        fs=SimpleNamespace(
+            download_file=refuse_read, download_file_stream=refuse_read
+        ),
         process=SimpleNamespace(exec=reading_exec(files)),
     )
 

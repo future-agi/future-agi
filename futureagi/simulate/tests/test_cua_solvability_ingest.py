@@ -18,7 +18,7 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     _solvability_step,
 )
-from simulate.tests.sandbox_reads import reading_exec
+from simulate.tests.sandbox_reads import reading_exec, refuse_read
 
 
 def test_solvability_step_added_only_for_non_live_cua_jobs(settings) -> None:
@@ -112,10 +112,12 @@ def test_sync_stores_coverage_archives_impossible_once_per_digest_and_chunks(
             proc_doc
         ).encode("utf-8")
     }
-    # Progress documents are read through bounded execs. The file system
-    # offers no download, so a whole-file read fails the test.
+    # Progress documents are read through bounded execs. A whole-file read
+    # fails the test, past any broad except in the gateway.
     sandbox = SimpleNamespace(
-        fs=SimpleNamespace(),
+        fs=SimpleNamespace(
+            download_file=refuse_read, download_file_stream=refuse_read
+        ),
         process=SimpleNamespace(exec=reading_exec(files)),
     )
 

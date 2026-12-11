@@ -8,7 +8,7 @@ import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NoReturn
 
 
 @dataclass(frozen=True)
@@ -16,6 +16,16 @@ class Read:
     kind: str
     path: str
     count: int
+
+
+class RefusedRead(BaseException):
+    """A guest file read a test does not allow. Not an Exception, so no ``except
+    Exception`` in the code under test can take it for a failed read and carry on."""
+
+
+def refuse_read(path: str, *_args: Any, **_kwargs: Any) -> NoReturn:
+    """A file system download, whole or streamed, that fails the test."""
+    raise RefusedRead(f"a sandbox file was downloaded: {path}")
 
 
 class Oversized:
