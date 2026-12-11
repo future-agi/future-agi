@@ -5193,6 +5193,10 @@ def _bind_source_agent(
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),
         queue_check=False,
+        # Made by an environment build rather than connected on its own: its first
+        # version passes on the build's credential check without running the
+        # standalone reading workflow, so it must not wait on found_check.
+        found_checked=True,
     )
     if connected.created:
         if check.required_variable_names is None:
