@@ -28,6 +28,9 @@ export const mapScan = (raw) => ({
     evidence: a.evidence ?? [],
     envNames: a.env_names ?? [],
     requiredEnvNames: a.required_env_names ?? [],
+    requiredEnvChoices: Array.isArray(a.required_env_choices)
+      ? a.required_env_choices
+      : [],
     estimates: a.estimates ?? null,
     connectedAgentId: a.connected_agent_id ?? null,
   })),

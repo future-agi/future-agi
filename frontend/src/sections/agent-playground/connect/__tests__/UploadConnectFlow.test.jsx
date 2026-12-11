@@ -520,7 +520,60 @@ describe("UploadConnectFlow", () => {
     });
     pick("x");
 
-    expect(connectBody()).not.toHaveProperty("required_env_names");
+    const body = connectBody();
+    expect(body).not.toHaveProperty("required_env_names");
+    expect(body).not.toHaveProperty("required_env_choices");
+  });
+
+  it("marks the scan's one-of group before preflight and sends it on connect", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        {
+          name: "desk",
+          subfolder: "",
+          entry: "desk.py",
+          envNames: ["AGENTCC_API_KEY", "OPENAI_API_KEY", "LOG_LEVEL"],
+          requiredEnvNames: [],
+          requiredEnvChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+        },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("desk");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    ["AGENTCC_API_KEY", "OPENAI_API_KEY"].forEach((name) => {
+      expect(
+        within(screen.getByTestId(`env-row-${name}`)).queryByTestId(
+          "required-mark",
+        ),
+      ).toBeNull();
+      expect(screen.getByTestId(`env-choice-${name}`)).toHaveTextContent(
+        "One of AGENTCC_API_KEY or OPENAI_API_KEY is needed.",
+      );
+    });
+    expect(screen.getByTestId("env-required-count")).toHaveTextContent(
+      "0 of 1 required set",
+    );
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeEnabled();
+
+    fireEvent.change(screen.getByTestId("env-value-OPENAI_API_KEY"), {
+      target: { value: "sk-desk" },
+    });
+    expect(screen.getByTestId("env-required-count")).toHaveTextContent(
+      "1 of 1 required set",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+
+    const body = mockConnect.mock.calls[0][0];
+    expect(body.required_env_choices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect(body.env_values).toEqual({ OPENAI_API_KEY: "sk-desk" });
+    expect(body).not.toHaveProperty("required_env_names");
   });
 
   it("connects with a warning when only the keys failed preflight", () => {

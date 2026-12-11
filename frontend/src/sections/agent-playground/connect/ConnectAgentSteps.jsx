@@ -323,6 +323,7 @@ export function AgentDetails({
   missingEnvNames = [],
   rejectedEnvNames = [],
   choiceGroups = [],
+  requiredChoices = [],
   values,
   onValue,
   extra,
@@ -354,6 +355,7 @@ export function AgentDetails({
         missingNames={missingEnvNames}
         rejectedNames={rejectedEnvNames}
         choiceGroups={choiceGroups}
+        requiredChoices={requiredChoices}
         values={values}
         onValues={onValues}
         extra={extra}
@@ -373,6 +375,7 @@ AgentDetails.propTypes = {
   missingEnvNames: PropTypes.arrayOf(PropTypes.string),
   rejectedEnvNames: PropTypes.arrayOf(PropTypes.string),
   choiceGroups: PropTypes.array,
+  requiredChoices: PropTypes.array,
   values: PropTypes.object.isRequired,
   onValue: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,

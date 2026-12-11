@@ -26217,6 +26217,7 @@ export interface AgentVersionChangeResponseApi {
   readonly created?: boolean;
   readonly up_to_date?: boolean;
   readonly missing_required_names?: readonly string[];
+  readonly missing_required_choices?: readonly string[][];
   readonly followers_to_rebuild?: number;
 }
 
@@ -27232,6 +27233,8 @@ export interface AgentValueNameApi {
 export interface AgentVersionValuesResponseApi {
   readonly names?: readonly AgentValueNameApi[];
   readonly missing_required_names?: readonly string[];
+  readonly required_choices?: readonly string[][];
+  readonly missing_required_choices?: readonly string[][];
   readonly made_by_environment?: readonly string[];
 }
 
@@ -27308,6 +27311,11 @@ export interface AgentConnectRequestApi {
    * @maxItems 200
    */
   required_env_names?: string[];
+  /**
+   * Groups of names the scan found the agent needs one of; kept on its first version.
+   * @maxItems 8
+   */
+  required_env_choices?: string[][];
   /**
    * Credential files staged through secret-files/, by their refs.
    * @maxItems 10
@@ -27427,6 +27435,7 @@ export interface FoundAgentApi {
   readonly evidence?: readonly string[];
   readonly env_names?: readonly string[];
   readonly required_env_names?: readonly string[];
+  readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
   readonly connected_agent_id?: string;
 }
@@ -40457,6 +40466,11 @@ export interface HarnessJobCreateApi {
    * @maxItems 200
    */
   required_env_names?: string[];
+  /**
+   * Groups of names the build form needs one of; kept on the environment's first agent version.
+   * @maxItems 8
+   */
+  required_env_choices?: string[][];
 }
 
 export interface HarnessBundleUploadResponseApi {
@@ -40520,6 +40534,11 @@ export interface HarnessPreflightApi {
    * @maxItems 200
    */
   required_env_names?: string[];
+  /**
+   * Groups of names the build form needs one of; kept on the environment's first agent version.
+   * @maxItems 8
+   */
+  required_env_choices?: string[][];
 }
 
 export type HarnessPreflightResponseApiState =

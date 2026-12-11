@@ -85,6 +85,7 @@ vi.mock(
 );
 
 const agentDetail = { current: null, isLoading: false };
+const versionValues = { current: undefined };
 const savedVersions = {};
 const mockChangeVersion = vi.fn();
 const mockPreflightArgs = vi.fn();
@@ -102,6 +103,7 @@ vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
     data: enabled ? agentDetail.current : undefined,
     isLoading: enabled ? agentDetail.isLoading : false,
   }),
+  useAgentVersionValues: () => ({ data: versionValues.current }),
   useChangeVersion: () => ({ mutate: mockChangeVersion, isPending: false }),
   useRetryVersion: () => ({ mutate: mockRetry, isPending: false }),
   useBuildPreflight: (...args) => {
@@ -177,6 +179,7 @@ beforeEach(() => {
   mockRetry.mockReset();
   agentDetail.current = null;
   agentDetail.isLoading = false;
+  versionValues.current = undefined;
   preflight.byVersion = {};
   pickedVersions.current = [];
   mintKey.mockClear();
@@ -768,6 +771,60 @@ describe("BuildEnvironmentDialog", () => {
       within(form).getByText("Update these values to continue"),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Build anyway" })).toBeEnabled();
+  });
+
+  it("lists a missing one-of group and still offers Build anyway", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        missing: ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+        checks: [],
+      },
+    };
+    versionValues.current = {
+      missingRequiredChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+    };
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    const group = within(form).getByTestId(
+      "agent-key-choice-AGENTCC_API_KEY-OPENAI_API_KEY",
+    );
+    expect(
+      within(group).getByText("One of AGENTCC_API_KEY or OPENAI_API_KEY"),
+    ).toBeInTheDocument();
+    expect(within(group).getByText("Missing")).toBeInTheDocument();
+    expect(within(form).queryByTestId("agent-key-AGENTCC_API_KEY")).toBeNull();
+    expect(within(form).queryByTestId("agent-key-OPENAI_API_KEY")).toBeNull();
+    expect(screen.getByRole("button", { name: "Build anyway" })).toBeEnabled();
+
+    const save = within(form).getByRole("button", {
+      name: "Save to the agent and continue",
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(group).getByLabelText("OPENAI_API_KEY"), {
+      target: { value: "sk-one" },
+    });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(mockChangeVersion.mock.calls[0][0]).toEqual({
+      kind: "credentials",
+      secret_values: { OPENAI_API_KEY: "sk-one" },
+    });
+  });
+
+  it("warns of a missing one-of group when the keys form is not shown", () => {
+    auth.role = "Viewer";
+    preflight.current = { data: { ok: true, checks: [] } };
+    versionValues.current = {
+      missingRequiredChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+    };
+    renderDialog();
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.getByTestId("build-env-missing-choices")).toHaveTextContent(
+      "One of AGENTCC_API_KEY or OPENAI_API_KEY",
+    );
   });
 
   it("asks a phone agent for no tracing project and lets it build", () => {

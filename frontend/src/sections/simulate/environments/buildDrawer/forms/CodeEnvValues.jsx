@@ -15,6 +15,14 @@ import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { HintLine, MONO } from "./formBits";
 import { ENV_ACTION_LABELS, envValuesNote } from "../../panels/preflightCopy";
+import {
+  choiceKey,
+  choiceNeededText,
+  choiceOf,
+  choiceSatisfied,
+  mergeChoices,
+  normaliseChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
@@ -40,6 +48,7 @@ export default function CodeEnvValues({
   missingNames = [],
   rejectedNames = [],
   choiceGroups = [],
+  requiredChoices = [],
   values,
   onValues,
   extra,
@@ -56,28 +65,41 @@ export default function CodeEnvValues({
   const [note, setNote] = useState(null);
   const envFileRef = useRef(null);
 
-  const missingSet = new Set(missingNames);
+  const groups = mergeChoices(requiredChoices, choiceGroups);
+  const flaggedKeys = new Set(normaliseChoices(choiceGroups).map(choiceKey));
+  const groupedSet = new Set(groups.flatMap((group) => group.names));
+  const missingSet = new Set(missingNames.filter((n) => !groupedSet.has(n)));
   const rejectedSet = new Set(rejectedNames);
-  const requiredSet = new Set([...requiredNames, ...missingNames]);
+  const requiredSet = new Set(
+    [...requiredNames, ...missingNames].filter((n) => !groupedSet.has(n)),
+  );
+  const firstSet = new Set([...requiredSet, ...groupedSet]);
   const baseNames = [
     ...names,
-    ...[...requiredSet].filter((n) => !names.includes(n)),
+    ...[...firstSet].filter((n) => !names.includes(n)),
   ];
   const scannedSet = new Set(baseNames);
   const rows = [
-    ...baseNames.filter((n) => requiredSet.has(n)),
-    ...baseNames.filter((n) => !requiredSet.has(n)),
+    ...baseNames.filter((n) => firstSet.has(n)),
+    ...baseNames.filter((n) => !firstSet.has(n)),
     ...extra.filter((n) => !scannedSet.has(n)),
   ];
   const filled = rows.filter((n) => String(values[n] ?? "").trim()).length;
   const requiredRows = rows.filter((n) => requiredSet.has(n));
-  const missingRequired = requiredRows.filter(
-    (n) => !String(values[n] ?? "").trim(),
+  const openGroups = groups.filter((group) => !choiceSatisfied(group, values));
+  const flaggedOpen = openGroups.some((group) =>
+    flaggedKeys.has(choiceKey(group)),
   );
-  const requiredFilled = requiredRows.length - missingRequired.length;
+  const missingRequired = [
+    ...requiredRows.filter((n) => !String(values[n] ?? "").trim()),
+    ...openGroups.map((group) => group.label),
+  ];
+  const requiredTotal = requiredRows.length + groups.length;
+  const requiredFilled = requiredTotal - missingRequired.length;
   const preflightMissingOpen = rows.filter(
     (n) => missingSet.has(n) && !String(values[n] ?? "").trim(),
   );
+  const missingAlarm = preflightMissingOpen.length > 0 || flaggedOpen;
 
   const takeEnv = (raw) => {
     let parsed;
@@ -132,7 +154,7 @@ export default function CodeEnvValues({
       <Stack direction="row" alignItems="center" spacing={0.5}>
         <Typography sx={{ ...T12, fontWeight: 600, flex: 1, minWidth: 0 }}>
           Environment values
-          {requiredRows.length > 0 ? (
+          {requiredTotal > 0 ? (
             <Box
               component="span"
               data-testid="env-required-count"
@@ -141,14 +163,14 @@ export default function CodeEnvValues({
                 color:
                   missingRequired.length === 0
                     ? "status.success.fg"
-                    : preflightMissingOpen.length > 0
+                    : missingAlarm
                       ? "status.danger.fg"
                       : "status.warning.fg",
                 ml: 0.75,
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {`${requiredFilled} of ${requiredRows.length} required set`}
+              {`${requiredFilled} of ${requiredTotal} required set`}
             </Box>
           ) : (
             rows.length > 0 && (
@@ -298,11 +320,13 @@ export default function CodeEnvValues({
             const rowMissing =
               missingSet.has(name) && !String(values[name] ?? "").trim();
             const rowRejected = rejectedSet.has(name);
-            const rowChoice = choiceGroups.find(
-              (group) =>
-                group.names.includes(name) &&
-                group.names.every((n) => !String(values[n] ?? "").trim()),
-            );
+            const rowGroup = choiceOf(groups, name);
+            const rowChoice =
+              rowGroup &&
+              flaggedKeys.has(choiceKey(rowGroup)) &&
+              !choiceSatisfied(rowGroup, values)
+                ? rowGroup
+                : null;
             const rowError = rowMissing || rowRejected || Boolean(rowChoice);
             return (
               <Box
@@ -437,7 +461,20 @@ export default function CodeEnvValues({
                       pl: { sm: `${KEY_W + 12}px` },
                     }}
                   >
-                    {`One of ${rowChoice.label} is needed.`}
+                    {choiceNeededText(rowChoice)}
+                  </Typography>
+                )}
+                {rowGroup && !rowChoice && !rowRejected && (
+                  <Typography
+                    data-testid={`env-choice-${name}`}
+                    sx={{
+                      ...T12,
+                      color: "text.secondary",
+                      mt: 0.5,
+                      pl: { sm: `${KEY_W + 12}px` },
+                    }}
+                  >
+                    {choiceNeededText(rowGroup)}
                   </Typography>
                 )}
                 {rowMissing && !rowRejected && (
@@ -462,14 +499,11 @@ export default function CodeEnvValues({
 
       {missingRequired.length > 0 && (
         <Typography
-          role={preflightMissingOpen.length > 0 ? "alert" : "status"}
+          role={missingAlarm ? "alert" : "status"}
           data-testid="env-missing-summary"
           sx={{
             ...T12,
-            color:
-              preflightMissingOpen.length > 0
-                ? "status.danger.fg"
-                : "status.warning.fg",
+            color: missingAlarm ? "status.danger.fg" : "status.warning.fg",
             mt: 0.75,
           }}
         >
@@ -536,6 +570,15 @@ CodeEnvValues.propTypes = {
       names: PropTypes.arrayOf(PropTypes.string).isRequired,
       label: PropTypes.string.isRequired,
     }),
+  ),
+  requiredChoices: PropTypes.arrayOf(
+    PropTypes.oneOfType([
+      PropTypes.arrayOf(PropTypes.string),
+      PropTypes.shape({
+        names: PropTypes.arrayOf(PropTypes.string).isRequired,
+        label: PropTypes.string,
+      }),
+    ]),
   ),
   values: PropTypes.object.isRequired,
   onValues: PropTypes.func.isRequired,

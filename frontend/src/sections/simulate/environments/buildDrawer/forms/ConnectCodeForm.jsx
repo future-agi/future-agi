@@ -12,6 +12,11 @@ import {
   preflightRequiredNames,
   shownEnvValues,
 } from "src/sections/agent-playground/connect/connectDraft";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import {
   kindOf,
@@ -30,8 +35,15 @@ import { Field, FormCard, SourceLine, ToggleRow } from "./formBits";
 const connectedAgentOf = (kind, picked) =>
   kind === "github" ? picked?.connectedAgentId || null : null;
 
-const draftFor = (kind, picked, form, requiredNames = []) => {
+const draftFor = (
+  kind,
+  picked,
+  form,
+  requiredNames = [],
+  shownChoiceNames = [],
+) => {
   const connected = !!connectedAgentOf(kind, picked);
+  const requiredChoices = choicesPayload(picked.requiredEnvChoices);
   const shared = {
     displayName: form.name.trim(),
     envValues: connected
@@ -39,10 +51,12 @@ const draftFor = (kind, picked, form, requiredNames = []) => {
       : shownEnvValues({ values: form.values, extra: form.extra }, [
           ...(picked.envNames || []),
           ...requiredNames,
+          ...shownChoiceNames,
         ]),
     egress: connected ? null : form.egress.trim() || null,
     secretFiles: connected ? [] : form.secretFiles,
     requiredEnvNames: connected ? [] : requiredNames,
+    requiredEnvChoices: connected ? [] : requiredChoices,
     scenarioCount: Number(form.scenarioCount) || undefined,
     observabilityEnabled: form.observabilityEnabled,
     browserSurface: form.browserSurface,
@@ -217,6 +231,11 @@ export default function ConnectCodeForm({
       ...preflightRequiredNames(build.result),
     ]),
   ];
+  const scanChoices = choicesPayload(picked.requiredEnvChoices);
+  const preflightChoices = preflightChoiceGroups(build.result);
+  const shownChoiceNames = choiceNames(
+    mergeChoices(scanChoices, preflightChoices),
+  );
   const missingNames = [
     ...new Set([
       ...preflightFeedback.missing,
@@ -276,7 +295,9 @@ export default function ConnectCodeForm({
       canRun={!!form.name.trim()}
       blockedReason={NAME_FIRST_REASON}
       onRun={() =>
-        build.runPreflight(draftFor(kind, picked, form, requiredNames))
+        build.runPreflight(
+          draftFor(kind, picked, form, requiredNames, shownChoiceNames),
+        )
       }
       onBusyChange={onBusyChange}
     >
@@ -321,7 +342,8 @@ export default function ConnectCodeForm({
           requiredNames={requiredNames}
           missingNames={missingNames}
           rejectedNames={rejectedNames}
-          choiceGroups={preflightChoiceGroups(build.result)}
+          choiceGroups={preflightChoices}
+          requiredChoices={scanChoices}
           values={form.values}
           onValues={set("values")}
           extra={form.extra}

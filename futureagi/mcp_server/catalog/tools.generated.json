@@ -9304,6 +9304,20 @@
             },
             "maxItems": 200
           },
+          "required_env_choices": {
+            "description": "Groups of names the scan found the agent needs one of; kept on its first version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
+          },
           "files": {
             "description": "Credential files staged through secret-files/, by their refs.",
             "type": "array",
@@ -9399,6 +9413,7 @@
             "entry",
             "env_values",
             "required_env_names",
+            "required_env_choices",
             "files"
           ]
         }
@@ -10705,6 +10720,20 @@
               "minLength": 1
             },
             "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
           }
         },
         "additionalProperties": false,
@@ -11379,7 +11408,8 @@
             "platform_run_id",
             "metadata",
             "credential_values",
-            "required_env_names"
+            "required_env_names",
+            "required_env_choices"
           ]
         }
       },
@@ -11498,6 +11528,20 @@
               "minLength": 1
             },
             "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
           },
           "Idempotency-Key": {
             "type": "string",
@@ -12178,7 +12222,8 @@
             "platform_run_id",
             "metadata",
             "credential_values",
-            "required_env_names"
+            "required_env_names",
+            "required_env_choices"
           ],
           "header": [
             "Idempotency-Key"

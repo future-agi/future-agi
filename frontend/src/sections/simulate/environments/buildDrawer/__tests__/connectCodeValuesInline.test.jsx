@@ -252,6 +252,51 @@ describe("ConnectCodeForm values to fix", () => {
     ]);
   });
 
+  it("marks the scan's one-of group and sends it with the build", async () => {
+    createHarnessJob.mockResolvedValueOnce({ job: { job_id: "job-1" } });
+    renderForm("upload", {
+      ...UPLOAD_PICKED,
+      requiredEnvNames: [],
+      requiredEnvChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+    });
+
+    expect(screen.getByTestId("env-choice-AGENTCC_API_KEY")).toHaveTextContent(
+      "One of AGENTCC_API_KEY or OPENAI_API_KEY is needed.",
+    );
+    expect(screen.getByTestId("env-required-count")).toHaveTextContent(
+      "0 of 1 required set",
+    );
+    fireEvent.change(screen.getByTestId("env-value-AGENTCC_API_KEY"), {
+      target: { value: "cc-1" },
+    });
+    expect(screen.getByTestId("env-required-count")).toHaveTextContent(
+      "1 of 1 required set",
+    );
+
+    await preflightThenBuild();
+
+    const body = createHarnessJob.mock.calls[0][0];
+    expect(body.required_env_choices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect(body.credential_values).toMatchObject({ AGENTCC_API_KEY: "cc-1" });
+    expect(body).not.toHaveProperty("required_env_names");
+  });
+
+  it("sends no groups for a connected agent", async () => {
+    createHarnessJob.mockResolvedValueOnce({ job: { job_id: "job-1" } });
+    renderForm("github", {
+      ...CONNECTED_PICKED,
+      requiredEnvChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+    });
+
+    await preflightThenBuild();
+
+    expect(createHarnessJob.mock.calls[0][0]).not.toHaveProperty(
+      "required_env_choices",
+    );
+  });
+
   it("sends no required names for a connected agent", async () => {
     createHarnessJob.mockResolvedValueOnce({ job: { job_id: "job-1" } });
     renderForm("github", CONNECTED_PICKED);

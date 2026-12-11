@@ -32,6 +32,7 @@ import {
   toVersion,
   useAgentDetail,
   useAgentVersion,
+  useAgentVersionValues,
   useBuildPreflight,
   useRetryVersion,
 } from "src/api/agents/agentDetail";
@@ -67,6 +68,10 @@ import {
   sentence,
 } from "./preflightFixes";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import {
+  missingChoiceText,
+  normaliseChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
@@ -483,8 +488,15 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     refusedAtBuild?.versionId === chosen
       ? refusedAtBuild.names
       : preflight.data?.invalid ?? [];
+  const chosenValues = useAgentVersionValues(agent.id, chosen || null);
+  const missingChoices = normaliseChoices(
+    chosenValues.data?.missingRequiredChoices,
+  );
+  const choiceNameSet = new Set(missingChoices.flatMap((group) => group.names));
   const keyRows = valuesToUpdate(
-    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])],
+    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])].filter(
+      (name) => !choiceNameSet.has(String(name)),
+    ),
     [...rejectedKeys, ...(keyFailure?.invalid ?? [])],
     [...(preflight.data?.credential_files ?? []), ...(keyFailure?.files ?? [])],
   );
@@ -512,7 +524,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     agent.managedByEnvironment === undefined &&
     Boolean(agentDetailQuery.isLoading || agentDetailQuery.isPending);
   const showKeys =
-    keyRows.length > 0 && !managed && !waitingForManaged && canEdit;
+    (keyRows.length > 0 || missingChoices.length > 0) &&
+    !managed &&
+    !waitingForManaged &&
+    canEdit;
   const keysNode = useRef(null);
   const keysRef = useCallback((node) => {
     keysNode.current = node;
@@ -617,7 +632,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // Nothing stops the build, so the person chooses: the button says so.
   const preflightChecks = preflight.data?.checks ?? [];
   const warned =
-    !blocked && preflightChecks.some((check) => check.status === "warning");
+    !blocked &&
+    (preflightChecks.some((check) => check.status === "warning") ||
+      missingChoices.length > 0);
   const preflightHasFailure = preflightChecks.some(
     (check) =>
       check.status !== "ok" &&
@@ -924,15 +941,27 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             // Scrolled into view with room to spare above the footer's line.
             <Box ref={keysRef} sx={{ scrollMarginBottom: "16px" }}>
               <AgentKeysForm
-                key={keyRows.map((row) => row.name).join(",")}
+                key={[
+                  ...keyRows.map((row) => row.name),
+                  ...missingChoices.map((group) => group.label),
+                ].join(",")}
                 agentId={agent.id}
                 rows={keyRows}
+                choiceGroups={missingChoices}
                 onReady={keysSaved}
                 disabled={building}
                 savesOn={savesOn}
                 missingOptional
               />
             </Box>
+          )}
+
+          {!showKeys && missingChoices.length > 0 && (
+            <Alert severity="warning" data-testid="build-env-missing-choices">
+              {`This version has no value for: ${missingChoices
+                .map(missingChoiceText)
+                .join("; ")}. You can still build.`}
+            </Alert>
           )}
 
           <Collapse
