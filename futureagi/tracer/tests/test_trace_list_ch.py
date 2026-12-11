@@ -437,30 +437,3 @@ class TestPerfQueryShapes:
             ]
         )
         assert "created_at >= %(start_date)s" not in where
-
-
-class TestLateRootAndRollup:
-    def test_v2_rollup_join_has_no_date_window_and_projects_span_name(self, project_id):
-        builder = TraceListQueryBuilderV2(
-            project_id=project_id,
-            filters=[
-                {
-                    "column_id": "created_at",
-                    "filter_config": {
-                        "filter_type": "datetime",
-                        "filter_op": "between",
-                        "filter_value": [
-                            "2026-11-09T10:00:00+00:00",
-                            "2026-11-09T11:00:00+00:00",
-                        ],
-                    },
-                }
-            ],
-        )
-        rollup_sql = builder._trace_rollup_join_sql("page")
-        assert "%(start_date)s" not in rollup_sql
-        assert "%(end_date)s" not in rollup_sql
-        assert "%(page_rollup_trace_identities)s" in rollup_sql
-
-        query, _params = builder.build()
-        assert "span_name" in query

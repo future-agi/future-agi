@@ -589,5 +589,135 @@ describe("CallTracesPanel", () => {
       fireEvent.click(screen.getByText("verify_identity"));
       expect(onRetry).toHaveBeenCalledTimes(11);
     });
+
+    it("restarts the poll budget when a long live call completes within the grace window", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-11-09T10:05:00Z"));
+      const onPoll = vi.fn();
+      const { rerender } = renderPanel({
+        traces: ROOTLESS,
+        testExecutionId: "run-1",
+        callExecutionId: "call-1",
+        isCallLive: true,
+        onRetry: vi.fn(),
+        onPoll,
+      });
+
+      for (let i = 0; i < 12; i += 1) {
+        act(() => {
+          vi.advanceTimersByTime(3000);
+        });
+      }
+      expect(onPoll).toHaveBeenCalledTimes(10);
+
+      rerender(
+        <CallTracesPanel
+          traces={ROOTLESS}
+          projectId="hidden-project"
+          testExecutionId="run-1"
+          callExecutionId="call-1"
+          isCallLive={false}
+          runCompletedAt="2026-11-09T10:04:55Z"
+          onRetry={vi.fn()}
+          onPoll={onPoll}
+        />,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(onPoll).toHaveBeenCalledTimes(11);
+
+      rerender(
+        <CallTracesPanel
+          traces={RESOLVED}
+          projectId="hidden-project"
+          testExecutionId="run-1"
+          callExecutionId="call-1"
+          isCallLive={false}
+          runCompletedAt="2026-11-09T10:04:55Z"
+          onRetry={vi.fn()}
+          onPoll={onPoll}
+        />,
+      );
+      act(() => {
+        vi.advanceTimersByTime(9000);
+      });
+      expect(onPoll).toHaveBeenCalledTimes(11);
+    });
+
+    it("uses onPoll for automatic polling while keeping onRetry for manual retry and click-to-heal", () => {
+      vi.useFakeTimers();
+      const onRetry = vi.fn();
+      const onPoll = vi.fn();
+      renderPanel({
+        traces: ROOTLESS,
+        testExecutionId: "run-1",
+        callExecutionId: "call-1",
+        isCallLive: true,
+        onRetry,
+        onPoll,
+      });
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(onPoll.mock.calls).toEqual([[]]);
+      expect(onRetry).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText(CALL_TRACES_COPY.noRoot));
+      expect(onRetry.mock.calls).toEqual([[]]);
+      expect(onPoll).toHaveBeenCalledTimes(1);
+    });
+
+    it("pauses countdown while isFetching is true and resumes after refetch settles", () => {
+      vi.useFakeTimers();
+      const onPoll = vi.fn();
+      const { rerender } = renderPanel({
+        traces: ROOTLESS,
+        testExecutionId: "run-1",
+        callExecutionId: "call-1",
+        isCallLive: true,
+        isFetching: false,
+        onPoll,
+      });
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(onPoll).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <CallTracesPanel
+          traces={ROOTLESS}
+          projectId="hidden-project"
+          testExecutionId="run-1"
+          callExecutionId="call-1"
+          isCallLive
+          isFetching
+          onPoll={onPoll}
+        />,
+      );
+      act(() => {
+        vi.advanceTimersByTime(9000);
+      });
+      expect(onPoll).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <CallTracesPanel
+          traces={ROOTLESS}
+          projectId="hidden-project"
+          testExecutionId="run-1"
+          callExecutionId="call-1"
+          isCallLive
+          isFetching={false}
+          onPoll={onPoll}
+        />,
+      );
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(onPoll).toHaveBeenCalledTimes(2);
+    });
   });
 });

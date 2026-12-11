@@ -42,6 +42,7 @@ export default function CallTracesPanel({
   isLoading = false,
   isFetching = false,
   onRetry,
+  onPoll,
   onMountedChange,
   openTrace = null,
 }) {
@@ -84,13 +85,15 @@ export default function CallTracesPanel({
 
   // Called with no arguments, so the click event never reaches refetch as its options.
   const retry = onRetry ? () => onRetry() : undefined;
+  const poll = onPoll ?? onRetry;
   // Kept in a ref so parent re-renders never reset the 3 s poll timer.
-  const onRetryRef = useRef(onRetry);
+  const pollRef = useRef(poll);
   useEffect(() => {
-    onRetryRef.current = onRetry;
-  }, [onRetry]);
+    pollRef.current = poll;
+  }, [poll]);
 
-  const pollKey = `${testExecutionId ?? ""}:${callExecutionId ?? ""}`;
+  // Include liveness so a long live call gets a fresh post-completion grace budget.
+  const pollKey = `${testExecutionId ?? ""}:${callExecutionId ?? ""}:${isCallLive ? "live" : "done"}`;
   const [pollState, setPollState] = useState({ key: pollKey, attempts: 0 });
   if (pollState.key !== pollKey) {
     setPollState({ key: pollKey, attempts: 0 });
@@ -99,7 +102,7 @@ export default function CallTracesPanel({
   const hasMissingRoot = traces.some((trace) => trace.name == null);
   const withinPollWindow = isCallLive || isWithinRootGrace(runCompletedAt);
   const canPoll =
-    Boolean(onRetry) &&
+    Boolean(poll) &&
     hasMissingRoot &&
     !isError &&
     !isFetching &&
@@ -114,7 +117,7 @@ export default function CallTracesPanel({
           ? { key: prev.key, attempts: prev.attempts + 1 }
           : prev,
       );
-      onRetryRef.current?.();
+      pollRef.current?.();
     }, MISSING_ROOT_POLL_MS);
     return () => clearTimeout(timer);
   }, [canPoll, pollKey, pollState.attempts]);
@@ -206,6 +209,7 @@ CallTracesPanel.propTypes = {
   isFetching: PropTypes.bool,
   // Reads the call's traces again; without it the failure is said with no Retry.
   onRetry: PropTypes.func,
+  onPoll: PropTypes.func,
   onMountedChange: PropTypes.func,
   openTrace: PropTypes.shape({
     traceId: PropTypes.string.isRequired,

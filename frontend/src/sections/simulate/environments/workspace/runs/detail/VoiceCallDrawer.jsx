@@ -215,6 +215,7 @@ export default function VoiceCallDrawer({
             isLoading={callTraces.isLoading}
             isFetching={callTraces.isFetching}
             onRetry={callTraces.refetch}
+            onPoll={callTraces.pollRefetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -317,6 +318,7 @@ export default function VoiceCallDrawer({
     callTraces.isLoading,
     callTraces.isFetching,
     callTraces.refetch,
+    callTraces.pollRefetch,
     callTraces.traces,
     executionId,
     isTrialLive,

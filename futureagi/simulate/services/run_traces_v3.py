@@ -12,17 +12,20 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import structlog
 from django.utils import timezone
 
 from simulate.models import CallExecution, HostedHarnessJob, TestExecution
 from simulate.services.agent_setup import AgentNotFound, launched_agent_summary
-from tracer.services.clickhouse.client import get_clickhouse_client
+from tracer.services.clickhouse.client import CHError, get_clickhouse_client
 from tracer.services.clickhouse.v2.query_builders import columns as cols
 from tracer.services.simulation_project import agent_of_run, simulation_project_of
 from tracer.utils.semantic_conventions import AttributeAliases
+
+logger = structlog.get_logger(__name__)
 
 RUN_MARK_KEY = "fi.simulation.job_id"
 CALL_MARK_KEY = "fi.simulator.call_execution_id"
@@ -49,6 +52,7 @@ _COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
 READ_TIMEOUT_MS = 2000
 MAX_TRACES = 200
 TRACED_AGENT_KIND = "source"
+ROOT_LOOKUP_WINDOW_MARGIN = timedelta(hours=24)
 _UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -127,7 +131,10 @@ class CallNotInRun(ValueError):
 
 
 def list_run_traces(
-    execution: TestExecution, *, call_execution_id: uuid.UUID
+    execution: TestExecution,
+    *,
+    call_execution_id: uuid.UUID,
+    resolve_missing_roots: bool = False,
 ) -> RunTraces:
     # A trace no call owns is never shown, so a read always names one call of this run.
     if not CallExecution.objects.filter(
@@ -139,7 +146,11 @@ def list_run_traces(
         return RunTraces(project_id=None, traces=[])
     return RunTraces(
         project_id=source.project_id,
-        traces=read_run_traces(source, call_execution_id=str(call_execution_id)),
+        traces=read_run_traces(
+            source,
+            call_execution_id=str(call_execution_id),
+            resolve_missing_roots=resolve_missing_roots,
+        ),
     )
 
 
@@ -218,6 +229,19 @@ def run_traces_params(
 
 
 def run_trace_roots_sql() -> str:
+    """Resolve root spans for trace ids already proven owned by Pass 1.
+
+    Deliberately unscoped by ``fi.simulation.job_id`` so unmarked roots still
+    resolve, and bounded to the job's window plus ``ROOT_LOOKUP_WINDOW_MARGIN``
+    for partition pruning and reused-trace-id isolation. Collapses
+    ReplacingMergeTree versions by the table's exact ``ORDER BY`` key via
+    single-tuple ``argMax((start_time, name, status, latency_ms,
+    parent_span_id, is_deleted), _version)``, filters live roots
+    (``is_deleted = 0`` and ``parent_span_id = ''``), and picks the earliest
+    root deterministically by ``(start_time, id, observation_type,
+    service_name)``. ClickHouse failures are handled by ``read_run_traces``
+    degrading to Pass-1 rows.
+    """
     return (
         "SELECT trace_id, "
         "root.1 AS root_name, "
@@ -233,6 +257,8 @@ def run_trace_roots_sql() -> str:
         "argMax(tuple(start_time, name, status, latency_ms, parent_span_id, is_deleted), _version) AS latest "
         "FROM spans "
         "PREWHERE project_id = %(project_id)s "
+        "AND start_time >= %(root_window_start)s "
+        "AND start_time <= %(root_window_end)s "
         "AND trace_id IN %(trace_ids)s "
         "GROUP BY project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id"
         ") "
@@ -242,12 +268,24 @@ def run_trace_roots_sql() -> str:
     )
 
 
-def run_trace_roots_params(project_id: str, trace_ids: Iterable[str]) -> dict[str, Any]:
+def run_trace_roots_params(
+    source: RunTracesSource, trace_ids: Iterable[str]
+) -> dict[str, Any]:
+    """Build Pass-2 parameters: deduplicated trace ids and padded job-window bounds.
+
+    Deliberately omits ``job_id`` and ``call_execution_id``; pads the job's
+    window by ``ROOT_LOOKUP_WINDOW_MARGIN`` on both sides. Raises
+    ``ValueError`` when ``trace_ids`` has no non-empty values.
+    """
     unique_ids = tuple(dict.fromkeys(str(tid) for tid in trace_ids if tid))
     if not unique_ids:
         raise ValueError("trace_ids must be non-empty")
+    job = source.job
+    window_end = job.terminal_at or timezone.now()
     return {
-        "project_id": project_id,
+        "project_id": source.project_id,
+        "root_window_start": job.created_at - ROOT_LOOKUP_WINDOW_MARGIN,
+        "root_window_end": window_end + ROOT_LOOKUP_WINDOW_MARGIN,
         "trace_ids": unique_ids,
     }
 
@@ -261,6 +299,11 @@ def _start_us(dt: datetime | None) -> int:
 
 
 def _trace_sort_key(trace: RunTrace) -> tuple[bool, int, str]:
+    """Order traces by ``(has_root, -start_us_utc, trace_id)`` to match Pass 1.
+
+    Rootless rows (``start_time is None``) sort first with ``0`` microseconds,
+    followed by rooted rows newest-first using exact integer UTC microseconds.
+    """
     has_root = trace.start_time is not None
     return (has_root, -_start_us(trace.start_time), trace.trace_id)
 
@@ -421,24 +464,51 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
 
 
 def read_run_traces(
-    source: RunTracesSource, *, call_execution_id: str
+    source: RunTracesSource,
+    *,
+    call_execution_id: str,
+    resolve_missing_roots: bool = False,
 ) -> list[RunTrace]:
+    """Read one call's traces from Pass 1; optionally recover unmarked or out-of-window roots.
+
+    Pass 2 runs only when ``resolve_missing_roots=True`` and Pass 1 returns
+    rootless rows. A ClickHouse failure in Pass 2 degrades back to the Pass-1
+    rows with a warning log rather than failing the whole list.
+    """
     client = get_clickhouse_client()
     rows, _columns, _elapsed_ms = client.execute_read(
         run_traces_sql(),
         run_traces_params(source, call_execution_id),
         timeout_ms=READ_TIMEOUT_MS,
     )
-    missing_root_trace_ids = tuple(
-        dict.fromkeys(str(trace_id) for trace_id, has_root, *_ in rows if not has_root)
+    missing_root_trace_ids = (
+        tuple(
+            dict.fromkeys(
+                str(trace_id)
+                for trace_id, has_root, *_ in rows
+                if not has_root and trace_id
+            )
+        )
+        if resolve_missing_roots
+        else ()
     )
     recovered: dict[str, tuple[str, datetime, str, int]] = {}
     if missing_root_trace_ids:
-        root_rows, _root_cols, _root_elapsed_ms = client.execute_read(
-            run_trace_roots_sql(),
-            run_trace_roots_params(source.project_id, missing_root_trace_ids),
-            timeout_ms=READ_TIMEOUT_MS,
-        )
+        try:
+            root_rows, _root_cols, _root_elapsed_ms = client.execute_read(
+                run_trace_roots_sql(),
+                run_trace_roots_params(source, missing_root_trace_ids),
+                timeout_ms=READ_TIMEOUT_MS,
+            )
+        except (CHError, TimeoutError) as exc:
+            logger.warning(
+                "run_trace_roots_lookup_failed",
+                project_id=source.project_id,
+                job_id=str(source.job.id),
+                trace_count=len(missing_root_trace_ids),
+                error=type(exc).__name__,
+            )
+            root_rows = []
         recovered = {
             str(tid): (name, start_time, status, latency_ms)
             for tid, name, start_time, status, latency_ms in root_rows

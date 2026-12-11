@@ -749,6 +749,8 @@ def test_pass_two_resolves_missing_roots_and_resorts_by_utc_microseconds(
     assert len(clickhouse.calls) == 2
     root_read = clickhouse.calls[1]
     assert "FROM spans PREWHERE project_id = %(project_id)s " in root_read.query
+    assert "AND start_time >= %(root_window_start)s " in root_read.query
+    assert "AND start_time <= %(root_window_end)s " in root_read.query
     assert "AND trace_id IN %(trace_ids)s " in root_read.query
     assert "FINAL" not in root_read.query
     assert (
@@ -763,23 +765,53 @@ def test_pass_two_resolves_missing_roots_and_resorts_by_utc_microseconds(
     assert root_read.timeout_ms == 2000
     assert root_read.params == {
         "project_id": hidden,
+        "root_window_start": job.created_at - run_traces_v3.ROOT_LOOKUP_WINDOW_MARGIN,
+        "root_window_end": job.terminal_at + run_traces_v3.ROOT_LOOKUP_WINDOW_MARGIN,
         "trace_ids": ("trace-recovered-new", "trace-still-missing"),
     }
 
 
 def test_run_trace_roots_params_deduplicates_and_rejects_empty():
-    assert run_traces_v3.run_trace_roots_params("proj-1", ["t1", "t2", "t1"]) == {
+    created_at = datetime(2026, 11, 9, 10, 0, tzinfo=UTC)
+    terminal_at = datetime(2026, 11, 9, 11, 0, tzinfo=UTC)
+    source = run_traces_v3.RunTracesSource(
+        job=SimpleNamespace(
+            id=uuid.uuid4(), created_at=created_at, terminal_at=terminal_at
+        ),
+        project_id="proj-1",
+    )
+    assert run_traces_v3.run_trace_roots_params(source, ["t1", "t2", "t1"]) == {
         "project_id": "proj-1",
+        "root_window_start": created_at - run_traces_v3.ROOT_LOOKUP_WINDOW_MARGIN,
+        "root_window_end": terminal_at + run_traces_v3.ROOT_LOOKUP_WINDOW_MARGIN,
         "trace_ids": ("t1", "t2"),
     }
     with pytest.raises(ValueError, match="trace_ids"):
-        run_traces_v3.run_trace_roots_params("proj-1", [])
+        run_traces_v3.run_trace_roots_params(source, [])
+
+
+def test_default_read_and_list_run_traces_skip_pass_two_for_non_view_callers(
+    execution, job, call, hidden_project, clickhouse, source_setup
+):
+    now = timezone.now().replace(microsecond=0)
+    hidden, this_job, this_call = str(hidden_project.id), str(job.id), str(call.id)
+    clickhouse.rows = [
+        (hidden, this_job, _rootless("trace-r", now, call_id=this_call)),
+    ]
+    clickhouse.root_rows = [
+        (hidden, ("trace-r", "late_root", now, "OK", 120)),
+    ]
+
+    result = run_traces_v3.list_run_traces(execution, call_execution_id=call.id)
+
+    assert len(clickhouse.calls) == 1
+    assert [(t.trace_id, t.name) for t in result.traces] == [("trace-r", None)]
 
 
 @pytest.mark.parametrize(
     "error", [CHError("boom"), TimeoutError("ClickHouse read deadline exhausted")]
 )
-def test_pass_two_clickhouse_failure_is_the_views_error(
+def test_pass_two_clickhouse_failure_degrades_to_pass_one_rows(
     auth_client, execution, job, call, hidden_project, clickhouse, source_setup, error
 ):
     clickhouse.rows = [
@@ -793,11 +825,36 @@ def test_pass_two_clickhouse_failure_is_the_views_error(
 
     response = _get(auth_client, execution, call)
 
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    body = response.json()
-    assert body["status"] is False
-    assert body["message"] == "Traces are unavailable right now"
-    assert body["code"] == "run_traces_unavailable"
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["traces"] == [
+        {
+            "trace_id": "trace-r",
+            "name": None,
+            "start_time": None,
+            "status": None,
+            "latency_ms": None,
+            "call_execution_id": str(call.id),
+        }
+    ]
+
+
+def test_empty_trace_id_in_rootless_row_skips_pass_two_without_500(
+    auth_client, execution, job, call, hidden_project, clickhouse, source_setup
+):
+    clickhouse.rows = [
+        (
+            str(hidden_project.id),
+            str(job.id),
+            _rootless("", timezone.now(), call_id=str(call.id)),
+        )
+    ]
+
+    response = _get(auth_client, execution, call)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert len(clickhouse.calls) == 1
+    assert response.json()["traces"][0]["trace_id"] == ""
+    assert response.json()["traces"][0]["name"] is None
 
 
 def test_a_run_of_another_organization_is_not_found(

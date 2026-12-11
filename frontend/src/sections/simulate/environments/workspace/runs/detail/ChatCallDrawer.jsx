@@ -560,6 +560,7 @@ export default function ChatCallDrawer({
                   isLoading={callTraces.isLoading}
                   isFetching={callTraces.isFetching}
                   onRetry={callTraces.refetch}
+                  onPoll={callTraces.pollRefetch}
                   onMountedChange={onTracePanelMountedChange}
                   openTrace={openStep}
                 />
