@@ -11,7 +11,7 @@ import statistics
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import structlog
@@ -56,11 +56,18 @@ from tracer.models.trace_investigation import (
 from tracer.queries import deep_analysis_state
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.feed_recording_gate import (
+    TraceEvidenceUnavailable,
+    strict_text,
+    traces_require_strict,
+    withheld_trace_keys,
+)
 from tracer.services.grouping.human_edits import (
     GroupingHumanEditUnavailable,
     edit_grouping_issue,
     is_grouping_issue,
 )
+from tracer.services.simulation_recordings import trace_evidence_key
 from tracer.types.feed_types import (
     CoOccurringIssue,
     DeepAnalysisDispatchResponse,
@@ -3647,6 +3654,8 @@ def _fetch_sidebar_evaluations(
     selected_session_id: str | None = None,
     *,
     project_id: str | None,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
 ) -> list[EvaluationResult]:
     """Roll up EvalLogger rows to one row per CustomEvalConfig.name.
 
@@ -3688,6 +3697,8 @@ def _fetch_sidebar_evaluations(
             "output_bool",
             "output_float",
             "output_str",
+            "trace_id",
+            "trace_session_id",
         )
     )
     if not rows:
@@ -3698,14 +3709,55 @@ def _fetch_sidebar_evaluations(
         label = r["custom_eval_config__name"] or "Unnamed eval"
         g = groups.setdefault(
             label,
-            {"bools": [], "floats": [], "strs": []},
+            {"bools": [], "floats": [], "str_rows": []},
         )
         if r["output_bool"] is not None:
             g["bools"].append(r["output_bool"])
         if r["output_float"] is not None:
             g["floats"].append(r["output_float"])
         if r["output_str"]:
-            g["strs"].append(r["output_str"])
+            g["str_rows"].append(
+                (
+                    str(r["output_str"]),
+                    str(r["trace_id"]) if r["trace_id"] else None,
+                    str(r["trace_session_id"]) if r["trace_session_id"] else None,
+                )
+            )
+
+    # Gate emitted output_str values under the trace-wide recording rules:
+    # if any trace behind a label's output_str is withheld (or missing from
+    # the store, or organization is None), serve that label's text strict.
+    emitted_str_rows = [
+        item for g in groups.values() if not g["floats"] for item in g["str_rows"]
+    ]
+    withheld: frozenset[tuple[str, str]] = frozenset()
+    session_traces: dict[str, list[str]] = {}
+    if emitted_str_rows and organization is not None and project_id:
+        needed_sessions = sorted(
+            {sid for _, tid, sid in emitted_str_rows if tid is None and sid is not None}
+        )
+        if needed_sessions:
+            try:
+                session_traces = _session_traces_map(needed_sessions, project_id)
+            except Exception as exc:  # noqa: BLE001 - fail closed on CH outage
+                raise TraceEvidenceUnavailable(
+                    "session trace lookup unavailable"
+                ) from exc
+        all_keys: list[tuple[str, str]] = []
+        for _, tid, sid in emitted_str_rows:
+            if tid is not None:
+                all_keys.append(trace_evidence_key(project_id, tid))
+            elif sid is not None:
+                member_tids = list(session_traces.get(sid, ()))
+                if (
+                    selected_trace_id
+                    and sid == selected_session_id
+                    and selected_trace_id not in member_tids
+                ):
+                    member_tids.append(selected_trace_id)
+                for member_tid in member_tids:
+                    all_keys.append(trace_evidence_key(project_id, member_tid))
+        withheld = withheld_trace_keys(organization, all_keys, memo=memo)
 
     result: list[EvaluationResult] = []
     for label, g in groups.items():
@@ -3726,8 +3778,36 @@ def _fetch_sidebar_evaluations(
             round(statistics.fmean(g["floats"]), 4) if has_floats else None
         )
         value: str | None = None
-        if not has_floats and g["strs"]:
-            value = Counter(g["strs"]).most_common(1)[0][0]
+        if not has_floats and g["str_rows"]:
+            label_strict = organization is None or not project_id
+            if not label_strict and project_id:
+                for _, tid, sid in g["str_rows"]:
+                    if tid is not None:
+                        if trace_evidence_key(project_id, tid) in withheld:
+                            label_strict = True
+                            break
+                    elif sid is not None:
+                        member_tids = list(session_traces.get(sid, ()))
+                        if (
+                            selected_trace_id
+                            and sid == selected_session_id
+                            and selected_trace_id not in member_tids
+                        ):
+                            member_tids.append(selected_trace_id)
+                        if not member_tids or any(
+                            trace_evidence_key(project_id, mtid) in withheld
+                            for mtid in member_tids
+                        ):
+                            label_strict = True
+                            break
+                    else:
+                        label_strict = True
+                        break
+            strs = [
+                (strict_text(raw) or "") if label_strict else raw
+                for raw, _, _ in g["str_rows"]
+            ]
+            value = Counter(strs).most_common(1)[0][0]
         elif not has_floats and g["bools"]:
             # For pure pass/fail evals, surface the verdict as the value so
             # the chip has something meaningful to render.
@@ -3814,6 +3894,9 @@ def get_sidebar(
     cluster_id: str,
     project_ids: list[str] | None = None,
     trace_id: str | None = None,
+    *,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
 ) -> FeedSidebar | None:
     """Full sidebar payload for a cluster.
 
@@ -3874,6 +3957,8 @@ def get_sidebar(
         session_ids=member_session_ids,
         selected_session_id=selected_session_id,
         project_id=project_id,
+        organization=organization,
+        memo=memo,
     )
     co_occurring = _fetch_co_occurring_issues(cluster_id, project_id)
 
@@ -3918,7 +4003,9 @@ def _recommendation_title_from_category(category: str | None) -> str:
 _MAX_ROOT_CAUSES = 4
 
 
-def _build_root_causes(details: list[TraceErrorDetail]) -> list[RootCause]:
+def _build_root_causes(
+    details: list[TraceErrorDetail], *, strict: bool = False
+) -> list[RootCause]:
     """Flatten ``TraceErrorDetail.root_causes`` across every detail for a
     trace, dedupe, and produce a ranked ``RootCause`` list.
 
@@ -3944,6 +4031,8 @@ def _build_root_causes(details: list[TraceErrorDetail]) -> list[RootCause]:
             if not raw:
                 continue
             text = str(raw).strip()
+            if strict:
+                text = (strict_text(text) or "").strip()
             if not text:
                 continue
             key = text.lower()
@@ -3972,7 +4061,10 @@ def _build_root_causes(details: list[TraceErrorDetail]) -> list[RootCause]:
 
 
 def _build_recommendations(
-    details: list[TraceErrorDetail], root_causes: list[RootCause]
+    details: list[TraceErrorDetail],
+    root_causes: list[RootCause],
+    *,
+    strict: bool = False,
 ) -> list[Recommendation]:
     """Produce one ``Recommendation`` card per ``TraceErrorDetail`` row.
 
@@ -3989,22 +4081,43 @@ def _build_recommendations(
         for raw in d.root_causes or []:
             if not raw:
                 continue
-            linked_rank = by_text.get(str(raw).strip().lower())
+            cause_text = str(raw).strip()
+            if strict:
+                cause_text = (strict_text(cause_text) or "").strip()
+            linked_rank = by_text.get(cause_text.lower())
             if linked_rank:
                 break
+
+        title = _recommendation_title_from_category(d.category)
+        description = (d.recommendation or "").strip() or (d.description or "")
+        immediate_fix = (d.immediate_fix or "").strip() or None
+        insights = (d.llm_analysis or "").strip() or None
+        evidence = [str(s) for s in (d.evidence_snippets or []) if s]
+        if strict:
+            title = (strict_text(title) or "").strip() or "Recommendation"
+            description = (strict_text(description) or "").strip()
+            if immediate_fix is not None:
+                immediate_fix = (strict_text(immediate_fix) or "").strip() or None
+            if insights is not None:
+                insights = (strict_text(insights) or "").strip() or None
+            evidence = [
+                cleaned
+                for snippet in evidence
+                if (cleaned := (strict_text(snippet) or "").strip())
+            ]
 
         result.append(
             Recommendation(
                 id=d.error_id,
-                title=_recommendation_title_from_category(d.category),
-                description=(d.recommendation or "").strip() or (d.description or ""),
+                title=title,
+                description=description,
                 priority=_urgency_to_priority(d.urgency_to_fix),
                 root_cause_link=linked_rank,
-                immediate_fix=(d.immediate_fix or "").strip() or None,
+                immediate_fix=immediate_fix,
                 # ``llm_analysis`` is the agent's reasoning blob — useful as
                 # "insights" context under the expandable card.
-                insights=(d.llm_analysis or "").strip() or None,
-                evidence=[str(s) for s in (d.evidence_snippets or []) if s],
+                insights=insights,
+                evidence=evidence,
             )
         )
     return result
@@ -4046,7 +4159,12 @@ def _cluster_trace_project_id(
 
 
 def get_deep_analysis(
-    cluster_id: str, trace_id: str, project_ids: list[str] | None = None
+    cluster_id: str,
+    trace_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
 ) -> DeepAnalysisResponse | None:
     """Read the cached deep analysis for ``trace_id`` within ``cluster_id``.
 
@@ -4074,21 +4192,34 @@ def get_deep_analysis(
     details = list(
         TraceErrorDetail.objects.filter(analysis=analysis).order_by("error_id")
     )
-    root_causes = _build_root_causes(details)
-    recommendations = _build_recommendations(details, root_causes)
+    strict = (
+        traces_require_strict(organization, [(project_id, str(trace_id))], memo=memo)
+        if details
+        else False
+    )
+    root_causes = _build_root_causes(details, strict=strict)
+    recommendations = _build_recommendations(details, root_causes, strict=strict)
 
     # Show the first IMMEDIATE-urgency immediate_fix as the headline fix —
     # if none, fall back to the first non-empty immediate_fix we find.
     immediate_fix: str | None = None
     for d in details:
         if (d.urgency_to_fix or "").upper() == "IMMEDIATE" and d.immediate_fix:
-            immediate_fix = d.immediate_fix.strip()
-            break
+            candidate = d.immediate_fix.strip()
+            if strict:
+                candidate = (strict_text(candidate) or "").strip()
+            if candidate:
+                immediate_fix = candidate
+                break
     if immediate_fix is None:
         for d in details:
             if d.immediate_fix:
-                immediate_fix = d.immediate_fix.strip()
-                break
+                candidate = d.immediate_fix.strip()
+                if strict:
+                    candidate = (strict_text(candidate) or "").strip()
+                if candidate:
+                    immediate_fix = candidate
+                    break
 
     return DeepAnalysisResponse(
         status="done",
