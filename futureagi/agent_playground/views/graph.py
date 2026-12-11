@@ -696,12 +696,11 @@ class GraphViewSet(ModelViewSet):
     @action(detail=True, methods=["get"], url_path="referenceable-graphs")
     def referenceable_graphs(self, request, pk=None):
         """
-        Returns graphs in the caller's scope and system templates whose
-        non-draft versions (active or inactive) can be used as
-        `ref_graph_version` without creating a cycle.
+        Returns non-template graphs whose non-draft versions (active or inactive)
+        can be used as `ref_graph_version` without creating a cycle.
 
         Filters:
-        - System templates and graphs in the same organization and workspace
+        - Same organization (and workspace, if present)
         - Excludes the current graph
         - Excludes graphs with only draft versions
         - Excludes graphs that would create a reference cycle
