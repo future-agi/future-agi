@@ -356,6 +356,8 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
     depends_on:
       - backend
     restart: unless-stopped

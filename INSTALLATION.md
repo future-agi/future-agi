@@ -743,10 +743,21 @@ set, by situation:
 Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
 `docker-compose.distributed.yml`: Distributed) and `COMPOSE_PROFILES` (optional
-services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: empty
-means `latest`, a release such as `v1.42.0` pins it, and `local` means images
-built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
-recreates the containers whose settings changed and keeps the data.
+services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: on
+Standalone, empty uses the release tag pinned in `docker-compose.yml` (kept in
+sync by release automation so a checkout never pulls a mismatched floating
+`:latest` image); on Distributed, empty means `latest`. Setting a release such
+as `v1.65.0` pins it explicitly, and `local` uses images built from the
+checkout by `./bin/install --from-source` (recommended on an unreleased
+checkout before the pinned tag is published). After changing `.env`, run
+`docker compose up -d`: it recreates the containers whose settings changed and
+keeps the data.
+
+For self-hosted UI runtime overrides (written to `config.js` at container start
+without rebuilding the frontend image), set `VITE_AG_GRID_LICENSE_KEY` (optional
+AG Grid Enterprise license key) or `VITE_OMEGA_CONSOLE_URL` (optional embedded
+Console URL, e.g. `https://console.example.com/?embed=1` or
+`/omega/console/?embed=1` behind a reverse proxy).
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
 `SLACK_WEBHOOK_CHANNEL`, `POSTHOG_API_KEY`, ...) stay empty
@@ -1821,6 +1832,33 @@ for every option.
   [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist),
   pin image versions ([Tags](https://docs.futureagi.com/docs/self-hosting/images#tags)), and decide on
   [telemetry](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
+
+### Self-hosted Console, gateway policy, and deployment engine
+
+When pairing a self-hosted Future AGI install with an embedded Console / edge
+gateway and deployment control plane:
+
+1. **Gateway route policy and host-events secret:** Configure both
+   `OMEGA_GATEWAY_ROUTE_POLICY_FILE` (pointing at the deployment's route policy
+   JSON) and `OMEGA_HOST_EVENTS_SECRETS_FILE` (shared `0600` secret between the
+   edge gateway and control plane) so the gateway loads the live route manifest
+   instead of failing closed (`403 route_not_in_manifest`).
+2. **Embedded Console routing:** Either host the Console static build on a
+   separate origin and set `VITE_OMEGA_CONSOLE_URL=https://console.example.com/?embed=1`
+   in `.env`, or place a reverse proxy (nginx/Caddy) in front of the UI that
+   forwards `/omega/console/`, `/omega/api/` (with `proxy_buffering off` /
+   `flush_interval -1`), `/ws/` (WebSocket upgrade), and `/` to their respective
+   upstreams.
+3. **Dedicated deployment engine:** When host assertions are enabled on the
+   control plane, project deployments refuse to run on the control-plane host's
+   own Docker daemon (`503 deployments_unavailable`). Provision a dedicated
+   deploy-engine host using the `selfhost` / `deploy-host` profile (isolated
+   mTLS DinD engine and egress firewall) rather than mounting the host Docker
+   socket.
+4. **Operator rollout commands:** Because running containers keep
+   `NO_STARTUP_DB_MUTATIONS=true`, pass explicit operator environment flags
+   (`-e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false`)
+   when running administrative management commands via `docker compose exec`.
 
 ---
 
