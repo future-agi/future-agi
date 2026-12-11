@@ -80,10 +80,25 @@ vi.mock("../AskTrialsComposer", async () => {
   return { default: Composer };
 });
 
-// The evaluation composer only says it is open.
-vi.mock("../UseEvaluationComposer", () => ({
-  default: () => <div>evaluation composer</div>,
-}));
+// The evaluation composer says it is open, and offers its ways out.
+vi.mock("../UseEvaluationComposer", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  const Composer = ({ onCancel, onLaunched }) => (
+    <div>
+      evaluation composer
+      {onCancel && (
+        <button type="button" onClick={onCancel}>
+          evaluation cancel
+        </button>
+      )}
+      <button type="button" onClick={() => onLaunched("a3")}>
+        evaluation launched
+      </button>
+    </div>
+  );
+  Composer.propTypes = { onCancel: PropTypes.func, onLaunched: PropTypes.func };
+  return { default: Composer };
+});
 
 const { default: EvaluateTab } = await import("../EvaluateTab");
 
@@ -224,5 +239,65 @@ describe("EvaluateTab — calls handed over from the run's table", () => {
 
     expect(screen.getByText("ask composer:c2,c3")).toBeInTheDocument();
     expect(screen.queryByText("evaluation composer")).not.toBeInTheDocument();
+  });
+
+  // Cancel in Use an evaluation is a way out too.
+  it("a hand-off cancelled from Use an evaluation isn't opened again when the tab comes back", async () => {
+    savedAsks = [SAVED];
+    const user = userEvent.setup();
+    render(<RunPage />);
+    expect(screen.getByText("ask composer:c2,c3")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
+    expect(screen.getByText("evaluation composer")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "evaluation cancel" }));
+    await user.click(screen.getByRole("button", { name: "switch tab" }));
+    await user.click(screen.getByRole("button", { name: "switch tab" }));
+
+    expect(screen.getByText("answers:a1")).toBeInTheDocument();
+    expect(screen.queryByText(/composer/)).not.toBeInTheDocument();
+  });
+});
+
+describe("EvaluateTab — the mode tabs over a saved result", () => {
+  // A saved result is open, so no mode tab is the one showing: each opens its
+  // composer.
+  it("Ask a question opens the ask composer from a saved result", async () => {
+    savedAsks = [SAVED];
+    const user = userEvent.setup();
+    renderTab();
+    expect(screen.getByText("answers:a1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Ask a question" }));
+
+    expect(screen.getByText("ask composer:-")).toBeInTheDocument();
+  });
+
+  it("Use an evaluation opens again after its composer is cancelled", async () => {
+    savedAsks = [SAVED];
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
+    await user.click(screen.getByRole("button", { name: "evaluation cancel" }));
+    expect(screen.getByText("answers:a1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
+
+    expect(screen.getByText("evaluation composer")).toBeInTheDocument();
+  });
+
+  it("Use an evaluation opens again after it launched", async () => {
+    savedAsks = [SAVED, { id: "a3", question: "Scored" }];
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
+    await user.click(
+      screen.getByRole("button", { name: "evaluation launched" }),
+    );
+    expect(screen.getByText("answers:a3")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
+
+    expect(screen.getByText("evaluation composer")).toBeInTheDocument();
   });
 });

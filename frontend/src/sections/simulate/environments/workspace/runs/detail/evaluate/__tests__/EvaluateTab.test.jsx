@@ -58,6 +58,19 @@ const EARLIER = summaryOf("ask-earlier", "Did the caller say goodbye?", {
 const THEIRS = summaryOf("ask-theirs", "Was the agent polite?", {
   created_at: "2026-12-07T10:00:00Z",
 });
+// The lost launch's own ask when it read the calls handed over from the table.
+const STARTED_SELECTED = summaryOf(
+  "ask-started-selected",
+  "Was the caller upset?",
+  {
+    status: "running",
+    requested: 2,
+    selection_kind: "calls",
+    note: "Selected trials",
+    created_at: "2026-12-07T10:00:00Z",
+  },
+);
+const HANDED = { callIds: ["c2", "c3"], seq: 1 };
 const asksOf = (results) => ({
   data: { pages: [{ results }] },
   isLoading: false,
@@ -70,12 +83,12 @@ const asksOf = (results) => ({
 // Checks wait out a 500 ms debounce: give each wait room past it.
 const SLOW = { timeout: 3000 };
 
-const renderTab = (executionId) => {
+const renderTab = (executionId, props = {}) => {
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
   const tab = () => (
     <QueryClientProvider client={client}>
-      <EvaluateTab executionId={executionId} runLabel="Run 2" />
+      <EvaluateTab executionId={executionId} runLabel="Run 2" {...props} />
     </QueryClientProvider>
   );
   const utils = render(tab());
@@ -189,5 +202,72 @@ describe("EvaluateTab", () => {
     expect(launchAsk.mock.calls[1][2].launchKey).toBe(
       launchAsk.mock.calls[0][2].launchKey,
     );
+  });
+
+  // T12
+  it("a lost launch on handed-over calls that settles lets the hand-off go", async () => {
+    launchAsk.mockRejectedValueOnce({ message: "Network Error" });
+    listed.mockReturnValue(asksOf([EARLIER]));
+    const onAskCallsUsed = vi.fn();
+    const user = userEvent.setup();
+    const { rerenderTab } = renderTab("tab-run-4", {
+      askFor: HANDED,
+      onAskCallsUsed,
+    });
+    expect(
+      screen.getByRole("combobox", { name: "Which trials" }),
+    ).toHaveTextContent("Selected trials · 2");
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    const evaluate = () => screen.getByRole("button", { name: /^Evaluate/ });
+    await waitFor(() => expect(evaluate()).toBeEnabled(), SLOW);
+    await user.click(evaluate());
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      /may have started/,
+    );
+    expect(onAskCallsUsed).not.toHaveBeenCalled();
+
+    // The refetch lists the started ask ahead of the earlier one.
+    listed.mockReturnValue(asksOf([STARTED_SELECTED, EARLIER]));
+    act(() => rerenderTab());
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /^Evaluate/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(onAskCallsUsed).toHaveBeenCalledTimes(1);
+  });
+
+  // T12b (guard: passes on the base). A launch lost on an earlier visit
+  // settles when the tab comes back, and leaves a newer hand-off alone.
+  it("a lost launch from an earlier visit doesn't let a new hand-off go", async () => {
+    launchAsk.mockRejectedValueOnce({ message: "Network Error" });
+    listed.mockReturnValue(asksOf([EARLIER]));
+    const user = userEvent.setup();
+    const first = renderTab("tab-run-5");
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    const evaluate = () => screen.getByRole("button", { name: /^Evaluate/ });
+    await waitFor(() => expect(evaluate()).toBeEnabled(), SLOW);
+    await user.click(evaluate());
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      /may have started/,
+    );
+    first.unmount();
+
+    // Back on the tab with newly ticked calls, and the started ask listed.
+    listed.mockReturnValue(asksOf([STARTED, EARLIER]));
+    const onAskCallsUsed = vi.fn();
+    renderTab("tab-run-5", { askFor: HANDED, onAskCallsUsed });
+
+    await waitFor(() => expect(unansweredOn("tab-run-5")).toBe(false));
+    expect(onAskCallsUsed).not.toHaveBeenCalled();
   });
 });

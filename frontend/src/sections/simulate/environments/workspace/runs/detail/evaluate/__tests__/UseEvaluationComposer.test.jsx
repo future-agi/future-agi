@@ -541,4 +541,42 @@ describe("UseEvaluationComposer", () => {
     expect(evaluateButton()).toBeDisabled();
     expect(checkAsk).not.toHaveBeenCalled();
   });
+
+  // An earlier result about calls no built-in scope names (ticked in the run's
+  // table, or sent through the API) doesn't keep their ids, so scoring it again
+  // chooses no scope (never All in its place).
+  it("scoring again about selected trials picks no scope", async () => {
+    const user = userEvent.setup();
+    renderComposer({
+      initial: {
+        selection_kind: "calls",
+        note: "Selected trials",
+        questions: [
+          {
+            configured_eval: {
+              name: TASK.name,
+              mapping: { output: "transcript", expected: "scenario" },
+            },
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByTestId("eval-scope-lost")).toHaveTextContent(
+      "Pick which trials to read. The earlier evaluation's selection isn't kept.",
+    );
+    expect(
+      screen.getByText(/the cost shows once the trials are chosen/),
+    ).toBeInTheDocument();
+    // Past the check's debounce: still nothing sent.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(checkAsk).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("combobox", { name: "Which trials" }));
+    await user.click(screen.getByRole("option", { name: /All trials · 3/ }));
+
+    await waitFor(() => expect(checkAsk).toHaveBeenCalled(), SLOW);
+    expect(checkAsk.mock.calls.at(-1)[1].selection).toEqual({ kind: "runs" });
+    expect(screen.queryByTestId("eval-scope-lost")).not.toBeInTheDocument();
+  });
 });
