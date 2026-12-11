@@ -116,7 +116,7 @@ def safe_details(details) -> dict:
     """Validate values as well as keys, including untrusted historical rows."""
     if not isinstance(details, dict):
         return {}
-    clean = {}
+    clean: dict[str, object] = {}
     for key in ERROR_DETAIL_FIELDS:
         if key not in details:
             continue

@@ -17634,7 +17634,8 @@
         "/integrations/connections/{id}/sync_now/": {
             "post": {
                 "operationId": "integrations_connections_sync_now",
-                "description": "Trigger an immediate sync for this connection.",
+                "summary": "Sync this connection now; on a connection in Error, retry it.",
+                "description": "Answers 200 only when a sync was dispatched; otherwise it refuses\nwith the reason (action-only, already syncing, paused, or within a\nminute of the last attempt).",
                 "parameters": [
                     {
                         "name": "data",

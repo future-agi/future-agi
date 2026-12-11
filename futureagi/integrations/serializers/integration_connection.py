@@ -67,7 +67,7 @@ class HostInputMixin:
 
 class PublicConnectionMixin:
     def to_representation(self, instance):
-        data = super().to_representation(instance)
+        data = super().to_representation(instance)  # type: ignore[misc]
         data["host_url"] = public_host(instance.host_url)
         data["status_message"] = public_status_message(instance)
         # Saved credentials that cannot be read: the connection says so, and

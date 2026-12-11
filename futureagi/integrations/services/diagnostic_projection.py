@@ -70,9 +70,14 @@ def public_host(value: str) -> str:
 def public_sync_message(log) -> str | None:
     raw = log.error_message
     if not raw:
-        return raw
-    if raw in FIXED_NOTES or SKIPPED_NOTE.fullmatch(raw) or REFUSED_NOTE.fullmatch(raw):
-        return raw
+        return str(raw) if raw is not None else None
+    raw_str = str(raw)
+    if (
+        raw_str in FIXED_NOTES
+        or SKIPPED_NOTE.fullmatch(raw_str)
+        or REFUSED_NOTE.fullmatch(raw_str)
+    ):
+        return raw_str
     details = safe_details(log.error_details)
     message = failure_from_details(log.connection, details).message
     if log.status == "partial" and log.connection.platform == "langfuse":
@@ -92,7 +97,8 @@ def _stopped_since(connection, log) -> datetime:
             return since.astimezone(UTC)
         except ValueError:
             pass
-    return log.started_at.astimezone(UTC)
+    started_at: datetime = log.started_at.astimezone(UTC)
+    return started_at
 
 
 def stopped_import_sentence(connection, log) -> str:
@@ -113,7 +119,7 @@ def stopped_import_sentence(connection, log) -> str:
 def public_status_message(connection) -> str | None:
     raw = connection.status_message
     if not raw or raw in FIXED_NOTES:
-        return raw
+        return str(raw) if raw is not None else None
     latest = getattr(connection, "latest_sync_log", None)
     log = latest[0] if latest else None
     if latest is None:

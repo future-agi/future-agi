@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from integrations.transformers.base import BaseTraceTransformer, register_transformer
+from tracer.services.clickhouse.v2 import adapter as _ch_adapter_mod
 from tracer.utils.adapters.base import (
     extract_query,
     flatten_input_messages,
@@ -15,31 +16,35 @@ from tracer.utils.adapters.base import guess_provider as _guess_provider
 from tracer.utils.langfuse_upsert import parse_langfuse_timestamp
 from tracer.utils.otel import SpanAttributes
 
-try:
-    from tracer.services.clickhouse.v2.adapter import dimension_value
-except ImportError:
-    _MAX_DIMENSION_LEN = 256
+_MAX_DIMENSION_LEN = 256
 
-    def _format_float(value: float) -> str:
-        if math.isnan(value):
-            return "NaN"
-        if math.isinf(value):
-            return "+Inf" if value > 0 else "-Inf"
-        text = format(Decimal(repr(value)), "f")
-        if "." in text:
-            text = text.rstrip("0").rstrip(".")
-        return text
 
-    def dimension_value(value: Any) -> str:
-        if value is None or isinstance(value, (dict, list, tuple)):
-            return ""
-        if isinstance(value, bool):
-            text = "true" if value else "false"
-        elif isinstance(value, float):
-            text = _format_float(value)
-        else:
-            text = str(value)
-        return text[:_MAX_DIMENSION_LEN]
+def _format_float(value: float) -> str:
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "+Inf" if value > 0 else "-Inf"
+    text = format(Decimal(repr(value)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def _fallback_dimension_value(value: Any) -> str:
+    if value is None or isinstance(value, (dict, list, tuple)):
+        return ""
+    if isinstance(value, bool):
+        text = "true" if value else "false"
+    elif isinstance(value, float):
+        text = _format_float(value)
+    else:
+        text = str(value)
+    return text[:_MAX_DIMENSION_LEN]
+
+
+dimension_value = getattr(
+    _ch_adapter_mod, "dimension_value", _fallback_dimension_value
+)
 
 # Langfuse observation type -> FutureAGI observation_type
 OBSERVATION_TYPE_MAP = {

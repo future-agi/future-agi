@@ -3,17 +3,23 @@
 import re
 from http import HTTPStatus
 
-try:
-    from tfc.utils.ssrf_guard import ENDPOINT_ERROR_MESSAGES, endpoint_status_message
-except ImportError:
-    ENDPOINT_ERROR_MESSAGES = {}
+from tfc.utils import ssrf_guard as _ssrf_guard_mod
 
-    def endpoint_status_message(code: int) -> str:
-        try:
-            phrase = HTTPStatus(code).phrase
-            return f"Model endpoint returned HTTP {code} {phrase}."
-        except ValueError:
-            return f"Model endpoint returned HTTP {code}."
+
+def _fallback_endpoint_status_message(code: int) -> str:
+    try:
+        phrase = HTTPStatus(code).phrase
+        return f"Model endpoint returned HTTP {code} {phrase}."
+    except ValueError:
+        return f"Model endpoint returned HTTP {code}."
+
+
+ENDPOINT_ERROR_MESSAGES: dict[str, str] = getattr(
+    _ssrf_guard_mod, "ENDPOINT_ERROR_MESSAGES", {}
+)
+endpoint_status_message = getattr(
+    _ssrf_guard_mod, "endpoint_status_message", _fallback_endpoint_status_message
+)
 
 # The guard's fixed copy for a failed call to a tenant's model endpoint. It
 # names no host, address or response text and is written to be shown to the

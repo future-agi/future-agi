@@ -590,7 +590,9 @@ def get_discovered_models_snapshot(
         "vertex_model_requires_sdk",
         lambda *_args, **_kwargs: False,
     )
-    RETIRED_MODEL_IDS = getattr(_litellm_models_mod, "RETIRED_MODEL_IDS", frozenset())
+    RETIRED_MODEL_IDS: frozenset[str] = getattr(
+        _litellm_models_mod, "RETIRED_MODEL_IDS", frozenset()
+    )
 
     has_vertex_sdk = vertex_ai_sdk_available()
     retired_lower = {m.lower() for m in RETIRED_MODEL_IDS}

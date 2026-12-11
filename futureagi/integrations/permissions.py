@@ -41,15 +41,18 @@ def can_manage_integrations(user, organization, workspace=None) -> bool:
     if workspace is None or workspace.organization_id != organization.id:
         return False
 
-    from accounts.models.workspace import (
-        WorkspaceMembership,
-        seat_admits_workspace_admin,
-    )
+    from accounts.models import workspace as _ws_mod
+    from accounts.models.workspace import WorkspaceMembership
 
     membership = WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace=workspace, is_active=True
     ).first()
-    return membership is not None and seat_admits_workspace_admin(membership)
+    if membership is None:
+        return False
+    seat_admits = getattr(_ws_mod, "seat_admits_workspace_admin", None)
+    if callable(seat_admits):
+        return bool(seat_admits(membership))
+    return getattr(membership, "level", 0) >= Level.ADMIN
 
 
 class CanManageIntegrations(BasePermission):

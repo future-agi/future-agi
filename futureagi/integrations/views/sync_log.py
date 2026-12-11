@@ -18,79 +18,86 @@ from integrations.serializers.contracts import (
 from integrations.serializers.sync_log import SyncLogSerializer
 from integrations.services.export_failures import exception_fields
 from tfc.middleware.workspace_context import no_workspace_access_bound
+from tfc.utils import base_viewset as _base_viewset_mod
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 
-try:
-    from tfc.utils.base_viewset import active_request_organization
-except ImportError:
-    _UNSET = object()
-
-    def active_request_organization(request):
-        organization = getattr(request, "organization", _UNSET)
-        if organization is not _UNSET:
-            return organization or None
-        user = getattr(request, "user", None)
-        if user is None or not getattr(user, "is_authenticated", False):
-            return None
-        from accounts.utils import get_user_organization
-
-        return get_user_organization(user)
+_UNSET = object()
 
 
-try:
-    from tfc.utils.base_viewset import request_workspace_q
-except ImportError:
+def _fallback_active_request_organization(request):
+    organization = getattr(request, "organization", _UNSET)
+    if organization is not _UNSET:
+        return organization or None
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    from accounts.utils import get_user_organization
 
-    def request_workspace_q(request, workspace_lookup, model=None):
-        no_rows = models.Q(pk__in=[])
-        workspace = getattr(request, "workspace", None)
-        if no_workspace_access_bound() or getattr(request, "no_workspace_access", False):
-            return no_rows
-        if workspace is None and getattr(request, "auth_scope", None) is not None:
-            return no_rows
-        if workspace:
-            if getattr(workspace, "is_default", False):
-                return (
-                    models.Q(**{workspace_lookup: workspace})
-                    | models.Q(
-                        **{
-                            f"{workspace_lookup}__is_default": True,
-                            f"{workspace_lookup}__organization": workspace.organization,
-                        }
-                    )
-                    | models.Q(**{f"{workspace_lookup}__isnull": True})
+    return get_user_organization(user)
+
+
+active_request_organization = getattr(
+    _base_viewset_mod,
+    "active_request_organization",
+    _fallback_active_request_organization,
+)
+
+
+def _fallback_request_workspace_q(request, workspace_lookup, model=None):
+    no_rows = models.Q(pk__in=[])
+    workspace = getattr(request, "workspace", None)
+    if no_workspace_access_bound() or getattr(request, "no_workspace_access", False):
+        return no_rows
+    if workspace is None and getattr(request, "auth_scope", None) is not None:
+        return no_rows
+    if workspace:
+        if getattr(workspace, "is_default", False):
+            return (
+                models.Q(**{workspace_lookup: workspace})
+                | models.Q(
+                    **{
+                        f"{workspace_lookup}__is_default": True,
+                        f"{workspace_lookup}__organization": workspace.organization,
+                    }
                 )
-            return models.Q(**{workspace_lookup: workspace})
-        organization = active_request_organization(request)
-        user = getattr(request, "user", None)
-        if (
-            not organization
-            or user is None
-            or not getattr(user, "is_authenticated", False)
-            or not user.can_access_organization(organization)
-        ):
-            return no_rows
-        if user.has_global_workspace_access(organization):
-            return models.Q()
-        from accounts.models.workspace import WorkspaceMembership
+                | models.Q(**{f"{workspace_lookup}__isnull": True})
+            )
+        return models.Q(**{workspace_lookup: workspace})
+    organization = active_request_organization(request)
+    user = getattr(request, "user", None)
+    if (
+        not organization
+        or user is None
+        or not getattr(user, "is_authenticated", False)
+        or not user.can_access_organization(organization)
+    ):
+        return no_rows
+    if user.has_global_workspace_access(organization):
+        return models.Q()
+    from accounts.models.workspace import WorkspaceMembership
 
-        workspace_ids, default_is_accessible = [], False
-        for workspace_id, is_default in WorkspaceMembership.no_workspace_objects.filter(
-            user=user,
-            is_active=True,
-            workspace__organization=organization,
-            workspace__is_active=True,
-        ).values_list("workspace_id", "workspace__is_default"):
-            workspace_ids.append(workspace_id)
-            default_is_accessible = default_is_accessible or is_default
-        if not workspace_ids:
-            return no_rows
-        q = models.Q(**{f"{workspace_lookup}_id__in": workspace_ids})
-        if default_is_accessible:
-            q |= models.Q(**{f"{workspace_lookup}__isnull": True})
-        return q
+    workspace_ids, default_is_accessible = [], False
+    for workspace_id, is_default in WorkspaceMembership.no_workspace_objects.filter(
+        user=user,
+        is_active=True,
+        workspace__organization=organization,
+        workspace__is_active=True,
+    ).values_list("workspace_id", "workspace__is_default"):
+        workspace_ids.append(workspace_id)
+        default_is_accessible = default_is_accessible or is_default
+    if not workspace_ids:
+        return no_rows
+    q = models.Q(**{f"{workspace_lookup}_id__in": workspace_ids})
+    if default_is_accessible:
+        q |= models.Q(**{f"{workspace_lookup}__isnull": True})
+    return q
+
+
+request_workspace_q = getattr(
+    _base_viewset_mod, "request_workspace_q", _fallback_request_workspace_q
+)
 
 logger = structlog.get_logger(__name__)
 

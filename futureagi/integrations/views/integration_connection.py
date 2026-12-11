@@ -731,6 +731,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
 
             # If keys or the endpoint are being updated, re-validate
             if keys_changed or endpoint_changed:
+                current_creds: dict | None
                 try:
                     current_creds = CredentialManager.decrypt(
                         bytes(instance.encrypted_credentials)

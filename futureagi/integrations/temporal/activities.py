@@ -13,6 +13,7 @@ from integrations.services.export_failures import (
     exception_fields,
 )
 from tfc.temporal.drop_in.decorator import temporal_activity
+from tracer.utils import langfuse_upsert as _langfuse_upsert_mod
 from tracer.utils.langfuse_upsert import (
     langfuse_pii_redaction_enabled,
     redact_langfuse_traces,
@@ -20,12 +21,14 @@ from tracer.utils.langfuse_upsert import (
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 
-try:
-    from tracer.utils.langfuse_upsert import SpanIdCheckUnavailable
-except ImportError:
 
-    class SpanIdCheckUnavailable(Exception):  # type: ignore[no-redef]
-        """ClickHouse could not be asked which span ids another project holds."""
+class _FallbackSpanIdCheckUnavailable(Exception):
+    """ClickHouse could not be asked which span ids another project holds."""
+
+
+SpanIdCheckUnavailable: type[Exception] = getattr(
+    _langfuse_upsert_mod, "SpanIdCheckUnavailable", _FallbackSpanIdCheckUnavailable
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -59,7 +62,9 @@ _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
 
 
-def _trace_to_store(full_trace: dict, redact: bool) -> dict:
+def _trace_to_store(
+    full_trace: dict, redact: bool, project_pk: object = None
+) -> dict:
     """The fetched trace as it is stored: its redacted copy when *redact* is on.
 
     Raises ``PIIScrubError``, which never carries a value, when the engines are
@@ -68,7 +73,7 @@ def _trace_to_store(full_trace: dict, redact: bool) -> dict:
     """
     if not redact:
         return full_trace
-    return redact_langfuse_traces([full_trace])[0]
+    return redact_langfuse_traces([full_trace], project_pk)[0]
 
 def _hold_for_redaction(connection, redaction_failed: int) -> bool:
     """Whether this run keeps the sync window for traces that failed redaction.
@@ -355,7 +360,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
         if redact_pii:
             try:
                 # With no traces this only checks that the engines are ready.
-                redact_langfuse_traces([])
+                redact_langfuse_traces([], connection.project_id)
             except PIIScrubError as e:
                 # Nothing is fetched or stored. The connection stays active and
                 # keeps its last sync time, so the next run pulls this window.
@@ -445,7 +450,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                         ca_certificate=ca_cert,
                         label=f"trace_detail_{trace_summary['id'][:8]}",
                     )
-                    full_trace = _trace_to_store(full_trace, redact_pii)
+                    full_trace = _trace_to_store(
+                        full_trace, redact_pii, connection.project_id
+                    )
 
                     # Transform and upsert
                     upserted = upsert_langfuse_trace(
