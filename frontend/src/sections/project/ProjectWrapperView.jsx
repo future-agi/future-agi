@@ -160,7 +160,7 @@ const ProjectWrapperView = () => {
     onError: (error) => {
       enqueueSnackbar(
         error?.message ||
-          "An unexpected error occurred while deleting monitors.",
+          "An unexpected error occurred while deleting projects.",
         {
           variant: "error",
         },
