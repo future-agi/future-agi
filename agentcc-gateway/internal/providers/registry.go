@@ -24,6 +24,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
+	"github.com/futureagi/agentcc-gateway/internal/providers/twelvelabs"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
@@ -144,7 +145,7 @@ func (r *Registry) activeTargets(cfg config.RoutingConfig) config.RoutingConfig 
 	return cfg
 }
 
-var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia"}
+var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia", "twelvelabs"}
 
 // operatorProviderConfig grants ambient auth to the registry's copy only.
 func operatorProviderConfig(cfg config.ProviderConfig) config.ProviderConfig {
@@ -181,6 +182,8 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 		return deepgram.New(name, cfg)
 	case "cartesia":
 		return speech.New(name, cfg)
+	case "twelvelabs":
+		return twelvelabs.New(name, cfg)
 	default:
 		return nil, fmt.Errorf("unsupported api_format %q (supported: %s)", cfg.APIFormat, strings.Join(providerFormats, ", "))
 	}
