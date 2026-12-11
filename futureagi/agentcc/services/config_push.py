@@ -2032,7 +2032,7 @@ def remember_last_bulk_sync(
     served_org_ids: Iterable[object],
     unbuilt_org_ids: Iterable[object] = (),
     *,
-    org_sizes: Mapping[object, int] | None = None,
+    org_sizes: Mapping[Any, int] | None = None,
 ) -> bool:
     """Record the last bulk sync snapshot and return whether the write succeeded."""
     record = {
