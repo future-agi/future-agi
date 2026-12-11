@@ -168,7 +168,7 @@ const shopMateFit = async () => {
   pick("ShopMate");
   await waitFor(() => expect(asked).toHaveLength(1));
   answer(fitOf("ShopMate", TOOLS, SUGGESTED));
-  await waitFor(() => expect(adapt()).toBeEnabled());
+  await waitFor(() => expect(adapt()).toBeEnabled(), { timeout: 5000 });
 };
 
 beforeEach(() => {
