@@ -58,13 +58,18 @@ def test_routed_api_views_and_key_endpoints_spot_check():
     # 1) OME-1667 AC1: AnnotationQueueViewSet.destroy returns 200 with QueueStatusResponse
     aq_path_item = paths.get("/model-hub/annotation-queues/{id}/", {})
     aq_delete = aq_path_item.get("delete")
-    assert aq_delete is not None, "DELETE /model-hub/annotation-queues/{id}/ missing from swagger.json"
+    assert aq_delete is not None, (
+        "DELETE /model-hub/annotation-queues/{id}/ missing from swagger.json"
+    )
     resp_200 = aq_delete.get("responses", {}).get("200")
-    assert resp_200 is not None, "200 response missing on DELETE /model-hub/annotation-queues/{id}/"
+    assert resp_200 is not None, (
+        "200 response missing on DELETE /model-hub/annotation-queues/{id}/"
+    )
     assert resp_200.get("schema", {}).get("$ref") == "#/definitions/QueueStatusResponse"
     param_names = {
         p.get("name")
-        for p in (aq_path_item.get("parameters") or []) + (aq_delete.get("parameters") or [])
+        for p in (aq_path_item.get("parameters") or [])
+        + (aq_delete.get("parameters") or [])
     }
     assert "id" in param_names
 

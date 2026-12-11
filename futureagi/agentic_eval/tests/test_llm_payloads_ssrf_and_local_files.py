@@ -75,7 +75,10 @@ def test_ssrf_302_redirect_to_loopback_blocked_for_eval_media_image():
     """Eval-media image fetch following 302 -> http://127.0.0.1 must raise MediaNotAccessibleError."""
     with (
         patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo),
-        patch("tfc.utils.ssrf_guard._open_pinned_pool", side_effect=_mock_redirect_to_loopback_pool),
+        patch(
+            "tfc.utils.ssrf_guard._open_pinned_pool",
+            side_effect=_mock_redirect_to_loopback_pool,
+        ),
     ):
         with pytest.raises(MediaNotAccessibleError):
             build_media_content_block(
@@ -91,7 +94,10 @@ def test_ssrf_302_redirect_to_loopback_blocked_for_bedrock_pdf_and_file_ref():
     both direct loopback/metadata URLs and 302 -> 127.0.0.1 redirects."""
     with (
         patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo),
-        patch("tfc.utils.ssrf_guard._open_pinned_pool", side_effect=_mock_redirect_to_loopback_pool),
+        patch(
+            "tfc.utils.ssrf_guard._open_pinned_pool",
+            side_effect=_mock_redirect_to_loopback_pool,
+        ),
     ):
         with pytest.raises(MediaNotAccessibleError):
             build_pdf_content(
