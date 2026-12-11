@@ -108,6 +108,7 @@ from tfc.utils.client_ip import get_auth_peer, get_client_ip
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
+from tfc.utils.signup_mode import is_oss_public_signup_open
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -460,19 +461,8 @@ _UNIFORM_OPEN_SIGNUP_MESSAGE = (
 
 
 def _oss_public_signup_open() -> bool:
-    """Return whether self-hosted OSS public sign-up is explicitly kept open.
-
-    Honors either ``SIGNUP_MODE`` (``open`` vs ``closed``/``invite_only``) or
-    the legacy boolean ``OSS_ALLOW_PUBLIC_SIGNUP`` opt-in switch.
-    """
-    signup_mode = os.getenv("SIGNUP_MODE", "").strip().lower()
-    if signup_mode:
-        return signup_mode == "open"
-    return os.getenv("OSS_ALLOW_PUBLIC_SIGNUP", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
+    """Return whether self-hosted OSS public sign-up is explicitly kept open."""
+    return is_oss_public_signup_open()
 
 
 def _signup_rate_limit_enabled() -> bool:

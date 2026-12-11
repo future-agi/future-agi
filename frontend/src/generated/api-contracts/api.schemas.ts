@@ -4132,6 +4132,7 @@ export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
+  public_signup_open?: boolean | null;
 }
 
 export interface DeploymentInfoResponseApi {

@@ -10,6 +10,7 @@ from tfc.utils.api_serializers import (
     DeploymentInfoResponseSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.signup_mode import is_oss_public_signup_open
 from tracer.utils.sdk_urls import sdk_urls
 
 
@@ -45,5 +46,9 @@ class DeploymentInfoView(APIView):
                 "host_update_status": supported_installation() is not None,
                 # Production Cloud regions never carry URLs, whatever the settings say.
                 "sdk_urls": None if is_prod_cloud_env() else sdk_urls(deployment),
+                # On self-hosted OSS installs, expose whether public sign-up is
+                # explicitly opened via SIGNUP_MODE=open / OSS_ALLOW_PUBLIC_SIGNUP=true
+                # so login/register views stay in sync with POST /accounts/signup/.
+                "public_signup_open": (None if cloud else is_oss_public_signup_open()),
             }
         )

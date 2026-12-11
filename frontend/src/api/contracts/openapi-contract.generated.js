@@ -136608,6 +136608,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         sdk_urls: {
           $ref: "#/definitions/SdkUrls",
         },
+        public_signup_open: {
+          title: "Public signup open",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     TelemetryUser: {

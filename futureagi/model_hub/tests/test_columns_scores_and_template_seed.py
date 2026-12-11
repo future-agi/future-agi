@@ -146,3 +146,37 @@ def test_prompt_base_template_seed_uses_text_block_content_shape():
             assert isinstance(msg["content"], list)
             assert msg["content"][0]["type"] == "text"
             assert msg["content"][0]["text"].strip()
+
+
+@pytest.mark.django_db
+def test_prompt_base_template_list_visible_from_non_default_workspace(
+    auth_client, organization, user
+):
+    """AC5: Seeded starter templates are returned by GET /model-hub/prompt-base-templates/
+    even when the active workspace is a non-default workspace."""
+    from accounts.models import Workspace
+
+    PromptBaseTemplate.create_default_sample_templates()
+    non_default_ws = Workspace.objects.create(
+        name="Non-Default Prompt WS",
+        organization=organization,
+        is_default=False,
+        created_by=user,
+    )
+
+    resp = auth_client.get(
+        "/model-hub/prompt-base-templates/",
+        {"page_size": 25, "page_number": 0},
+        HTTP_X_WORKSPACE_ID=str(non_default_ws.id),
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    body = resp.json()
+    result = body.get("result") or {}
+    items = (
+        result["data"]
+        if isinstance(result, dict) and "data" in result
+        else result.get("templates")
+        if isinstance(result, dict) and "templates" in result
+        else body.get("results") or []
+    )
+    assert len(items) >= 6

@@ -9567,6 +9567,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
       }),
       zod.null(),
     ]),
+    public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
   }),
 });
 

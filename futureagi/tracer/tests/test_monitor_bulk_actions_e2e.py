@@ -83,11 +83,38 @@ def test_monitor_create_list_bulk_mute_unmute_select_all_and_delete(
     assert alpha.is_mute is True
     assert beta.is_mute is False
 
-    # Bulk-delete both monitors cleanly (exercises annotated queryset ID collection)
-    delete_resp = auth_client.delete(
+    # Bulk-delete using select_all + exclude_ids so Alpha is soft-deleted while Beta remains active
+    partial_delete_resp = auth_client.delete(
         "/tracer/user-alerts/",
-        {"ids": both_ids},
+        {"select_all": True, "exclude_ids": [str(beta.id)]},
         format="json",
     )
-    assert delete_resp.status_code == status.HTTP_200_OK, delete_resp.content
+    assert partial_delete_resp.status_code == status.HTTP_200_OK, (
+        partial_delete_resp.content
+    )
+    alpha.refresh_from_db()
+    beta.refresh_from_db()
+    assert alpha.deleted is True
+    assert beta.deleted is False
+
+    # Confirm Beta is still listed and Alpha is excluded
+    post_partial_list = auth_client.get("/tracer/user-alerts/list_monitors/")
+    assert post_partial_list.status_code == status.HTTP_200_OK, (
+        post_partial_list.content
+    )
+    remaining_names = {
+        row["name"] for row in post_partial_list.json()["result"]["table"]
+    }
+    assert "Alpha Latency Monitor" not in remaining_names
+    assert "Beta Error Monitor" in remaining_names
+
+    # Delete remaining monitor via select_all
+    final_delete_resp = auth_client.delete(
+        "/tracer/user-alerts/",
+        {"select_all": True},
+        format="json",
+    )
+    assert final_delete_resp.status_code == status.HTTP_200_OK, (
+        final_delete_resp.content
+    )
     assert UserAlertMonitor.objects.filter(id__in=both_ids, deleted=False).count() == 0

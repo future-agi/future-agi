@@ -97,9 +97,16 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
     per-run caps, provisional holds, and native runs match the V2 invoice."""
     try:
         from ee.cloud.billing import pricing_v2 as pv2
+    except ImportError:
+        return None
 
+    catalog_error = getattr(pv2, "CatalogError", None)
+    load_errors: tuple[type[BaseException], ...] = (ImportError, OSError, ValueError)
+    if isinstance(catalog_error, type) and issubclass(catalog_error, BaseException):
+        load_errors = (*load_errors, catalog_error)
+    try:
         cat = pv2.load_catalog()
-    except (ImportError, OSError, ValueError):
+    except load_errors:
         return None
 
     v2_dim = _V2_DIMENSION_ALIASES.get(dimension, dimension)
@@ -233,6 +240,7 @@ def resolve_run_limit(
     apply_policy: bool,
     voice: bool,
     clamp_to_policy: bool = False,
+    org_id: str | None = None,
 ) -> int | None:
     """Resolve and validate a run's credit limit against cloud billing, workspace policy,
     and dimension pricing.
@@ -276,8 +284,8 @@ def resolve_run_limit(
 
     if resolved is not None:
         dimension = "voice_sim_minutes" if voice else "text_sim_tokens"
-        org_id: str | None = None
-        if workspace_id is not None:
+        resolved_org_id: str | None = str(org_id) if org_id else None
+        if resolved_org_id is None and workspace_id is not None:
             try:
                 from accounts.models.workspace import Workspace
 
@@ -287,11 +295,11 @@ def resolve_run_limit(
                     .first()
                 )
                 if org_pk:
-                    org_id = str(org_pk)
+                    resolved_org_id = str(org_pk)
             except (ImportError, LookupError, TypeError, ValueError):
-                org_id = None
+                resolved_org_id = None
         try:
-            unit_usd = dimension_unit_usd(dimension, org_id=org_id)
+            unit_usd = dimension_unit_usd(dimension, org_id=resolved_org_id)
         except Exception as exc:
             logger.exception("run_limit_price_lookup_failed dimension=%s", dimension)
             raise HostedHarnessError(
@@ -627,13 +635,18 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
 
 
 def native_sim_usd(
-    test_execution_id: Any, *, config: Any | None = None
+    test_execution_id: Any,
+    *,
+    org_id: str | None = None,
+    config: Any | None = None,
 ) -> tuple[Decimal, dict[str, Decimal]]:
     usage = native_sim_usage(test_execution_id)
     if is_oss():
         return Decimal("0.0000"), usage
-    org_id = _execution_org_id(test_execution_id)
-    voice_rate = dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config)
+    resolved_org_id = str(org_id) if org_id else _execution_org_id(test_execution_id)
+    voice_rate = dimension_unit_usd(
+        "voice_sim_minutes", org_id=resolved_org_id, config=config
+    )
     usd = (usage["voice_sim_minutes"] * voice_rate).quantize(Decimal("0.0001"))
     return usd, usage
 
