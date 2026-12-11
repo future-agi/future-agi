@@ -252,15 +252,52 @@ def _scenario(
     )
 
 
+def resume_segment(source: AgentFixRun | Mapping[str, Any] | None) -> int:
+    """Segment counter for an in-place continued Epoch (0 on the initial segment)."""
+    notes = source.engine_notes if isinstance(source, AgentFixRun) else source
+    if not isinstance(notes, Mapping):
+        return 0
+    return int(notes.get("resume_segment") or 0)
+
+
+def parse_note_datetime(notes: Mapping[str, Any] | None, key: str) -> datetime | None:
+    """Read an ISO-8601 datetime from ``engine_notes``, normalized to aware UTC."""
+    if not isinstance(notes, Mapping):
+        return None
+    raw = notes.get(key)
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
 def fix_deadline(fix_run: AgentFixRun) -> datetime:
-    """When the fix must have ended: its start plus the minutes the user allowed. While its
+    """When the fix (or current resumed segment) must have ended. While its
     first step writes variations, that step's own cap comes on top: the fix's minutes start
     once the step ends."""
     request = FixRequest.model_validate(fix_run.request)
-    minutes = request.max_minutes
+    notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
+    segment_minutes = notes.get("segment_max_minutes")
+    minutes = (
+        int(segment_minutes) if segment_minutes is not None else request.max_minutes
+    )
     if request.variations_pending:
         minutes += variations_minutes(fix_run)
-    return (fix_run.started_at or fix_run.created_at) + timedelta(minutes=minutes)
+    if segment_minutes is not None or resume_segment(notes) > 0:
+        anchor = (
+            parse_note_datetime(notes, "segment_started_at")
+            or parse_note_datetime(notes, "queued_at")
+            or fix_run.started_at
+            or fix_run.created_at
+        )
+    else:
+        anchor = fix_run.started_at or fix_run.created_at
+    return anchor + timedelta(minutes=minutes)
 
 
 def variations_minutes(fix_run: AgentFixRun) -> int:
@@ -300,12 +337,19 @@ def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
     """
     if settings.AGENT_FIX_MAX_QUEUED_SECONDS <= 0:
         return None
-    minutes = FixRequest.model_validate(fix_run.request).max_minutes
+    notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
+    segment_minutes = notes.get("segment_max_minutes")
+    minutes = (
+        int(segment_minutes)
+        if segment_minutes is not None
+        else FixRequest.model_validate(fix_run.request).max_minutes
+    )
     wait = max(
         settings.AGENT_FIX_MAX_QUEUED_SECONDS,
         minutes * 60 + settings.AGENT_FIX_TOKEN_GRACE_SECONDS,
     )
-    return fix_run.created_at + timedelta(seconds=wait)
+    anchor = parse_note_datetime(notes, "queued_at") or fix_run.created_at
+    return anchor + timedelta(seconds=wait)
 
 
 def recent_lost_models(engine_notes: dict[str, Any] | None) -> dict[str, str]:
@@ -334,6 +378,16 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
             status_code=409,
         )
     request = FixRequest.model_validate(fix_run.request)
+    notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
+    raw_checkpoint = notes.get("_checkpoint")
+    checkpoint = dict(raw_checkpoint) if isinstance(raw_checkpoint, Mapping) else None
+    attempts_map = notes.get("_diagnostics_attempts")
+    diag_count = len(attempts_map) if isinstance(attempts_map, Mapping) else 0
+    launch = max(
+        diag_count,
+        resume_segment(notes),
+        max(0, int(fix_run.sandbox_attempt or 0) - 1),
+    )
     per_exec = effective_usd_per_execution(fix_run)
     return EngineBrief(
         fix_run_id=str(fix_run.id),
@@ -353,6 +407,8 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
         source_failures=source_failures(
             fix_run.source_run, request, variations_run(fix_run)
         ),
+        checkpoint=checkpoint,
+        launch=launch,
     )
 
 
@@ -1779,9 +1835,9 @@ def is_recheck(fix_run: AgentFixRun) -> bool:
 
 
 def is_continuable(fix_run: AgentFixRun) -> bool:
-    """Whether Raise budget and continue can start a continuation from this Epoch."""
+    """Whether this paused Epoch can resume in place with added credits or time."""
     if (
-        fix_run.state != AgentFixRun.State.OUT_OF_BUDGET
+        fix_run.state not in AgentFixRun.PAUSE_STATES
         or bool(fix_run.closed_as)
         or fix_run.source_run_id is None
         or is_outside_attempt(fix_run)
@@ -1789,14 +1845,17 @@ def is_continuable(fix_run: AgentFixRun) -> bool:
         or bool((fix_run.request or {}).get("verify_change"))
     ):
         return False
-    own_spent = getattr(fix_run, "fix_spent_usd", None)
-    spent_floor = (
-        Decimal(own_spent) if own_spent is not None else Decimal(fix_run.spent_usd or 0)
-    )
-    if max(lineage_budget_usd(fix_run), spent_floor) * Decimal(100) >= Decimal(
-        BUDGET_CREDITS_MAX
-    ):
-        return False
+    if fix_run.state == AgentFixRun.State.OUT_OF_BUDGET:
+        own_spent = getattr(fix_run, "fix_spent_usd", None)
+        spent_floor = (
+            Decimal(own_spent)
+            if own_spent is not None
+            else Decimal(fix_run.spent_usd or 0)
+        )
+        if max(lineage_budget_usd(fix_run), spent_floor) * Decimal(100) >= Decimal(
+            BUDGET_CREDITS_MAX
+        ):
+            return False
     taken = getattr(fix_run, "continuation_taken", None)
     if taken is None:
         taken = retries_taking_the_retry(fix_run.id).exists()
@@ -2021,7 +2080,8 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
     """Cost and baseline-reuse preview for re-checking a stale unshipped winner on the
     environment's current agent version. Computed on detail reads only."""
     if (
-        fix_run.state not in (AgentFixRun.State.READY, AgentFixRun.State.OUT_OF_BUDGET)
+        fix_run.state in AgentFixRun.ACTIVE_STATES
+        or (is_outside_attempt(fix_run) and fix_run.state != AgentFixRun.State.READY)
         or fix_run.closed_as
         or bool((fix_run.request or {}).get("variation_parents"))
         or not agent_moved_on(fix_run)
@@ -2382,7 +2442,11 @@ _BASELINE_LABEL = re.compile(r"^baseline-r(\d+)(?:-again)?$")
 _FINALIST_LABEL = re.compile(r"^c\d+-finalist-r(\d+)(?:-again)?$")
 
 
-_UNGRADED_STATES = (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+_UNGRADED_STATES = (
+    HostedHarnessJob.State.FAILED,
+    HostedHarnessJob.State.CANCELED,
+    HostedHarnessJob.State.CLEANING_UP,
+)
 
 
 def _each_repeat(

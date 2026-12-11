@@ -6,6 +6,7 @@ import traceback
 import uuid
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from functools import update_wrapper
 from typing import Any
 
@@ -921,8 +922,14 @@ class _PromptSandbox(SandboxedEnvironment):
 _jinja2_env = _PromptSandbox()
 
 
+class TemplateRenderError(ValueError):
+    def __init__(self, category: str):
+        self.category = category
+        super().__init__(f"Template rendering failed: {category}.")
+
+
 def render_template(
-    template_str: str, context: dict, template_format: str = None
+    template_str: str, context: dict, template_format: str | None = None
 ) -> str:
     """
     Render a template string with the given context.
@@ -939,11 +946,15 @@ def render_template(
     if not template_str:
         return template_str or ""
 
-    if template_format is None:
+    if template_format in (None, ""):
         template_format = DEFAULT_TEMPLATE_FORMAT
 
     if template_format == TEMPLATE_FORMAT_FSTRING:
-        return template_str.format(**context)
+        from tfc.utils.named_field_template import render_named_fields
+
+        # Named fields only: no attribute access, conversions or nested specs,
+        # so a saved template reads only the row data in ``context``.
+        return render_named_fields(template_str, context)
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         return chevron.render(template_str, context)
@@ -997,17 +1008,12 @@ def populate_placeholders(
     messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
 ):
     try:
-        media_error = None
-        # Debug: Log input messages to see what template we're processing
-        logger.info(f"populate_placeholders called with messages: {messages}")
-
         dataset = Dataset.objects.get(id=dataset_id)
         column_ids = dataset.column_order
 
         # Create context for Handlebars with proper nesting
         context: dict[str, Any] = {}
         column_info = {}  # For image handling
-        raw_values = {}  # For debugging
 
         # Collect column values
         for column_id in column_ids:
@@ -1020,11 +1026,6 @@ def populate_placeholders(
 
                     if not cell:
                         continue
-
-                    # Store raw values for debugging
-                    raw_values[column.name] = (
-                        cell.value if cell.value is not None else ""
-                    )
 
                     # Store column info for image handling
                     column_info[column_id] = {
@@ -1071,82 +1072,86 @@ def populate_placeholders(
                     # Store at sanitized column_id level (hyphens -> underscores for Jinja2)
                     sanitized_col_id = sanitize_uuid_for_jinja(column_id)
                     context[sanitized_col_id] = cell_value
-
-                    # Debug: Log what we're adding to context
-                    logger.info(
-                        f"Added to context: column_name={column.name}, data_type={column.data_type}, "
-                        f"value_type={type(cell_value).__name__}, "
-                        f"value_preview={str(cell_value)[:100] if cell_value else 'None'}"
-                    )
             except Exception as e:
                 logger.exception(
                     f"Error processing column {column_id} ({column.name if 'column' in locals() else 'unknown'}): {e}"
                 )
                 continue
 
-        # Debug: Log final context structure
-        logger.info(f"Final context keys: {list(context.keys())}")
-        for key, value in context.items():
-            if isinstance(value, dict):
-                logger.info(
-                    f"Context['{key}'] is a dict with keys: {list(value.keys())}"
+        # All named-field paths must exist before the first part is formatted.
+        image_counter = 0
+        prepared_texts = None
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            prepared_texts = _prepare_named_texts(
+                messages,
+                column_info,
+                context,
+                image_counter,
+            )
+        processed_messages = []
+        for message in messages:
+            content = message.get("content")
+            processed_content = []
+
+            if isinstance(content, list):
+                processed_content = process_list_content(
+                    content,
+                    column_info,
+                    context,
+                    image_counter,
+                    model_name,
+                    template_format=template_format,
+                    prepared_texts=prepared_texts,
+                )
+            elif isinstance(content, str):
+                processed_content = process_string_content(
+                    content,
+                    column_info,
+                    context,
+                    image_counter,
+                    model_name,
+                    template_format=template_format,
+                    prepared_texts=prepared_texts,
                 )
 
-        # Process messages
-        image_counter = 0
-        processed_messages = []
-        try:
-            for message in messages:
-                content = message.get("content")
-                processed_content = []
+            if not processed_content and template_format != TEMPLATE_FORMAT_FSTRING:
+                if isinstance(content, str):
+                    processed_content = [{"type": "text", "text": content}]
+                elif isinstance(content, list):
+                    processed_content = content
 
-                if isinstance(content, list):
-                    processed_content = process_list_content(
-                        content,
-                        column_info,
-                        context,
-                        image_counter,
-                        model_name,
-                        template_format=template_format,
-                    )
-                elif isinstance(content, str):
-                    processed_content = process_string_content(
-                        content,
-                        column_info,
-                        context,
-                        image_counter,
-                        model_name,
-                        template_format=template_format,
-                    )
+            # Preserve all message keys (name, tool_calls, tool_call_id, etc.)
+            processed_messages.append({**message, "content": processed_content})
 
-                # If no content was processed, keep original
-                if not processed_content:
-                    if isinstance(content, str):
-                        processed_content = [{"type": "text", "text": content}]
-                    elif isinstance(content, list):
-                        processed_content = content
+        return processed_messages
 
-                # Preserve all message keys (name, tool_calls, tool_call_id, etc.)
-                processed_messages.append({**message, "content": processed_content})
-
-            return processed_messages
-
-        except ValueError as e:
-            media_error = True
-            raise e
-
-    except Exception as e:
-        if media_error:
-            raise e
-        else:
-            traceback.print_exc()
-            logger.exception(f"Fatal error processing messages: {e}")
-            # Return original messages as fallback
-            return messages
+    except TemplateRenderError as error:
+        logger.error(
+            "template_render_failed",
+            category=error.category,
+            dataset_id=str(dataset_id),
+            row_id=str(row_id),
+            column_id=str(col_id),
+        )
+        raise
+    except ValueError:
+        raise
+    except Exception as error:  # noqa: BLE001 - retain non-format message recovery
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            raise
+        logger.error("message_processing_failed", category=type(error).__name__)
+        return messages
 
 
 def process_list_content(
-    content, column_info, context, image_counter, model_name, template_format=None
+    content,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
 ):
     """Process list-type content with proper media handling"""
     processed_content = []
@@ -1161,6 +1166,7 @@ def process_list_content(
                 image_counter,
                 model_name,
                 template_format=template_format,
+                prepared_texts=prepared_texts,
             )
             processed_content.extend(text_segments)
         else:
@@ -1179,9 +1185,16 @@ def process_list_content(
 
 
 def process_string_content(
-    content, column_info, context, image_counter, model_name, template_format=None
+    content,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
 ):
-    """Process string-type content with proper media handling"""
+    """Process string-type content with proper media handling."""
     return process_text_with_media(
         content,
         column_info,
@@ -1189,21 +1202,19 @@ def process_string_content(
         image_counter,
         model_name,
         template_format=template_format,
+        prepared_texts=prepared_texts,
     )
 
 
-def process_text_with_media(
-    text, column_info, context, image_counter, model_name, template_format=None
-):
-    """Process text content, handling both templates and media placeholders"""
-    try:
-        # Get the text and fix doubled-up quotes
-        text = fix_double_quotes(text)
-        image_markers = {}
+@dataclass
+class _PreparedText:
+    text: str
+    image_markers: dict = field(default_factory=dict)
+    pdf_url: str = ""
+    pdf_name: str = ""
 
-        is_pdf = False
-        pdf_url = ""
-        pdf_name = ""
+    def prepare(self, column_info, image_counter):
+        self.text = fix_double_quotes(self.text)
 
         # Replace image/audio placeholders with unique markers
         for col_id, info in column_info.items():
@@ -1213,16 +1224,16 @@ def process_text_with_media(
                 alt_placeholder = create_placeholder(info["name"])
 
                 for ph in [placeholder, alt_placeholder]:
-                    if ph in text:
+                    if ph in self.text:
                         marker = (
                             f"__{info['data_type'].upper()}_MARKER_{uuid.uuid4()}__"
                         )
-                        image_markers[marker] = {
+                        self.image_markers[marker] = {
                             "url": info["value"],
                             "counter": image_counter,
                             "type": info["data_type"],
                         }
-                        text = text.replace(ph, marker)
+                        self.text = self.text.replace(ph, marker)
                         image_counter += 1
 
             if info["data_type"] == "document" and info["value"]:
@@ -1230,16 +1241,13 @@ def process_text_with_media(
                 placeholder = create_placeholder(col_id)
                 alt_placeholder = create_placeholder(info["name"])
 
-                if placeholder in text or alt_placeholder in text:
-                    is_pdf = True
-                    pdf_url = info["value"]
-                    pdf_name = info["name"]
+                if placeholder in self.text or alt_placeholder in self.text:
+                    self.pdf_url = info["value"]
+                    self.pdf_name = info["name"]
 
                     # Replace both UUID and column name placeholders
-                    if placeholder in text:
-                        text = text.replace(placeholder, info["name"])
-                    if alt_placeholder in text:
-                        text = text.replace(alt_placeholder, info["name"])
+                    self.text = self.text.replace(placeholder, self.pdf_name)
+                    self.text = self.text.replace(alt_placeholder, self.pdf_name)
 
             # Handle multiple images (images data type)
             if info["data_type"] == "images" and info["value"]:
@@ -1260,50 +1268,83 @@ def process_text_with_media(
                             f"{{{{{col_id}[{idx}]}}}}",
                         ]
                         for ph in indexed_patterns:
-                            if ph in text:
+                            if ph in self.text:
                                 marker = f"__IMAGE_MARKER_{uuid.uuid4()}__"
-                                image_markers[marker] = {
+                                self.image_markers[marker] = {
                                     "url": img_url,
                                     "counter": image_counter,
                                     "type": "image",
                                 }
-                                text = text.replace(ph, marker)
+                                self.text = self.text.replace(ph, marker)
                                 image_counter += 1
 
                     # Handle full array syntax: {{column}} - include ALL images
                     placeholder = create_placeholder(col_id)
                     alt_placeholder = create_placeholder(info["name"])
                     for ph in [placeholder, alt_placeholder]:
-                        if ph in text:
+                        if ph in self.text:
                             # Create markers for ALL images in array
                             all_markers = ""
                             for img_url in images_list:
                                 marker = f"__IMAGE_MARKER_{uuid.uuid4()}__"
-                                image_markers[marker] = {
+                                self.image_markers[marker] = {
                                     "url": img_url,
                                     "counter": image_counter,
                                     "type": "image",
                                 }
                                 all_markers += marker
                                 image_counter += 1
-                            text = text.replace(ph, all_markers)
+                            self.text = self.text.replace(ph, all_markers)
                 except json.JSONDecodeError:
-                    logger.warning(f"Failed to parse images array for column {col_id}")
+                    logger.warning(
+                        "Failed to parse images array for column %s",
+                        col_id,
+                    )
 
-        # Debug: Log the context keys and template for troubleshooting
-        logger.debug(f"Template text (first 500 chars): {text[:500]}")
-        logger.debug(f"Context keys: {list(context.keys())}")
-        for key, value in context.items():
-            if isinstance(value, dict):
-                logger.debug(f"Context[{key}] is dict with keys: {list(value.keys())}")
+        self.text = sanitize_uuids_in_template(self.text)
 
-        # IMPORTANT: Sanitize UUID placeholders BEFORE Jinja2 rendering
-        # UUIDs contain hyphens which Jinja2 interprets as subtraction operators
-        # e.g., {{a1b2c3d4-e5f6-...}} is parsed as "a1b2c3d4 - e5f6 - ..." (subtraction)
-        # We replace hyphens with underscores to make valid Jinja2 identifiers
-        text = sanitize_uuids_in_template(text)
-        logger.debug(f"Template after UUID sanitization: {text[:500]}")
 
+def _message_texts(messages):
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str):
+            yield content
+        elif isinstance(content, list):
+            yield from (item["text"] for item in content if "text" in item)
+
+
+def _prepare_named_texts(messages, column_info, context, image_counter):
+    """Validate the exact templates that will be rendered after media substitution."""
+    from tfc.utils.named_field_template import validate_named_fields
+
+    prepared = {}
+    for text in _message_texts(messages):
+        if text not in prepared:
+            part = _PreparedText(text)
+            part.prepare(column_info, image_counter)
+            try:
+                validate_named_fields(part.text, context)
+            except (KeyError, ValueError) as error:
+                raise TemplateRenderError(type(error).__name__) from None
+            prepared[text] = part
+    return prepared
+
+
+def process_text_with_media(
+    text,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
+):
+    """Process text content, handling both templates and media placeholders."""
+    part = _PreparedText(text) if prepared_texts is None else prepared_texts[text]
+    try:
+        if prepared_texts is None:
+            part.prepare(column_info, image_counter)
         # Render template using multi-format renderer
         # Map frontend format names to backend constants
         effective_format = template_format
@@ -1311,27 +1352,26 @@ def process_text_with_media(
             effective_format = TEMPLATE_FORMAT_JINJA2
         try:
             processed_text = render_template(
-                text, context, template_format=effective_format
+                part.text,
+                context,
+                template_format=effective_format,
             )
         except PromptRenderLimitError:
             raise
-        except Exception as render_error:
-            logger.exception(
-                f"Template rendering failed: {render_error}. Template: {text[:200]}..."
-            )
-            # Re-raise to see full error - template syntax issue
-            raise
+        except Exception as error:  # noqa: BLE001 - renderers raise distinct errors
+            if template_format != TEMPLATE_FORMAT_FSTRING:
+                # Jinja2 and Mustache text that does not parse is sent as written.
+                raise
+            raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
         if re.search(uuid_pattern, processed_text, re.IGNORECASE):
-            logger.warning(
-                f"Found unreplaced UUID placeholders in processed text: {processed_text}"
-            )
+            logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(
                 uuid_pattern, "", processed_text, flags=re.IGNORECASE
             )
         # Process media markers and create segments
-        if image_markers:
-            return process_media_markers(processed_text, image_markers, model_name)
+        if part.image_markers:
+            return process_media_markers(processed_text, part.image_markers, model_name)
         else:
             response = []
             # No media, just return processed text
@@ -1340,15 +1380,15 @@ def process_text_with_media(
             else:
                 response.extend([{"type": "text", "text": ""}])
 
-            if is_pdf:
+            if part.pdf_url:
                 response.append(
                     handle_media(
                         {
                             "type": "pdf_url",
                             "pdf_url": {
-                                "url": pdf_url,
-                                "pdf_name": pdf_name,
-                                "file_name": pdf_name,
+                                "url": part.pdf_url,
+                                "pdf_name": part.pdf_name,
+                                "file_name": part.pdf_name,
                             },
                         },
                         model_name,
@@ -1358,24 +1398,22 @@ def process_text_with_media(
             return response
     except PromptRenderLimitError:
         raise
-    except ValueError as e:
-        logger.exception(f"Error VALUEERROR text with media: {e}")
-        raise e
-    except Exception as e:
-        logger.exception(f"Error processing text with media: {e}")
-        logger.exception(f"Template text: {text[:200]}...")
-        logger.exception(f"Context keys: {list(context.keys())}")
-        # Fallback to original text
-        response = [{"type": "text", "text": text}]
-        if is_pdf:
+    except ValueError:
+        raise
+    except Exception as error:  # noqa: BLE001 - retain non-format media recovery
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            raise
+        logger.error("text_media_processing_failed", category=type(error).__name__)
+        response = [{"type": "text", "text": part.text}]
+        if part.pdf_url:
             response.append(
                 handle_media(
                     {
                         "type": "pdf_url",
                         "pdf_url": {
-                            "url": pdf_url,
-                            "pdf_name": pdf_name,
-                            "file_name": pdf_name,
+                            "url": part.pdf_url,
+                            "pdf_name": part.pdf_name,
+                            "file_name": part.pdf_name,
                         },
                     },
                     model_name,
@@ -1990,7 +2028,11 @@ class RunPrompts:
                 )
                 value_info["reason"] = value_info.get("data", {}).get("response")
 
-            except Exception as e:
+            except TemplateRenderError as error:
+                response = str(error)
+                value_info = {"reason": response}
+                status = CellStatus.ERROR.value
+            except Exception as e:  # noqa: BLE001 - record row execution failures
                 logger.exception(
                     "RunPrompts_process_row_error",
                     run_prompt_id=str(self.run_prompt_id),

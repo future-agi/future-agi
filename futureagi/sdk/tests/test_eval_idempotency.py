@@ -2081,8 +2081,15 @@ def test_batched_not_stored_followed_by_500_marks_replay_unavailable(
     assert _rows(eval_template) == 0
 
 
-class _TooLargeRefusal(RuntimeError):
-    code = "input_too_large_not_sent"
+# Stands in for the enterprise refusal class, matched by its module and name.
+_TooLargeRefusal = type(
+    "InputTooLargeNotSent",
+    (RuntimeError,),
+    {
+        "__module__": "ee.evals.llm.agent_evaluator.evaluator",
+        "code": "input_too_large_not_sent",
+    },
+)
 
 
 @pytest.mark.django_db

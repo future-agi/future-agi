@@ -16247,7 +16247,9 @@ export const getAgentccOrgConfigsBulkListUrl = () => {
 /**
  * Bulk endpoint for gateway startup sync.
 Returns all active org configs keyed by org ID, plus the ids of orgs whose
-payload could not be built, so the gateway keeps their last good config.
+payload cannot be built (any error but a transient one), or has no room in
+the response budget. A transient error (database, timeout, connection)
+fails the request (503) instead.
 Authenticated by admin token (not user JWT).
  */
 export const agentccOrgConfigsBulkList = async (
@@ -24935,9 +24937,17 @@ export type modelHubAnnotationQueuesExportAnnotationsResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesExportAnnotationsResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesExportAnnotationsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 413 | 500>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 500 | 503
+  >;
 };
 
 export type modelHubAnnotationQueuesExportAnnotationsResponseSuccess =
@@ -24951,6 +24961,7 @@ export type modelHubAnnotationQueuesExportAnnotationsResponseError = (
   | modelHubAnnotationQueuesExportAnnotationsResponse409
   | modelHubAnnotationQueuesExportAnnotationsResponse413
   | modelHubAnnotationQueuesExportAnnotationsResponse500
+  | modelHubAnnotationQueuesExportAnnotationsResponse503
   | modelHubAnnotationQueuesExportAnnotationsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -26656,9 +26667,14 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesItemsAnnotateDetailResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
 };
 
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseSuccess =
@@ -26671,6 +26687,7 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponseError = (
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse404
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse409
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse500
+  | modelHubAnnotationQueuesItemsAnnotateDetailResponse503
   | modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -82586,7 +82603,7 @@ export const getSimulateApiAgentFixRunsContinueRunUrl = (id: string) => {
 };
 
 /**
- * Continue an out-of-budget Epoch with a higher total lineage budget.
+ * Resume a paused Epoch in place with added credits or time.
  */
 export const simulateApiAgentFixRunsContinueRun = async (
   id: string,

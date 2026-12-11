@@ -12326,7 +12326,7 @@
         "/agentcc/org-configs/bulk/": {
             "get": {
                 "operationId": "agentcc_org-configs_bulk_list",
-                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload could not be built, so the gateway keeps their last good config.\nAuthenticated by admin token (not user JWT).",
+                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\nAuthenticated by admin token (not user JWT).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -19578,6 +19578,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "400": {
                         "description": "",
                         "schema": {
@@ -21191,6 +21197,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueAnnotateDetailResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "400": {
@@ -73308,7 +73320,7 @@
                     {
                         "name": "state",
                         "in": "query",
-                        "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.",
+                        "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
@@ -73807,7 +73819,7 @@
         "/simulate/api/agent-fix-runs/{id}/continue/": {
             "post": {
                 "operationId": "simulate_api_agent-fix-runs_continue_run",
-                "description": "Continue an out-of-budget Epoch with a higher total lineage budget.",
+                "description": "Resume a paused Epoch in place with added credits or time.",
                 "parameters": [
                     {
                         "name": "data",
@@ -195273,6 +195285,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "failed"
                     ],
                     "x-nullable": true
@@ -195315,6 +195328,11 @@
                 },
                 "stopped_at_budget": {
                     "$ref": "#/definitions/AgentFixStoppedAtBudget"
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -195494,6 +195512,7 @@
                 "step",
                 "failure_code",
                 "retryable",
+                "continuable",
                 "limited_validation",
                 "pull_request_url"
             ],
@@ -195539,6 +195558,10 @@
                 },
                 "retryable": {
                     "title": "Retryable",
+                    "type": "boolean"
+                },
+                "continuable": {
+                    "title": "Continuable",
                     "type": "boolean"
                 },
                 "limited_validation": {
@@ -197691,6 +197714,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -199236,6 +199260,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -199497,16 +199522,21 @@
             }
         },
         "AgentFixContinue": {
-            "required": [
-                "budget_credits"
-            ],
             "type": "object",
             "properties": {
                 "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer",
                     "maximum": 50000,
-                    "minimum": 1
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "extra_minutes": {
+                    "title": "Extra minutes",
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1,
+                    "x-nullable": true
                 },
                 "notify_me": {
                     "title": "Notify me",
@@ -199631,6 +199661,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -199656,6 +199687,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "failed"
                     ],
                     "x-nullable": true
@@ -232784,6 +232816,17 @@
                     "default": 1,
                     "maximum": 20,
                     "minimum": 1
+                },
+                "lock_id": {
+                    "title": "Lock id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "release_digest": {
+                    "title": "Release digest",
+                    "type": "string",
+                    "maxLength": 160,
+                    "x-nullable": true
                 },
                 "parallelism": {
                     "title": "Parallelism",

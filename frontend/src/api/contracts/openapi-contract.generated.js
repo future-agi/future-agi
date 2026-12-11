@@ -11142,6 +11142,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -12015,6 +12018,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -67752,6 +67758,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -67771,6 +67778,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -68030,7 +68038,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentFixContinue: {
-      required: ["budget_credits"],
       type: "object",
       properties: {
         budget_credits: {
@@ -68038,6 +68045,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 50000,
           minimum: 1,
+          "x-nullable": true,
+        },
+        extra_minutes: {
+          title: "Extra minutes",
+          type: "integer",
+          maximum: 1440,
+          minimum: 1,
+          "x-nullable": true,
         },
         notify_me: {
           title: "Notify me",
@@ -68095,6 +68110,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -68137,6 +68153,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         stopped_at_budget: {
           $ref: "#/definitions/AgentFixStoppedAtBudget",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },
@@ -68764,6 +68785,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -69020,6 +69042,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -108707,6 +108730,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 20,
           minimum: 1,
         },
+        lock_id: {
+          title: "Lock id",
+          type: "string",
+          "x-nullable": true,
+        },
+        release_digest: {
+          title: "Release digest",
+          type: "string",
+          maxLength: 160,
+          "x-nullable": true,
+        },
         parallelism: {
           title: "Parallelism",
           type: "integer",
@@ -127729,6 +127763,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "step",
         "failure_code",
         "retryable",
+        "continuable",
         "limited_validation",
         "pull_request_url",
       ],
@@ -127768,6 +127803,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         retryable: {
           title: "Retryable",
+          type: "boolean",
+        },
+        continuable: {
+          title: "Continuable",
           type: "boolean",
         },
         limited_validation: {

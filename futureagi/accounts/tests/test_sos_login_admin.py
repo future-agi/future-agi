@@ -11,7 +11,7 @@ from django.test import RequestFactory
 from structlog.testing import capture_logs
 
 from accounts.admin import SOSLoginProxy
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import SOS_ORIGIN, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.user import User
 
@@ -246,6 +246,23 @@ class TestSOSLoginAdminSession:
             == 1
         )
         assert AuthToken.objects.filter(user=sos_operator).count() == 0
+
+    def test_marks_both_tokens_as_a_support_session(
+        self, sos_admin, sos_operator, user, settings
+    ):
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        request = _request(
+            RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
+        )
+
+        sos_admin.start_sos_session_view(request)
+
+        minted = AuthToken.objects.filter(user=user, is_active=True)
+        assert sorted(minted.values_list("auth_type", "auth_origin")) == [
+            (AuthTokenType.ACCESS.value, SOS_ORIGIN),
+            (AuthTokenType.REFRESH.value, SOS_ORIGIN),
+        ]
 
     def test_does_not_revoke_the_targets_existing_session(
         self, sos_admin, sos_operator, user, settings

@@ -13,6 +13,8 @@ import FixHeader from "../FixHeader";
 import FixSteps from "../FixSteps";
 import RetryButton from "../RetryButton";
 import ShipButton from "../ShipButton";
+import { Route, Routes } from "react-router-dom";
+
 import {
   displayState,
   endingText,
@@ -141,7 +143,7 @@ describe("EpochLifecycle", () => {
     });
   });
 
-  it("allows verified winner shipping on out_of_budget while blocking screen-only finalists", async () => {
+  it("allows verified winner shipping and in-place extend without navigation on out_of_budget and out_of_time", async () => {
     const winnerFix = {
       ...readyFixture,
       state: "out_of_budget",
@@ -154,22 +156,26 @@ describe("EpochLifecycle", () => {
 
     const postSpy = vi
       .spyOn(axios, "post")
-      .mockResolvedValue({ data: { ...winnerFix, id: "fix-continued-1" } });
+      .mockResolvedValue({ data: { ...winnerFix, state: "queued" } });
 
+    const routePath = `/dashboard/simulate/environments/${winnerFix.environment_id}/improvements/${winnerFix.id}`;
     renderWithProviders(
       <>
         <ShipButton fix={winnerFix} />
         <FixFinishedView fix={winnerFix} tab="trials" onTab={() => {}} />
+        <Routes>
+          <Route path="*" element={<div data-testid="stay-here" />} />
+        </Routes>
       </>,
       {
-        pathname: `/dashboard/simulate/environments/${winnerFix.environment_id}/improvements/${winnerFix.id}`,
+        pathname: routePath,
         state: {
           back: "/dashboard/simulate/improvements?status=out_of_budget",
           backTo: "/dashboard/simulate/improvements?status=out_of_budget",
         },
       },
     );
-    expect(screen.getByTestId("raise-budget-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("extend-epoch-bar")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Ship Candidate/i }),
     ).toBeEnabled();
@@ -183,8 +189,9 @@ describe("EpochLifecycle", () => {
         { budget_credits: 2500 },
       );
     });
+    expect(screen.getByTestId("stay-here")).toBeInTheDocument();
 
-    // Screen-only finalist: unshippable, shows ending + raise budget bar, NO ship button
+    // Screen-only finalist: unshippable, shows ending, NO ship button
     const finalistFix = {
       ...readyFixture,
       state: "out_of_budget",
@@ -200,11 +207,97 @@ describe("EpochLifecycle", () => {
       },
     };
     expect(isReadyToShip(finalistFix)).toBe(false);
+
+    // Proven winner stays shippable even if a later resumed segment ends stopped / failed / no_improvement
+    for (const laterState of ["stopped", "failed", "no_improvement"]) {
+      const resumedEnded = { ...readyFixture, state: laterState };
+      expect(isReadyToShip(resumedEnded)).toBe(true);
+      expect(displayState(resumedEnded)).toBe("ready");
+    }
+    // Outside attempts ship only when ready
+    expect(
+      isReadyToShip({
+        ...readyFixture,
+        state: "stopped",
+        request: {
+          ...readyFixture.request,
+          outside_candidate: { number: 1, limit: 3, summary: "ext-1" },
+        },
+      }),
+    ).toBe(false);
     expect(endingText(finalistFix)).toMatch(/passed its screens/i);
     expect(endingText(finalistFix)).toMatch(/2 of 4 candidates/i);
   });
 
-  it("shows lineage budget and raised-from summary in FixCostTab", () => {
+  it("allows extending both credits and time on out_of_budget", async () => {
+    const paused = {
+      ...readyFixture,
+      state: "out_of_budget",
+      continuable: true,
+      lineage_spent_credits: 900,
+      lineage_budget_credits: 1500,
+      candidates: [],
+    };
+    const postSpy = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { ...paused, state: "queued" } });
+
+    renderWithProviders(<FixFinishedView fix={paused} tab="trials" onTab={() => {}} />);
+
+    fireEvent.mouseDown(screen.getByLabelText("Extra time"));
+    fireEvent.click(await screen.findByRole("option", { name: "+30 min" }));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Extend and continue" }),
+    );
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        `/simulate/api/agent-fix-runs/${paused.id}/continue/`,
+        { budget_credits: 2500, extra_minutes: 30 },
+      );
+    });
+  });
+
+  it("allows extending time on out_of_time even when credits are already at max 50,000", async () => {
+    const maxedOutOfTime = {
+      ...readyFixture,
+      state: "out_of_time",
+      continuable: true,
+      spent_credits: 12000,
+      lineage_spent_credits: 12000,
+      lineage_budget_credits: 50000,
+      request: { ...readyFixture.request, budget_credits: 50000 },
+      candidates: [],
+      report: {
+        ending: "out_of_time",
+        summary: "Stopped at time limit.",
+        winner_candidate_id: null,
+      },
+    };
+    expect(displayState(maxedOutOfTime)).toBe("out_of_time");
+
+    const postSpy = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { ...maxedOutOfTime, state: "queued" } });
+
+    renderWithProviders(
+      <FixFinishedView fix={maxedOutOfTime} tab="trials" onTab={() => {}} />,
+    );
+    expect(screen.getByTestId("extend-epoch-bar")).toBeInTheDocument();
+    expect(screen.getByText(/Budget already at max 50,000 credits/i)).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add time and continue" }),
+    );
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        `/simulate/api/agent-fix-runs/${maxedOutOfTime.id}/continue/`,
+        { extra_minutes: 60 },
+      );
+    });
+  });
+
+  it("shows unified Spent and Budget for in-place continued runs and split lineage for legacy retried runs in FixCostTab", () => {
     const continuedFix = {
       ...readyFixture,
       spent_credits: 600,
@@ -228,6 +321,30 @@ describe("EpochLifecycle", () => {
     expect(screen.getByTestId("cost-Total spent")).toHaveTextContent(
       "1,500 credits",
     );
+    expect(
+      screen.getByText(/Budget raised from 1,500 credits to 2,500 credits/i),
+    ).toBeInTheDocument();
+  });
+
+  it("shows Spent and Budget without duplicate Total spent when continued in place", () => {
+    const inPlaceFix = {
+      ...readyFixture,
+      retried_from_id: null,
+      spent_credits: 900,
+      committed_credits: 900,
+      lineage_spent_credits: 900,
+      lineage_budget_credits: 2500,
+      request: {
+        ...readyFixture.request,
+        budget_credits: 2500,
+        continued_from_budget_credits: 1500,
+        lineage_budget_credits: 2500,
+      },
+    };
+    renderWithProviders(<FixCostTab fix={inPlaceFix} />);
+    expect(screen.getByTestId("cost-Spent")).toHaveTextContent("900 credits");
+    expect(screen.getByTestId("cost-Budget")).toHaveTextContent("2,500 credits");
+    expect(screen.queryByTestId("cost-Total spent")).not.toBeInTheDocument();
     expect(
       screen.getByText(/Budget raised from 1,500 credits to 2,500 credits/i),
     ).toBeInTheDocument();

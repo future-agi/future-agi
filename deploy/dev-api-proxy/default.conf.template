@@ -14,6 +14,18 @@ upstream dev_fi_collector {
     server fi-collector:4318 resolve;
 }
 
+# Restrict /ws/ protocol upgrades to WebSocket only so non-WebSocket Upgrade
+# tokens (e.g. h2c) are dropped and plain HTTP requests close cleanly.
+map $http_upgrade $dev_ws_upgrade {
+    ~*^websocket$ websocket;
+    default       "";
+}
+
+map $http_upgrade $dev_ws_connection {
+    ~*^websocket$ upgrade;
+    default       close;
+}
+
 # The collection accepts private file-search text. Match the normalized path,
 # not the spelling or presence of a query parameter in the raw request line.
 map $uri $dev_api_access_log {
@@ -81,6 +93,26 @@ server {
         proxy_next_upstream off;
 
         proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Channels ASGI WebSocket routes (/ws/simulation-updates/, /ws/connect/,
+    # /ws/prompt-stream/, /ws/graphs/, /ws/falcon-ai/). Requires HTTP/1.1
+    # Upgrade/Connection pass-through and a long idle window; Sec-WebSocket-*
+    # headers (including fi.auth.v1 subprotocol auth) pass through by default.
+    location ^~ /ws/ {
+        proxy_pass http://dev_backend;
+        proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_next_upstream off;
+
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $dev_ws_upgrade;
+        proxy_set_header Connection $dev_ws_connection;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
