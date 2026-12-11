@@ -1,7 +1,7 @@
 """Comprehensive tests for node serializers."""
 
 import uuid
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 import pytest
 
