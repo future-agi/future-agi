@@ -198,7 +198,7 @@ class FalconLLMClient:
         # Optional response format (e.g. {"type": "json_schema", ...}) — when set,
         # included in OpenAI-compatible and gateway requests to enforce
         # structured output. Used by eval paths to guarantee valid JSON.
-        self.response_format = None
+        self.response_format: dict[str, Any] | None = None
 
         # Extended thinking — disabled by default, config-only for now
         self.enable_thinking = (
