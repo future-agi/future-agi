@@ -69,7 +69,11 @@ def test_a_failed_installation_apply_lets_the_redelivery_through(api_client):
     assert again.status_code == 204
     assert third.status_code == 204
     assert apply.call_count == 2
-    assert apply.call_args.kwargs == {"installation_id": "42", "action": "deleted"}
+    assert apply.call_args.kwargs == {
+        "installation_id": "42",
+        "action": "deleted",
+        "requester_id": None,
+    }
 
 
 def _reasons(caplog):

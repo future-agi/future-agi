@@ -288,12 +288,16 @@ class TestGitHubInstall:
 
         assert (
             _callback(
-                api_client, state, client=signed_in_client, setup_action="request"
+                api_client,
+                state,
+                client=signed_in_client,
+                setup_action="request",
+                code="code",
             )
             == "requested"
         )
         assert not IntegrationConnection.no_workspace_objects.exists()
-        assert github.calls == []
+        assert github.count("/user/installations") == 0
 
     def test_a_state_is_used_once(
         self, api_client, signed_in_client, organization, workspace, user, github
@@ -605,7 +609,11 @@ class TestGitHubInstall:
         state = _state(organization, workspace, user)
 
         requested = _callback(
-            api_client, state, client=signed_in_client, setup_action="request"
+            api_client,
+            state,
+            client=signed_in_client,
+            setup_action="request",
+            code="code",
         )
         reused = _callback(
             api_client,
