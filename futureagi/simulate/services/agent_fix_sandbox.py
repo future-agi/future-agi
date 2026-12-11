@@ -3,27 +3,36 @@
 AgentFixWorkflow calls each function as one step; each decides what the platform saw."""
 
 import secrets
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
+from uuid import UUID
 
 import httpx
 import structlog
 from django.conf import settings
 from django.db import InterfaceError, OperationalError, connection, transaction
-from django.db.models import F, Q
+from django.db.models import Count, F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import AgentFixRun
 from simulate.pydantic_schemas.agent_fix import EngineCapability, EngineModels
 from simulate.selectors.agent_fix import (
+    ENGINE_SLOT_Q,
+    fair_share_pick,
     fix_deadline,
     queue_deadline,
     recent_lost_models,
 )
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import (
+    close_fix_run,
+    schedule_org_queue_changed,
+    stop_if_budget_exhausted,
+)
+from simulate.services.harness_usage import effective_org_max_running
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
     cache_attempt_redaction_values,
@@ -46,7 +55,9 @@ from simulate.services.hosted_sandbox import (
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
+from simulate.temporal.client import signal_agent_fix_admitted
 from simulate.temporal.types.agent_fix import AgentFixLaunch, Observation
+from simulate.utils.websocket_notifications import schedule_epoch_update
 
 logger = structlog.get_logger(__name__)
 
@@ -380,6 +391,8 @@ def _look(fix_run_id: str, command_id: str) -> Observation:
     settled = _settled(fix_run)
     if settled is not None:
         return settled
+    if stop_if_budget_exhausted(fix_run):
+        return Observation.ENDED
     now = timezone.now()
     if now >= fix_deadline(fix_run):
         close_fix_run(
@@ -560,31 +573,144 @@ def _start_engine(sandbox, capability: EngineCapability) -> str:
     return str(command.cmd_id)
 
 
+def _acquire_admission_lock() -> None:
+    """Acquire the global admission advisory lock before any AgentFixRun row locks."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            ["simulate.agent_fix.admission"],
+        )
+
+
+def _send_admit_signals(fix_run_ids: Sequence[UUID]) -> None:
+    for fix_run_id in fix_run_ids:
+        try:
+            signal_agent_fix_admitted(str(fix_run_id))
+        except Exception:  # noqa: BLE001 - wake signal is fail-open; fallback timer / sweep recovers
+            logger.warning(
+                "agent_fix_admit_signal_failed",
+                fix_run=str(fix_run_id),
+                exc_info=True,
+            )
+
+
+def _promote_queued_locked(*, skip_signal_ids: Collection[UUID] = ()) -> list[UUID]:
+    """Promote queued engine runs in fair-share order under the admission advisory lock."""
+    running_by_org: dict[UUID, int] = dict(
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state__in=(AgentFixRun.State.RUNNING, AgentFixRun.State.STOPPING),
+        )
+        .order_by()
+        .values("organization_id")
+        .annotate(n=Count("id"))
+        .values_list("organization_id", "n")
+    )
+    free_global = settings.AGENT_FIX_MAX_RUNNING - sum(running_by_org.values())
+    if free_global <= 0:
+        return []
+
+    queued_rows = list(
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state=AgentFixRun.State.QUEUED,
+        )
+        .order_by("created_at", "id")
+        .values_list("id", "organization_id", "created_at")
+    )
+    if not queued_rows:
+        return []
+
+    org_caps = {
+        org_id: effective_org_max_running(org_id)
+        for org_id in {row[1] for row in queued_rows}
+    }
+    picked_ids, _remaining = fair_share_pick(
+        running_by_org, queued_rows, org_caps, limit=free_global
+    )
+    if not picked_ids:
+        return []
+
+    now = timezone.now()
+    promoted: list[UUID] = []
+    promoted_orgs: set[UUID] = set()
+    skip_set = set(skip_signal_ids)
+    # Lock promoted rows in deterministic ID order after acquiring the advisory lock.
+    locked_rows = list(
+        AgentFixRun.no_workspace_objects.select_for_update()
+        .filter(id__in=picked_ids)
+        .order_by("id")
+    )
+    for row in locked_rows:
+        if row.state != AgentFixRun.State.QUEUED:
+            continue
+        row.state = AgentFixRun.State.RUNNING
+        row.started_at = now
+        row.token_hash = ""
+        if row.engine_notes:
+            # A launch forgets older losses, so a model it loses again is noted anew.
+            row.engine_notes = {
+                **row.engine_notes,
+                "lost_models": recent_lost_models(row.engine_notes),
+            }
+        row.save(
+            update_fields=[
+                "state",
+                "started_at",
+                "token_hash",
+                "engine_notes",
+                "updated_at",
+            ]
+        )
+        schedule_epoch_update(row, event="state_changed")
+        promoted_orgs.add(row.organization_id)
+        promoted.append(row.id)
+
+    for org_id in promoted_orgs:
+        schedule_org_queue_changed(org_id)
+
+    to_signal = tuple(fix_id for fix_id in promoted if fix_id not in skip_set)
+    if to_signal:
+        transaction.on_commit(partial(_send_admit_signals, to_signal))
+    return promoted
+
+
+def promote_queued_fix_runs() -> list[UUID]:
+    """Promote queued engine runs in fair-share order across organizations."""
+    with transaction.atomic():
+        _acquire_admission_lock()
+        return _promote_queued_locked()
+
+
 def claim(fix_run_id: str) -> Observation | None:
     """Take the run's next step (a sandbox, or its first step writing variations), or say
     why it gets none. The previous sandbox's credentials stop working here, before anything
     new exists. A fix held back by the caps stays queued, and its deadline has not started."""
-    with transaction.atomic():
-        fix_run = AgentFixRun.no_workspace_objects.select_for_update().get(
-            id=fix_run_id
+    initial = (
+        AgentFixRun.no_workspace_objects.filter(id=fix_run_id)
+        .values_list("id", "state")
+        .first()
+    )
+    if initial is None:
+        raise AgentFixRun.DoesNotExist(
+            f"AgentFixRun matching query does not exist: {fix_run_id}"
         )
+    target_id, initial_state = initial
+    needs_admission = initial_state == AgentFixRun.State.QUEUED
+    with transaction.atomic():
+        promoted_ids: set[UUID] = set()
+        if needs_admission:
+            # Lock order: global admission advisory lock first, row locks second.
+            _acquire_admission_lock()
+            promoted_ids = set(_promote_queued_locked(skip_signal_ids={target_id}))
+        fix_run = AgentFixRun.no_workspace_objects.select_for_update().get(id=target_id)
         settled = _settled(fix_run)
         if settled is not None:
             return settled
-        held_back = False
-        if fix_run.state == AgentFixRun.State.QUEUED:
-            # Candidate rows are distinct across organizations. Serialize the capacity
-            # read and the queued -> running update until claim's transaction commits.
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                    ["simulate.agent_fix.admission"],
-                )
-            held_back = not _has_room(fix_run)
-        if not held_back:
-            if fix_run.state == AgentFixRun.State.QUEUED:
-                fix_run.state = AgentFixRun.State.RUNNING
-                fix_run.started_at = timezone.now()
+        held_back = fix_run.state == AgentFixRun.State.QUEUED
+        if not held_back and fix_run.id not in promoted_ids:
             fix_run.token_hash = ""
             if fix_run.engine_notes:
                 # A launch forgets older losses, so a model it loses again is noted anew.
@@ -594,16 +720,17 @@ def claim(fix_run_id: str) -> Observation | None:
                 }
             fix_run.save(
                 update_fields=[
-                    "state",
-                    "started_at",
                     "token_hash",
                     "engine_notes",
                     "updated_at",
                 ]
             )
+    if stop_if_budget_exhausted(fix_run):
+        return Observation.ENDED
     attempts = settings.AGENT_FIX_MAX_SANDBOX_ATTEMPTS
     if held_back:
-        if timezone.now() < queue_deadline(fix_run):
+        q_deadline = queue_deadline(fix_run)
+        if q_deadline is None or timezone.now() < q_deadline:
             return Observation.WAITING
         failure = {
             "code": "fix_queue_timeout",
@@ -623,18 +750,6 @@ def claim(fix_run_id: str) -> Observation | None:
         return None
     close_fix_run(fix_run.id, AgentFixRun.State.FAILED, failure=failure)
     return Observation.ENDED
-
-
-def _has_room(fix_run: AgentFixRun) -> bool:
-    """Whether a queued fix may start: the platform and its organization are under their
-    caps, and no older fix of the organization is still waiting."""
-    fixes = AgentFixRun.no_workspace_objects.filter(deleted=False)
-    running = Q(state__in=(AgentFixRun.State.RUNNING, AgentFixRun.State.STOPPING))
-    if fixes.filter(running).count() >= settings.AGENT_FIX_MAX_RUNNING:
-        return False
-    older = Q(state=AgentFixRun.State.QUEUED, created_at__lt=fix_run.created_at)
-    ahead = fixes.filter(running | older, organization_id=fix_run.organization_id)
-    return ahead.count() < settings.AGENT_FIX_MAX_RUNNING_PER_ORG
 
 
 def _settled(fix_run: AgentFixRun) -> Observation | None:

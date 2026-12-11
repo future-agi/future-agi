@@ -379,11 +379,16 @@ def _construct_from_chspan(ch_row) -> ObservationSpan:
     # span's simulation call in its metadata finds it on either read source.
     obj.metadata = _ch_span_metadata(ch_row.metadata)
 
+    # Each heavy column is decoded on its own: one that does not decode
+    # blanks only itself, so the simulation mark and run references held in
+    # the resource attributes still reach the recording gate.
     try:
         obj.span_events = stored_events(ch_row.span_events)
-        obj.resource_attributes = nonspan_attributes(ch_row.resource_attrs)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - undecodable events are served empty
         obj.span_events = []
+    try:
+        obj.resource_attributes = nonspan_attributes(ch_row.resource_attrs)
+    except Exception:  # noqa: BLE001 - undecodable resource attributes read empty
         obj.resource_attributes = {}
 
     obj._state.adding = False

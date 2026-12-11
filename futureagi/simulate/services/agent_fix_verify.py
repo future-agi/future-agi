@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -28,6 +29,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
+    BUDGET_CREDITS_MAX,
     OUTSIDE_ATTEMPTS_MAX,
     OUTSIDE_SUMMARY_MAX,
     SCENARIOS_MAX,
@@ -42,7 +44,6 @@ from simulate.pydantic_schemas.agent_fix import (
     VerifyChangeSpec,
 )
 from simulate.selectors.agent_fix import (
-    DEFAULT_BUDGET_CREDITS,
     FINISHED_RUN_STATES,
     active_fix_blocker,
     agent_moved_on,
@@ -72,8 +73,12 @@ from simulate.services.agent_fix_notify import (
     dedupe_notify_user_ids,
     notify_fix_run_completed,
 )
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import (
+    close_fix_run,
+    enforce_org_epoch_admission,
+)
 from simulate.services.harness_agent_versions import advisory_xact_lock
+from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -86,6 +91,7 @@ from simulate.temporal.client import (
     start_agent_fix_verify_workflow,
     start_hosted_harness_gateway_workflow,
 )
+from simulate.utils.websocket_notifications import schedule_epoch_update
 
 logger = structlog.get_logger(__name__)
 
@@ -118,12 +124,30 @@ def _version_already_checked(
     return False
 
 
+def _estimated_verify_budget_usd(
+    environment: HostedHarnessJob, scenario_count: int, *, runs: int = 1
+) -> Decimal:
+    """Worst-case simulation and eval budget for a sandbox-free verification run."""
+    evals = (
+        len(runnable_eval_config_ids(environment.run_test_id))
+        if environment.run_test_id is not None
+        else 0
+    )
+    per_execution = Decimal(
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION
+    ) + evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
+    estimated = Decimal(max(1, scenario_count) * max(1, runs)) * per_execution
+    max_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
+    return min(max_usd, max(Decimal("0.01"), estimated.quantize(Decimal("0.0001"))))
+
+
 def start_verify_change(
     source_run: HostedHarnessJob,
     *,
     agent_version_id: UUID,
     summary: str = "",
     user: Any,
+    notify_me: bool = False,
 ) -> AgentFixRun:
     """Start a sandbox-free verification of ``agent_version_id`` against ``source_run``.
 
@@ -222,7 +246,11 @@ def start_verify_change(
     clean_summary = (summary or "").strip()[:OUTSIDE_SUMMARY_MAX]
     # Outside the transaction: usage check may contact the billing service.
     require_harness_call_usage(environment)
+    estimated_budget_usd = _estimated_verify_budget_usd(environment, len(all_keys))
     with transaction.atomic():
+        advisory_xact_lock(
+            f"simulate.agent_fix.org_admission:{environment.organization_id}"
+        )
         advisory_xact_lock(f"agent-fix-verify:{environment.id}")
         if blocked := active_fix_blocker(environment):
             raise blocked
@@ -237,6 +265,13 @@ def start_verify_change(
                 " against this baseline run.",
                 status_code=409,
             )
+        enforce_org_epoch_admission(
+            environment.organization_id,
+            requested_budget_usd=estimated_budget_usd,
+            count_queue=False,
+            count_monthly_runs=False,
+            check_rate=True,
+        )
         previous = previous_runs[-1] if previous_runs else None
         attempt_number = len(counted) + 1
         fix_request = FixRequest(
@@ -247,7 +282,7 @@ def start_verify_change(
             failing_sub_goals=split.failing_sub_goals,
             surfaces=[Surface.PROMPT],
             locked_paths=[],
-            budget_usd=DEFAULT_BUDGET_CREDITS / 100,
+            budget_usd=float(estimated_budget_usd),
             max_minutes=default_max_minutes(split.total_count),
             evidence=evidence_origins(environment, target_keys),
             verify_change=VerifyChangeSpec(
@@ -282,6 +317,7 @@ def start_verify_change(
                 plan=plan,
                 request=fix_request.model_dump(mode="json"),
                 started_at=timezone.now(),
+                notify_user_ids=[str(user.id)] if notify_me and user else [],
             )
         except IntegrityError as exc:
             if "uniq_active_agent_fix_per_environment" not in str(exc):
@@ -301,6 +337,7 @@ def start_verify_change(
             outcome=CandidateOutcome.PENDING.value,
         )
         fix_run_id = str(fix_run.id)
+        schedule_epoch_update(fix_run, event="created")
         transaction.on_commit(lambda: _start_verify_workflow(fix_run_id))
     logger.info(
         "agent_fix_verify_started",
@@ -564,10 +601,23 @@ def start_recheck_fix_run(
         if original.source_run_id and original.source_run is not None
         else environment.suite_version_id
     )
+    estimated_budget_usd = _estimated_verify_budget_usd(
+        environment, len(all_keys), runs=2 if reused_baseline is None else 1
+    )
     with transaction.atomic():
+        advisory_xact_lock(
+            f"simulate.agent_fix.org_admission:{environment.organization_id}"
+        )
         advisory_xact_lock(f"agent-fix-recheck:{environment.id}")
         if blocked := active_fix_blocker(environment):
             raise blocked
+        enforce_org_epoch_admission(
+            environment.organization_id,
+            requested_budget_usd=estimated_budget_usd,
+            count_queue=False,
+            count_monthly_runs=False,
+            check_rate=True,
+        )
         recheck_request = FixRequest(
             target_scenario_keys=list(orig_req.target_scenario_keys),
             protected_scenario_keys=list(orig_req.protected_scenario_keys),
@@ -576,7 +626,7 @@ def start_recheck_fix_run(
             failing_sub_goals=list(orig_req.failing_sub_goals),
             surfaces=list(orig_req.surfaces),
             locked_paths=list(orig_req.locked_paths),
-            budget_usd=DEFAULT_BUDGET_CREDITS / 100,
+            budget_usd=float(estimated_budget_usd),
             max_minutes=default_max_minutes(len(all_keys)),
             evidence=list(orig_req.evidence),
             recheck=RecheckSpec(
@@ -630,6 +680,7 @@ def start_recheck_fix_run(
                 status_code=409,
             ) from exc
         fix_run_id = str(fix_run.id)
+        schedule_epoch_update(fix_run, event="created")
         transaction.on_commit(
             lambda: _start_verify_workflow(fix_run_id, needs_recheck_prepare=True)
         )
@@ -642,6 +693,21 @@ def start_recheck_fix_run(
     )
     fix_run.refresh_from_db()
     return fix_run
+
+
+def _mark_recheck_verify_stage(fix_run: AgentFixRun) -> None:
+    """Move an active recheck run onto the verify stage and push an update once."""
+    with transaction.atomic():
+        updated = (
+            AgentFixRun.no_workspace_objects.filter(
+                id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
+            )
+            .exclude(stage="recheck_verify")
+            .update(stage="recheck_verify", updated_at=timezone.now())
+        )
+        if updated:
+            fix_run.stage = "recheck_verify"
+            schedule_epoch_update(fix_run, event="stage_changed")
 
 
 def prepare_recheck_candidate(fix_run_id: str) -> bool:
@@ -693,9 +759,7 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
                 },
             )
             return True
-        AgentFixRun.no_workspace_objects.filter(
-            id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
-        ).update(stage="recheck_verify", updated_at=timezone.now())
+        _mark_recheck_verify_stage(fix_run)
         return False
 
     source_candidate = (
@@ -783,6 +847,7 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
             locked.state = AgentFixRun.State.STOPPED
             locked.finished_at = timezone.now()
             locked.save(update_fields=["state", "finished_at", "updated_at"])
+            schedule_epoch_update(locked, event="state_changed")
             transaction.on_commit(lambda: notify_fix_run_completed(locked.id))
             return True
         candidate = locked.candidates.filter(attempt=1).first()
@@ -819,9 +884,7 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
             },
         )
         return True
-    AgentFixRun.no_workspace_objects.filter(
-        id=fix_run.id, state__in=AgentFixRun.ACTIVE_STATES
-    ).update(stage="recheck_verify", updated_at=timezone.now())
+    _mark_recheck_verify_stage(fix_run)
     return False
 
 
@@ -1399,6 +1462,7 @@ def _score_and_finish(
             locked.state = AgentFixRun.State.STOPPED
             locked.finished_at = now
             locked.save(update_fields=["state", "finished_at", "updated_at"])
+            schedule_epoch_update(locked, event="state_changed")
             transaction.on_commit(lambda: notify_fix_run_completed(locked.id))
             return True
         candidate.verdict = verdict.model_dump(mode="json")
@@ -1430,6 +1494,7 @@ def _score_and_finish(
                 "updated_at",
             ]
         )
+        schedule_epoch_update(locked, event="state_changed")
     notify_fix_run_completed(fix_run.id)
     logger.info(
         "agent_fix_verify_finished",

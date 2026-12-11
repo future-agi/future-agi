@@ -27,8 +27,10 @@ from opentelemetry.proto.trace.v1.trace_pb2 import (
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from accounts.authentication import APIKeyAuthentication
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE
 from accounts.tests._api_key_tenant import (
+    SEATLESS_SYSTEM_KEY_CASES,
     SYSTEM_KEY_CASES,
     system_key_tenant,
     user_key_tenant,
@@ -38,6 +40,11 @@ from tracer.services.grpc import ObservationSpanService
 
 REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
 NOT_A_MEMBER = "^You're not a member of this organization.$"
+#: The span export the gRPC collector serves.
+EXPORT_PATH = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
+#: The start-up user fetch (``user-info``), which a member with no workspace
+#: seat still reaches.
+USER_INFO_PATH = "/accounts/user-info/"
 
 
 def create_test_otlp_request(num_spans: int = 1) -> ExportTraceServiceRequest:
@@ -277,11 +284,11 @@ class TestGRPCAPIKeyUser:
         clear_workspace_context()
 
     @staticmethod
-    def _authenticate(key):
+    def _authenticate(key, route=EXPORT_PATH):
         (path,) = settings.GRPC_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]
         request = MagicMock(spec=[])
         request.method = "GET"
-        request.path = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
+        request.path = route
         request.headers = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
         request.GET = {}
         request.META = {}
@@ -319,6 +326,18 @@ class TestGRPCAPIKeyUser:
             with pytest.raises(AuthenticationFailed, match=REFUSED):
                 self._authenticate(key)
             return
-        authenticated, _ = self._authenticate(key)
+        seatless = case in SEATLESS_SYSTEM_KEY_CASES
+        if seatless:
+            # A key acting as a member with no workspace seat reaches only the
+            # allowlisted routes, so its user is read on one of them.
+            authenticated, _ = self._authenticate(key, USER_INFO_PATH)
+            clear_workspace_context()
+        else:
+            authenticated, _ = self._authenticate(key)
 
         assert authenticated == expected
+        if seatless:
+            # The span export is not on the allowlist.
+            with pytest.raises(PermissionDenied) as refusal:
+                self._authenticate(key)
+            assert refusal.value.get_codes() == NO_WORKSPACE_ACCESS_CODE

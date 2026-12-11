@@ -49,6 +49,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.selectors.agent_fix import candidate_display_numbers
 from simulate.services.hosted_harness_diagnostics import (
     load_sandbox_diagnostics,
     redact_log_text,
@@ -3270,6 +3271,45 @@ def _epoch_attempt_meta(
     return _ephemeral_meta(notes)
 
 
+_EPOCH_ENGINE_NOISE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^\s*record:\s+/"),
+    re.compile(r"^\s*Reported the ending:\s*", re.IGNORECASE),
+    re.compile(r"^\s*spend\s+\$[0-9.]+\s+of\s+\$[0-9.]+", re.IGNORECASE),
+    re.compile(r"^\s*receipts:\s+\d+\s+sealed\b", re.IGNORECASE),
+    re.compile(r"^\s*improve\.mjs\s+exited\b", re.IGNORECASE),
+    re.compile(
+        r"^\s*A platform call failed; trying again on the next turn:",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*The final report did not reach the platform;",
+        re.IGNORECASE,
+    ),
+)
+_EPOCH_SANDBOX_PATH_RE = re.compile(r"/home/svc-control/[^\s\"'<>]+")
+
+
+def _strip_epoch_engine_noise(
+    entries: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop internal Epoch engine/sandbox plumbing lines and scrub container home paths."""
+    cleaned: list[dict[str, Any]] = []
+    for entry in entries:
+        msg = str(entry.get("message") or "")
+        if any(pattern.search(msg) for pattern in _EPOCH_ENGINE_NOISE_PATTERNS):
+            continue
+        if _EPOCH_SANDBOX_PATH_RE.search(msg):
+            entry = {**entry, "message": _EPOCH_SANDBOX_PATH_RE.sub("[sandbox]", msg)}
+        detail = entry.get("detail")
+        if isinstance(detail, str) and _EPOCH_SANDBOX_PATH_RE.search(detail):
+            entry = {
+                **entry,
+                "detail": _EPOCH_SANDBOX_PATH_RE.sub("[sandbox]", detail),
+            }
+        cleaned.append(entry)
+    return cleaned
+
+
 def build_epoch_sandbox_logs(
     fix_run: AgentFixRun,
     *,
@@ -3375,11 +3415,25 @@ def build_epoch_sandbox_logs(
         origin=started_at,
         default_status=default_status,
     )
+    sanitized_entry_steps: list[dict[str, Any]] = []
+    for step in entry_steps:
+        kept = _strip_epoch_engine_noise(step.get("entries") or ())
+        if kept:
+            sanitized_entry_steps.append(
+                {
+                    **step,
+                    "entries": kept,
+                    "start_ms": kept[0].get("ts_ms"),
+                    "duration_ms": _entries_duration_ms(kept),
+                }
+            )
+    entry_steps = sanitized_entry_steps
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(fix_run=fix_run).order_by(
             "attempt"
         )
     )
+    display_numbers = candidate_display_numbers(candidates)
 
     raw_steps: list[dict[str, Any]] = []
     has_structured_epoch_data = bool(
@@ -3511,10 +3565,11 @@ def build_epoch_sandbox_logs(
             else:
                 base_status = "running" if live else "done"
 
+            display_num = display_numbers.get(cand.id, cand.attempt)
             raw_steps.append(
                 _phase_step(
                     step_id=f"try-candidate-{cand.attempt}",
-                    name=f"Try candidate {cand.attempt}",
+                    name=f"Try candidate {display_num}",
                     status=base_status,
                     start_ms=start_ms if cand_start else None,
                     duration_ms=None,
