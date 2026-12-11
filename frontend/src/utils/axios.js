@@ -2303,10 +2303,6 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/remove-provider/", { id: id }),
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
-    testPlaygroundStream: (id) =>
-      `/agentcc/gateways/${id}/test-playground-stream/`,
-    managedModels: "/agentcc/managed-models/",
-    managedModelsCatalog: "/agentcc/managed-models/catalog/",
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>

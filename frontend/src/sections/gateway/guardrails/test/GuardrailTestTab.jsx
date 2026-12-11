@@ -160,14 +160,23 @@ export default function GuardrailTestTab({
   const [prompt, setPrompt] = useState("");
   const [system, setSystem] = useState("");
   const [selection, setSelection] = useState(null);
+  const [customModel, setCustomModel] = useState("");
   const [trying, setTrying] = useState(null);
   const stacked = useCardLayout();
   const [history, setHistory] = useState([]);
+  const activeRoute = selection?.scope === scope ? selection.route : "";
+  const isDefaultModel = activeRoute === "__default__";
+  const isCustomModel = activeRoute === "__custom__";
   const selected =
-    selection?.scope === scope
-      ? models.find((item) => item.route === selection.route)
+    activeRoute && !isDefaultModel && !isCustomModel
+      ? models.find((item) => item.route === activeRoute)
       : null;
-  const model = selected?.route || "";
+  const selectValue = isDefaultModel || isCustomModel ? activeRoute : selected?.route || "";
+  const effectiveModel = isDefaultModel
+    ? ""
+    : isCustomModel
+      ? customModel.trim()
+      : selected?.route || "";
 
   useEffect(() => {
     const handoff = location.state?.guardrailTest;
@@ -231,19 +240,24 @@ export default function GuardrailTestTab({
     unknown && responseRefusal?.category === "other" && !responseRefusal.action
       ? null
       : responseRefusal;
+  const modelReady =
+    isDefaultModel ||
+    (isCustomModel && Boolean(customModel.trim())) ||
+    Boolean(selected?.pushed && access === "ready");
   const canRun = Boolean(
     gatewayId &&
       canEdit &&
       !off &&
       prompt.trim() &&
-      selected?.pushed &&
-      access === "ready" &&
+      modelReady &&
       !test.isPending,
   );
   const run = () => {
     if (!canRun || dispatching.current) return;
     dispatching.current = true;
-    test.mutate(gatewayTestBody({ prompt, model, systemPrompt: system }));
+    test.mutate(
+      gatewayTestBody({ prompt, model: effectiveModel, systemPrompt: system }),
+    );
   };
 
   if (
@@ -367,19 +381,20 @@ export default function GuardrailTestTab({
             label="Model"
             size="small"
             fullWidth
-            value={model}
-            disabled={
-              access !== "ready" || models.length === 0 || test.isPending
-            }
+            value={selectValue}
+            disabled={test.isPending}
             onChange={(event) =>
               setSelection({ scope, route: event.target.value })
             }
             SelectProps={{ displayEmpty: true }}
             InputLabelProps={{ shrink: true }}
-            helperText="Choose a configured provider/model route. Configuration does not verify chat support or that a request will succeed."
+            helperText="Choose Gateway default, a configured provider/model route, or a custom model route."
           >
             <MenuItem value="" disabled>
               Choose a model
+            </MenuItem>
+            <MenuItem value="__default__">
+              Gateway default (omit model)
             </MenuItem>
             {models.map((item) => (
               <MenuItem
@@ -391,7 +406,20 @@ export default function GuardrailTestTab({
                 {item.pushed ? "" : " (Not synced)"}
               </MenuItem>
             ))}
+            <MenuItem value="__custom__">Custom model…</MenuItem>
           </TextField>
+          {isCustomModel && (
+            <TextField
+              label="Custom model"
+              size="small"
+              fullWidth
+              value={customModel}
+              disabled={test.isPending}
+              onChange={(event) => setCustomModel(event.target.value)}
+              placeholder="e.g. openai/gpt-4o-mini"
+              helperText="Enter an explicit provider/model route accepted by this gateway."
+            />
+          )}
           <Box>
             <GatewayAdminOnly allowed={canEdit}>
               <WhyDisabled

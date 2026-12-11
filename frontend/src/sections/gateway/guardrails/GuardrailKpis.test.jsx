@@ -221,6 +221,7 @@ describe("Guardrail totals across a range change", () => {
       matchedShare: null,
       ruleBlocks: undefined,
       ruleWarnings: undefined,
+      avgLatencyMs: null,
     });
   });
 

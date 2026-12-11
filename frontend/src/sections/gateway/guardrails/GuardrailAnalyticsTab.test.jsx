@@ -74,14 +74,14 @@ describe("Guardrails > Analytics", () => {
     get.mockImplementation(answer);
   });
 
-  it("shows the window's numbers without a latency the gateway never measures", async () => {
+  it("shows the window's numbers including measured average latency when reported", async () => {
     renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
     const strip = await screen.findByRole("group", { name: "Last 7 days" });
     expect(await within(strip).findByText("592")).toBeInTheDocument();
     expect(within(strip).getByText("43")).toBeInTheDocument();
     expect(within(strip).getByText("7.3%")).toBeInTheDocument();
     expect(within(strip).getByText("42")).toBeInTheDocument();
-    expect(screen.queryByText(/latency|0ms/i)).toBeNull();
+    expect(within(strip).getByText("Avg latency")).toBeInTheDocument();
     // Every request in the window, not only those the rules read.
     expect(within(strip).getByText("Requests")).toBeInTheDocument();
     expect(within(strip).queryByText(/checked/i)).toBeNull();
@@ -98,7 +98,6 @@ describe("Guardrails > Analytics", () => {
     expect(await screen.findByTestId("row-pii-detection")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "24H" })).toBeEnabled();
     expect(chart.props.series).toEqual([{ name: "Matches", data: [0, 43] }]);
-    expect(screen.queryByText(/latency|0ms/i)).toBeNull();
   });
 
   it("charts only the matches the trends endpoint returns, not empty blocked and warned lines", async () => {

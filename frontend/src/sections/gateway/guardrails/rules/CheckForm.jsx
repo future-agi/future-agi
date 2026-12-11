@@ -24,6 +24,7 @@ import {
   GUARDRAILS_OFF_REASON,
   NOT_ENFORCED_STATUS,
 } from "../../utils/guardrailPipeline";
+import { maskSensitiveConfig } from "../../hooks/useConfigPatch";
 
 /**
  * A check's settings: on or off, what happens on a match, the score that
@@ -164,6 +165,42 @@ export default function CheckForm({
               onChange={(value) => setField(field.key, value)}
             />
           ))}
+        </>
+      )}
+
+      {!meta && (
+        <>
+          <Divider />
+          <Box
+            data-testid="externally-managed-check-config"
+            sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+          >
+            <Typography typography="s1" fontWeight="fontWeightMedium">
+              Externally managed configuration (read-only)
+            </Typography>
+            <Typography typography="s3" color="text.secondary">
+              Custom, webhook, and expression check settings are managed in
+              Settings &gt; Org Config. You can still toggle or change the
+              action here.
+            </Typography>
+            {check?.config && Object.keys(check.config).length > 0 && (
+              <Box
+                component="pre"
+                sx={{
+                  m: 0,
+                  p: 1.5,
+                  borderRadius: 1,
+                  bgcolor: "action.hover",
+                  fontFamily: "monospace",
+                  fontSize: "0.75rem",
+                  overflowX: "auto",
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {JSON.stringify(maskSensitiveConfig(check.config), null, 2)}
+              </Box>
+            )}
+          </Box>
         </>
       )}
     </Box>

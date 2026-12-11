@@ -350,13 +350,17 @@ export default function TriggeredRequestsTab({ delegatedPlaygroundAvailable }) {
     () => [...new Set((rows || []).flatMap(ruleIds))],
     [rows],
   );
-  // A ?rule= that matched nothing in the loaded rows falls back to all rules.
-  const activeRule = rows && !ruleIdsInRows.includes(rule) ? "all" : rule;
-  // Keep the linked rule selectable while the rows load.
-  const ruleOptions = useMemo(
-    () => ruleFilterOptions(!rows && rule !== "all" ? [rule] : ruleIdsInRows),
-    [rows, rule, ruleIdsInRows],
-  );
+  // Keep a linked or selected ?rule= filter scoped to that rule even when
+  // none of the latest 100 rows matched it, so traffic from other rules is
+  // never shown silently under a rule-scoped view.
+  const activeRule = rule;
+  const ruleOptions = useMemo(() => {
+    const ids =
+      rule !== "all" && !ruleIdsInRows.includes(rule)
+        ? [rule, ...ruleIdsInRows]
+        : ruleIdsInRows;
+    return ruleFilterOptions(ids);
+  }, [rule, ruleIdsInRows]);
   const shown = useMemo(() => {
     if (!rows) return undefined;
     const query = search.trim().toLowerCase();
@@ -471,7 +475,12 @@ export default function TriggeredRequestsTab({ delegatedPlaygroundAvailable }) {
           rowStyle={{ cursor: "pointer" }}
           emptyState={{
             variant: "no-results",
-            title: "No matched request fits these filters",
+            title:
+              activeRule !== "all" && action === "all" && !search.trim()
+                ? `No matches for this rule in the latest ${LIMIT} requests`
+                : "No matched request fits these filters",
+            actionLabel:
+              activeRule !== "all" ? "Clear rule filter" : undefined,
             onAction: clear,
           }}
         />

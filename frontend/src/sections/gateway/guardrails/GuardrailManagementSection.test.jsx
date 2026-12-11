@@ -36,6 +36,27 @@ vi.mock("ag-grid-react", () => ({
 vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "gw-1", isLoading: false }),
 }));
+vi.mock("../providers/hooks/useOrgConfig", () => ({
+  useOrgConfig: () => ({
+    data: { guardrails: { fail_open: false, pipeline_mode: "parallel", checks: {} } },
+    isLoading: false,
+  }),
+  useCreateOrgConfig: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock("../settings/GuardrailConfigTab", () => ({
+  default: ({ onChange }) => (
+    <div>
+      configuration tab
+      <label>
+        <input
+          type="checkbox"
+          onChange={(e) => onChange({ fail_open: e.target.checked })}
+        />
+        Fail Open
+      </label>
+    </div>
+  ),
+}));
 vi.mock("./rules/RulesView", () => ({ default: () => <div>rules view</div> }));
 vi.mock("./test/GuardrailTestTab", () => ({
   default: () => <div>test tab</div>,
@@ -63,6 +84,7 @@ describe("Guardrails page", () => {
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Rules",
+      "Configuration",
       "Policies",
       "Analytics",
       "Feedback",
@@ -82,7 +104,7 @@ describe("Guardrails page", () => {
   });
 
   it.each([
-    ["configuration", "Rules", "rules view"],
+    ["configuration", "Configuration", "configuration tab"],
     ["overview", "Rules", "rules view"],
     ["analytics", "Analytics", "analytics tab"],
     ["feedback", "Feedback", "feedback tab"],
@@ -96,6 +118,17 @@ describe("Guardrails page", () => {
       "true",
     );
     expect(screen.getByText(content)).toBeInTheDocument();
+  });
+
+  it("exposes editable Fail Open and Save & Activate on /guardrails/configuration", async () => {
+    const user = userEvent.setup();
+    params.tab = "configuration";
+    renderPage(<GuardrailManagementSection />);
+    const toggle = screen.getByRole("checkbox", { name: "Fail Open" });
+    await user.click(toggle);
+    expect(
+      screen.getByRole("button", { name: "Save & Activate" }),
+    ).toBeInTheDocument();
   });
 
   it("moves between tabs by URL", async () => {

@@ -505,20 +505,54 @@ function ActionSelectorCards({
           gap: 1.25,
         }}
       >
-        {choices.map((choice) => {
+        {choices.map((choice, index) => {
           const selected = value === choice.value;
           const toneKey = ACTION_TONE[choice.value] || "primary";
           const accent =
             theme.palette[toneKey]?.main || theme.palette.primary.main;
+          const enabledChoices = choices.filter((c) => !disabled && !c.disabled);
+          const firstEnabledValue = enabledChoices[0]?.value;
+          const tabIndex =
+            selected || (!choices.some((c) => c.value === value) && choice.value === firstEnabledValue)
+              ? 0
+              : -1;
+
+          const handleRadioKeyDown = (event) => {
+            if (disabled || enabledChoices.length === 0) return;
+            const currentPos = enabledChoices.findIndex((c) => c.value === choice.value);
+            if (currentPos < 0) return;
+            let nextPos = null;
+            if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+              nextPos = (currentPos + 1) % enabledChoices.length;
+            } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+              nextPos = (currentPos - 1 + enabledChoices.length) % enabledChoices.length;
+            } else if (event.key === "Home") {
+              nextPos = 0;
+            } else if (event.key === "End") {
+              nextPos = enabledChoices.length - 1;
+            }
+            if (nextPos === null) return;
+            event.preventDefault();
+            const targetChoice = enabledChoices[nextPos];
+            onChange(targetChoice.value);
+            const group = event.currentTarget.parentElement;
+            const targetBtn = group?.querySelector(
+              `[data-action-radio="${targetChoice.value}"]`,
+            );
+            targetBtn?.focus();
+          };
 
           return (
             <ButtonBase
               key={choice.value}
+              data-action-radio={choice.value}
               role="radio"
               aria-checked={selected}
               aria-label={choice.label}
+              tabIndex={choice.disabled || disabled ? -1 : tabIndex}
               disabled={disabled || choice.disabled}
               onClick={() => onChange(choice.value)}
+              onKeyDown={handleRadioKeyDown}
               sx={{
                 p: 1.5,
                 borderRadius: 1.25,
@@ -953,27 +987,53 @@ export default function AddCheckDialog({
                 "&::-webkit-scrollbar": { display: "none" },
               }}
             >
-              <Chip
-                size="small"
-                clickable
-                label={`All (${categoryCounts.all})`}
-                color={activeFilter === "all" ? "primary" : "default"}
-                variant={activeFilter === "all" ? "filled" : "outlined"}
-                onClick={() => setActiveFilter("all")}
-                sx={{ flexShrink: 0 }}
-              />
-              {CATEGORY_GROUPS.map((group) => (
-                <Chip
-                  key={group.id}
-                  size="small"
-                  clickable
-                  label={`${group.shortLabel || group.label} (${categoryCounts[group.id] || 0})`}
-                  color={activeFilter === group.id ? "primary" : "default"}
-                  variant={activeFilter === group.id ? "filled" : "outlined"}
-                  onClick={() => setActiveFilter(group.id)}
-                  sx={{ flexShrink: 0 }}
-                />
-              ))}
+              {[
+                { id: "all", label: `All (${categoryCounts.all})` },
+                ...CATEGORY_GROUPS.map((group) => ({
+                  id: group.id,
+                  label: `${group.shortLabel || group.label} (${categoryCounts[group.id] || 0})`,
+                })),
+              ].map((tabItem, idx, allTabs) => {
+                const isSelected = activeFilter === tabItem.id;
+                const handleTabKeyDown = (event) => {
+                  let nextIdx = null;
+                  if (event.key === "ArrowRight") {
+                    nextIdx = (idx + 1) % allTabs.length;
+                  } else if (event.key === "ArrowLeft") {
+                    nextIdx = (idx - 1 + allTabs.length) % allTabs.length;
+                  } else if (event.key === "Home") {
+                    nextIdx = 0;
+                  } else if (event.key === "End") {
+                    nextIdx = allTabs.length - 1;
+                  }
+                  if (nextIdx === null) return;
+                  event.preventDefault();
+                  const target = allTabs[nextIdx];
+                  setActiveFilter(target.id);
+                  const tablist = event.currentTarget.parentElement;
+                  const targetEl = tablist?.querySelector(
+                    `[data-category-tab="${target.id}"]`,
+                  );
+                  targetEl?.focus();
+                };
+                return (
+                  <Chip
+                    key={tabItem.id}
+                    data-category-tab={tabItem.id}
+                    role="tab"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    size="small"
+                    clickable
+                    label={tabItem.label}
+                    color={isSelected ? "primary" : "default"}
+                    variant={isSelected ? "filled" : "outlined"}
+                    onClick={() => setActiveFilter(tabItem.id)}
+                    onKeyDown={handleTabKeyDown}
+                    sx={{ flexShrink: 0 }}
+                  />
+                );
+              })}
             </Box>
           )}
         </Box>

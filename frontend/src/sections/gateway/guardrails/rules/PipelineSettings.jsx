@@ -59,7 +59,7 @@ function storedChip(stored) {
   return `${mode} · Fail open not set (off)`;
 }
 
-const SETTINGS_HREF = `${paths.dashboard.gateway.settings}?tab=org-config`;
+const SETTINGS_HREF = `${paths.dashboard.gateway.settings}/org-config`;
 
 // The organization's mode and fail open, read-only here (data-read-only):
 // they are changed in Settings. The sentence is always the gateway's
@@ -155,17 +155,23 @@ export default function PipelineSettings({
   canEdit = true,
 }) {
   const stored = guardrails?.timeout_ms ?? guardrails?.timeoutMs;
+  const currentStored =
+    stored === undefined || stored === null || stored === ""
+      ? null
+      : Number(stored);
   const [timeout, setTimeoutValue] = useState(
-    String(stored ?? DEFAULT_TIMEOUT_MS),
+    currentStored == null ? "" : String(currentStored),
   );
 
   useEffect(() => {
-    setTimeoutValue(String(stored ?? DEFAULT_TIMEOUT_MS));
-  }, [stored]);
+    setTimeoutValue(currentStored == null ? "" : String(currentStored));
+  }, [currentStored]);
 
-  const parsed = Number(timeout);
-  const valid = Number.isInteger(parsed) && parsed >= 100 && parsed <= 60000;
-  const changed = valid && parsed !== Number(stored ?? DEFAULT_TIMEOUT_MS);
+  const isEmpty = timeout.trim() === "";
+  const parsed = isEmpty ? null : Number(timeout);
+  const valid =
+    isEmpty || (Number.isInteger(parsed) && parsed >= 100 && parsed <= 60000);
+  const changed = valid && parsed !== currentStored;
 
   return (
     <Box component="section" aria-label="Pipeline" sx={SECTION_SX}>
@@ -189,19 +195,20 @@ export default function PipelineSettings({
           size="small"
           type="number"
           label="Check timeout (ms)"
+          placeholder={`${DEFAULT_TIMEOUT_MS} (gateway default)`}
           value={timeout}
           onChange={(event) => {
             const next = event.target.value;
             setTimeoutValue(next);
+            if (!onTimeoutChange) return;
+            if (next.trim() === "") {
+              onTimeoutChange(null);
+              return;
+            }
             // In a draft (the org-config editor) a valid value goes straight
             // into the draft; the editor's own Save stores it.
             const n = Number(next);
-            if (
-              onTimeoutChange &&
-              Number.isInteger(n) &&
-              n >= 100 &&
-              n <= 60000
-            ) {
+            if (Number.isInteger(n) && n >= 100 && n <= 60000) {
               onTimeoutChange(n);
             }
           }}
@@ -209,8 +216,10 @@ export default function PipelineSettings({
           disabled={!canEdit}
           helperText={
             valid
-              ? "A check that runs longer than this times out."
-              : "Between 100 and 60000 ms."
+              ? isEmpty
+                ? `Using gateway default (${DEFAULT_TIMEOUT_MS} ms). Clear to restore default.`
+                : "A check that runs longer than this times out. Clear to use gateway default."
+              : "Between 100 and 60000 ms, or leave empty for gateway default."
           }
           inputProps={{ min: 100, max: 60000, step: 100 }}
           sx={{ width: { xs: "100%", sm: 240 } }}

@@ -43,7 +43,11 @@ export default function RuleCards({ rows, onOpen, StatusControl }) {
         ]
           .filter(Boolean)
           .join(" · "),
-        `${count(r.triggers)} matches · ${count(r.blocked)} blocked (7 days)`,
+        r.statsState === "error"
+          ? "Activity not available (7 days)"
+          : r.statsState === "loading"
+            ? "Loading activity…"
+            : `${count(r.triggers)} matches · ${count(r.blocked)} blocked (7 days)`,
       ]}
       renderStatus={(r) => (StatusControl ? <StatusControl data={r} /> : null)}
     />

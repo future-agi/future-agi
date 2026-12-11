@@ -92,13 +92,11 @@ describe("guardrail catalog", () => {
 });
 
 describe("rule model", () => {
-  it("reads mask as mask only where the check can rewrite the request, and unknown actions as log", () => {
+  it("reads mask as log on dev (log-only) and unknown actions as log", () => {
     expect(actionOf({ action: "block" })).toBe("block");
     expect(actionOf({ action: "warn" })).toBe("warn");
-    expect(actionOf({ action: "mask" }, { name: "pii-detection" })).toBe(
-      "mask",
-    );
-    expect(actionOf({ action: "mask", name: "pii-detector" })).toBe("mask");
+    expect(actionOf({ action: "mask" }, { name: "pii-detection" })).toBe("log");
+    expect(actionOf({ action: "mask", name: "pii-detector" })).toBe("log");
     expect(actionOf({ action: "mask" }, { name: "prompt-injection" })).toBe(
       "log",
     );
@@ -333,14 +331,15 @@ describe("actions", () => {
     ).toBe("warn");
   });
 
-  it("offers mask only on a check that can rewrite the request", () => {
+  it("does not offer mask while dev gateway treats mask as log-only", () => {
     expect(actionChoices("pii-detection").map((c) => c.value)).toEqual([
       "block",
       "warn",
-      "mask",
       "log",
     ]);
-    expect(actionChoices("pii-detector").map((c) => c.value)).toContain("mask");
+    expect(actionChoices("pii-detector").map((c) => c.value)).not.toContain(
+      "mask",
+    );
     expect(actionChoices("prompt-injection").map((c) => c.value)).toEqual([
       "block",
       "warn",
@@ -348,7 +347,7 @@ describe("actions", () => {
     ]);
   });
 
-  it("keeps a stored mask on a check that cannot take it, listed as running as log", () => {
+  it("keeps a stored mask on any check listed disabled as running as log", () => {
     const choices = actionChoices("prompt-injection", "mask");
     expect(choices.at(-1)).toEqual({
       value: "mask",
@@ -356,7 +355,7 @@ describe("actions", () => {
       label: "Mask (runs as Log)",
     });
     expect(runsAsLog("prompt-injection", "mask")).toBe(true);
-    expect(runsAsLog("pii-detection", "mask")).toBe(false);
+    expect(runsAsLog("pii-detection", "mask")).toBe(true);
   });
 
   it("adds no stage to a new check on the answer: the gateway runs it where its type runs", () => {
