@@ -4191,6 +4191,7 @@ TERMINAL_JOB_STATES = _TERMINAL_STATES
 
 
 DELETE_CANCEL_REASON = "environment_deleted"
+FIX_SIBLING_CANCEL_REASON = "fix_sibling_canceled"
 # How a pair check (harness_versioning.validation) stops its own job: a newer default
 # move replaced the one it was checking for, or it ran past its deadline.
 SUPERSEDED_MOVE_CANCEL_REASON = "superseded_move"
@@ -4384,6 +4385,7 @@ def validate_cancellation_reason(reason: str) -> None:
         "ttl_exceeded",
         DELETE_CANCEL_REASON,
         "fix_ended",
+        FIX_SIBLING_CANCEL_REASON,
         SUPERSEDED_MOVE_CANCEL_REASON,
         CHECK_TIMED_OUT_CANCEL_REASON,
         RL_KEY_REVOKED_CANCEL_REASON,
@@ -5748,6 +5750,15 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     from simulate.services.harness_versioning.validation import on_terminal
 
     on_terminal(job)
+    if job.split == "train" and ((job.payload or {}).get("metadata") or {}).get(
+        "policy_endpoint"
+    ):
+        from simulate.services.rl_evaluations import start_hosted_auto_evaluation
+
+        try:
+            start_hosted_auto_evaluation(job)
+        except Exception:
+            logger.exception("rl_hosted_auto_eval_start_failed", job_id=str(job.id))
     if not job.test_execution_id:
         return
     failure = job.failure or {}
