@@ -890,18 +890,25 @@ def _row_values(row: ProviderCredentials | None) -> dict[str, str]:
     return {alias: value for alias, value in secret_values.items() if value}
 
 
-def pinned_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
+def pinned_credential_values(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> dict[str, str] | None:
     """Every value the job's pinned agent version holds, by alias; ``None`` when the job
     is unpinned or pinned to a legacy version, which resolve their refs as before."""
     from simulate.services.harness_versioning.versions import versioning_enabled
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
-    if job.environment_id is None and not versioning_enabled():
+    if (
+        job.environment_id is None
+        and agent_version_id is None
+        and not versioning_enabled()
+    ):
         # With versioning off an environment's own jobs read its stored refs, as its
         # unpinned runs do; a run pinned before reads the names-only refs it holds.
         return None
-    return _version_values(job.organization_id, job.agent_version_id)
+    return _version_values(job.organization_id, target_id)
 
 
 def _version_values(organization_id: Any, version_id: Any) -> dict[str, str] | None:
@@ -4200,10 +4207,12 @@ def lineage_version_ids(
     return allowed
 
 
-def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
+def environment_credential_values(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> dict[str, str] | None:
     """The values names-only refs of a job no version answers for are read from: its
     own pin's, else its environment's default's. ``None`` without a credential set."""
-    version_id = job.agent_version_id
+    version_id = agent_version_id or job.agent_version_id
     if version_id is None and job.environment_id is not None:
         version_id = (
             HostedHarnessJob.no_workspace_objects.filter(
