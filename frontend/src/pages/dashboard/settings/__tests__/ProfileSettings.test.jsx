@@ -24,6 +24,7 @@ vi.mock("src/utils/axios", () => ({
     },
     auth: {
       passwordResetInitiate: "/accounts/password-reset-initiate/",
+      changePassword: "/accounts/change-password/",
     },
   },
 }));
