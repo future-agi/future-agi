@@ -84,10 +84,68 @@ def workspace_max_run_credits(workspace_id: Any) -> int | None:
     )
 
 
-def dimension_unit_usd(dimension: str) -> Decimal:
-    """List-rate US dollar price per unit for a billing dimension (first paid tier)."""
+_V2_DIMENSION_ALIASES = {
+    "text_sim_tokens": "simulate_text_tokens",
+    "voice_sim_minutes": "voice_sim_minutes",
+}
+_DEFAULT_SANDBOX_VCPU = Decimal("2")
+_DEFAULT_SANDBOX_RAM_GIB = Decimal("4")
+
+
+def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:
+    """Resolve the Pricing V2 unit rate for a Simulate dimension when the Cloud
+    Pricing V2 catalog is installed (e.g. $0.25/min voice on Developer/Team,
+    $0.20/min on Business) so per-run caps match the V2 invoice."""
+    try:
+        from ee.cloud.billing import pricing_v2 as pv2
+
+        cat = pv2.load_catalog()
+    except Exception:
+        return None
+
+    v2_dim = _V2_DIMENSION_ALIASES.get(dimension, dimension)
+    rate_cfg = cat.usage_rates.get(v2_dim)
+    if rate_cfg is None:
+        return None
+
+    v2_plan = "developer"
+    if org_id:
+        try:
+            from ee.cloud.billing import billing_v2_views
+
+            from accounts.models.organization import Organization
+
+            org = Organization.objects.filter(id=org_id).first()
+            if org is not None:
+                sub = billing_v2_views._subscription(org)
+                state = billing_v2_views.state_for(org, sub, cat)
+                if isinstance(state, dict) and state.get("plan"):
+                    v2_plan = str(state["plan"])
+        except Exception:
+            pass
+
+    if rate_cfg.plan_usd and v2_plan in rate_cfg.plan_usd:
+        return Decimal(str(rate_cfg.plan_usd[v2_plan]))
+    if rate_cfg.usd is not None:
+        return Decimal(str(rate_cfg.usd))
+    if rate_cfg.tiers:
+        for _up_to, tier_usd in rate_cfg.tiers:
+            if tier_usd is not None and Decimal(str(tier_usd)) > 0:
+                return Decimal(str(tier_usd))
+    return None
+
+
+def dimension_unit_usd(dimension: str, *, org_id: str | None = None) -> Decimal:
+    """List-rate US dollar price per unit for a billing dimension.
+
+    Prefers the Pricing V2 catalog rate for the org's active V2 plan when
+    available, falling back to the legacy BillingConfig first paid tier.
+    """
     if is_oss():
         return Decimal(0)
+    v2_rate = _v2_dimension_unit_usd(dimension, org_id=org_id)
+    if v2_rate is not None:
+        return v2_rate
     from ee.usage.services.config import BillingConfig
 
     return _paid_unit_usd(BillingConfig.get(), dimension)
@@ -152,8 +210,22 @@ def resolve_run_limit(
 
     if resolved is not None:
         dimension = "voice_sim_minutes" if voice else "text_sim_tokens"
+        org_id: str | None = None
+        if workspace_id is not None:
+            try:
+                from accounts.models.workspace import Workspace
+
+                org_pk = (
+                    Workspace.all_objects.filter(id=workspace_id)
+                    .values_list("organization_id", flat=True)
+                    .first()
+                )
+                if org_pk:
+                    org_id = str(org_pk)
+            except Exception:
+                org_id = None
         try:
-            unit_usd = dimension_unit_usd(dimension)
+            unit_usd = dimension_unit_usd(dimension, org_id=org_id)
         except Exception as exc:
             logger.exception("run_limit_price_lookup_failed dimension=%s", dimension)
             raise HostedHarnessError(
@@ -912,6 +984,54 @@ def emit_harness_usage(
                 },
             )
         )
+
+    # Emit sandbox active compute usage (vCPU-hours and GiB-hours) from the
+    # attempt's recorded sandbox_runtime observation so Simulate sandbox time
+    # is metered idempotently on Pricing V2.
+    runtime_obs = getattr(attempt, "sandbox_runtime", None)
+    if isinstance(runtime_obs, dict):
+        raw_seconds = runtime_obs.get("active_seconds", runtime_obs.get("seconds", 0))
+        try:
+            seconds = Decimal(str(raw_seconds or 0))
+        except Exception:
+            seconds = Decimal(0)
+        if seconds > 0:
+            hours = seconds / Decimal(3600)
+            vcpu = Decimal(str(runtime_obs.get("vcpu") or _DEFAULT_SANDBOX_VCPU))
+            ram_gib = Decimal(str(runtime_obs.get("ram_gib") or _DEFAULT_SANDBOX_RAM_GIB))
+            ts_str = str(
+                runtime_obs.get("ended_at")
+                or runtime_obs.get("observed_at")
+                or ""
+            )
+            sandbox_ts = _bounded_usage_timestamp(attempt, ts_str)
+            from ee.usage.schemas.event_types import V2BillingEventType
+
+            base_props = {
+                "source": "rl_environment",
+                "source_id": str(job.id),
+                "harness_job_id": str(job.id),
+                "attempt_id": str(attempt.id),
+                "workspace_id": str(job.workspace_id or ""),
+                "test_execution_id": str(job.test_execution_id or ""),
+                "sandbox_seconds": float(seconds),
+            }
+            for ev_type, qty in (
+                (V2BillingEventType.SANDBOX_VCPU_HOURS.value, float(hours * vcpu)),
+                (V2BillingEventType.SANDBOX_RAM_GIB_HOURS.value, float(hours * ram_gib)),
+            ):
+                if qty <= 0:
+                    continue
+                emit(
+                    UsageEvent(
+                        event_id=str(uuid5(UUID(str(attempt.id)), ev_type)),
+                        org_id=str(job.organization_id),
+                        event_type=ev_type,
+                        amount=qty,
+                        timestamp=sandbox_ts,
+                        properties=base_props,
+                    )
+                )
 
 
 def _authoring_stage_record(item: dict) -> dict | None:

@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from typing import Any, Optional
 
@@ -5,6 +6,26 @@ from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from tfc.utils.model_price_key import claude_price_key
 
 _MATCH_BOUNDARY_CHARS = {"-", "/", ".", "@", ":"}
+# Only allow prefix fallback in step 3 when the trailing suffix is a genuine
+# snapshot/tag qualifier (date, -latest, -preview, Bedrock -v1:0, router tag)
+# rather than a different model version (e.g. grok-4.9 or claude-sonnet-5-9)
+# or a different size/tier variant (e.g. -mini, -pro, -flash).
+_SAFE_PRICING_SUFFIX_RE = re.compile(
+    r"^(?:"
+    r"-\d{4}-\d{2}-\d{2}(?:-[a-z0-9]+)*"  # -2025-08-07
+    r"|[-@]\d{8}(?:-[a-z0-9]+)*"          # -20240307 or @20240307
+    r"|-\d{2}-\d{4}"                      # -08-2024
+    r"|-\d{4}"                            # -0125 / -1017 snapshot
+    r"|-v\d+(?::\d+)?"                    # -v1:0
+    r"|@\d{3}"                            # @001
+    r"|-(?:latest|preview(?:-[a-z0-9-]+)?|exp(?:-[a-z0-9-]+)?|beta)"
+    r"|:(?:free|beta|exacto|nitro|floor|thinking|extended)"
+    r")$"
+)
+
+
+def _is_safe_pricing_suffix(suffix: str) -> bool:
+    return bool(suffix and _SAFE_PRICING_SUFFIX_RE.match(suffix))
 _ROUTER_PROVIDERS = {"openrouter"}
 _PROVIDER_PRIORITY = (
     "openai",
@@ -216,7 +237,8 @@ def _find_best_match(
     if best:
         return best
 
-    # 3) Requested is more specific than available (e.g., version suffix)
+    # 3) Requested is more specific than available (dated snapshot / tag suffix ONLY;
+    #    never borrow another model version's price, e.g. grok-4.9 -> grok-4).
     best_prefix_len = -1
     prefix_candidates: list[dict] = []
     for model in models:
@@ -229,6 +251,9 @@ def _find_best_match(
                 if requested_variant != available_variant and _is_boundary_match(
                     available_variant, requested_variant
                 ):
+                    suffix = requested_variant[len(available_variant) :]
+                    if not _is_safe_pricing_suffix(suffix):
+                        continue
                     match_len = len(available_variant)
                     if match_len > best_prefix_len:
                         best_prefix_len = match_len
@@ -244,7 +269,8 @@ def _find_best_match(
     if best:
         return best
 
-    # 4) Available is more specific than requested (prefer version-like expansions only)
+    # 4) Available is more specific than requested (date/tag snapshot expansions ONLY;
+    #    never expand a base model like deepseek-v4 into deepseek-v4.1-flash).
     version_candidates: list[tuple[tuple[int, int, str], dict]] = []
     for model in models:
         available_name = model.get("model_name")
@@ -258,7 +284,7 @@ def _find_best_match(
                 if not _is_boundary_match(requested_variant, available_variant):
                     continue
                 suffix = available_variant[len(requested_variant) :]
-                if _looks_like_version_suffix(suffix):
+                if _is_safe_pricing_suffix(suffix):
                     version_candidates.append((_version_sort_key(suffix), model))
 
     if version_candidates:

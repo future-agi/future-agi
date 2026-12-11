@@ -1089,7 +1089,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
     },
     {
         "model_name": "gpt-4o-mini",
@@ -1104,7 +1104,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 4},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "o3",
@@ -1125,7 +1125,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 10, "output_per_1M_tokens": 40},
+        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 8},
         "notes": "OpenAI o3 reasoning model. Requires max_completion_tokens instead of max_tokens. "
         "Does not support temperature or top_p parameters.",
     },
@@ -1309,7 +1309,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
     },
     {
         "model_name": "text-embedding-3-large",
@@ -1639,7 +1639,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
     },
     {
         "model_name": "azure/gpt-4o-2024-05-13",
@@ -1677,7 +1677,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 8},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "azure/gpt-4o-mini",
@@ -1692,7 +1692,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 8},
+        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
     },
     {
         "model_name": "azure/gpt-4",
@@ -1780,7 +1780,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 4},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
     },
     {
         "model_name": "azure/ada",
@@ -2424,7 +2424,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 100},
         },
         "latency": 300,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 10},
         "notes": "Introductory pricing of $2/$10 in/out per 1M tokens through 2026-08-31; regular pricing $3/$15 kicks in Sep 1, 2026.",
     },
     {
@@ -4087,7 +4087,7 @@ OSS_AVAILABLE_MODELS = [
             "tokens_per_minute": 250000,
         },
         "latency": 40,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 7.5},
+        "pricing": {"input_per_1M_tokens": 0.75, "output_per_1M_tokens": 3.75},
         "notes": "Gemini 3.6 Flash; 1M context, 64K max output. Live API supported.",
     },
     {
@@ -4339,7 +4339,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1000, "output_per_1M_tokens": 3000},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
         "notes": "Cohere Command R Plus is designed for high-end enterprise and reasoning tasks.",
     },
     {
@@ -4356,7 +4356,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "08-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1000, "output_per_1M_tokens": 3000},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
         "notes": "Cohere Command R Plus, August 2024 revision. Same pricing and capabilities as "
         "Command R Plus.",
     },
@@ -4689,7 +4689,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 10},
         "latency": 60,
-        "pricing": {"input_per_1M_tokens": 1000, "output_per_1M_tokens": 3000},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
         "notes": "Cohere Command R Plus is designed for high-end enterprise and reasoning tasks, with "
         "top-tier accuracy.",
     },
@@ -7549,7 +7549,62 @@ OSS_AVAILABLE_MODELS = [
         "applications on Databricks. Provided under Apache 2.0 license. Embeddings are not "
         "normalized by default[1][3][4][6][7].",
     },
+    {
+        "model_name": "xai/grok-4.7",
+        "display_name": "Grok 4.7",
+        "providers": "xai",
+        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 6},
+    },
+    {
+        "model_name": "gpt-6.2-sol",
+        "display_name": "GPT-6.2 Sol",
+        "providers": "openai",
+        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 10},
+    },
+    {
+        "model_name": "gpt-6.2-astra",
+        "display_name": "GPT-6.2 Astra",
+        "providers": "openai",
+        "pricing": {"input_per_1M_tokens": 4, "output_per_1M_tokens": 20},
+    },
+    {
+        "model_name": "gpt-5.6-sol",
+        "display_name": "GPT-5.6 Sol",
+        "providers": "openai",
+        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 30},
+    },
+    {
+        "model_name": "claude-fable-5-2",
+        "display_name": "Claude Fable 5.2",
+        "providers": "anthropic",
+        "pricing": {"input_per_1M_tokens": 8, "output_per_1M_tokens": 40},
+    },
+    {
+        "model_name": "claude-mythos-5-2",
+        "display_name": "Claude Mythos 5.2",
+        "providers": "anthropic",
+        "pricing": {"input_per_1M_tokens": 15, "output_per_1M_tokens": 75},
+    },
+    {
+        "model_name": "gemini/gemini-4-neon",
+        "display_name": "Gemini 4 Neon",
+        "providers": "gemini",
+        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 15},
+    },
+    {
+        "model_name": "gemini/gemini-4-argon",
+        "display_name": "Gemini 4 Argon",
+        "providers": "gemini",
+        "pricing": {"input_per_1M_tokens": 4, "output_per_1M_tokens": 20},
+    },
+    {
+        "model_name": "deepseek/deepseek-v4.1-flash",
+        "display_name": "DeepSeek V4.1 Flash",
+        "providers": "deepseek",
+        "pricing": {"input_per_1M_tokens": 0.30, "output_per_1M_tokens": 1.20},
+    },
 ]
+
 
 
 def _merge_model_catalog(base_models, extra_models=()):

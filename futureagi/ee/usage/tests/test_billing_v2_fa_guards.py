@@ -1,0 +1,292 @@
+"""Deterministic unit tests for Pricing V2 FA guards:
+- checkout-ee action SHA pinning and fail-closed release branch behavior
+- workspace creation plan/contract limit enforcement
+- model pricing accuracy, exact-version matching, and gateway catalog parity
+- zero free-tier allowance enforcement (never treated as unlimited)
+- Simulate V2 run-limit pricing and sandbox compute usage emission
+- gateway ZDR fail-closed storage mode, gateway_log_bytes metering, and semantic-only cache hits
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import types
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def _extract_checkout_ee_resolve_script() -> str:
+    action_path = REPO_ROOT / ".github" / "actions" / "checkout-ee" / "action.yml"
+    doc = yaml.safe_load(action_path.read_text())
+    for step in doc["runs"]["steps"]:
+        if step.get("id") == "resolve-ee":
+            return step["run"]
+    raise AssertionError("resolve-ee step not found in checkout-ee/action.yml")
+
+
+def test_checkout_ee_action_pins_sha_and_fails_closed_on_release_branch(tmp_path):
+    script = _extract_checkout_ee_resolve_script()
+    remote = tmp_path / "ee-remote.git"
+    seed = tmp_path / "ee-seed"
+    work = tmp_path / "ee-work"
+
+    env_git = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "--bare", str(remote)], check=True, env=env_git)
+    subprocess.run(["git", "init", "-b", "dev", str(seed)], check=True, env=env_git)
+    (seed / "f.txt").write_text("dev-commit\n")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True, env=env_git)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "dev"], check=True, env=env_git)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(remote)], check=True, env=env_git)
+    subprocess.run(["git", "-C", str(seed), "push", "origin", "dev"], check=True, env=env_git)
+
+    # Create a separate billing branch with a distinct commit SHA
+    subprocess.run(["git", "-C", str(seed), "checkout", "-b", "feat/billing-v2"], check=True, env=env_git)
+    (seed / "f.txt").write_text("billing-v2\n")
+    subprocess.run(["git", "-C", str(seed), "commit", "-am", "billing"], check=True, env=env_git)
+    billing_sha = subprocess.check_output(
+        ["git", "-C", str(seed), "rev-parse", "HEAD"], text=True, env=env_git
+    ).strip()
+    subprocess.run(["git", "-C", str(seed), "push", "origin", "feat/billing-v2"], check=True, env=env_git)
+
+    subprocess.run(["git", "clone", str(remote), str(work)], check=True, env=env_git)
+
+    def run_resolve(extra_env: dict[str, str]):
+        gh_out = tmp_path / f"gh-out-{uuid4().hex}"
+        run_env = {
+            **env_git,
+            "EE_REPO_BRANCH": "release/2026-12-11",
+            "EE_BASE_REF": "dev",
+            "EE_RELEASE_POINTER": "",
+            "EE_INPUT_SHA": "",
+            "EE_ALLOW_FALLBACK": "true",
+            "EE_API_TOKEN": "",
+            "GITHUB_OUTPUT": str(gh_out),
+            **extra_env,
+        }
+        res = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            cwd=str(work),
+            env=run_env,
+            capture_output=True,
+            text=True,
+        )
+        return res, gh_out.read_text() if gh_out.exists() else ""
+
+    # 1. Valid explicit SHA pin checks out the exact billing commit
+    res, out_txt = run_resolve({"EE_INPUT_SHA": billing_sha})
+    assert res.returncode == 0, res.stderr
+    assert f"resolved-sha={billing_sha}" in out_txt
+    head = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
+    assert head == billing_sha
+
+    # 2. Unavailable SHA pin fails closed (never falls back to dev)
+    res_bad, _ = run_resolve({"EE_INPUT_SHA": "deadbeef" * 5})
+    assert res_bad.returncode != 0
+
+    # 3. Release branch with no EE counterpart fails closed even if dev exists
+    res_rel, _ = run_resolve({"EE_REPO_BRANCH": "release/no-ee-match", "EE_BASE_REF": "release/no-ee-match"})
+    assert res_rel.returncode != 0
+
+
+def test_model_pricing_list_rates_exact_version_and_gateway_parity():
+    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+
+    get_model_pricing.cache_clear()
+    expected = {
+        "gpt-4o-mini": (0.15, 0.6),
+        "openai/gpt-4o-mini": (0.15, 0.6),
+        "gpt-4o": (2.5, 10.0),
+        "o3": (2.0, 8.0),
+        "claude-sonnet-5": (2.0, 10.0),
+        "gemini-3.6-flash": (0.75, 3.75),
+        "command-r-plus": (2.5, 10.0),
+        "command-r-plus-08-2024": (2.5, 10.0),
+        "grok-4.7": (2.0, 6.0),
+        "xai/grok-4.7": (2.0, 6.0),
+        "gpt-6.2-sol": (2.0, 10.0),
+        "claude-fable-5-2": (8.0, 40.0),
+        "gemini-4-neon": (3.0, 15.0),
+    }
+    for name, (exp_in, exp_out) in expected.items():
+        p = get_model_pricing(name)
+        assert p is not None, f"Missing pricing for {name}"
+        assert p["input_per_1M_tokens"] == pytest.approx(exp_in, rel=0.01)
+        assert p["output_per_1M_tokens"] == pytest.approx(exp_out, rel=0.01)
+
+    # Unknown future model versions must NEVER borrow an older version's price
+    for unknown in (
+        "grok-4.9",
+        "xai/grok-4.98765",
+        "claude-sonnet-5-9",
+        "deepseek-v4",
+        "totally-unknown-model-x1",
+    ):
+        assert get_model_pricing(unknown) is None, f"{unknown} unexpectedly matched a price"
+
+    # Parity check (<= 1% drift) against bundled gateway litellm.json
+    gw_db = json.loads(
+        (REPO_ROOT / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json").read_text()
+    )
+    for key in ("gpt-4o-mini", "gpt-4o", "o3", "claude-sonnet-5", "command-r-plus", "gpt-6.2-sol", "gemini-4-neon"):
+        fa_p = get_model_pricing(key)
+        gw_p = gw_db[key]
+        assert fa_p is not None
+        assert fa_p["input_per_1M_tokens"] == pytest.approx(gw_p["input_cost_per_token"] * 1e6, rel=0.01)
+        assert fa_p["output_per_1M_tokens"] == pytest.approx(gw_p["output_cost_per_token"] * 1e6, rel=0.01)
+
+
+def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatch):
+    from accounts.views import workspace as ws_views
+
+    org = SimpleNamespace(id="org-dev-ws")
+    monkeypatch.setattr(
+        ws_views,
+        "Workspace",
+        SimpleNamespace(
+            objects=SimpleNamespace(
+                filter=lambda organization: SimpleNamespace(count=lambda: 1)
+            )
+        ),
+    )
+
+    dep_mod = types.ModuleType("ee.usage.deployment")
+    dep_mod.DeploymentMode = SimpleNamespace(is_oss=lambda: False)
+    monkeypatch.setitem(sys.modules, "ee.usage.deployment", dep_mod)
+
+    ev2_mod = types.ModuleType("ee.cloud.billing.entitlements_v2")
+    ev2_mod.check_v2_limit = lambda o, res, current=0, increment=1: {
+        "allowed": False,
+        "error_code": "PLAN_LIMIT_EXCEEDED",
+        "limit": 1,
+        "upgrade_plan": "team",
+        "reason": "Developer plan allows 1 workspace.",
+    }
+    ee_cloud_billing = types.ModuleType("ee.cloud.billing")
+    ee_cloud_billing.entitlements_v2 = ev2_mod
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", ee_cloud_billing)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", ev2_mod)
+
+    denial = ws_views._check_workspace_plan_limit(org)
+    assert denial is not None
+    assert denial["error_code"] == "PLAN_LIMIT_EXCEEDED"
+    assert denial["limit"] == 1
+    assert denial["upgrade_plan"] == "team"
+    assert denial["upgrade_url"] == "/settings/pricing"
+
+
+def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
+    from ee.usage.services import metering
+
+    fake_cfg = SimpleNamespace(
+        get_call_type=lambda ev: SimpleNamespace(dimension="ai_credits", per_call=1),
+        get_plan=lambda p: SimpleNamespace(usage_caps="hard"),
+        get_dimension=lambda d: SimpleNamespace(
+            display_name="Evals",
+            native_to_display_divisor=Decimal(1),
+            native_unit="runs",
+        ),
+        get_free_allowance=lambda d, p: Decimal(0),
+    )
+    monkeypatch.setattr(metering.BillingConfig, "get", staticmethod(lambda: fake_cfg))
+    monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
+    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(metering, "get_redis", lambda: SimpleNamespace(get=lambda k: None))
+
+    # With no wallet balance, 0 free allowance MUST block (never unlimited)
+    res = metering.check_usage("org-zero", "turing_large_evaluator")
+    assert res.allowed is False
+    assert res.error_code == "FREE_TIER_LIMIT"
+    assert res.limit == 0.0
+    assert res.upgrade_cta is not None
+    assert res.upgrade_cta.plan == "team"
+
+
+def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
+    from simulate.services import harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+
+    # Stub Cloud EE pricing_v2 catalog ($0.25/min Developer/Team, $0.20/min Business)
+    fake_cat = SimpleNamespace(
+        usage_rates={
+            "voice_sim_minutes": SimpleNamespace(
+                plan_usd={"developer": Decimal("0.25"), "team": Decimal("0.25"), "business": Decimal("0.20")},
+                usd=Decimal("0.25"),
+                tiers=(),
+            )
+        }
+    )
+    pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_mod.load_catalog = lambda: fake_cat
+    ee_cloud_billing = types.ModuleType("ee.cloud.billing")
+    ee_cloud_billing.pricing_v2 = pv2_mod
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", ee_cloud_billing)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+
+    assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0.25")
+
+    # Sandbox runtime emission produces idempotent vCPU-hours and GiB-hours events
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+    monkeypatch.setattr(harness_usage, "_billable_records", lambda *a, **kw: [])
+
+    from django.utils import timezone
+
+    now = timezone.now()
+    attempt = SimpleNamespace(
+        id=uuid4(),
+        created_at=now,
+        cleanup_verified_at=now,
+        expires_at=now,
+        sandbox_runtime={"seconds": 1800, "vcpu": 2, "ram_gib": 4, "ended_at": now.isoformat()},
+        job=SimpleNamespace(
+            id=uuid4(),
+            organization_id=uuid4(),
+            workspace_id=uuid4(),
+            test_execution_id=None,
+        ),
+    )
+    harness_usage.emit_harness_usage(attempt, {})
+    by_type = {ev.event_type: ev for ev in emitted}
+    assert "sandbox_vcpu_hours" in by_type
+    assert "sandbox_ram_gib_hours" in by_type
+    assert by_type["sandbox_vcpu_hours"].amount == pytest.approx(1.0)
+    assert by_type["sandbox_ram_gib_hours"].amount == pytest.approx(2.0)
+
+
+def test_log_ingestion_zdr_fail_closed_and_semantic_only_cache_hits(monkeypatch):
+    from agentcc.services import log_ingestion
+
+    # 1. Semantic vs exact/304 cache hit classification
+    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "semantic"}) is True
+    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "metadata": {"cache_tier": "l2"}}) is True
+    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "exact"}) is False
+    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "cache_type": "l1"}) is False
+    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True, "status_code": 304, "cache_type": "semantic"}) is False
+    assert log_ingestion._is_semantic_cache_hit({"cache_hit": True}) is False
+
+    # 2. _gateway_log_storage_mode fails closed ("off") on DB lookup failure
+    broken_qs = SimpleNamespace(
+        filter=lambda **kw: (_ for _ in ()).throw(RuntimeError("db error"))
+    )
+    ret_mod = types.ModuleType("ee.usage.models.retention_policy")
+    ret_mod.OrganizationRetentionPolicy = SimpleNamespace(objects=broken_qs)
+    monkeypatch.setitem(sys.modules, "ee.usage.models.retention_policy", ret_mod)
+
+    assert log_ingestion._gateway_log_storage_mode(SimpleNamespace(id="org-zdr")) == "off"

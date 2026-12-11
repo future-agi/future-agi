@@ -181,7 +181,8 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
     plan_config = config.get_plan(plan)
     period = _get_current_period()
 
-    # Check free tier hard cap
+    # Check free tier hard cap: -1 means unlimited; 0 is a strict zero allowance
+    # (never unlimited) and only allows calls when covered by one-time wallet credits.
     if plan_config.usage_caps == "hard":
         dim_config = config.get_dimension(dimension)
         free_allowance = config.get_free_allowance(dimension, plan)
@@ -189,31 +190,61 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             free_allowance * dim_config.native_to_display_divisor
         )
 
-        if free_allowance_native > 0:
+        if free_allowance >= 0:
             usage_key = f"usage:{org_id}:{dimension}:{period}"
-            result = _eval_check_quota(
-                usage_key, free_allowance_native, resolved_amount
-            )
-            current = float(result)
-
-            if current == -1:
-                # Over limit
+            if free_allowance_native == 0:
                 actual_current = float(get_redis().get(usage_key) or 0)
-                return CheckResult(
-                    allowed=False,
-                    error_code="FREE_TIER_LIMIT",
-                    reason=(
-                        f"Free tier {dim_config.display_name} limit reached "
-                        f"({actual_current:,.2f} / {free_allowance_native:,.2f} {dim_config.native_unit})"
-                    ),
-                    dimension=dimension,
-                    current_usage=actual_current,
-                    limit=free_allowance_native,
-                    upgrade_cta=UpgradeCTA(
-                        text="Upgrade to Pay-as-you-go for unlimited usage",
-                        plan="payg",
-                    ),
+                wallet_has_funds = False
+                try:
+                    from ee.cloud.billing import entitlements_v2 as ev2
+
+                    wallet = ev2.get_org_wallet_balances(org_id)
+                    wallet_has_funds = (
+                        not wallet.get("frozen")
+                        and int(wallet.get("total_micros") or 0) > 0
+                    )
+                except Exception:
+                    wallet_has_funds = False
+                if not wallet_has_funds:
+                    return CheckResult(
+                        allowed=False,
+                        error_code="FREE_TIER_LIMIT",
+                        reason=(
+                            f"Developer plan {dim_config.display_name} allowance exhausted "
+                            f"({actual_current:,.2f} / 0 {dim_config.native_unit})"
+                        ),
+                        dimension=dimension,
+                        current_usage=actual_current,
+                        limit=0.0,
+                        upgrade_cta=UpgradeCTA(
+                            text="Upgrade to Team for pay-as-you-go usage",
+                            plan="team",
+                        ),
+                    )
+            else:
+                result = _eval_check_quota(
+                    usage_key, free_allowance_native, resolved_amount
                 )
+                current = float(result)
+
+                if current == -1:
+                    # Over limit
+                    actual_current = float(get_redis().get(usage_key) or 0)
+                    return CheckResult(
+                        allowed=False,
+                        error_code="FREE_TIER_LIMIT",
+                        reason=(
+                            f"Free tier {dim_config.display_name} limit reached "
+                            f"({actual_current:,.2f} / {free_allowance_native:,.2f} {dim_config.native_unit})"
+                        ),
+                        dimension=dimension,
+                        current_usage=actual_current,
+                        limit=free_allowance_native,
+                        upgrade_cta=UpgradeCTA(
+                            text="Upgrade to Team for pay-as-you-go usage",
+                            plan="team",
+                        ),
+                    )
 
     # Check budget pause flag (set by budget enforcement in Phase 4)
     pause_key = f"pause:{org_id}:{dimension}"

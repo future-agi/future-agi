@@ -664,7 +664,17 @@ func isFreeCatalogueTokenRequest(rc *models.RequestContext, hasCost bool) bool {
 // their own table, not the model database the cost plugin reads, so the hint
 // names both keys: setting only one leaves the other gap open.
 func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
-	if !p.enabled || p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
+	if !p.enabled {
+		return
+	}
+	if rc != nil {
+		if rc.Metadata == nil {
+			rc.Metadata = make(map[string]string)
+		}
+		rc.Metadata["budget_unpriced_warning"] = "true"
+		rc.Metadata["org_budget_warning"] = "true"
+	}
+	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
 		return
 	}
 	if _, seen := p.unpricedWarned.LoadOrStore(model, struct{}{}); seen {
