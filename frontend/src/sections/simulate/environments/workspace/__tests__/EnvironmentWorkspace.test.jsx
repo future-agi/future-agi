@@ -291,6 +291,62 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBe(false);
   });
 
+  it("inspects the same automatic job and returns to Runs without creating or approving a job", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: { ...BUILDING_JOB.job, metadata: { adaptation: { mode: "run" } } },
+    });
+    const previousGet = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, ...args) =>
+      String(url).includes("/harness-adaptations/job-build/design/")
+        ? Promise.resolve({
+            data: {
+              state: "checking",
+              world: {
+                title: "Internal knowledge",
+                records: {},
+                tools: [],
+                rules: [],
+                people: [],
+              },
+              agent: { name: "Shadow", version: "v2" },
+              scenarios: [],
+              fit: {
+                rows: [],
+                unmeasured: [],
+                agent_tools: [],
+                platform_actions: [],
+              },
+              conflicts: { conflicts: [], checked: true },
+            },
+          })
+        : previousGet(url, ...args),
+    );
+    renderWorkspace(
+      "/dashboard/simulate/environments/job-build/runs/preparing",
+    );
+    fireEvent.click(
+      await screen.findByRole("link", { name: "View adaptation" }),
+    );
+    expect(
+      await screen.findByText("Internal knowledge · Shadow"),
+    ).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/environments/job-build?view=adaptation",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Back to run" })[0]);
+    expect(
+      await screen.findByRole("status", { name: "Run preparation" }),
+    ).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/environments/job-build/runs/preparing",
+    );
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
   it("opens the execution instead of the composition workspace when the automatic run arrives", async () => {
     getHarnessJob.mockImplementation((id) =>
       Promise.resolve(

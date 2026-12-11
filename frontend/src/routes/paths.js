@@ -121,6 +121,8 @@ export const paths = {
           `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
+        adaptation: (jobId) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${jobId}?view=adaptation`,
         preparingRun: (jobId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${jobId}/runs/preparing`,
         execution: (envId, testId, executionId) =>

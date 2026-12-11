@@ -638,10 +638,12 @@ export default function EnvironmentWorkspace() {
   // An adaptation is followed here as a job; once it finishes, the environment is the
   // composition it made, so the page moves there (the job itself has no details to load).
   const automaticRun = jobQuery.data?.job?.metadata?.adaptation?.mode === "run";
+  const inspectingAdaptation =
+    automaticRun && searchParams.get("view") === "adaptation";
   const compositionId =
     jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
   useEffect(() => {
-    if (automaticRun && !preparationMatch) {
+    if (automaticRun && !preparationMatch && !inspectingAdaptation) {
       navigate(paths.dashboard.simulate.environments.preparingRun(envId), {
         replace: true,
       });
@@ -650,7 +652,14 @@ export default function EnvironmentWorkspace() {
         replace: true,
       });
     }
-  }, [automaticRun, compositionId, envId, navigate, preparationMatch]);
+  }, [
+    automaticRun,
+    compositionId,
+    envId,
+    navigate,
+    preparationMatch,
+    inspectingAdaptation,
+  ]);
   const hadRemoteUsageLimit = useRef(false);
   useEffect(() => {
     if (usageLimit) {
@@ -685,6 +694,16 @@ export default function EnvironmentWorkspace() {
 
   // Automatic preparation belongs to the existing Runs detail route. Until the
   // execution exists, it reads the job; it must never invent an execution ID.
+  if (inspectingAdaptation) {
+    return (
+      <ReviewTheDesign
+        jobId={envId}
+        job={jobQuery.data}
+        chat={chat}
+        automatic
+      />
+    );
+  }
   if (automaticRun) {
     return preparationMatch ? (
       <Suspense fallback={<LoadingScreen />}>

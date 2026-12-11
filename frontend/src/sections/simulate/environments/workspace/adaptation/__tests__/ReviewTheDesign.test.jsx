@@ -120,6 +120,34 @@ beforeEach(() => {
 });
 
 describe("Review the design", () => {
+  it.each(["checking", "awaiting_approval", "ready"])(
+    "inspects an automatic job in state %s without opening another approval or chat",
+    (state) => {
+      useHarnessAdaptationDesign.mockReturnValue({
+        data: { ...DESIGN, state },
+        isError: false,
+      });
+      render({ automatic: true });
+      expect(screen.getByText("Adaptation")).toBeVisible();
+      expect(
+        screen.getByText(/scenario execution proceed automatically/),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Approve and build" }),
+      ).toBeNull();
+      expect(screen.queryByText("Builder chat")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+      fireEvent.click(
+        screen.getAllByRole("button", { name: "Back to run" })[0],
+      );
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/adapt-job/runs/preparing",
+      );
+      expect(approveHarnessAdaptation).not.toHaveBeenCalled();
+      expect(cancelHarnessJob).not.toHaveBeenCalled();
+    },
+  );
+
   it("opens at once with the design read from the ready world, still checking", () => {
     render();
 

@@ -697,6 +697,18 @@ export default function RunDetail({
               </Tooltip>
             )}
             {preparation && (
+              <Button
+                component={RouterLink}
+                href={paths.dashboard.simulate.environments.adaptation(
+                  preparation.jobId,
+                )}
+                variant="outlined"
+                size="small"
+              >
+                View adaptation
+              </Button>
+            )}
+            {preparation && (
               <CancelBuildControl
                 envId={preparation.jobId}
                 preparingRun
