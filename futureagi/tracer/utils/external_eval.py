@@ -1,4 +1,5 @@
 import copy
+from typing import Any
 
 import structlog
 
@@ -437,7 +438,7 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
     credentials = config.credentials or {}
-    host = credentials.get("langfuse_host")
+    host: Any = credentials.get("langfuse_host")
     check_outbound_url(host, allow_unresolvable=True)
     http_client = pinned_client(follow_redirects=False)
     try:
