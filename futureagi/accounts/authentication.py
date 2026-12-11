@@ -10,7 +10,13 @@ import structlog
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.cache import cache
-from django.db import DatabaseError, IntegrityError, InterfaceError, OperationalError
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    transaction,
+)
 from django.http import JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
@@ -36,6 +42,7 @@ from accounts.models.auth_token import (
 )
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import refuse_without_workspace
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.auth_security_rate import admission_route, admit
@@ -56,9 +63,9 @@ from tfc.utils.api_errors import (
     error_details,
     exception_code,
 )
+from tfc.utils.base_viewset import NO_WORKSPACE_ACCESS
 from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing callers)
     _PRIVATE_IPV4_NETWORKS,
-    _parse_client_ip,
     get_client_ip,
 )
 from tfc.utils.error_codes import get_error_message
@@ -517,12 +524,18 @@ class APIKeyAuthentication(BaseAuthentication):
             raise AuthenticationFailed("Invalid API key or secret key") from e
 
     @staticmethod
-    def _bind_request_scope(request, *, organization, workspace):
+    def _bind_request_scope(
+        request, *, organization, workspace, no_workspace_access=False
+    ):
         request.organization = organization
         request.workspace = workspace
+        # Read by the viewset mixin and the request-bound workspace filters
+        # (tfc.utils.base_viewset): True means the request reads no workspace rows.
+        setattr(request, NO_WORKSPACE_ACCESS, no_workspace_access)
         # Response middleware receives the underlying Django request, not DRF's wrapper.
         http_request = getattr(request, "_request", request)
         http_request._authenticated_request_scope = (organization, workspace)
+        setattr(http_request, NO_WORKSPACE_ACCESS, no_workspace_access)
 
     def _set_workspace_context(self, request, user):
         """Bind the authorized scope for views, response middleware and model code."""
@@ -545,7 +558,12 @@ class APIKeyAuthentication(BaseAuthentication):
                 )
                 raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
             self._refuse_selection_without_organization(request)
-            self._bind_request_scope(request, organization=None, workspace=None)
+            self._bind_request_scope(
+                request,
+                organization=None,
+                workspace=None,
+                no_workspace_access=True,
+            )
             return
 
         org_level = user.get_membership_level(organization)
@@ -569,11 +587,29 @@ class APIKeyAuthentication(BaseAuthentication):
             else:
                 workspace = self._get_user_default_workspace(user, organization)
 
+        # Reads without a current workspace stay in the caller's workspaces.
+        # Below organization Admin, that is the organization's default
+        # workspace when the caller has a seat there; with no seat the request
+        # keeps no workspace and is marked (NO_WORKSPACE_ACCESS) to read none.
+        # Organization Admins and Owners without one read every workspace.
+        no_workspace_access = False
+        if workspace is None and not user.has_global_workspace_access(organization):
+            workspace = self._seated_default_workspace(user, organization)
+            no_workspace_access = workspace is None
+
         # Check workspace access permissions
         if workspace and not self._user_has_workspace_access(user, workspace):
             raise PermissionDenied("Access denied to this workspace")
 
-        if _is_workspace_write(request):
+        # A marked request reads only the routes on NO_WORKSPACE_ALLOWED_URL_NAMES
+        # and writes only the routes on NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES
+        # (accounts.no_workspace_access), by exact resolved URL name; any other
+        # marked request answers 403 with the code ``no_workspace_access`` here,
+        # before its view runs. That is the whole write check for a marked
+        # request. A request without the mark takes the write check below.
+        if no_workspace_access:
+            refuse_without_workspace(request)
+        elif _is_workspace_write(request):
             if workspace is None:
                 can_write = org_level >= Level.ADMIN
             elif request.method == "POST" and re.fullmatch(
@@ -601,12 +637,20 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise workspace_write_denied(request)
 
         self._bind_request_scope(
-            request, organization=organization, workspace=workspace
+            request,
+            organization=organization,
+            workspace=workspace,
+            no_workspace_access=no_workspace_access,
         )
+        # The mark also goes into the workspace context, which the model
+        # managers and the scope helpers without a request read: no
+        # workspace-owned rows while no workspace is bound. Every other request
+        # binds it False.
         set_workspace_context(
             workspace=workspace,
             organization=organization,
             user=user,
+            no_workspace_access=no_workspace_access,
         )
 
     def _resolve_organization(self, request, user):
@@ -831,6 +875,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 user=user,
                 workspace__organization=organization,
                 workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
             .select_related("workspace")
@@ -839,8 +884,7 @@ class APIKeyAuthentication(BaseAuthentication):
         if existing_ws_membership:
             return existing_ws_membership.workspace
 
-        # Last resort: get or create default workspace (only creates membership
-        # when user has NO workspace memberships in this org)
+        # Only org Admins and Owners can bootstrap a missing seat.
         return self._get_or_create_default_workspace(user, organization)
 
     def _get_scoped_default_workspace(self, user, organization):
@@ -851,6 +895,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 user=user,
                 workspace__organization=organization,
                 workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
             .select_related("workspace")
@@ -863,44 +908,61 @@ class APIKeyAuthentication(BaseAuthentication):
         ).first()
         return workspace if workspace and user.can_access_workspace(workspace) else None
 
-    def _get_or_create_default_workspace(self, user, organization):
-        """Get or create the default workspace for an organization.
-
-        Also ensures the user has a WorkspaceMembership for the workspace,
-        creating one at the role their organization level grants if missing.
-        Without a membership the next request's ``_user_has_workspace_access``
-        check would fail.
-        """
-        org_level = user.get_membership_level(organization)
-        if org_level is None:
-            return None
-        try:
-            # A concurrent first login may create it between our read and
-            # insert; the helper then returns that workspace instead.
-            default_workspace, _created = get_or_create_default_workspace(
-                organization, created_by=user
+    @staticmethod
+    def _seated_default_workspace(user, organization):
+        """The organization's default workspace when ``user`` has an active seat
+        in it, else None. Never creates a workspace or a seat."""
+        membership = (
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=user,
+                workspace__organization=organization,
+                workspace__is_default=True,
+                workspace__is_active=True,
+                workspace__deleted=False,
+                is_active=True,
             )
-        except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
-            logger.error(f"Failed to create default workspace: {e}")
-            return None
+            .select_related("workspace")
+            .first()
+        )
+        return membership.workspace if membership else None
 
-        # Ensure the user has a workspace membership so that subsequent
-        # _user_has_workspace_access checks pass.
-        if not WorkspaceMembership.no_workspace_objects.filter(
-            user=user, workspace=default_workspace, is_active=True
-        ).exists():
+    def _get_or_create_default_workspace(self, user, organization):
+        """Bootstrap the default workspace only for a current org Admin or Owner."""
+        from accounts.utils import lock_account_and_membership
+
+        with transaction.atomic():
+            membership = lock_account_and_membership(organization, user)
+            if (
+                membership is None
+                or not membership.is_active
+                or membership.level_or_legacy < Level.ADMIN
+            ):
+                return None
             try:
-                create_workspace_membership(
-                    workspace=default_workspace,
-                    user=user,
-                    role=Level.to_ws_role(Level.get_default_ws_level(org_level)),
-                    invited_by=user,
+                default_workspace, _created = get_or_create_default_workspace(
+                    organization, created_by=user
                 )
-            except IntegrityError:
-                # Race condition: another request created it concurrently.
-                pass
+            except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
+                logger.error(f"Failed to create default workspace: {e}")
+                return None
 
-        return default_workspace
+            if not WorkspaceMembership.no_workspace_objects.filter(
+                user=user, workspace=default_workspace, is_active=True
+            ).exists():
+                ws_level = Level.get_default_ws_level(membership.level_or_legacy)
+                try:
+                    with transaction.atomic():
+                        create_workspace_membership(
+                            workspace=default_workspace,
+                            user=user,
+                            role=Level.to_ws_role(ws_level),
+                            invited_by=user,
+                            organization_membership=membership,
+                        )
+                except IntegrityError:
+                    # A concurrent assignment may already have created the seat.
+                    pass
+            return default_workspace
 
 
 class LangfuseBasicAuthentication(APIKeyAuthentication):

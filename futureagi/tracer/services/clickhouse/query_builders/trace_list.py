@@ -267,6 +267,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         bounded_sampling_rate: float | None = None,
         eval_count_mode: bool = False,
         simulation_filter: str = SIMULATION_FILTER_INCLUDE,
+        use_display_trace_name: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id=project_id, project_ids=project_ids, **kwargs)
@@ -277,6 +278,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         self.page_size = page_size
         self.filters = filters or []
         self.sort_params = sort_params or []
+        # Lists filter the name they display; graph membership uses the stored name.
+        self._use_display_trace_name = use_display_trace_name
         self._eval_config_ids_known = eval_config_ids is not None
         self.eval_config_ids = eval_config_ids or []
         self.project_version_id = project_version_id
@@ -438,6 +441,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         return partition_trace_filter_plans(
             filters,
             filter_builder_cls=self._FILTER_BUILDER_CLS,
+            use_display_trace_name=self._use_display_trace_name,
         )
 
     def _has_simulation_filter(self) -> bool:

@@ -292,7 +292,7 @@ describe("EpochLifecycle", () => {
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith(
         `/simulate/api/agent-fix-runs/${staleFix.id}/recheck/`,
-        {},
+        { notify_me: true },
       );
     });
   });
