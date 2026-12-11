@@ -743,8 +743,19 @@ def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
     scoped = trajectory_sql.logical_content_relation_sql(
         side, project_sql="project_id = %(p)s", span_scope_sql="trace_id IN %(t)s"
     )
-    assert scoped.count("AND (trace_id IN %(t)s)") == 2
-    assert scoped.replace("\n              AND (trace_id IN %(t)s)", "") == base
+    encoding = f"payload_encoding = '{trajectory_sql.ENCODING_ITEMS_V1}'"
+    scope = "\n              AND (trace_id IN %(t)s)"
+    # Both span reads test the scope in PREWHERE, before an envelope is read
+    # or a hash array is array-joined.
+    assert scoped.count(f"PREWHERE (project_id = %(p)s) AND {encoding}{scope}\n") == 2
+    # The items read tests the referenced set in PREWHERE too, so it reads
+    # content only for the referenced items.
+    items = "(project_id, scope_id, toString(item_hash)) IN ("
+    items_base = f"PREWHERE project_id = %(p)s\n                WHERE {items}"
+    items_scoped = f"PREWHERE (project_id = %(p)s)\n                AND {items}"
+    assert base.count(items_base) == 1 and items_scoped not in base
+    assert scoped.count(items_scoped) == 1 and items_base not in scoped
+    assert scoped.replace(scope, "").replace(items_scoped, items_base) == base
     with pytest.raises(ValueError):
         trajectory_sql.logical_text_predicate(
             side,

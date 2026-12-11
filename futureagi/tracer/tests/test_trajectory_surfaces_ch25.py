@@ -26,6 +26,7 @@ import uuid
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import sleep
 from types import SimpleNamespace
 
 import pytest
@@ -886,6 +887,172 @@ def test_rca_search_fails_closed_when_items_are_gone(ch, monkeypatch):
     ):
         cluster_rca_spans.search_trace_ids(gone, [T1], "needle-early")
     assert caught.value.code == "logical_content_unavailable"
+
+
+# --------------------------------------------------------------------------- #
+# RD-10 cost: the RCA search reads only the searched traces past PREWHERE
+# --------------------------------------------------------------------------- #
+GROWN = "7c000000-0000-4000-8000-0000000c0575"
+# Spans per growth batch, each with its own scope and items. One batch's
+# items fill more than a granule (8192 rows), so the granule the searched
+# traces' items share is full after the first batch and stays the same.
+GROWN_SPANS = 4096
+GROWN_ITEMS = 3
+STAMP = "%Y-%m-%d %H:%M:%S.%f"
+
+
+class _QueryLoggedAnalytics(_Analytics):
+    """``_Analytics`` that runs every statement under a query id of its own,
+    to read the statement's query-log row afterwards."""
+
+    def __init__(self, native):
+        super().__init__(native)
+        self.query_ids: list[str] = []
+
+    def execute_ch_query(self, sql, params=None, timeout_ms=None, settings=None):
+        query_id = f"rca_cost_{uuid.uuid4().hex}"
+        self.query_ids.append(query_id)
+        self.statements.append(sql)
+        rows, columns = self.native.execute(
+            sql, params or None, with_column_types=True, query_id=query_id
+        )
+        names = [name for name, _type in columns]
+        return SimpleNamespace(
+            data=[dict(zip(names, row, strict=True)) for row in rows],
+            columns=names,
+        )
+
+
+def _rows_read_past_prewhere(native, query_ids):
+    """``RowsReadByMainReader`` summed over the statements: the rows each one
+    read after its PREWHERE filter, from every table it read."""
+    expected = set(query_ids)
+    for _attempt in range(50):
+        native.execute("SYSTEM FLUSH LOGS")
+        rows = native.execute(
+            "SELECT query_id, ProfileEvents['RowsReadByMainReader'] "
+            "FROM system.query_log "
+            "WHERE query_id IN %(ids)s AND type = 'QueryFinish'",
+            {"ids": sorted(expected)},
+        )
+        if {query_id for query_id, _n in rows} == expected:
+            return sum(n for _query_id, n in rows)
+        sleep(0.1)
+    pytest.fail(f"no query-log row for every RCA statement: {sorted(expected)}")
+
+
+def _grown_rows(batch):
+    """``GROWN_SPANS`` compacted llm spans of GROWN outside the searched
+    traces, two days later (another partition), each with ``GROWN_ITEMS``
+    items in a scope of its own that sorts after the searched scopes."""
+    spans, items = [], []
+    day = T0 + timedelta(days=2)
+    for n in range(GROWN_SPANS):
+        scope = f"zz-{batch}-{n:06d}"
+        messages = [
+            {"role": "user", "content": f"filler {batch} {n} {k}"}
+            for k in range(GROWN_ITEMS)
+        ]
+        text, cuts = _conversation(messages)
+        gaps, hashes, pos = [], [], 0
+        for start, end, _project_scoped in cuts:
+            gaps.append(text[pos:start])
+            digest = payload_checksum(text[start:end])
+            hashes.append(digest)
+            items.append(
+                {
+                    "project_id": GROWN,
+                    "scope_id": scope,
+                    "item_hash": digest,
+                    "item_type": "message",
+                    "role": "",
+                    "content": text[start:end],
+                    "persisted_at": OLD,
+                }
+            )
+            pos = end
+        gaps.append(text[pos:])
+        template = {
+            "g": gaps,
+            "r": "m" * len(cuts),
+            "il": len(text),
+            "x": payload_checksum(text),
+        }
+        start_at = day + timedelta(seconds=n)
+        spans.append(
+            {
+                **{k: v for k, v in _BASE.items() if k not in ("input", "output")},
+                "project_id": GROWN,
+                "id": f"7d{batch:02d}{n:012d}",
+                "trace_id": f"7c7b{batch:04d}-0000-4000-8000-{n:012d}",
+                "parent_span_id": "",
+                "observation_type": "llm",
+                "name": "llm.filler",
+                "start_time": start_at.strftime(STAMP),
+                "end_time": (start_at + timedelta(seconds=1)).strftime(STAMP),
+                "created_at": OLD,
+                "trace_session_id": None,
+                "status": "UNSET",
+                "attrs_string": {"user.tag": "filler"},
+                "attributes_extra": json.dumps({"user.tag": "filler"}),
+                "input": PREVIEW,
+                "output": "filler answer",
+                "payload_encoding": "items_v1",
+                "payload_envelope": json.dumps({"v": 2, "in": template}),
+                "input_item_hashes": hashes,
+                "output_item_hashes": [],
+                "tool_def_hashes": [],
+                "item_scope_id": scope,
+            }
+        )
+    return spans, items
+
+
+def test_rca_search_reads_no_other_trace_past_prewhere(ch, monkeypatch):
+    """Grown by compacted spans and items outside the searched traces, the
+    project's RCA search reads no more rows past PREWHERE, and finds what
+    the inline spans give. (The logical search once read every compacted
+    span of the project, so its cost grew with the project, not the
+    traces searched.)"""
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    analytics = _QueryLoggedAnalytics(ch.native)
+    monkeypatch.setattr(cluster_rca_spans, "_analytics", analytics)
+    trace_ids = [T1, T2, T3, T4]
+
+    def search(project, state):
+        with pinned_read_state(state):
+            spans = cluster_rca_spans.search_spans_in_traces(
+                project, trace_ids, "needle-early", limit=50
+            )
+            traces = cluster_rca_spans.search_trace_ids(
+                project, trace_ids, "needle-early"
+            )
+        found = sorted((s["span_id"], s["input"], s["output"]) for s in spans)
+        return found, sorted(traces)
+
+    expected = search(INLINE, NOT_READY)
+    assert expected[1]
+    span_rows, item_rows = _rows(COMPACT)
+    for table, rows in (("trajectory_items", item_rows), ("spans", span_rows)):
+        _insert(ch.http, table, [{**row, "project_id": GROWN} for row in rows])
+    read = []
+    for batch in (1, 2):
+        grown_spans, grown_items = _grown_rows(batch)
+        _insert(ch.http, "trajectory_items", grown_items)
+        _insert(ch.http, "spans", grown_spans)
+        # One items layout per measurement, whatever merges ran in between:
+        # the searched items' granule holds the first batch's items.
+        ch.native.execute("OPTIMIZE TABLE trajectory_items FINAL")
+        analytics.query_ids.clear()
+        assert search(GROWN, READY) == expected
+        read.append(_rows_read_past_prewhere(ch.native, analytics.query_ids))
+    # The counter is live: the searched spans and their items are read.
+    assert read[0] > 0, read
+    # The second batch added GROWN_SPANS spans and GROWN_SPANS * GROWN_ITEMS
+    # items to the project, outside the searched traces: none is read past
+    # PREWHERE (the margin covers merges of the searched traces' small part).
+    assert read[1] - read[0] < GROWN_SPANS // 4, read
 
 
 # --------------------------------------------------------------------------- #

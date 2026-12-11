@@ -365,7 +365,9 @@ def logical_length_sql(side: LogicalSide, alias: str = "") -> str:
 
 
 def _span_scope_suffix(span_scope_sql: str) -> str:
-    """An extra row filter on the relation's span reads ('' keeps the SQL)."""
+    """An extra row filter in the PREWHERE of the relation's span reads ('' keeps
+    the SQL): a span outside the scope is rejected before its envelope and hash
+    arrays are read, parsed or array-joined."""
     return f"\n              AND ({span_scope_sql})" if span_scope_sql else ""
 
 
@@ -394,9 +396,9 @@ def _compacted_envelopes_sql(
                 max(toUInt8(created_at >= now64(6, 'UTC')
                     - INTERVAL {_FRESH_SECONDS} SECOND)) AS lc_fresh
             FROM {table}
-            PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
+            PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'{_span_scope_suffix(span_scope_sql)}
             WHERE is_deleted = 0
-              AND NOT {side_is_inline_sql(side)}{_span_scope_suffix(span_scope_sql)}
+              AND NOT {side_is_inline_sql(side)}
             GROUP BY lc_project_id, lc_scope, lc_hashes, lc_tools, lc_gaps,
                      lc_slots, lc_sh, lc_key, lc_il, lc_v2"""
 
@@ -459,10 +461,10 @@ def _referenced_items_sql(
                     FROM {table}
                     ARRAY JOIN arrayConcat({side.hashes_column}, {tools},
                         [JSONExtractString(payload_envelope, '{s}', 'sh')]) AS lc_ref_hash
-                    PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
+                    PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'{_span_scope_suffix(span_scope_sql)}
                     WHERE is_deleted = 0
                       AND lc_ref_hash != ''
-                      AND NOT {side_is_inline_sql(side)}{_span_scope_suffix(span_scope_sql)}"""
+                      AND NOT {side_is_inline_sql(side)}"""
 
 
 def logical_content_relation_sql(
@@ -490,9 +492,21 @@ def logical_content_relation_sql(
     the span rows read to the enclosing statement's own rows (a trace set),
     so the rebuild is bounded by them; the enclosing predicate must then
     pass the same rows as its ``row_scope_sql`` (``logical_text_predicate``).
+    The scope and the referenced-items set are both PREWHERE filters, so
+    the rest of the project's spans and items are rejected on their key
+    columns, never read in full.
     """
     slots = _slot_rows_sql(
         side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
+    referenced = _referenced_items_sql(
+        side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
+    # Unscoped, the items SQL stays as it was.
+    items_filter = (
+        f"PREWHERE ({project_sql})\n                AND"
+        if span_scope_sql
+        else f"PREWHERE {project_sql}\n                WHERE"
     )
     return f"""
     SELECT
@@ -531,9 +545,8 @@ def logical_content_relation_sql(
                     argMax(content, persisted_at) AS lc_content,
                     toUInt8(1) AS lc_present
                 FROM {items_table}
-                PREWHERE {project_sql}
-                WHERE (project_id, scope_id, toString(item_hash)) IN (
-                    {_referenced_items_sql(side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql)}
+                {items_filter} (project_id, scope_id, toString(item_hash)) IN (
+                    {referenced}
                 )
                 GROUP BY project_id, scope_id, item_hash
             ) AS lc_items
