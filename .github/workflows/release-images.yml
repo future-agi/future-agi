@@ -97,12 +97,10 @@ jobs:
       REQUESTED_VERSION: ${{ inputs.version }}
       REQUESTED_COMPONENTS: ${{ inputs.components }}
       REQUESTED_BOOTSTRAP: ${{ inputs.bootstrap }}
-      REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
       GH_TOKEN: ${{ github.token }}
     outputs:
       version: ${{ steps.v.outputs.version }}
       channel: ${{ steps.v.outputs.channel }}
-      ee_sha: ${{ steps.v.outputs.ee_sha }}
       # JSON list of the components this run builds: all of them on a tag push.
       components: ${{ steps.v.outputs.components }}
     steps:
@@ -120,12 +118,6 @@ jobs:
             exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          ee_sha="${REQUESTED_EE_SHA:-}"
-          if [ -n "$ee_sha" ] && [[ ! "$ee_sha" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            echo "::error::'$ee_sha' is not a valid EE commit SHA"
-            exit 1
-          fi
-          echo "ee_sha=$ee_sha" >> "$GITHUB_OUTPUT"
 
           all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner ee docs helm-chart update-manifest bump"
           channel=stable
@@ -255,7 +247,6 @@ jobs:
       REQUESTED_VERSION: ${{ inputs.version }}
       REQUESTED_COMPONENTS: ${{ inputs.components }}
       REQUESTED_BOOTSTRAP: ${{ inputs.bootstrap }}
-      REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # The guard again: a review can wait for days, and a newer release or
@@ -274,12 +265,6 @@ jobs:
             exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          ee_sha="${REQUESTED_EE_SHA:-}"
-          if [ -n "$ee_sha" ] && [[ ! "$ee_sha" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            echo "::error::'$ee_sha' is not a valid EE commit SHA"
-            exit 1
-          fi
-          echo "ee_sha=$ee_sha" >> "$GITHUB_OUTPUT"
 
           all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner ee docs helm-chart update-manifest bump"
           channel=stable
@@ -802,12 +787,16 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ needs.guard.outputs.version }}
-          REQUESTED_EE_SHA: ${{ needs.guard.outputs.ee_sha }}
+          REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
           VAR_EE_SHA: ${{ vars.EE_SHA }}
         run: |
           set -euo pipefail
           ee_ref="${REQUESTED_EE_SHA:-${VAR_EE_SHA:-}}"
           if [ -n "${ee_ref}" ]; then
+            if [[ ! "${ee_ref}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+              echo "::error::'${ee_ref}' is not a valid EE commit SHA"
+              exit 1
+            fi
             resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${ee_ref}" --jq '.sha')
           elif resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${VERSION}" --jq '.sha' 2>/dev/null); then
             :
