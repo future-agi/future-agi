@@ -35,6 +35,7 @@ export default function MetricStrip({ items, sx }) {
           key={
             item.key || (typeof item.label === "string" ? item.label : index)
           }
+          data-testid={item.testId}
           role={item.onClick ? "button" : undefined}
           tabIndex={item.onClick ? 0 : undefined}
           onClick={item.onClick}
@@ -142,6 +143,7 @@ MetricStrip.propTypes = {
   items: PropTypes.arrayOf(
     PropTypes.shape({
       key: PropTypes.string,
+      testId: PropTypes.string,
       label: PropTypes.node.isRequired,
       value: PropTypes.node,
       change: PropTypes.node,

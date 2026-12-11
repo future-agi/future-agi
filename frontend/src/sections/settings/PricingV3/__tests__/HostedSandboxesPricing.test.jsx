@@ -107,6 +107,14 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(Object.isFrozen(HOSTED_SANDBOX_RATES)).toBe(true);
     expect(Object.isFrozen(HOSTED_SANDBOX_PLANS)).toBe(true);
     expect(Object.isFrozen(HOSTED_SANDBOX_COPY)).toBe(true);
+    for (const text of Object.values(HOSTED_SANDBOX_COPY)) {
+      if (/0(?:\.0)?%.*markup|markup.*0(?:\.0)?%/i.test(text)) {
+        expect(text).toMatch(/AI Gateway/i);
+        expect(text).not.toMatch(
+          /\b(every surface|all (?:\d+ )?.*surfaces|simulate|environment|epoch|RL)\b/i,
+        );
+      }
+    }
   });
 
   it("applies monthly free allowances for egress and persistent storage", () => {

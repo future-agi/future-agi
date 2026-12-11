@@ -39,8 +39,12 @@ const backoffDelay = (attempt) =>
  *
  * Usage:
  *   const { sendChat, sendStop, sendFeedback } = useFalconSocket();
+ *
+ * `onWidgetRender(data)` receives Imagine widget events. Replies come back on
+ * the socket that sent the request, so only the Imagine chat that asked gets
+ * them; a socket without the callback ignores them.
  */
-export const useFalconSocket = () => {
+export const useFalconSocket = ({ onWidgetRender } = {}) => {
   const { user } = useAuthContext();
   const sessionToken = useSocketSessionToken(user?.accessToken);
   const { currentWorkspaceId } = useWorkspace();
@@ -58,6 +62,11 @@ export const useFalconSocket = () => {
   const socketIdRef = useRef(0);
   const refreshingRef = useRef(null);
   const pendingPayloadsRef = useRef([]);
+  // Held in a ref so a new callback each render does not reopen the socket.
+  const onWidgetRenderRef = useRef(onWidgetRender);
+  useEffect(() => {
+    onWidgetRenderRef.current = onWidgetRender;
+  }, [onWidgetRender]);
 
   const {
     appendTextDelta,
@@ -359,28 +368,10 @@ export const useFalconSocket = () => {
             }
             break;
 
-          case "widget_render": {
-            import("src/components/imagine/useImagineStore").then(
-              ({ default: useImagineStore }) => {
-                const store = useImagineStore.getState();
-                const action = data.action || "add";
-                if (action === "add" && data.widget) {
-                  store.addWidget(data.widget);
-                } else if (action === "update" && data.widget) {
-                  store.updateWidget(data.widget.id, data.widget);
-                } else if (action === "replace_all") {
-                  store.replaceAll(
-                    data.widgets || (data.widget ? [data.widget] : []),
-                  );
-                } else if (action === "remove" && data.widget?.id) {
-                  store.removeWidget(data.widget.id);
-                } else if (data.widget) {
-                  store.addWidget(data.widget);
-                }
-              },
-            );
+          case "widget_render":
+            // Not after unmount: the tab that asked has moved on.
+            if (mountedRef.current) onWidgetRenderRef.current?.(data);
             break;
-          }
 
           default:
             break;

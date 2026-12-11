@@ -62,7 +62,7 @@ export const StatusChip = ({ status, compact = false, label }) => {
         ) : undefined
       }
       sx={{
-                                // IT-R5 G6 P1: the pill never truncates (`Running · 23/312`).
+        // Status pill text never truncates (`Running · 23/312`).
         flexShrink: 0,
         maxWidth: "none",
         "& .MuiChip-label": { overflow: "visible", textOverflow: "clip" },
@@ -87,8 +87,7 @@ export const StatusChip = ({ status, compact = false, label }) => {
 StatusChip.propTypes = {
   status: PropTypes.string,
   compact: PropTypes.bool,
-  // IT-R5 G6 P1 (additive): words from the run's own progress
-  // (`Running · 23/312`); default the status label.
+  // Optional progress label (`Running · 23/312`); defaults to the status label.
   label: PropTypes.string,
 };
 

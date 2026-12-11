@@ -115,7 +115,7 @@ const SettingsLayout = React.memo(() => {
       ...(isOwnerOrAdmin
         ? [
             {
-              path: "/dashboard/gateway/connectors",
+              path: "/dashboard/settings/connectors",
               title: "Connectors & Integrations",
               icon: ICONS.Integrations,
             },

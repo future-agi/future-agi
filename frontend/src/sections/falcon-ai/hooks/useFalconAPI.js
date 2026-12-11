@@ -67,21 +67,32 @@ export async function checkStreamStatus(conversationId) {
 // ---------- Connector CRUD ----------
 
 export async function fetchConnectors() {
-  const requests = [
-    axiosInstance.get(endpoints.gateway.connectorCatalog, {
-      params: { connected: "true", limit: 200 },
-    }),
-    axiosInstance.get(endpoints.falconAI.connectors),
-  ];
+  const hasConnectorCatalogEndpoint = Boolean(
+    endpoints.gateway?.connectorCatalog,
+  );
   const hasOrgConfigEndpoint = Boolean(endpoints.gateway?.orgConfig?.active);
-  if (hasOrgConfigEndpoint) {
-    requests.push(axiosInstance.get(endpoints.gateway.orgConfig.active));
-  }
-  const [gatewayRes, legacyRes, orgConfigRes] =
-    await Promise.allSettled(requests);
+
+  const settled = await Promise.allSettled([
+    hasConnectorCatalogEndpoint
+      ? axiosInstance.get(endpoints.gateway.connectorCatalog, {
+          params: { connected: "true", limit: 200 },
+        })
+      : Promise.resolve(null),
+    axiosInstance.get(endpoints.falconAI.connectors),
+    hasOrgConfigEndpoint
+      ? axiosInstance.get(endpoints.gateway.orgConfig.active)
+      : Promise.resolve(null),
+  ]);
+
+  const [gatewayRes, legacyRes, orgConfigRes] = settled;
+  const gatewayFailed =
+    hasConnectorCatalogEndpoint && gatewayRes.status === "rejected";
+  const legacyFailed = legacyRes.status === "rejected";
+  const orgConfigFailed =
+    hasOrgConfigEndpoint && orgConfigRes.status === "rejected";
 
   const gatewayRaw =
-    gatewayRes.status === "fulfilled"
+    hasConnectorCatalogEndpoint && gatewayRes.status === "fulfilled"
       ? gatewayRes.value?.data?.results || gatewayRes.value?.data || []
       : [];
   const legacyRaw =
@@ -89,19 +100,27 @@ export async function fetchConnectors() {
       ? legacyRes.value?.data?.results || legacyRes.value?.data || []
       : [];
   const customServers =
-    orgConfigRes?.status === "fulfilled"
+    hasOrgConfigEndpoint && orgConfigRes.status === "fulfilled"
       ? orgConfigRes.value?.data?.result?.config?.mcp?.servers ||
         orgConfigRes.value?.data?.config?.mcp?.servers ||
         null
       : null;
 
-  if (
-    gatewayRes.status === "rejected" &&
-    legacyRes.status === "rejected" &&
-    orgConfigRes?.status !== "fulfilled"
-  ) {
-    throw gatewayRes.reason || legacyRes.reason;
+  const anySucceeded =
+    (hasConnectorCatalogEndpoint && gatewayRes.status === "fulfilled") ||
+    legacyRes.status === "fulfilled" ||
+    (hasOrgConfigEndpoint && orgConfigRes.status === "fulfilled");
+
+  if (!anySucceeded) {
+    throw (
+      (gatewayFailed ? gatewayRes.reason : null) ||
+      (legacyFailed ? legacyRes.reason : null) ||
+      (orgConfigFailed ? orgConfigRes.reason : null)
+    );
   }
+
+  const partial = gatewayFailed || legacyFailed || orgConfigFailed;
+  const catalogUnsupported = !hasConnectorCatalogEndpoint;
 
   const merged = [];
   const seen = new Set();
@@ -152,7 +171,7 @@ export async function fetchConnectors() {
     if (nameKey) seen.add(nameKey);
     merged.push(conn);
   }
-  return { status: true, results: merged };
+  return { status: true, results: merged, partial, catalogUnsupported };
 }
 
 export const falconAIQueryKeys = {
