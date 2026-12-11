@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import process from "node:process";
 import { describe, expect, it, vi } from "vitest";
 
 import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
@@ -175,7 +176,6 @@ function resolveLiveEeOpenApiPath() {
       process.cwd(),
       "../../worktrees/w14-compose-omega-ee/packages/server/src/contracts/customer-openapi.v1.json",
     ),
-    "/Volumes/nikm4/omega-launch/worktrees/w14-compose-omega-ee/packages/server/src/contracts/customer-openapi.v1.json",
   ].filter(Boolean);
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
