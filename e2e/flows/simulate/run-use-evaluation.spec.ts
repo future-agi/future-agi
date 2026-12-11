@@ -253,7 +253,7 @@ test(
     await testInfo.attach('environment-name', { contentType: 'text/plain', body: envName });
     expect(envName).toMatch(/^e2e-harness-/);
 
-    // Steps 5-7: the sign-in page once, then only clicks and typing, as SIM-E2E-099 reaches the run.
+    // Steps 5-7: the sign-in page once, then only clicks and typing, as SIM-E2E-101 reaches the run.
     await test.step('sign in', async () => {
       await signInThroughPage(page, actor, { timeout: UI_READY });
       // Wait out the redirect after sign-in before the first sidebar click.
