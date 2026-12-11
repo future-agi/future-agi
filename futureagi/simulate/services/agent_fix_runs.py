@@ -1,7 +1,7 @@
 """Start, stop and close "Fix my agent" runs, and make a candidate the default."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from copy import deepcopy
 from decimal import Decimal
 from functools import partial
@@ -34,6 +34,7 @@ from simulate.pydantic_schemas.agent_fix import (
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    UNVERIFIED_SOURCE_MESSAGE,
     SplitHistory,
     active_fix_blocker,
     candidate_display_number,
@@ -59,8 +60,9 @@ from simulate.selectors.agent_fix import (
     recent_lost_models,
     resume_segment,
     retries_taking_the_retry,
-    scenario_results,
+    source_run_scan,
     source_run_usage,
+    suite_excused_sub_goals,
     variations_blocker,
     was_the_retry,
     with_spend,
@@ -160,6 +162,37 @@ def all_held_back(cases: int) -> HostedHarnessError:
     )
 
 
+def _refuse_unverified_scenarios(
+    chosen: Sequence[str],
+    unverified_only: Collection[str],
+    *,
+    for_retry: bool = False,
+) -> None:
+    """Refuse chosen scenarios whose checks are all excused by the suite proof before
+    spending credits or baseline check-run sandboxes."""
+    if unverified_chosen := list(
+        dict.fromkeys(key for key in chosen if key in unverified_only)
+    ):
+        sample = ", ".join(unverified_chosen[:5])
+        extra = (
+            f" (+{len(unverified_chosen) - 5} more)"
+            if len(unverified_chosen) > 5
+            else ""
+        )
+        action = (
+            "Validate the suite's checks and start a new epoch from a fresh run."
+            if for_retry
+            else "Validate the suite's checks or exclude them before starting an epoch."
+        )
+        raise HostedHarnessError(
+            "fix_scenarios_unverified",
+            "All checks on these scenarios are unverified by the suite proof, so an"
+            f" epoch cannot grade them: {sample}{extra}. {action}",
+            status_code=422,
+            details={"scenario_keys": unverified_chosen},
+        )
+
+
 def launch_fix_run(
     source_run: HostedHarnessJob,
     *,
@@ -203,7 +236,8 @@ def launch_fix_run(
     base_version_id = kind.base_version_id(source_run)
     agent = agent_for_version(base_version_id) or agent_for_environment(environment)
     constraints = read_epoch_constraints(agent)
-    ran = {one.key: one for one in scenario_results(source_run)}
+    scan = source_run_scan(source_run, agent_version_id=base_version_id)
+    ran = {one.key: one for one in scan.scenarios}
     chosen = [*target_scenario_keys, *protected_scenario_keys]
     if unknown := [key for key in chosen if key not in ran]:
         raise HostedHarnessError(
@@ -217,6 +251,7 @@ def launch_fix_run(
             f"a scenario to fix cannot also be protected: {', '.join(both)}",
             status_code=400,
         )
+    _refuse_unverified_scenarios(chosen, scan.all_excused_keys)
     # A protected case is the behavior to keep, so it must have been judged and held.
     if unproven := [key for key in protected_scenario_keys if not ran[key].passed]:
         raise HostedHarnessError(
@@ -354,6 +389,9 @@ def launch_fix_run(
         measured_automatically=bool(usage) and measured_automatically(source_run),
         diagnosis_override=(diagnosis_override or "").strip() or None,
         rca_synthesis=(rca_synthesis or "").strip() or None,
+        excused_sub_goals=suite_excused_sub_goals(
+            source_run, base_agent_version_id=base_version_id, scan=scan
+        ),
     )
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
@@ -433,11 +471,52 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         )
     if blocked := launch_blocker(source_run, usage=False, defer_tree=True):
         raise blocked
+    original_request = FixRequest.model_validate(original.request)
+    retry_chosen = [
+        *original_request.target_scenario_keys,
+        *original_request.protected_scenario_keys,
+    ]
+    source_scan = source_run_scan(
+        source_run, agent_version_id=original.base_agent_version_id
+    )
+    all_excused = set(source_scan.all_excused_keys)
+    for var_key, parent_key in original_request.variation_parents.items():
+        if parent_key in all_excused:
+            all_excused.add(var_key)
+    _refuse_unverified_scenarios(retry_chosen, all_excused, for_retry=True)
+    current_excused = suite_excused_sub_goals(
+        source_run,
+        base_agent_version_id=original.base_agent_version_id,
+        scan=source_scan,
+    )
+    # A retry keeps the original frozen excused_sub_goals so reused check runs and new
+    # runs compare like for like. Refuse upfront if the live proof now excuses any check
+    # required by this epoch beyond the frozen set.
+    if original_request.excused_sub_goals is not None:
+        frozen = original_request.excused_sub_goals
+        has_new_excusal = any(
+            set(names) - set(frozen.get(key, ()))
+            for key, names in current_excused.items()
+        )
+    else:
+        required_targets = set(original_request.failing_sub_goals)
+        has_new_excusal = any(
+            set(
+                current_excused.get(
+                    original_request.variation_parents.get(key, key), ()
+                )
+            )
+            & required_targets
+            for key in original_request.target_scenario_keys
+        )
+    if has_new_excusal:
+        raise HostedHarnessError(
+            "fix_source_unverified_checks",
+            UNVERIFIED_SOURCE_MESSAGE,
+            status_code=422,
+        )
     require_agent_fix_usage(str(original.organization_id))
-    if (
-        FixRequest.model_validate(original.request).variations_pending
-        and original.suite_version_id is None
-    ):
+    if original_request.variations_pending and original.suite_version_id is None:
         # Imported here: the variations step imports this module.
         from simulate.services.agent_fix_variations import failing_targets
 
@@ -908,6 +987,10 @@ def create_fix_run(
         seen_models=resolved_seen,
     )
     snapshot = deepcopy(request)
+    if parsed.excused_sub_goals is None and retried_from is None:
+        snapshot["excused_sub_goals"] = suite_excused_sub_goals(
+            source_run, base_agent_version_id=base_version_id
+        )
     is_continuation = parsed.continued_from_budget_usd is not None
     is_retry = retried_from is not None and not is_continuation
     requested_budget_usd = Decimal(str(parsed.budget_usd))
