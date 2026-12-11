@@ -348,8 +348,7 @@ def remediation_error(name, config):
     if isinstance(value, str) and value.lower() in REMEDIATION_MODES:
         return None
     return (
-        f"Check '{name}': remediation must be one of: "
-        f"{', '.join(REMEDIATION_MODES)}."
+        f"Check '{name}': remediation must be one of: {', '.join(REMEDIATION_MODES)}."
     )
 
 
