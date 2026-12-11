@@ -37,7 +37,7 @@ from integrations.services.credentials import (
 
 log = logging.getLogger("integrations.reencrypt")
 
-COLUMNS = (
+COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (IntegrationConnection, ("encrypted_credentials",)),
     (AgentccProviderCredential, ("encrypted_credentials",)),
     (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
@@ -54,21 +54,21 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
         order.append(model)
         seen[model] = list(cols)
     if apps.ready:
-        for model in apps.get_models():
-            if model._meta.abstract or model._meta.proxy:
+        for installed_model in apps.get_models():
+            if installed_model._meta.abstract or installed_model._meta.proxy:
                 continue
             extra = [
                 field.name
-                for field in model._meta.local_fields
+                for field in installed_model._meta.local_fields
                 if isinstance(field, models.BinaryField)
                 and field.name.startswith("encrypted_")
-                and field.name not in seen.get(model, ())
+                and field.name not in seen.get(installed_model, ())
             ]
             if extra:
-                if model not in seen:
-                    order.append(model)
-                    seen[model] = []
-                seen[model].extend(extra)
+                if installed_model not in seen:
+                    order.append(installed_model)
+                    seen[installed_model] = []
+                seen[installed_model].extend(extra)
     return tuple((m, tuple(seen[m])) for m in order)
 
 

@@ -268,7 +268,10 @@ class CreateAdditionalOrganizationView(APIView):
         if not is_superuser and rate_limit_per_hour > 0:
             try:
                 current_attempts = int(cache.get(rate_key) or 0)
-            except Exception:
+            except (OSError, TypeError, ValueError):
+                logger.warning(
+                    "org_creation_rate_cache_read_failed", user_id=str(user.pk)
+                )
                 current_attempts = 0
             if current_attempts >= rate_limit_per_hour:
                 logger.warning(
@@ -307,8 +310,8 @@ class CreateAdditionalOrganizationView(APIView):
                 name=org_name,
                 display_name=display_name or org_name,
             )
-            organization._skip_signup_credit = True
-            organization._created_by_user_id = str(user.pk)
+            setattr(organization, "_skip_signup_credit", True)
+            setattr(organization, "_created_by_user_id", str(user.pk))
             organization.save(force_insert=True)
 
             # Safety net: set legacy FK only if user doesn't already belong to an org
@@ -357,8 +360,10 @@ class CreateAdditionalOrganizationView(APIView):
             try:
                 if not cache.add(rate_key, 1, timeout=rate_window_seconds):
                     cache.incr(rate_key)
-            except Exception:
-                pass
+            except (OSError, TypeError, ValueError):
+                logger.warning(
+                    "org_creation_rate_cache_write_failed", user_id=str(user.pk)
+                )
 
         logger.info(
             "Additional organization created",
