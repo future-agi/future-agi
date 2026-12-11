@@ -308,6 +308,46 @@ def test_a_project_change_on_create_for_an_agent_an_environment_made_is_refused(
         assert poller.project_id == first.id
 
 
+def _route_check_passes(monkeypatch):
+    # As when an environment takes the agent after the route's own check: only the
+    # write, under the agent's row lock, is left to refuse it.
+    monkeypatch.setattr(
+        agent_definition_views, "_refuse_environment_owned", lambda *args: None
+    )
+
+
+@pytest.mark.parametrize(
+    ("linked", "fields"),
+    [
+        (True, lambda first, second: {"production_project_id": str(second.id)}),
+        (True, lambda first, second: {"production_project_name": "renamed-project"}),
+        (False, lambda first, second: {"reserve_project": True}),
+        (False, lambda first, second: {"production_project_id": str(second.id)}),
+    ],
+    ids=["other-project", "new-name", "reserve-none-live", "link-none-live"],
+)
+def test_the_locked_write_refuses_an_agent_an_environment_took_after_the_check(
+    auth_client, agent, checked, monkeypatch, linked, fields
+):
+    first = _observe_project(agent, "first-project")
+    # Its poller is off, so nothing but the refusal stops the write.
+    poller = _linked_to(agent, first, enabled=False) if linked else None
+    second = _observe_project(agent, "second-project")
+    _route_check_passes(monkeypatch)
+    before = _stored(agent, checked)
+    projects = Project.no_workspace_objects.count()
+
+    response = auth_client.post(
+        CREATE, _create_with(**fields(first, second)), format="json"
+    )
+
+    _assert_refused(response)
+    assert _stored(agent, checked) == before
+    assert Project.no_workspace_objects.count() == projects
+    if poller is not None:
+        assert _poller(poller) == (first.id, False, False)
+
+
 @pytest.mark.parametrize("found_late", [False, True])
 @pytest.mark.parametrize(
     "fields",
@@ -432,6 +472,25 @@ def test_linking_another_agent_to_the_project_of_an_environment_agent_is_refused
     assert _poller(poller) == (first.id, False, False)
     other.refresh_from_db()
     assert other.production_project_id is None
+
+
+def test_unlinking_the_project_of_an_agent_an_environment_made_is_refused(
+    agent, checked, workspace
+):
+    # The edit route refuses before it gets here; the locked write refuses too.
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first, enabled=False)
+    before = _stored(agent, checked)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        link_production_project(
+            agent_definition=agent, project_id=None, workspace=workspace
+        )
+
+    error = refused.value
+    assert (error.code, error.status_code) == ("managed_by_environment", 409)
+    assert _stored(agent, checked) == before
+    assert _poller(poller) == (first.id, False, False)
 
 
 @pytest.mark.parametrize("owner", [None, "connected"])

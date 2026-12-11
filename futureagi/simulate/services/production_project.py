@@ -31,6 +31,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition
 from simulate.services.agent_setup import agent_summary
+from tfc.routers import force_primary
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project, ProjectSourceChoices
@@ -446,6 +447,23 @@ def _project_matches_scope(
     return bool(project.workspace is not None and project.workspace.is_default)
 
 
+def _refuse_environment_owned(locked: AgentDefinition) -> None:
+    """Refuse a production-project write for an agent an environment made."""
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    # Read on the primary under the agent's row lock, which making a version of it
+    # also takes, so an environment taking it after the caller's check is refused.
+    with force_primary():
+        owned = environment_owned(locked.pk)
+    if owned:
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
+
+
 def reserve_production_project(
     *,
     agent_definition: AgentDefinition,
@@ -467,6 +485,7 @@ def reserve_production_project(
             .select_related("observability_provider__project", "organization")
             .get(pk=agent_definition.pk)
         )
+        _refuse_environment_owned(locked)
         locked_is_source = _is_source_agent(locked)
         if _has_active_hosted_poller(locked, is_source=locked_is_source):
             raise ProductionProjectError(
@@ -565,6 +584,7 @@ def link_production_project(
                 .select_related("observability_provider__project")
                 .get(pk=agent_definition.pk)
             )
+            _refuse_environment_owned(locked)
             locked_is_source = _is_source_agent(locked)
             if _has_active_hosted_poller(locked, is_source=locked_is_source):
                 raise ProductionProjectError(
@@ -630,6 +650,7 @@ def link_production_project(
         )
         locked_by_id = {row.pk: row for row in locked_rows}
         locked = locked_by_id[agent_definition.pk]
+        _refuse_environment_owned(locked)
         if not _project_matches_scope(
             project, agent_definition=locked, workspace=workspace
         ):
@@ -653,9 +674,10 @@ def link_production_project(
         ]
         # An environment decides its agent's production project, so no other agent
         # takes that project from it, even with confirm_move.
-        managed = next(
-            (other for other in other_agents if environment_owned(other.pk)), None
-        )
+        with force_primary():
+            managed = next(
+                (other for other in other_agents if environment_owned(other.pk)), None
+            )
         if managed is not None:
             raise HostedHarnessError(
                 "managed_by_environment",
