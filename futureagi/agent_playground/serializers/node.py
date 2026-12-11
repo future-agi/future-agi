@@ -13,7 +13,9 @@ from agent_playground.serializers.port import (
     PortCreateSerializer,
     PortReadSerializer,
     PortWriteSerializer,
+    redact_port_data,
 )
+from agent_playground.utils.reference_locks import node_reference_unusable
 from tfc.utils.serializer_fields import StringOrObjectField
 
 
@@ -61,6 +63,19 @@ class NodeReadSerializer(serializers.ModelSerializer):
             "ports",
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if node_reference_unusable(instance):
+            # Describe a referenced graph only when this node's graph may use
+            # it. The node keeps its own id, name and port ids.
+            data["ref_graph_version_id"] = None
+            data["ref_graph_name"] = None
+            data["ref_graph_id"] = None
+            data["input_mappings"] = None
+            for port_data in data.get("ports") or []:
+                redact_port_data(port_data)
+        return data
 
     def get_prompt_template(self, obj):
         """Read from obj.prompt_template_node → PTV.prompt_config_snapshot."""
@@ -122,7 +137,8 @@ class NodeReadSerializer(serializers.ModelSerializer):
         Returns a list like [
             {"key": "context", "value": "DataLoader.output"},
             {"key": "question", "value": None}
-        ] for subgraph nodes, or None for atomic nodes.
+        ] for subgraph nodes, or None for atomic nodes. An input fed by a
+        subgraph node whose link may not be used has value None.
 
         Uses prefetched ``ports`` and ``incoming_edges`` when available
         (see ``prefetch_version_detail``) to avoid N+1 queries.
@@ -138,7 +154,11 @@ class NodeReadSerializer(serializers.ModelSerializer):
             # Use prefetched incoming_edges reverse relation
             edges = list(port.incoming_edges.all())
             edge = edges[0] if edges else None
-            if edge:
+            if edge and node_reference_unusable(edge.source_port.node):
+                # The source port mirrors a graph this node's graph may not
+                # use, so its name is not shown.
+                value = None
+            elif edge:
                 source_node_name = edge.source_port.node.name
                 source_port_name = edge.source_port.display_name
                 value = f"{source_node_name}.{source_port_name}"

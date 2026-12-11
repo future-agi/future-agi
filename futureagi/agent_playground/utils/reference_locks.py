@@ -17,6 +17,41 @@ def reference_versions(organization_id, workspace_id) -> QuerySet[GraphVersion]:
     )
 
 
+def reference_allowed(owner_graph: Graph | None, ref_graph: Graph | None) -> bool:
+    """Return whether a subgraph node in ``owner_graph`` may use ``ref_graph``.
+
+    This is the per-object form of ``reference_versions`` and must agree with
+    it. A template graph is always allowed. Any other graph needs the owner's
+    organization and the owner's workspace, where no workspace only matches
+    no workspace. An owner without an organization may use templates only,
+    and a deleted graph is never allowed.
+    """
+    if owner_graph is None or ref_graph is None or ref_graph.deleted:
+        return False
+    if ref_graph.is_template:
+        return True
+    if owner_graph.organization_id is None:
+        return False
+    return bool(
+        ref_graph.organization_id == owner_graph.organization_id
+        and ref_graph.workspace_id == owner_graph.workspace_id
+    )
+
+
+def node_reference_unusable(node) -> bool:
+    """Return whether ``node`` links to a graph version its graph may not use.
+
+    A node without a link returns False. Responses use this to decide whether
+    details taken from the linked graph may be shown.
+    """
+    if node is None or node.ref_graph_version_id is None:
+        return False
+    ref_version = node.ref_graph_version
+    if ref_version is None:
+        return True
+    return not reference_allowed(node.graph_version.graph, ref_version.graph)
+
+
 def lock_reference_graphs(owner, version_ids):
     """Lock the owner and all live target graphs in bulk-delete order, inside atomic()."""
     version_ids = set(version_ids)

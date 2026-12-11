@@ -246,6 +246,127 @@ class TestGraphExecutionRetrieve:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["nodes"][0]["sub_graph"] is None
 
+    @pytest.mark.parametrize(
+        "ref_fixture",
+        [
+            "other_org_active_graph_version",
+            "sibling_workspace_active_graph_version",
+        ],
+    )
+    def test_sub_graph_only_for_graphs_the_graph_may_use(
+        self,
+        request,
+        authenticated_client,
+        graph,
+        active_graph_version,
+        active_referenced_graph_version,
+        node_template,
+        store_reference,
+        ref_fixture,
+    ):
+        """A child run of a graph this graph may not use is not shown, and the
+        subgraph node linking to it keeps only its own fields."""
+        other_version = request.getfixturevalue(ref_fixture)
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+        )
+
+        inner_ports = {}
+        module_ports = {}
+        for name, ref_version, port_name in (
+            ("Own Subgraph", active_referenced_graph_version, "own_answer"),
+            ("Other Subgraph", other_version, "other_answer"),
+        ):
+            inner_node = Node.no_workspace_objects.create(
+                graph_version=ref_version,
+                node_template=node_template,
+                type=NodeType.ATOMIC,
+                name=f"{name} Inner",
+                config={},
+                position={"x": 0, "y": 0},
+            )
+            inner_ports[name] = Port.no_workspace_objects.create(
+                node=inner_node,
+                key="output1",
+                display_name="output1",
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+            )
+            subgraph_node = Node(
+                graph_version=active_graph_version,
+                type=NodeType.SUBGRAPH,
+                name=name,
+                config={},
+                position={"x": 0, "y": 0},
+            )
+            subgraph_node.save(skip_validation=True)
+            subgraph_node = store_reference(subgraph_node, ref_version)
+            module_ports[name] = Port.no_workspace_objects.create(
+                node=subgraph_node,
+                key="custom",
+                display_name=port_name,
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string", "title": port_name},
+                ref_port=inner_ports[name],
+            )
+            node_exec = NodeExecution.no_workspace_objects.create(
+                graph_execution=execution,
+                node=subgraph_node,
+                status=NodeExecutionStatus.SUCCESS,
+            )
+            child_exec = GraphExecution.no_workspace_objects.create(
+                graph_version=ref_version,
+                parent_node_execution=node_exec,
+                status=GraphExecutionStatus.SUCCESS,
+            )
+            NodeExecution.no_workspace_objects.create(
+                graph_execution=child_exec,
+                node=inner_node,
+                status=NodeExecutionStatus.SUCCESS,
+            )
+
+        url = reverse(
+            "graph-execution-detail",
+            kwargs={"graph_id": graph.id, "execution_id": execution.id},
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        nodes = {n["name"]: n for n in response.data["result"]["nodes"]}
+
+        own = nodes["Own Subgraph"]
+        assert own["sub_graph"] is not None
+        assert own["ref_graph_name"] == active_referenced_graph_version.graph.name
+        assert str(own["ref_graph_version_id"]) == str(
+            active_referenced_graph_version.id
+        )
+        assert [p["display_name"] for p in own["ports"]] == ["own_answer"]
+        assert own["ports"][0]["data_schema"]["title"] == "own_answer"
+        assert str(own["ports"][0]["ref_port_id"]) == str(
+            inner_ports["Own Subgraph"].id
+        )
+
+        other = nodes["Other Subgraph"]
+        assert other["sub_graph"] is None
+        assert other["ref_graph_name"] is None
+        assert other["ref_graph_id"] is None
+        assert other["ref_graph_version_id"] is None
+        assert other["input_mappings"] is None
+        other_port = module_ports["Other Subgraph"]
+        assert len(other["ports"]) == 1
+        assert str(other["ports"][0]["id"]) == str(other_port.id)
+        assert other["ports"][0]["display_name"] == ""
+        assert other["ports"][0]["data_schema"] == {}
+        assert other["ports"][0]["default_value"] is None
+        assert other["ports"][0]["metadata"] == {}
+        assert other["ports"][0]["ref_port_id"] is None
+        other_text = str(other)
+        assert str(other_version.id) not in other_text
+        assert str(inner_ports["Other Subgraph"].id) not in other_text
+        assert "other_answer" not in other_text
+        assert "Other Subgraph Inner" not in other_text
+
     def test_not_found_random_execution_id(self, authenticated_client, graph):
         """404 when execution_id doesn't exist."""
         url = reverse(

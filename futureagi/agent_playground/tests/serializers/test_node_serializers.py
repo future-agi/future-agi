@@ -5,11 +5,21 @@ from unittest.mock import PropertyMock
 
 import pytest
 
-from agent_playground.models.choices import NodeType, PortDirection
+from agent_playground.models.choices import (
+    GraphVersionStatus,
+    NodeType,
+    PortDirection,
+)
 from agent_playground.models.edge import Edge
+from agent_playground.models.graph import Graph
+from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
+from agent_playground.serializers.graph_version import (
+    GraphVersionDetailSerializer,
+    prefetch_version_detail,
+)
 from agent_playground.serializers.node import (
     CreateNodeSerializer,
     NodeReadSerializer,
@@ -549,6 +559,259 @@ class TestNodeReadSerializerInputMappings:
         """Subgraph node with no input ports returns None."""
         serializer = NodeReadSerializer(subgraph_node)
         assert serializer.data["input_mappings"] is None
+
+
+# Owner version fixture and referenced version fixture for each reference
+# the owner graph may not use.
+UNUSABLE_REFERENCES = {
+    "other-org": (
+        "graph_version",
+        "other_org_active_graph_version",
+    ),
+    "sibling-workspace": (
+        "graph_version",
+        "sibling_workspace_active_graph_version",
+    ),
+    "owner-without-workspace": (
+        "graph_version_no_ws",
+        "active_referenced_graph_version",
+    ),
+}
+
+
+def _scope_version(owner_version, user, name):
+    """An active version of a new graph in the owner graph's own scope."""
+    owner = owner_version.graph
+    scoped = Graph.no_workspace_objects.create(
+        organization=owner.organization,
+        workspace=owner.workspace,
+        name=name,
+        created_by=user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=scoped,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+def _linked_node(owner_version, ref_version, prefix, store_reference, template):
+    """A subgraph node on ``owner_version`` linked to ``ref_version``.
+
+    It has an input and an output port, each mirroring a port of a node inside
+    ``ref_version``. Returns the node and a map of its port ids to the
+    mirrored ports.
+    """
+    inner = Node.no_workspace_objects.create(
+        graph_version=ref_version,
+        node_template=template,
+        type=NodeType.ATOMIC,
+        name=f"{prefix} inner",
+        config={},
+    )
+    node = Node(
+        graph_version=owner_version,
+        type=NodeType.SUBGRAPH,
+        name=prefix,
+        config={},
+        position={},
+    )
+    node.save(skip_validation=True)
+    node = store_reference(node, ref_version)
+    mirrored = {}
+    for direction, label in (
+        (PortDirection.INPUT, "question"),
+        (PortDirection.OUTPUT, "answer"),
+    ):
+        inner_port = Port.no_workspace_objects.create(
+            node=inner,
+            key=f"{direction}1",
+            display_name=f"{direction}1",
+            direction=direction,
+            data_schema={"type": "string"},
+        )
+        port = Port.no_workspace_objects.create(
+            node=node,
+            key="custom",
+            display_name=f"{prefix}_{label}",
+            direction=direction,
+            data_schema={"type": "string", "title": f"{prefix}_{label}"},
+            default_value=f"{prefix} default",
+            metadata={"hint": f"{prefix} hint"},
+            ref_port=inner_port,
+        )
+        mirrored[str(port.id)] = inner_port
+    return node, mirrored
+
+
+@pytest.mark.unit
+class TestNodeReadSerializerReferenceScope:
+    """NodeReadSerializer describes only referenced graphs that the node's
+    own graph may use."""
+
+    @pytest.mark.parametrize("case", list(UNUSABLE_REFERENCES))
+    def test_only_usable_references_are_described(
+        self,
+        request,
+        user,
+        node_template,
+        active_template_graph_version,
+        store_reference,
+        case,
+    ):
+        """Same-scope and template links are shown in full. A link the graph
+        may not use keeps the node's own id, name and port ids only."""
+        owner_fixture, ref_fixture = UNUSABLE_REFERENCES[case]
+        owner_version = request.getfixturevalue(owner_fixture)
+        other_version = request.getfixturevalue(ref_fixture)
+        own_version = _scope_version(owner_version, user, "Own Linked Graph")
+        targets = {
+            "own": own_version,
+            "shared": active_template_graph_version,
+            "other": other_version,
+        }
+        linked = {
+            prefix: _linked_node(
+                owner_version, ref_version, prefix, store_reference, node_template
+            )
+            for prefix, ref_version in targets.items()
+        }
+
+        nodes = [node for node, _ in linked.values()]
+        serialized = NodeReadSerializer(nodes, many=True).data
+        data = {item["name"]: item for item in serialized}
+
+        for prefix in ("own", "shared"):
+            shown = data[prefix]
+            ref_version = targets[prefix]
+            assert shown["ref_graph_version_id"] == str(ref_version.id)
+            assert shown["ref_graph_id"] == str(ref_version.graph_id)
+            assert shown["ref_graph_name"] == ref_version.graph.name
+            assert shown["input_mappings"] == [
+                {"key": f"{prefix}_question", "value": None}
+            ]
+            mirrored = linked[prefix][1]
+            assert {p["id"] for p in shown["ports"]} == set(mirrored)
+            for port in shown["ports"]:
+                assert port["display_name"].startswith(f"{prefix}_")
+                assert port["default_value"] == f"{prefix} default"
+                assert port["ref_port_id"] == str(mirrored[port["id"]].id)
+
+        hidden = data["other"]
+        assert hidden["ref_graph_version_id"] is None
+        assert hidden["ref_graph_name"] is None
+        assert hidden["ref_graph_id"] is None
+        assert hidden["input_mappings"] is None
+        other_mirrored = linked["other"][1]
+        assert {p["id"] for p in hidden["ports"]} == set(other_mirrored)
+        directions = sorted(p["direction"] for p in hidden["ports"])
+        assert directions == [PortDirection.INPUT, PortDirection.OUTPUT]
+        for port in hidden["ports"]:
+            assert port["key"] == "custom"
+            assert port["required"] is True
+            assert port["display_name"] == ""
+            assert port["data_schema"] == {}
+            assert port["default_value"] is None
+            assert port["metadata"] == {}
+            assert port["ref_port_id"] is None
+        text = str(hidden)
+        for value in (
+            other_version.graph.name,
+            str(other_version.id),
+            str(other_version.graph_id),
+            "other_question",
+            "other_answer",
+            "other hint",
+            *(str(p.id) for p in other_mirrored.values()),
+        ):
+            assert value not in text
+
+    def test_input_fed_by_unusable_link_has_no_value(
+        self,
+        graph_version,
+        subgraph_node,
+        active_template_graph_version,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """An input fed by a subgraph node whose link may not be used shows
+        value None, also in the prefetched version detail, whose prefetch
+        loads the graphs that check reads. An input fed by a usable link names
+        its source port."""
+        from agent_playground.models.node_connection import NodeConnection
+
+        feeds = (
+            ("context", "HiddenSource", other_org_active_graph_version),
+            ("question", "SharedSource", active_template_graph_version),
+        )
+        for input_name, source_name, ref_version in feeds:
+            source = Node(
+                graph_version=graph_version,
+                type=NodeType.SUBGRAPH,
+                name=source_name,
+                config={},
+                position={},
+            )
+            source.save(skip_validation=True)
+            source = store_reference(source, ref_version)
+            source_port = Port.no_workspace_objects.create(
+                node=source,
+                key="custom",
+                display_name=f"{input_name}_out",
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+            )
+            target_port = Port.no_workspace_objects.create(
+                node=subgraph_node,
+                key="custom",
+                display_name=input_name,
+                direction=PortDirection.INPUT,
+                data_schema={"type": "string"},
+            )
+            NodeConnection.no_workspace_objects.create(
+                graph_version=graph_version,
+                source_node=source,
+                target_node=subgraph_node,
+            )
+            Edge.no_workspace_objects.create(
+                graph_version=graph_version,
+                source_port=source_port,
+                target_port=target_port,
+            )
+
+        version = prefetch_version_detail(graph_version)
+        # The prefetch already holds every graph the reference check reads.
+        graph_field = GraphVersion._meta.get_field("graph")
+        link_fields = [
+            Node._meta.get_field("graph_version"),
+            Node._meta.get_field("ref_graph_version"),
+        ]
+        assert graph_field.is_cached(version)
+        sources = [
+            edge.source_port.node
+            for node in version.nodes.all()
+            for port in node.ports.all()
+            for edge in port.incoming_edges.all()
+        ]
+        assert len(sources) == 2
+        for source in sources:
+            for field in link_fields:
+                assert field.is_cached(source)
+                assert graph_field.is_cached(field.get_cached_value(source))
+
+        node_data = NodeReadSerializer(subgraph_node).data
+        version_data = GraphVersionDetailSerializer(version).data
+        prefetched = next(
+            n for n in version_data["nodes"] if n["id"] == str(subgraph_node.id)
+        )
+
+        expected = {"context": None, "question": "SharedSource.question_out"}
+        for data in (node_data, prefetched):
+            mappings = {m["key"]: m["value"] for m in data["input_mappings"]}
+            assert mappings == expected
+        assert "context_out" not in str(node_data)
+        assert "context_out" not in str(version_data)
 
 
 class TestNodeWriteSerializer:

@@ -10,6 +10,8 @@ from agent_playground.models.choices import (
     NodeType,
     PortDirection,
 )
+from agent_playground.models.graph import Graph
+from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
 from agent_playground.utils.graph_validation import validate_version_for_activation
@@ -20,6 +22,35 @@ def _create_node_no_validation(**kwargs):
     node = Node(**kwargs)
     node.save(skip_validation=True)
     return node
+
+
+def _active_version(name, organization=None, workspace=None, user=None):
+    """An active version of a new graph; a template when no organization."""
+    new_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        name=name,
+        is_template=organization is None,
+        created_by=user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=new_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+def _link(version, ref_version, name, store_reference):
+    """A subgraph node on ``version`` whose stored link is ``ref_version``."""
+    node = _create_node_no_validation(
+        graph_version=version,
+        type=NodeType.SUBGRAPH,
+        name=name,
+        config={},
+        position={"x": 0, "y": 0},
+    )
+    return store_reference(node, ref_version)
 
 
 def _create_port_no_validation(**kwargs):
@@ -210,3 +241,149 @@ class TestValidateVersionForActivation:
             validate_version_for_activation(graph_version)
         messages = exc_info.value.messages
         assert any("empty config" in str(m) for m in messages)
+
+
+@pytest.mark.unit
+class TestActivationReferenceScope:
+    """Activation refuses a version holding a link its graph may not use."""
+
+    @pytest.mark.parametrize(
+        "owner_fixture,ref_fixture",
+        [
+            ("graph_version", "other_org_active_graph_version"),
+            ("graph_version", "sibling_workspace_active_graph_version"),
+            ("graph_version_no_ws", "active_referenced_graph_version"),
+        ],
+        ids=["other-org", "sibling-workspace", "owner-without-workspace"],
+    )
+    def test_unusable_reference_gets_only_the_fixed_error(
+        self,
+        request,
+        user,
+        active_template_graph_version,
+        store_reference,
+        owner_fixture,
+        ref_fixture,
+    ):
+        """A link the graph may not use gets one fixed error, and the node and
+        port checks of that node are skipped. Same-scope and template links
+        pass."""
+        owner_version = request.getfixturevalue(owner_fixture)
+        other_version = request.getfixturevalue(ref_fixture)
+        owner = owner_version.graph
+        own_version = _active_version(
+            "Own Linked Graph", owner.organization, owner.workspace, user
+        )
+        template = active_template_graph_version
+        _link(owner_version, own_version, "Own", store_reference)
+        _link(owner_version, template, "Shared", store_reference)
+        other = _link(owner_version, other_version, "Other", store_reference)
+        # This port fails its own check whenever that check runs.
+        _create_port_no_validation(
+            node=other,
+            key="custom",
+            display_name="other.answer",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(owner_version)
+
+        assert exc_info.value.messages == [
+            "Node 'Other': Referenced graph version not found"
+        ]
+
+    def test_two_versions_of_unusable_graph_report_only_not_found(
+        self,
+        db,
+        graph,
+        graph_version,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """Reference checks run before the checks that would name the other
+        graph, and the version stays a draft."""
+        from agent_playground.services import dataset_bridge
+
+        other_graph = other_org_active_graph_version.graph
+        second_version = GraphVersion.no_workspace_objects.create(
+            graph=other_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+            tags=[],
+        )
+        for name, ref_version in (
+            ("Other One", other_org_active_graph_version),
+            ("Other Two", second_version),
+        ):
+            _link(graph_version, ref_version, name, store_reference)
+
+        with pytest.raises(ValidationError) as exc_info:
+            dataset_bridge.activate_version_and_sync(graph, graph_version)
+
+        text = " ".join(str(m) for m in exc_info.value.messages)
+        assert other_graph.name not in text
+        assert "different version" not in text
+        assert text.count("Referenced graph version not found") == 2
+        graph_version.refresh_from_db()
+        assert graph_version.status == GraphVersionStatus.DRAFT
+
+    @pytest.mark.parametrize(
+        "case", ["template-holds-private", "no-workspace-holds-workspace"]
+    )
+    def test_unusable_nested_reference_gets_the_fixed_error(
+        self,
+        request,
+        user,
+        active_referenced_graph_version,
+        store_reference,
+        case,
+    ):
+        """A usable link is refused when a link nested in its version may not
+        be used by the graph holding that nested link. Nested links in scope,
+        a nested template and a loop of nested links pass."""
+        if case == "template-holds-private":
+            owner_version = request.getfixturevalue("graph_version")
+            middle = _active_version("Shared Middle")
+        else:
+            owner_version = request.getfixturevalue("graph_version_no_ws")
+            org = owner_version.graph.organization
+            middle = _active_version("No Workspace Middle", org, None, user)
+        owner = owner_version.graph
+        scope = (owner.organization, owner.workspace, user)
+        loop_a = _active_version("Loop A", *scope)
+        loop_b = _active_version("Loop B", *scope)
+        nested_template = _active_version("Nested Template")
+        private = active_referenced_graph_version
+        _link(middle, private, "Private", store_reference)
+        _link(loop_a, loop_b, "To B", store_reference)
+        _link(loop_b, loop_a, "To A", store_reference)
+        _link(loop_b, nested_template, "To Template", store_reference)
+        _link(owner_version, middle, "Linked", store_reference)
+        _link(owner_version, loop_a, "Looped", store_reference)
+
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(owner_version)
+
+        assert exc_info.value.messages == [
+            "Node 'Linked': Referenced graph version not found"
+        ]
+
+    def test_chain_deeper_than_the_cap_is_not_allowed(
+        self, graph, user, store_reference
+    ):
+        """Nested links are followed at most ``max_depth`` levels deep."""
+        from agent_playground.utils.graph_validation import (
+            nested_references_allowed,
+        )
+
+        scope = (graph.organization, graph.workspace, user)
+        first = _active_version("Chain One", *scope)
+        second = _active_version("Chain Two", *scope)
+        third = _active_version("Chain Three", *scope)
+        _link(first, second, "To Two", store_reference)
+        _link(second, third, "To Three", store_reference)
+
+        assert nested_references_allowed([first.id], max_depth=2) is True
+        assert nested_references_allowed([first.id], max_depth=1) is False
