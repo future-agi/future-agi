@@ -298,7 +298,13 @@ describe("RecentQuestions", () => {
     // response check all run, and only the adapter answers.
     serveOverHttp((config) => listed(config, [row()]));
     renderCard();
-    await screen.findByRole("list", { name: "Recent questions" });
+    // The first strict check in a file loads the generated contract lazily,
+    // which can take over a second on a busy runner.
+    await screen.findByRole(
+      "list",
+      { name: "Recent questions" },
+      { timeout: 5000 },
+    );
     expect(recentReads()).toHaveLength(1);
     expect(recentReads()[0][1]).toMatchObject({
       params: { per_project: 2 },
