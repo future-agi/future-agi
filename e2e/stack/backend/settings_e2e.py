@@ -9,6 +9,15 @@ from tfc.settings.settings import *  # noqa: F403
 
 ROOT_URLCONF = "tfc.urls_e2e"
 
+# Test-image-only speedup: avoid 870k-iteration PBKDF2 hashing on synthetic E2E
+# accounts (matches tfc/settings/test.py). Keep stock CONN_MAX_AGE=0 under ASGI:
+# Django's per-request ThreadSensitiveContext isolates Local(thread_critical=True)
+# per request, so CONN_MAX_AGE > 0 leaks one Postgres socket per HTTP request.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.MD5PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
+
 # This switch is intentionally unknown to production settings. The fake does not
 # qualify a real provider or add a production allowlist entry.
 if os.environ.get("E2E_SKILLS_FIXTURES") == "1":

@@ -311,6 +311,15 @@ def _inspect_landing(client, config, definitions):
     return set(tables)
 
 
+def _idle_timeout_seconds() -> str:
+    raw = os.environ.get("PEERDB_IDLE_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return "10"
+    if not raw.isdigit() or int(raw) < 1:
+        raise SetupError("PEERDB_IDLE_TIMEOUT_SECONDS must be a positive integer")
+    return str(int(raw))
+
+
 def _creates(config, missing_peers, missing_tables):
     """Build only closed CREATE payloads; validate even standalone helper calls."""
     if (
@@ -399,7 +408,7 @@ def _creates(config, missing_peers, missing_tables):
                         "initialSnapshotOnly": False,
                         "snapshotMaxParallelWorkers": 1,
                         "snapshotNumTablesInParallel": 1,
-                        "idleTimeoutSeconds": "10",
+                        "idleTimeoutSeconds": _idle_timeout_seconds(),
                         "softDeleteColName": "_peerdb_is_deleted",
                         "syncedAtColName": "_peerdb_synced_at",
                         "system": "Q",

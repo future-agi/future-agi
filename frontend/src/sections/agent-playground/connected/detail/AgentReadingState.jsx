@@ -23,6 +23,7 @@ import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/f
 import AgentKeysForm from "./AgentKeysForm";
 import {
   STEP_LABEL,
+  canRetryFailure,
   failureText,
   isReadingFailure,
   isStalled,
@@ -123,10 +124,13 @@ export default function AgentReadingState({ agent }) {
       log={readingLog}
       loading={logsQuery.isLoading}
       error={logsQuery.error}
+      onRetry={logsQuery.refetch}
+      retrying={Boolean(logsQuery.isFetching)}
       title={readingLog?.title || `Reading ${newest.label}`}
       subtitle={
         isReading ? "Live while reading the agent" : `Version ${newest.label}`
       }
+      backLabel="Back to the agent"
       focusLineId={
         newest.check === "failed"
           ? firstErrorOf(readingLog)?.line?.id
@@ -138,6 +142,11 @@ export default function AgentReadingState({ agent }) {
       loadingMore={Boolean(logsQuery.loadingMore)}
     />
   ) : null;
+
+  const retryLabel =
+    newest.check === "failed" && isReadingFailure(newest.checkFailure)
+      ? "Retry read"
+      : "Retry";
 
   const retryButton = (
     <Button
@@ -158,7 +167,7 @@ export default function AgentReadingState({ agent }) {
         )
       }
     >
-      Retry
+      {retryLabel}
     </Button>
   );
 
@@ -204,7 +213,7 @@ export default function AgentReadingState({ agent }) {
   }
 
   if (newest.check === "failed" && newest.checkFailure) {
-    const canRetry = canEdit && newest.checkFailure.retryable;
+    const canRetry = canEdit && canRetryFailure(newest.checkFailure);
     const failure = newest.checkFailure;
     const keyRows =
       canEdit && KEY_FAILURES.has(failure.code)

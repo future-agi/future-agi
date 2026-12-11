@@ -52,6 +52,9 @@ type APIError struct {
 	// refusal from the vendor's.
 	UpstreamStatus int
 
+	// Set only by UpstreamRejection, never from the wire.
+	upstreamRejection bool
+
 	// Set only by the gateway's provider admission constructors, never from the wire.
 	localAdmission bool
 

@@ -5,7 +5,15 @@ import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
 import JwtLoginView from "../jwt-login-view";
 import JwtRegisterView from "../jwt-register-view";
-import { CONTACT_US_URL, WORK_ACCOUNT_SOCIAL_NOTICE } from "../social-signup";
+import {
+  CONTACT_US_URL,
+  MARKETPLACE_LINK_NOTICE,
+  MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+  MARKETPLACE_RESUME_NOTICE,
+  MARKETPLACE_SIGN_IN_NOTICE,
+  MARKETPLACE_UNVERIFIED_NOTICE,
+  WORK_ACCOUNT_SOCIAL_NOTICE,
+} from "../social-signup";
 
 const CLOUD = { isOSS: false, isCloud: true, isSuccess: true };
 
@@ -15,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   enqueueSnackbar: vi.fn(),
   capture: vi.fn(),
   getRecaptchaToken: vi.fn(),
+  marketplaceRegister: vi.fn(),
   mode: {},
 }));
 
@@ -26,7 +35,9 @@ vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
   endpoints: {
     auth: {
-      service: (provider) => `/saml2_auth/login/?provider=${provider}`,
+      service: (provider, onboardingToken) =>
+        `/saml2_auth/login/?provider=${provider}` +
+        (onboardingToken ? `&onboarding_token=${onboardingToken}` : ""),
       login: "/accounts/login/",
       gcpSignUp: "/accounts/gcp-signup/",
       awsSignUp: "/accounts/aws-signup/",
@@ -46,7 +57,7 @@ vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
     login: vi.fn(),
     register: vi.fn(),
-    marketplaceRegister: vi.fn(),
+    marketplaceRegister: mocks.marketplaceRegister,
   }),
 }));
 vi.mock("src/auth/context/jwt/utils", () => ({
@@ -73,6 +84,15 @@ vi.mock("src/components/FormCheckboxField", () => ({
 vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 
 const reason = (text) => encodeURIComponent(btoa(text));
+
+const ONBOARDING_TOKEN = "synthetic-onboarding-marker";
+
+// Every key and value a storage area holds, as one string.
+const storedText = (storage) =>
+  Array.from({ length: storage.length }, (_, index) => {
+    const key = storage.key(index);
+    return `${key}=${storage.getItem(key)}`;
+  }).join("\n");
 
 const renderAt = (url, View) => {
   window.history.replaceState({}, "", url);
@@ -105,7 +125,9 @@ describe("social sign-in refusals on the login page", () => {
     expect(
       screen.getByText(/Sign-up needs a work email address/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Sign up with your work email" }),
     ).toHaveAttribute("href", paths.auth.jwt.register);
@@ -168,7 +190,7 @@ describe("social sign-in refusals on the login page", () => {
       data: { result: { url: "#synthetic-provider" } },
     });
     const { unmount } = renderAt(
-      "/auth/jwt/register?onboarding_gcp_token=synthetic",
+      `/auth/jwt/register?onboarding_gcp_token=${ONBOARDING_TOKEN}`,
       JwtRegisterView,
     );
 
@@ -178,19 +200,124 @@ describe("social sign-in refusals on the login page", () => {
     await waitFor(() =>
       expect(sessionStorage.getItem("oauthProvider")).toBeNull(),
     );
+    expect(mocks.get).toHaveBeenCalledWith(
+      `/saml2_auth/login/?provider=google&onboarding_token=${ONBOARDING_TOKEN}`,
+      { withCredentials: true },
+    );
+    // That a Marketplace sign-up started is kept; its token is not stored.
+    expect(storedText(sessionStorage)).toContain("gcp");
+    expect(storedText(sessionStorage)).not.toContain(ONBOARDING_TOKEN);
+    expect(storedText(localStorage)).not.toContain(ONBOARDING_TOKEN);
     unmount();
+    // A refusal the callback could not tie to the onboarding lands here.
     renderAt(
       "/auth/jwt/login?denied=true&reason_code=authorization_cancelled",
       JwtLoginView,
     );
 
     expect(
-      screen.getByText("Sign-in was cancelled. Please try again."),
-    ).toBeInTheDocument();
+      screen.getByText("Sign-in was cancelled. Please try again.").textContent,
+    ).toBe("Sign-in was cancelled. Please try again.");
+    expect(screen.getByText(MARKETPLACE_LINK_NOTICE)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Try again" }),
     ).not.toBeInTheDocument();
+    // Google and GitHub would start a sign-up outside the subscription.
+    expect(
+      screen.queryByRole("button", { name: /Continue with Google/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
+    ).not.toBeInTheDocument();
+    // Email sign-in reaches only an account that exists, so it stays.
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
     expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the buyer back to the Marketplace link once the onboarding has expired", () => {
+    // Even with a provider to retry, a retry would drop the onboarding.
+    sessionStorage.setItem("oauthProvider", "google");
+    renderAt(
+      `/auth/jwt/login?denied=true&reason=${reason("Synthetic planted text")}&reason_code=marketplace_signup_expired`,
+      JwtLoginView,
+    );
+
+    expect(
+      screen.getByText(
+        "This Google Cloud Marketplace sign-up link has expired or was already used.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(MARKETPLACE_LINK_NOTICE)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Continue with Google/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
+    ).not.toBeInTheDocument();
+    // Sign-up from here would start outside the subscription too.
+    expect(
+      screen.queryByRole("link", { name: /Create an account/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
+  });
+
+  it("keeps the Marketplace next step after a failed email sign-in", async () => {
+    const user = userEvent.setup();
+    mocks.getRecaptchaToken.mockResolvedValueOnce("synthetic-recaptcha");
+    mocks.post.mockRejectedValueOnce({
+      statusCode: 400,
+      result: { error: "Invalid credentials" },
+    });
+    renderAt(
+      "/auth/jwt/login?denied=true&reason_code=marketplace_signup_expired",
+      JwtLoginView,
+    );
+    await user.type(
+      screen.getByLabelText("Email address"),
+      "synthetic_login_4b8e@acme-synthetic.test",
+    );
+    await user.type(screen.getByLabelText("Password"), "synthetic-password");
+
+    await user.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(
+      await screen.findByText("Enter a valid Email and password combination"),
+    ).toBeInTheDocument();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(MARKETPLACE_LINK_NOTICE)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Continue with Google/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Create an account/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers Google and GitHub whenever no Marketplace refusal is shown", () => {
+    // A Marketplace sign-up started earlier in this tab hides nothing by
+    // itself.
+    sessionStorage.setItem("oauthMarketplaceSignup", "gcp");
+    renderAt("/auth/jwt/login", JwtLoginView);
+
+    expect(
+      screen.getByRole("button", { name: /Continue with Google/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Continue with GitHub/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Create an account/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(MARKETPLACE_LINK_NOTICE)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -206,7 +333,10 @@ describe("social sign-in refusals on the login page", () => {
     "offers a retry for the callback's text %s without a reason code",
     (text, shown) => {
       sessionStorage.setItem("oauthProvider", "google");
-      renderAt(`/auth/jwt/login?denied=true&reason=${reason(text)}`, JwtLoginView);
+      renderAt(
+        `/auth/jwt/login?denied=true&reason=${reason(text)}`,
+        JwtLoginView,
+      );
 
       expect(screen.getByText(shown)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
@@ -222,7 +352,9 @@ describe("social sign-in refusals on the login page", () => {
     expect(
       screen.getByText("Sign-in was cancelled. Please try again."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
   });
 
   it("points an existing account to sign-in and password reset", () => {
@@ -302,8 +434,12 @@ describe("social buttons while the redirect starts", () => {
     async (_page, url, View) => {
       const user = userEvent.setup();
       renderAt(url, View);
-      const google = screen.getByRole("button", { name: /Continue with Google/ });
-      const github = screen.getByRole("button", { name: /Continue with Github/ });
+      const google = screen.getByRole("button", {
+        name: /Continue with Google/,
+      });
+      const github = screen.getByRole("button", {
+        name: /Continue with GitHub/,
+      });
 
       await user.click(google);
 
@@ -347,7 +483,7 @@ describe("reCAPTCHA on the login form", () => {
     Object.assign(mocks.mode, CLOUD);
   });
 
-  it("keeps Continue busy while the token loads, then offers an inline retry", async () => {
+  it("keeps Log in busy while the token loads, then offers an inline retry", async () => {
     const user = userEvent.setup();
     let failToken;
     mocks.getRecaptchaToken.mockReturnValueOnce(
@@ -358,14 +494,11 @@ describe("reCAPTCHA on the login form", () => {
     mocks.post.mockReturnValue(new Promise(() => {}));
     renderAt("/auth/jwt/login", JwtLoginView);
     await user.type(
-      screen.getByPlaceholderText("Enter email ID"),
+      screen.getByLabelText("Email address"),
       "synthetic_login_2e9a@acme-synthetic.test",
     );
-    await user.type(
-      screen.getByPlaceholderText("Enter password"),
-      "synthetic-password",
-    );
-    const continueButton = screen.getByRole("button", { name: "Continue" });
+    await user.type(screen.getByLabelText("Password"), "synthetic-password");
+    const continueButton = screen.getByRole("button", { name: "Log in" });
 
     await user.click(continueButton);
 
@@ -389,6 +522,227 @@ describe("reCAPTCHA on the login form", () => {
     });
     expect(
       screen.queryByText(/Verification could not load/),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("social sign-up from the register page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    localStorage.clear();
+    Object.assign(mocks.mode, CLOUD);
+    // Unless a test resolves it, the redirect never completes.
+    mocks.get.mockReturnValue(new Promise(() => {}));
+  });
+
+  it("remembers the provider when there is no onboarding link", async () => {
+    const user = userEvent.setup();
+    // A Marketplace sign-up started earlier in this tab ends with this one.
+    sessionStorage.setItem("oauthMarketplaceSignup", "gcp");
+    mocks.get.mockResolvedValueOnce({
+      data: { result: { url: "#synthetic-provider" } },
+    });
+    const { unmount } = renderAt("/auth/jwt/register", JwtRegisterView);
+
+    await user.click(
+      screen.getByRole("button", { name: /Continue with GitHub/ }),
+    );
+
+    await waitFor(() =>
+      expect(sessionStorage.getItem("oauthProvider")).toBe("github"),
+    );
+    expect(sessionStorage.getItem("oauthMarketplaceSignup")).toBeNull();
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/saml2_auth/login/?provider=github",
+      { withCredentials: true },
+    );
+    unmount();
+    // A refused callback then offers the same provider again, with no
+    // Marketplace next step.
+    renderAt(
+      "/auth/jwt/login?denied=true&reason_code=authorization_cancelled",
+      JwtLoginView,
+    );
+    expect(screen.queryByText(MARKETPLACE_LINK_NOTICE)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Continue with Google/ }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.get).toHaveBeenLastCalledWith(
+      "/saml2_auth/login/?provider=github",
+      { withCredentials: true },
+    );
+  });
+
+  it.each([
+    [
+      "authorization_cancelled",
+      "Sign-in was cancelled. Please try again.",
+      MARKETPLACE_RESUME_NOTICE,
+    ],
+    [
+      "oauth_callback_failed",
+      "Unable to process OAuth callback",
+      MARKETPLACE_RESUME_NOTICE,
+    ],
+    [
+      "account_exists",
+      "An account with this email already exists",
+      MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+    ],
+    [
+      "account_inactive",
+      "Your account is inactive. Please contact your administrator.",
+      MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+    ],
+    [
+      "email_unverified",
+      "Your provider has not verified this account's email address, so we cannot sign you in with it.",
+      MARKETPLACE_UNVERIFIED_NOTICE,
+    ],
+  ])(
+    "shows a refused Marketplace sign-up (%s) where it can still finish",
+    async (code, message, notice) => {
+      const user = userEvent.setup();
+      mocks.get.mockResolvedValueOnce({
+        data: { result: { url: "#synthetic-provider" } },
+      });
+      renderAt(
+        `/auth/jwt/register?onboarding_gcp_token=${ONBOARDING_TOKEN}&denied=true&reason=${reason("Synthetic planted text")}&reason_code=${code}`,
+        JwtRegisterView,
+      );
+
+      expect(screen.getByText(message).textContent).toBe(message);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Synthetic planted text/),
+      ).not.toBeInTheDocument();
+      // The sign-in link leaves the refusal and the onboarding token behind,
+      // carries only the Marketplace marker, and says so beside it.
+      const signIn = screen.getByRole("link", { name: "Log in" });
+      expect(signIn).toHaveAttribute(
+        "href",
+        `${paths.auth.jwt.login}?marketplace=gcp`,
+      );
+      expect(signIn.getAttribute("href")).not.toContain(ONBOARDING_TOKEN);
+      expect(screen.getByText(MARKETPLACE_SIGN_IN_NOTICE)).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole("button", { name: /Continue with Google/ }),
+      );
+
+      // Google sign-in from here carries the onboarding token again.
+      await waitFor(() =>
+        expect(mocks.get).toHaveBeenCalledWith(
+          `/saml2_auth/login/?provider=google&onboarding_token=${ONBOARDING_TOKEN}`,
+          { withCredentials: true },
+        ),
+      );
+      expect(storedText(sessionStorage)).not.toContain(ONBOARDING_TOKEN);
+      expect(storedText(localStorage)).not.toContain(ONBOARDING_TOKEN);
+    },
+  );
+
+  it("sends the sign-in link to a login page that keeps the buyer on the Marketplace path", () => {
+    const { unmount } = renderAt(
+      `/auth/jwt/register?onboarding_gcp_token=${ONBOARDING_TOKEN}&denied=true&reason_code=account_exists`,
+      JwtRegisterView,
+    );
+    const href = screen
+      .getByRole("link", { name: "Log in" })
+      .getAttribute("href");
+    expect(href).not.toContain(ONBOARDING_TOKEN);
+    unmount();
+    // The login page that link opens.
+    renderAt(href, JwtLoginView);
+
+    expect(screen.getByText(MARKETPLACE_LINK_NOTICE)).toBeInTheDocument();
+    // Google, GitHub and sign-up would start an account outside the
+    // subscription.
+    expect(
+      screen.queryByRole("button", { name: /Continue with Google/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Create an account/ }),
+    ).not.toBeInTheDocument();
+    // Email sign-in reaches only an account that exists, so it stays.
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
+    expect(window.location.href).not.toContain(ONBOARDING_TOKEN);
+  });
+
+  it("keeps an AWS Marketplace onboarding token on the sign-in link", () => {
+    renderAt(
+      `/auth/jwt/register?onboarding_token=${ONBOARDING_TOKEN}`,
+      JwtRegisterView,
+    );
+    // The login page's sign-up link carries the AWS onboarding token back to
+    // the sign-up page, so the sign-in link keeps it and adds no marker.
+    expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute(
+      "href",
+      `${paths.auth.jwt.login}?onboarding_token=${ONBOARDING_TOKEN}`,
+    );
+    expect(
+      screen.queryByText(MARKETPLACE_SIGN_IN_NOTICE),
+    ).not.toBeInTheDocument();
+  });
+
+  it("finishes the Marketplace sign-up with the email form after a refusal", async () => {
+    const user = userEvent.setup();
+    mocks.getRecaptchaToken.mockResolvedValue("synthetic-recaptcha");
+    mocks.marketplaceRegister.mockReturnValue(new Promise(() => {}));
+    renderAt(
+      `/auth/jwt/register?onboarding_gcp_token=${ONBOARDING_TOKEN}&denied=true&reason_code=account_exists`,
+      JwtRegisterView,
+    );
+    // The refusal shows until a new attempt replaces it.
+    expect(
+      screen.getByText("An account with this email already exists"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(MARKETPLACE_OTHER_ACCOUNT_NOTICE),
+    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Full name"), "Synthetic Buyer");
+    await user.type(
+      screen.getByLabelText(/email/i),
+      "synthetic_buyer_7c1d@acme-synthetic.test",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    await waitFor(() =>
+      expect(mocks.marketplaceRegister).toHaveBeenCalledWith(
+        "/accounts/gcp-signup/",
+        {
+          onboarding_token: ONBOARDING_TOKEN,
+          email: "synthetic_buyer_7c1d@acme-synthetic.test",
+          full_name: "Synthetic Buyer",
+        },
+      ),
+    );
+    // The new attempt replaces the refusal.
+    expect(
+      screen.queryByText(MARKETPLACE_OTHER_ACCOUNT_NOTICE),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows no refusal without an onboarding link", () => {
+    renderAt(
+      "/auth/jwt/register?denied=true&reason_code=account_exists",
+      JwtRegisterView,
+    );
+
+    expect(
+      screen.queryByText("An account with this email already exists"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(MARKETPLACE_OTHER_ACCOUNT_NOTICE),
     ).not.toBeInTheDocument();
   });
 });

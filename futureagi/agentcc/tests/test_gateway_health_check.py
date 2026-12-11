@@ -159,7 +159,7 @@ def _post_health_check():
     ],
 )
 def test_failed_health_check_returns_a_sanitized_error(monkeypatch, failure, expected):
-    """TH-3947 A-1: users see a fixed message; the raw diagnostics stay in logs."""
+    """Users see a fixed message, and the log names only the error's class."""
     upstream_body = "Traceback (most recent call last): node agentcc-7 failed"
 
     def transport(request):
@@ -185,9 +185,10 @@ def test_failed_health_check_returns_a_sanitized_error(monkeypatch, failure, exp
         assert raw not in body
     events = [event for event, _ in logged]
     assert "gateway_health_check_failed" in events
-    diagnostic = dict(logged)["gateway_health_check_failed"]["error"]
+    fields = dict(logged)["gateway_health_check_failed"]
+    assert fields["error_class"] == "GatewayClientError"
     raw_marker = {"connect": "Errno", "timeout": "timed out", "http_503": "agentcc-7"}
-    assert raw_marker[failure] in diagnostic
+    assert raw_marker[failure] not in str(fields)
 
 
 @pytest.mark.unit

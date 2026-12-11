@@ -140,12 +140,12 @@ describe("ConnectAgentPage", () => {
   it("opens on Code: GitHub, cloud SDK/CLI boilerplate, 9 supported + 10 coming-soon frameworks, and folder drop", () => {
     renderPage();
 
-    expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Code 25" })).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 2" }),
+      screen.getByRole("tab", { name: "Other ways 3" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
@@ -184,9 +184,7 @@ describe("ConnectAgentPage", () => {
         "fagi sim env create --repo . --name my-environment --count 10 --yes --wait",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Nothing runs on your machine\./),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/nothing runs locally\./)).toBeInTheDocument();
     expect(screen.getByText(/--dry-run/)).toBeInTheDocument();
     expect(screen.getByText(/My environments/)).toBeInTheDocument();
     expect(screen.getByText(/billed to your workspace/)).toBeInTheDocument();
@@ -234,10 +232,13 @@ describe("ConnectAgentPage", () => {
     }
     expect(within(supportedGroup).queryByLabelText("Coming soon")).toBeNull();
 
+    // Coming soon starts closed; open it to see the list.
+    expect(screen.queryByRole("group", { name: "Coming soon" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Coming soon/ }));
     const soonGroup = screen.getByRole("group", { name: "Coming soon" });
     expect(
       within(soonGroup).getAllByLabelText("Coming soon", { selector: "span" }),
-    ).toHaveLength(10);
+    ).toHaveLength(14);
     for (const name of ["Pipecat", "Mastra", "DSPy"]) {
       expect(
         within(soonGroup).getByRole("button", { name: new RegExp(`^${name}`) }),
@@ -250,7 +251,7 @@ describe("ConnectAgentPage", () => {
     expect(screen.queryByText(/No agent yet/)).toBeNull();
   });
 
-  it("partitions frameworks into 9 live and 10 coming-soon in exact order with no em-dashes", () => {
+  it("partitions frameworks into 9 live and 14 coming-soon in exact order with no em-dashes", () => {
     const liveIds = LIVE_FRAMEWORKS.map((item) => item.id);
     const soonIds = COMING_SOON_FRAMEWORKS.map((item) => item.id);
 
@@ -266,6 +267,10 @@ describe("ConnectAgentPage", () => {
       "fw-deepagents",
     ]);
     expect(soonIds).toEqual([
+      "fw-playwright",
+      "fw-browser-use",
+      "fw-claude-computer-use",
+      "fw-openai-cua",
       "fw-pipecat",
       "fw-mastra",
       "fw-vercel-ai",
@@ -385,7 +390,7 @@ describe("ConnectAgentPage", () => {
     const offNote =
       "Code connections are unavailable because agent reading is turned off.";
     const gridNote = `${offNote} SDK and CLI builds above still work.`;
-    expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Code 25" })).toBeInTheDocument();
     expect(screen.getByText(gridNote)).toBeInTheDocument();
     expect(row("GitHub")).toBeDisabled();
     expect(within(row("GitHub")).getByText(offNote)).toBeInTheDocument();
@@ -456,13 +461,13 @@ describe("ConnectAgentPage", () => {
       "Code connections are unavailable because agent reading could not be verified.",
     ],
   ])(
-    "keeps Code 21 stable and disables code connections in grid and search while availability is %s",
+    "keeps Code 25 stable and disables code connections in grid and search while availability is %s",
     (_label, availabilityState, expectedNote) => {
       mockAvailability.mockReturnValue(availabilityState);
       const { container } = renderPage();
 
       const gridNote = `${expectedNote} SDK and CLI builds above still work.`;
-      expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Code 25" })).toBeInTheDocument();
       expect(screen.getByText(gridNote)).toBeInTheDocument();
       expect(row("GitHub")).toBeDisabled();
       expect(
@@ -592,6 +597,47 @@ describe("ConnectAgentPage", () => {
       ).toHaveLength(1),
     );
     expect(mockStartScan).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Upload a ZIP")).toBeNull();
+  });
+
+  it("titles the drawer Upload a ZIP when a ZIP is dropped on the page", async () => {
+    sessionStorage.clear();
+    mockUpload.mockResolvedValue({ source_id: "src-zip", file_count: 3 });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-zip" }),
+    );
+    const { container } = renderPage();
+
+    fireEvent.change(
+      container.querySelector('input[type="file"][accept*=".zip"]'),
+      {
+        target: {
+          files: [
+            new File(["PK"], "support-desk.zip", { type: "application/zip" }),
+          ],
+        },
+      },
+    );
+
+    expect(await screen.findByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
+    expect(screen.getByText(/^ZIP · 3 files · /)).toBeInTheDocument();
+  });
+
+  it("titles the drawer Upload a ZIP for a restored ZIP draft that has no kind", async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({
+        stage: "pick",
+        folder: { name: "data-analyst-agent.zip", sourceId: "src-zip" },
+        scanId: "scan-zip",
+      }),
+    );
+    renderPage("/dashboard/agents/connect?source=upload");
+
+    expect(await screen.findByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
   });
 
   it("connects Vapi and Retell AI as hosted platforms, nothing coming soon", () => {
@@ -769,6 +815,21 @@ describe("ConnectAgentPage", () => {
       },
       expect.any(Object),
     );
+
+    // Branch selector is directly visible side-by-side without clicking Change.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Branch" }));
+    fireEvent.click(screen.getByRole("option", { name: "feature" }));
+    expect(mockStartScan).toHaveBeenLastCalledWith(
+      {
+        kind: "github",
+        repository: "acme/support-agent",
+        ref: "feature",
+        visibility: "private",
+        installation_id: "4242",
+        repository_id: 7,
+      },
+      expect.any(Object),
+    );
   });
 
   it("takes a public repository link instead of the app", () => {
@@ -806,6 +867,7 @@ describe("ConnectAgentPage", () => {
     const supportedGroup = screen.getByRole("group", {
       name: "Supported now · connect via GitHub or folder upload",
     });
+    fireEvent.click(screen.getByRole("button", { name: /^Coming soon/ }));
     const soonGroup = screen.getByRole("group", { name: "Coming soon" });
     const collectCss = (rules) =>
       Array.from(rules || [])

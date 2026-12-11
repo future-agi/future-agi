@@ -124,10 +124,10 @@ func TestCartesiaSynthesisEnforcesTheKeysModelRestrictions(t *testing.T) {
 	}
 }
 
-// The speech relay reaches the vendor on the platform's credential. A key limited to its org's
-// providers is refused it unless the platform marked the key for its own speech (the hosted
-// harness's simulated caller): that key connects for transcription and synthesis alike. An
-// unmarked key, or one whose marker is not exactly "true", is still refused, and an internal
+// When an org has no BYOK speech provider configured, a key limited to its org's providers is
+// refused the platform's credential unless the platform marked the key for its own speech (the
+// hosted harness's simulated caller): that key connects for transcription and synthesis alike.
+// An unmarked key, or one whose marker is not exactly "true", is still refused, and an internal
 // key is unaffected.
 func TestSpeechRelayPlatformCredentialNeedsThePlatformMarker(t *testing.T) {
 	upgrader := websocket.Upgrader{}

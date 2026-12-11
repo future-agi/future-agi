@@ -1,7 +1,12 @@
 export const CALL_TRACES_COPY = {
   tab: "Traces",
+  // A read in flight with no answer to show yet.
+  loading: "Loading call traces",
   empty: "No trace for this call",
   error: "Couldn't load this call's traces.",
+  // Over rows already shown, when a later read of them fails.
+  refreshError: "Couldn't refresh this call's traces.",
+  retry: "Retry",
   noRoot: "Root span not stored yet",
 };
 

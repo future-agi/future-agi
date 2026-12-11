@@ -67,6 +67,9 @@ class Connected:
     definition: AgentDefinition
     version: AgentVersion
     created: bool
+    # The version whose entry row this connect claimed, held until the caller's
+    # transaction ends; None where it claimed none.
+    claimed: Any = None
 
 
 def _clean_source(source: Mapping[str, Any]) -> dict[str, Any]:
@@ -328,6 +331,15 @@ def _picked(
     )
 
 
+def _lock_definition(definition_id: Any) -> None:
+    """Lock an agent's row until the transaction ends."""
+    list(
+        AgentDefinition._base_manager.select_for_update()
+        .filter(id=definition_id)
+        .values_list("id", flat=True)
+    )
+
+
 def _claim_entry(row: HarnessAgentVersionRuntime, entry: str) -> bool:
     return bool(
         HarnessAgentVersionRuntime.no_workspace_objects.filter(id=row.id)
@@ -435,6 +447,7 @@ def _match_candidates(
     ref: str,
     default: str,
     claim: bool = False,
+    claimed: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     on_branch = [
         (row, row_entry)
@@ -445,8 +458,14 @@ def _match_candidates(
     if match is None and kind != "archive":
         if entry:
             match = next((row for row, row_entry in on_branch if not row_entry), None)
-            if match is not None and claim and not _claim_entry(match, entry):
-                match = None
+            if match is not None and claim:
+                # The agent's row before its version's, the order a bind takes them
+                # in; held until the caller's transaction ends.
+                _lock_definition(match.agent_definition_id)
+                if not _claim_entry(match, entry):
+                    match = None
+                elif claimed is not None:
+                    claimed.append(match.agent_version_id)
         elif len({row_entry for _, row_entry in on_branch}) == 1:
             match = on_branch[0][0]
     if match is None:
@@ -478,13 +497,15 @@ def existing_connected_agent(
     default_branch: Any = _UNSET,
     allow_network: bool = True,
     raise_on_uncached: bool = False,
+    claimed: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     """The agent already connected from this repository, folder and branch (or
     upload) and entry file in the workspace, with its first version. A blank branch
     is the repository's default one. From GitHub, a source naming no entry file is
     the one agent of its folder and branch, and an agent connected with no entry
     file stands for the first entry picked there; with ``claim`` that entry is
-    recorded on it, so another entry gets its own agent."""
+    recorded on it, so another entry gets its own agent, and the version whose row
+    was claimed is appended to ``claimed`` when one is given."""
     rows = _connected_rows(organization_id, workspace_id, source)
     subfolder, entry, ref = _picked(source, source)
     candidates = _subfolder_candidates(rows, subfolder)
@@ -507,6 +528,7 @@ def existing_connected_agent(
         ref=ref,
         default=default,
         claim=claim,
+        claimed=claimed,
     )
 
 
@@ -593,12 +615,18 @@ def connect_checked_source(
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
-    instead. Without ``queue_check`` the version's check is left to the caller."""
+    instead. Without ``queue_check`` the version's check is left to the caller. A
+    found agent's project selection runs after the lock block, in a transaction of
+    its own, never while the agent's row is held."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
+    found = None
+    claimed: list[Any] = []
     while True:
+        # A retried attempt's claim was rolled back with it.
+        claimed.clear()
         try:
             with transaction.atomic():
                 advisory_xact_lock(
@@ -612,18 +640,10 @@ def connect_checked_source(
                     default_branch=default_branch,
                     allow_network=not can_retry_outside_lock,
                     raise_on_uncached=can_retry_outside_lock,
+                    claimed=claimed,
                 )
                 if found is not None:
-                    definition, version = found
-                    if project_selection is not None and project_selection.has_any:
-                        apply_production_project_selection(
-                            agent_definition=definition,
-                            selection=project_selection,
-                            workspace=workspace,
-                            user_id=user_id,
-                            existing_agent=True,
-                        )
-                    return Connected(definition, version, created=False)
+                    break
                 definition = AgentDefinition.no_workspace_objects.create(
                     organization=organization,
                     workspace=workspace,
@@ -662,6 +682,23 @@ def connect_checked_source(
         except _DefaultBranchUncached:
             default_branch = _default_branch(organization.id, workspace_id, source)
             can_retry_outside_lock = False
+    if found is not None:
+        definition, version = found
+        if project_selection is not None and project_selection.has_any:
+            with transaction.atomic():
+                apply_production_project_selection(
+                    agent_definition=definition,
+                    selection=project_selection,
+                    workspace=workspace,
+                    user_id=user_id,
+                    existing_agent=True,
+                )
+        return Connected(
+            definition,
+            version,
+            created=False,
+            claimed=claimed[0] if claimed else None,
+        )
     logger.info(
         "agent_connect_created",
         agent_definition_id=str(definition.id),
@@ -673,6 +710,79 @@ def connect_checked_source(
     return Connected(definition, version, created=True)
 
 
+def _claimed_lookup(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> tuple[AgentDefinition, AgentVersion] | None:
+    """The agent already connected from this source, with the entry it names
+    recorded on an agent connected with none, in a transaction of its own under the
+    lock a build's claim of the source takes. GitHub is asked only outside it."""
+    default_branch = _warm_default_branch(organization_id, workspace_id, source)
+    can_retry_outside_lock = not connection.in_atomic_block
+    while True:
+        try:
+            with transaction.atomic():
+                advisory_xact_lock(
+                    connect_lock_name(organization_id, workspace_id, source)
+                )
+                return existing_connected_agent(
+                    organization_id,
+                    workspace_id,
+                    source,
+                    claim=True,
+                    default_branch=default_branch,
+                    allow_network=not can_retry_outside_lock,
+                    raise_on_uncached=can_retry_outside_lock,
+                )
+        except _DefaultBranchUncached:
+            default_branch = _default_branch(organization_id, workspace_id, source)
+            can_retry_outside_lock = False
+
+
+def claim_admitted_entry(
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping[str, Any],
+    definition_id: Any,
+    *,
+    default_branch: Any = _UNSET,
+) -> Any:
+    """Record the entry a build names on the connected agent its admission matched,
+    under the connect lock and the agent's row the caller holds; GitHub is never
+    asked. The version whose row was claimed, or None when the build names no entry
+    or the row records it already. Refused when the source no longer stands for
+    this agent, or when the claim did not land."""
+    from simulate.services.harness_agent_versions import _side_row
+
+    def removed() -> HostedHarnessError:
+        return HostedHarnessError(
+            "agent_not_found",
+            "The agent this build reuses was removed; build again",
+            status_code=409,
+        )
+
+    found = existing_connected_agent(
+        organization_id,
+        workspace_id,
+        source,
+        claim=False,
+        default_branch=default_branch,
+        allow_network=False,
+    )
+    if found is None or found[0].id != definition_id:
+        raise removed()
+    entry = str(source.get("entry") or "")
+    if not entry:
+        return None
+    row = _side_row(found[1].id)
+    if row is None:
+        raise removed()
+    if _picked(row.source or {}, row.agent_payload or {})[1]:
+        return None
+    if not _claim_entry(row, entry):
+        raise removed()
+    return row.agent_version_id
+
+
 def connect_agent(
     *,
     organization,
@@ -681,6 +791,7 @@ def connect_agent(
     source: Mapping[str, Any],
     name: str,
     env_values: Mapping[str, str] | None = None,
+    secret_files: list | None = None,
     project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
@@ -693,7 +804,7 @@ def connect_agent(
     user_id = str(getattr(user, "pk", "") or "") or None
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, workspace_id, cleaned)
-    found = existing_connected_agent(organization.id, workspace_id, cleaned, claim=True)
+    found = _claimed_lookup(organization.id, workspace_id, cleaned)
     if found is not None:
         definition, version = found
         if project_selection is not None and project_selection.has_any:
@@ -720,6 +831,7 @@ def connect_agent(
         source=cleaned,
         name=name,
         secret_values=env_values,
+        secret_files=secret_files,
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
         project_selection=project_selection,
     )

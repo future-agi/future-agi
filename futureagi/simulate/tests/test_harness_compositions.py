@@ -4,9 +4,11 @@ how the adaptation that makes one is settled."""
 import gzip
 import io
 import json
+import sqlite3
 import tarfile
 import time
 import uuid
+from contextlib import closing
 from types import SimpleNamespace
 
 import httpx
@@ -220,6 +222,39 @@ def _compose(organization, workspace, suite, version, connection, binding):
 
 @pytest.mark.django_db
 class TestCompose:
+    def test_jobs_remain_readable_without_an_oversized_world_preview(
+        self, auth_client, composition, archives, tmp_path, monkeypatch
+    ) -> None:
+        limit = 1024
+        monkeypatch.setattr(releases, "_WORLD_SAMPLE_MAX_BYTES", limit)
+        path = tmp_path / "world.sqlite"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE samples (label TEXT)")
+            db.execute("INSERT INTO samples VALUES (?)", ("x" * (limit + 1),))
+            db.commit()
+        held = composition.payload["metadata"]["release_composition"]
+        key = held["environment"][-1]["object_key"]
+        archives[key] = _targz({"world/world.sqlite": path.read_bytes()})
+        other, _ = create_hosted_job(
+            composition.organization,
+            _payload(),
+            workspace=composition.workspace,
+            idempotency_key="other-job",
+        )
+
+        assert not composition.stage_outputs
+        response = auth_client.get(JOBS)
+        assert response.status_code == 200, response.content
+        listed = {row["job"]["job_id"]: row for row in response.json()}
+        assert str(other.id) in listed
+        row = listed[str(composition.id)]
+        assert row["status"]["state"] == HostedHarnessJob.State.COMPLETED
+        assert [output["kind"] for output in row["stage_outputs"]] == ["contract"]
+
+        detail = auth_client.get(f"{JOBS}{composition.id}/")
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["stage_outputs"] == row["stage_outputs"]
+
     def test_hosted_agent_replay_keeps_original_suite(
         self, organization, workspace, archives
     ):

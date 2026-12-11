@@ -4,7 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import type { ThemeOptions } from "@mui/material/styles";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { palette } from "src/theme/palette";
 
@@ -74,7 +80,7 @@ function renderAt(url: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  render(
     <HelmetProvider>
       <QueryClientProvider client={client}>
         <ThemeProvider
@@ -88,6 +94,7 @@ function renderAt(url: string) {
       </QueryClientProvider>
     </HelmetProvider>,
   );
+  return client;
 }
 
 const search = () => screen.getByPlaceholderText("Search AI Provider");
@@ -207,5 +214,73 @@ describe("AI Providers empty and filter states", () => {
       color: theme.palette.text.primary,
       borderColor: theme.palette.text.secondary,
     });
+  });
+});
+
+describe("AI Providers rejected key banner", () => {
+  const TITLE = "OpenAI rejected the saved API key";
+  const REJECTED_AT = "2026-12-09T10:30:00Z";
+  // The saved OpenAI key was rejected. Its row also carries the masked key
+  // and an error class; neither may reach the page.
+  const MASKED_KEY = "sk-op****9xyz";
+  const ERROR_CLASS = "AuthenticationError";
+  const providersWith = (failedAt: string | null) =>
+    PROVIDERS.map((p) =>
+      p.provider === "openai"
+        ? {
+            ...p,
+            has_key: true,
+            masked_key: MASKED_KEY,
+            auth_failed_at: failedAt,
+            auth_error_class: ERROR_CLASS,
+          }
+        : { ...p, masked_key: null, auth_failed_at: null },
+    );
+  const serve = (providers: unknown[]) =>
+    mocks.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === "/api-keys/status/"
+          ? { data: { result: { providers } } }
+          : { data: { results: [] } },
+      ),
+    );
+  const rejections = () =>
+    screen
+      .queryAllByRole("alert")
+      .filter((node) =>
+        node.textContent?.includes("rejected the saved API key"),
+      );
+
+  it("warns on the page even when a provider link or a search shows another provider", async () => {
+    serve(providersWith(REJECTED_AT));
+    renderAt("/providers?provider=typesafe");
+    await waitFor(() => expect(listed()).toEqual(["TypeSafe"]));
+    expect(rejections()).toHaveLength(1);
+    expect(rejections()[0]).toHaveTextContent(TITLE);
+    fireEvent.change(search(), { target: { value: "anth" } });
+    await waitFor(() => expect(listed()).toEqual(["Anthropic"]));
+    expect(rejections()).toHaveLength(1);
+    expect(rejections()[0]).toHaveTextContent(TITLE);
+  });
+
+  it("shows no key text", async () => {
+    serve(providersWith(REJECTED_AT));
+    renderAt("/providers");
+    await waitFor(() => expect(rejections()).toHaveLength(1));
+    // The cards are stand-ins here, so any key text would be the banner's.
+    expect(document.body.innerHTML).not.toContain(MASKED_KEY);
+    expect(document.body.innerHTML).not.toContain(ERROR_CLASS);
+  });
+
+  it("goes away once the refetched provider status clears the rejection", async () => {
+    serve(providersWith(REJECTED_AT));
+    const client = renderAt("/providers");
+    await waitFor(() => expect(rejections()).toHaveLength(1));
+    // What a replaced key or a successful call leaves; saving a key
+    // invalidates this query.
+    serve(providersWith(null));
+    await act(() => client.invalidateQueries({ queryKey: ["api-key-status"] }));
+    await waitFor(() => expect(rejections()).toEqual([]));
+    expect(listed()).toHaveLength(PROVIDERS.length);
   });
 });

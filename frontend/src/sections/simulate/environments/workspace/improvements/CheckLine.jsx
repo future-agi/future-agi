@@ -3,8 +3,6 @@ import { Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
-
 import { checkIcon } from "./fixRunView";
 
 // One check of a verdict: its label, status and detail (see describeChecks). A check
@@ -28,7 +26,7 @@ export default function CheckLine({
           : check.status
       }
       direction="row"
-      spacing={variant === "s2" ? 0.75 : 1}
+      spacing={variant === "s3" ? 1 : 0.75}
       alignItems="center"
       sx={{ minWidth: 0, ...sx }}
     >
@@ -36,7 +34,7 @@ export default function CheckLine({
         icon={checkIcon(check)}
         width={14}
         sx={{
-          color: check.status === "failed" ? BUILD_TONES.red : "text.secondary",
+          color: check.status === "failed" ? "status.danger.fg" : "text.secondary",
           flexShrink: 0,
         }}
       />
@@ -44,7 +42,7 @@ export default function CheckLine({
         noWrap={noWrap}
         sx={{
           typography: variant,
-          fontWeight: 600,
+          fontWeight: 500,
           flexShrink: 0,
           ...(nameWidth && { width: nameWidth }),
         }}
@@ -56,7 +54,7 @@ export default function CheckLine({
           noWrap
           sx={{
             typography: variant,
-            fontWeight: 600,
+            fontWeight: 500,
             color: "text.secondary",
             flexShrink: 0,
           }}
@@ -81,7 +79,7 @@ export default function CheckLine({
 
 CheckLine.propTypes = {
   check: PropTypes.object.isRequired,
-  variant: PropTypes.oneOf(["s2", "s3"]),
+  variant: PropTypes.oneOf(["s1", "s2", "s3"]),
   nameWidth: PropTypes.number,
   noWrap: PropTypes.bool,
   sx: PropTypes.object,

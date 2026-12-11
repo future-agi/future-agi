@@ -75,4 +75,15 @@ describe("runStateFor", () => {
       }),
     ).toBe("finished");
   });
+
+  it("maps failed or cancelled timed-out runs to timed_out ahead of stop status", () => {
+    expect(runStateFor("failed", null, null, "timed_out")).toBe("timed_out");
+    expect(
+      runStateFor("cancelled", { status: "confirmed" }, null, "timed_out"),
+    ).toBe("timed_out");
+    expect(STATUS_META.timed_out).toEqual({
+      role: "danger",
+      label: "Timed out",
+    });
+  });
 });

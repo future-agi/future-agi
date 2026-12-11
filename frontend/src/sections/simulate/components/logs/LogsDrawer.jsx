@@ -11,6 +11,7 @@ export default function LogsDrawer({
   log,
   title,
   subtitle,
+  backLabel = "Back",
   focusLineId,
   loading = false,
   error = null,
@@ -18,6 +19,8 @@ export default function LogsDrawer({
   onDownload = null,
   onLoadMore = null,
   loadingMore = false,
+  onRetry = null,
+  retrying = false,
 }) {
   if (!open) return null;
 
@@ -26,15 +29,25 @@ export default function LogsDrawer({
       <Stack sx={{ height: "100%" }}>
         <Stack
           direction="row"
-          alignItems="flex-start"
+          alignItems="center"
           spacing={1.5}
+          data-testid="logs-drawer-header"
           sx={{
             px: 2.5,
             py: 1.75,
             borderBottom: "1px solid",
             borderColor: "divider",
+            flexShrink: 0,
           }}
         >
+          <IconButton
+            size="small"
+            onClick={onClose}
+            aria-label={backLabel}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          >
+            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+          </IconButton>
           <Box flex={1} minWidth={0}>
             <Typography sx={{ typography: "m3", fontWeight: 600 }}>
               {title || log?.title || "Logs"}
@@ -45,8 +58,13 @@ export default function LogsDrawer({
               </Typography>
             )}
           </Box>
-          <IconButton size="small" onClick={onClose} aria-label="Close logs">
-            <Iconify icon="mingcute:close-line" width={18} />
+          <IconButton
+            size="small"
+            onClick={onClose}
+            aria-label="Close logs"
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          >
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
@@ -59,6 +77,8 @@ export default function LogsDrawer({
             onDownload={onDownload}
             onLoadMore={onLoadMore}
             loadingMore={loadingMore}
+            onRetry={onRetry}
+            retrying={retrying}
           />
         </Box>
       </Stack>
@@ -72,6 +92,7 @@ LogsDrawer.propTypes = {
   log: PropTypes.object,
   title: PropTypes.string,
   subtitle: PropTypes.string,
+  backLabel: PropTypes.string,
   focusLineId: PropTypes.string,
   loading: PropTypes.bool,
   error: PropTypes.oneOfType([PropTypes.object, PropTypes.string]),
@@ -79,4 +100,6 @@ LogsDrawer.propTypes = {
   onDownload: PropTypes.func,
   onLoadMore: PropTypes.func,
   loadingMore: PropTypes.bool,
+  onRetry: PropTypes.func,
+  retrying: PropTypes.bool,
 };
