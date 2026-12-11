@@ -15,6 +15,7 @@ from django.db import DatabaseError
 from structlog.contextvars import bound_contextvars, get_contextvars, merge_contextvars
 from structlog.testing import capture_logs
 
+from simulate.utils import recording_visibility
 from tracer.selectors import trace_filter_reads
 from tracer.selectors.trace_filter_reads import BoundedFilterPage, FilterReadAttempt
 from tracer.services.clickhouse import list_request_deadline
@@ -103,6 +104,12 @@ def request_list(monkeypatch, page_read, analytics):
     monkeypatch.setattr(spans, "get_annotation_labels_for_project", lambda _: [])
     monkeypatch.setattr(
         spans.SpanListQueryBuilderV2, "supports_bounded_filter_scan", lambda _: True
+    )
+    # The Observe recording gate asks Postgres whether the organization has
+    # any call before a page with traces is enriched; these unit tests read as
+    # an organization with none.
+    monkeypatch.setattr(
+        recording_visibility, "organization_has_calls", lambda *_args, **_kw: False
     )
 
     def call(route, *, strict=False, deadline=None):
