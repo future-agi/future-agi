@@ -27424,6 +27424,15 @@ export interface FoundAgentEstimatesApi {
   readonly prompt_files?: number;
 }
 
+export type FoundAgentApiInstrumentation =
+  (typeof FoundAgentApiInstrumentation)[keyof typeof FoundAgentApiInstrumentation];
+
+export const FoundAgentApiInstrumentation = {
+  traceai: "traceai",
+  opentelemetry: "opentelemetry",
+  none: "none",
+} as const;
+
 export interface FoundAgentApi {
   /** @minLength 1 */
   readonly name?: string;
@@ -27437,6 +27446,7 @@ export interface FoundAgentApi {
   readonly required_env_names?: readonly string[];
   readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
+  readonly instrumentation?: FoundAgentApiInstrumentation;
   readonly connected_agent_id?: string;
 }
 

@@ -240,6 +240,7 @@ function ProjectEditor({
 export interface ConnectTracingProjectLineProps {
   agentName?: string;
   agentKind?: "code" | "livekit" | "endpoint";
+  instrumentation?: "traceai" | "opentelemetry" | "none" | null;
   value: TracingProjectSelection;
   onChange: (next: TracingProjectSelection) => void;
   prefillProjectId?: string | null;
@@ -257,6 +258,7 @@ export interface ConnectTracingProjectLineProps {
 export default function ConnectTracingProjectLine({
   agentName = "",
   agentKind = "code",
+  instrumentation = "none",
   value,
   onChange,
   prefillProjectId = null,
@@ -351,7 +353,12 @@ export default function ConnectTracingProjectLine({
         . It settles when its first trace arrives.
       </>
     );
-  } else if (agentKind === "livekit" || agentKind === "endpoint") {
+  } else if (
+    agentKind === "livekit" ||
+    agentKind === "endpoint" ||
+    instrumentation === "traceai" ||
+    instrumentation === "opentelemetry"
+  ) {
     summary = <>Traces go to {newTarget}, or pick an existing project.</>;
   } else {
     summary = (

@@ -1325,4 +1325,51 @@ describe("GitHubConnectFlow", () => {
       "acme/one · Change",
     );
   });
+
+  it("renders LangGraph.js and passes scan instrumentation to the tracing line while keeping manual fallback uninstrumented", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "recruiting-screener-langchain",
+          subfolder: "",
+          entry: "src/main.ts",
+          framework: { name: "langgraph", version: null, label: null },
+          confidence: "high",
+          estimates: { tools: 6, prompt_files: 0 },
+          envNames: ["AGENTCC_MODEL", "AGENTCC_API_KEY", "AGENTCC_BASE_URL"],
+          requiredEnvNames: ["AGENTCC_API_KEY"],
+          instrumentation: "traceai",
+        },
+      ],
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    const card = screen.getByTestId("found-agent-recruiting-screener-langchain");
+    expect(card).toHaveTextContent("LangGraph.js");
+    expect(card).toHaveTextContent(
+      "about 6 tools · 0 prompt files · high confidence",
+    );
+
+    pick("recruiting-screener-langchain");
+    next();
+
+    const tracing = screen.getByTestId("connect-tracing-project-line");
+    expect(tracing).toHaveTextContent("Traces go to a new project");
+    expect(tracing).not.toHaveTextContent("Its code doesn't send traces yet");
+
+    back();
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    next();
+    expect(
+      screen.getByTestId("connect-tracing-project-line"),
+    ).toHaveTextContent("Its code doesn't send traces yet");
+  });
 });

@@ -22,7 +22,12 @@ import { MONO } from "./connectStyles";
 const SEARCH_FROM = 6;
 
 const searchText = (agent) =>
-  [agent.name, frameworkLabel(agent.framework), agent.subfolder, agent.entry]
+  [
+    agent.name,
+    frameworkLabel(agent.framework, agent.entry),
+    agent.subfolder,
+    agent.entry,
+  ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
@@ -224,7 +229,7 @@ export function FoundAgents({
                       <Typography
                         sx={{ typography: "s3", color: "text.secondary" }}
                       >
-                        {frameworkLabel(agent.framework)}
+                        {frameworkLabel(agent.framework, agent.entry)}
                       </Typography>
                     </Stack>
                     <Typography

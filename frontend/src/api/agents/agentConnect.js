@@ -32,6 +32,7 @@ export const mapScan = (raw) => ({
       ? a.required_env_choices
       : [],
     estimates: a.estimates ?? null,
+    instrumentation: a.instrumentation ?? "none",
     connectedAgentId: a.connected_agent_id ?? null,
   })),
   truncated: !!raw.truncated,
