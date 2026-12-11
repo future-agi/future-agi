@@ -40,6 +40,7 @@ class RemoveUserTool(BaseTool):
         from ai_tools.tools.users._membership import org_member_user_ids
         from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
+        from tfc.utils.audit import log_audit
 
         org = context.organization
         actor = context.user
@@ -81,6 +82,9 @@ class RemoveUserTool(BaseTool):
         clear_user_redis_cache(target_user.id)
         with transaction.atomic():
             target_user.lock_row()
+            removed_membership = OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, organization=org
+            ).first()
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
             ).update(is_active=False)
@@ -99,6 +103,19 @@ class RemoveUserTool(BaseTool):
 
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)
+
+        # As the Members page records the same removal.
+        log_audit(
+            organization=org,
+            action="member.removed",
+            scope="organization",
+            target_id=target_user.id,
+            changes={
+                "role": removed_membership.role if removed_membership else None,
+                "level": removed_membership.level if removed_membership else None,
+            },
+            actor=actor,
+        )
 
         if target_user.is_active:
             action = (

@@ -874,10 +874,14 @@ def retrieve_trace_detail_ch(
     # span so the response shape matches the PG serializer.
     if trace_data is None:
         root_obs = (root_spans[0].get("observation_span") if root_spans else {}) or {}
+        # The trace's session is the root span's session; when the root has
+        # none, the first span (in read order) that carries one.
         session_id = None
-        if span_rows:
-            _sid = span_rows[0].get("trace_session_id")
-            session_id = str(_sid) if _sid else None
+        for _row in [r for r in span_rows if not r.get("parent_span_id")] + span_rows:
+            _sid = _row.get("trace_session_id")
+            if _sid and str(_sid) != "00000000-0000-0000-0000-000000000000":
+                session_id = str(_sid)
+                break
         trace_data = {
             "id": str(trace_id),
             "project": str(project_id),

@@ -1386,6 +1386,170 @@ func TestCompletionsStreamThatCannotStartKeepsItsStatus(t *testing.T) {
 	})
 }
 
+func TestNativeRelayRejectsProviderRedirect(t *testing.T) {
+	genaiModel := strings.TrimSuffix(genaiNativeRoute.path, ":streamGenerateContent")
+	routes := []streamRoute{
+		nonStreaming(nativeRoute), nativeRoute,
+		{"count_tokens", nativeRoute.path + "/count_tokens", `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`},
+		genaiNativeRoute,
+		{"generateContent", genaiModel + ":generateContent", genaiNativeRoute.body},
+		{"countTokens", genaiModel + ":countTokens", genaiNativeRoute.body},
+		{"embedContent", genaiModel + ":embedContent", `{"content":{"parts":[{"text":"hi"}]}}`},
+	}
+	for _, tc := range []struct {
+		name, location string
+		holdBody       bool
+	}{
+		{"without Location", "", false},
+		{"with same-origin Location", "/redirect-result", false},
+		{"with malformed Location", "/provider-location-detail/%zz", false},
+		{"with unfinished body", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testNativeProviderRejection(t, routes, http.StatusFound, tc.location, tc.holdBody)
+		})
+	}
+}
+
+// nativeSlotProbe makes a second call on the same provider during post-processing.
+type nativeSlotProbe struct {
+	status int
+	err    error
+}
+
+func (*nativeSlotProbe) Name() string  { return "native_slot_probe" }
+func (*nativeSlotProbe) Priority() int { return 100 }
+func (*nativeSlotProbe) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (p *nativeSlotProbe) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	switch provider := rc.ServedBy.(type) {
+	case providers.AnthropicNativeProvider:
+		_, p.status, p.err = provider.CountAnthropicTokens(ctx, []byte(`{}`), nil)
+	case providers.GenAINativeProvider:
+		_, p.status, p.err = provider.GenAICountTokens(ctx, rc.Model, []byte(`{}`), nil)
+	default:
+		p.err = fmt.Errorf("expected a native provider, got %T", provider)
+	}
+	return pipeline.ResultContinue()
+}
+
+func TestNativeStreamReleasesProviderSlotBeforeRejectionPostPlugins(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/messages") || strings.HasSuffix(r.URL.Path, ":streamGenerateContent") {
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(upstream.Close)
+
+	for _, tc := range []struct {
+		route           streamRoute
+		provider, model string
+	}{
+		{nativeRoute, "anthropic", "claude-sonnet-5-5"},
+		{genaiNativeRoute, "gemini", "gemini-3.7-flash"},
+	} {
+		t.Run(tc.route.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Providers[tc.provider] = config.ProviderConfig{
+				BaseURL: upstream.URL, APIKey: "test-key", APIFormat: tc.provider,
+				Models: []string{tc.model}, MaxConcurrent: 1,
+			}
+			probe := &nativeSlotProbe{}
+			srv, _ := adaptiveServer(t, cfg, probe)
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", tc.route, nil))
+			if w.Code != http.StatusBadGateway {
+				t.Errorf("stream status = %d, want 502: %s", w.Code, w.Body.String())
+			}
+			if probe.status != http.StatusOK || probe.err != nil {
+				t.Errorf("post-plugin token count = %d, %v; want 200 on the same provider", probe.status, probe.err)
+			}
+		})
+	}
+}
+
+func TestNativeStreamMapsRateLimitBeforeProviderBodyEnds(t *testing.T) {
+	routes := []streamRoute{nativeRoute, genaiNativeRoute}
+	testNativeProviderRejection(t, routes, http.StatusTooManyRequests, "", true)
+}
+
+func testNativeProviderRejection(t *testing.T, routes []streamRoute, status int, location string, holdBody bool) {
+	t.Helper()
+	const marker = "provider-response-detail"
+	releaseBody := make(chan struct{})
+	defer close(releaseBody) // after the clients receive their mapped errors
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if location != "" && r.URL.Path == location {
+			t.Error("redirect destination received a request")
+			io.WriteString(w, `{}`)
+			return
+		}
+		if r.Method != http.MethodPost {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		if location != "" {
+			w.Header().Set("Location", location)
+		}
+		w.WriteHeader(status)
+		io.WriteString(w, marker)
+		if holdBody {
+			w.(http.Flusher).Flush()
+			<-releaseBody
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	gateway := streamingGateway(t, upstream.URL)
+	client := &http.Client{Timeout: 5 * time.Second}
+	wantCode := fmt.Sprintf("provider_%d", status)
+	wantMessage := models.UpstreamRejectionMessage(status)
+	for _, route := range routes {
+		t.Run(route.name, func(t *testing.T) {
+			resp, err := client.Do(streamRequest(t, gateway, route, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := string(data)
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("status = %d, want 502: %s", resp.StatusCode, body)
+			}
+			if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+			if strings.Contains(body, marker) {
+				t.Errorf("response contains the provider body: %s", body)
+			}
+			if resp.Header.Get("Location") != "" || (location != "" && strings.Contains(body, location)) {
+				t.Error("mapped response contains the provider Location")
+			}
+			if strings.HasPrefix(route.path, nativeRoute.path) {
+				e := decodeAnthropicError(t, body).Error
+				if e.Type != "api_error" || e.Code == nil || *e.Code != wantCode || e.Message != wantMessage {
+					t.Errorf("want an Anthropic %s error, got %s", wantCode, body)
+				}
+			} else {
+				var payload genaiErrorBody
+				if err := json.Unmarshal(data, &payload); err != nil {
+					t.Fatal(err)
+				}
+				if e := payload.Error; e.Code != http.StatusBadGateway || e.Status != "INTERNAL" || e.Message != wantMessage {
+					t.Errorf("want a GenAI INTERNAL error, got %s", body)
+				}
+			}
+		})
+	}
+}
+
 // A GenAI stream holds its latest chunk back to carry the cost. A stream that
 // fails must still send that chunk, ahead of the error.
 func TestGenAIHeldChunkIsSentBeforeAnError(t *testing.T) {
@@ -1411,14 +1575,30 @@ func TestGenAIHeldChunkIsSentBeforeAnError(t *testing.T) {
 // slowPostPlugin stands in for a post-stage plugin that makes a network call.
 type slowPostPlugin struct{}
 
+const slowPostDuration = 400 * time.Millisecond
+
 func (slowPostPlugin) Name() string  { return "slow_post" }
 func (slowPostPlugin) Priority() int { return 100 }
 func (slowPostPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
 }
+
 func (slowPostPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(slowPostDuration)
 	return pipeline.ResultContinue()
+}
+
+func TestNativeRejectionLatencyIncludesPostPlugins(t *testing.T) {
+	upstream, _ := streamingUpstream(t, upstreamRejects)
+	gateway := streamingGateway(t, upstream.URL, slowPostPlugin{})
+	resp, body := postStream(t, gateway, nonStreaming(nativeRoute), nil)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429: %s", resp.StatusCode, body)
+	}
+	value := resp.Header.Get("x-agentcc-latency-ms")
+	if latency, err := time.ParseDuration(value + "ms"); err != nil || latency < slowPostDuration {
+		t.Errorf("latency = %q ms, want at least %v", value, slowPostDuration)
+	}
 }
 
 // The terminal event waits for the post-plugins only when it carries their

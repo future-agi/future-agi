@@ -1129,12 +1129,27 @@ def _coerce_strict_bool(v: Any) -> int:
     )
 
 
+def _finite_float(value: Any) -> float:
+    """Return ``value`` as a finite float, or raise ``ValueError``.
+
+    Oversized integers and non-finite text (``inf``, ``nan``) are refused
+    rather than bound as a query parameter.
+    """
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError("number is out of range") from exc
+    if not math.isfinite(result):
+        raise ValueError("number must be finite")
+    return result
+
+
 _SPAN_ATTR_TYPE_META: dict[str, tuple[str, Callable[[Any], Any]]] = {
     FilterType.TEXT.value: (
         "span_attr_str",
         lambda v: v if isinstance(v, str) else str(v),
     ),
-    FilterType.NUMBER.value: ("span_attr_num", lambda v: float(v)),
+    FilterType.NUMBER.value: ("span_attr_num", lambda v: _finite_float(v)),
     FilterType.BOOLEAN.value: ("span_attr_bool", _coerce_strict_bool),
 }
 
@@ -4629,8 +4644,8 @@ class ClickHouseFilterBuilder:
             and len(filter_value) == 2
         ):
             try:
-                lo = float(filter_value[0]) / 100.0
-                hi = float(filter_value[1]) / 100.0
+                lo = _finite_float(filter_value[0]) / 100.0
+                hi = _finite_float(filter_value[1]) / 100.0
             except (ValueError, TypeError):
                 return "0 = 1"
             p_lo = self._next_param("eval_lo")
@@ -4644,7 +4659,7 @@ class ClickHouseFilterBuilder:
 
         if filter_op in ("in", "not_in"):
             try:
-                raw_values = tuple(float(value) / 100.0 for value in values)
+                raw_values = tuple(_finite_float(value) / 100.0 for value in values)
             except (ValueError, TypeError):
                 return "0 = 1"
             if not raw_values:
@@ -4659,14 +4674,16 @@ class ClickHouseFilterBuilder:
             return "0 = 1"
         param = self._next_param("eval")
         try:
-            raw_val = (
-                float(single_value)
-                if not isinstance(single_value, (int, float))
-                else single_value
-            )
-            self._params[param] = raw_val / 100.0
+            number = float(single_value)
+        except OverflowError:
+            return "0 = 1"
         except (ValueError, TypeError):
             self._params[param] = filter_value
+        else:
+            if not math.isfinite(number):
+                # Oversized or non-finite numbers match nothing.
+                return "0 = 1"
+            self._params[param] = number / 100.0
         return eval_value_subquery(f"output_float {op} %({param})s")
 
     def _build_annotation_condition(

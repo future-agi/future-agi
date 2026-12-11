@@ -284,9 +284,21 @@ class WorkspaceManagementView(APIView):
             failed_users = []
             other_org_users = []
             for email in emails:
+                # Addresses are stored lower-case, as the other invite paths do.
+                email = email.strip().lower()
                 try:
-                    # Find user by email in the organization
-                    member = User.objects.get(email=email)
+                    # Find user by email in the organization. Two accounts
+                    # that differ only by case are never resolved by picking
+                    # one: the address is reported as not added.
+                    matches = list(User.objects.filter(email__iexact=email)[:2])
+                    if len(matches) > 1:
+                        failed_users.append(
+                            {"email": email, "error": INVITE_FAILED_MESSAGE}
+                        )
+                        continue
+                    member = matches[0] if matches else None
+                    if member is None:
+                        raise User.DoesNotExist
                     if not OrganizationMembership.no_workspace_objects.filter(
                         user=member, organization=organization, is_active=True
                     ).exists():
@@ -312,7 +324,7 @@ class WorkspaceManagementView(APIView):
                 except User.DoesNotExist:
                     # Check if user exists in another organization
                     user_in_other_org = (
-                        User.objects.filter(email=email)
+                        User.objects.filter(email__iexact=email)
                         .exclude(
                             id__in=OrganizationMembership.no_workspace_objects.filter(
                                 organization=organization, is_active=True
