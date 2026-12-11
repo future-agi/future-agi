@@ -2,6 +2,8 @@ package meter
 
 import (
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Record outcomes (mcp-tool-call-v1, MC.2).
@@ -138,6 +140,17 @@ func denialClass(code string) string {
 // MaxErrorMessage is the most characters a record's error_message keeps, as
 // for an attempt's (plan section 6.1).
 const MaxErrorMessage = 512
+
+// ErrorMessageForMode returns msg as a record keeps it under the effective
+// content logging mode. Outside full mode (metadata-only or none), upstream
+// free-text error messages are dropped so quoted customer arguments cannot
+// leak into stored records; callers keep only stable error_code/class/origin.
+func ErrorMessageForMode(mode models.ContentMode, msg string, scrub func(string) string) string {
+	if mode != models.ContentModeFull {
+		return ""
+	}
+	return ErrorMessage(msg, scrub)
+}
 
 // ErrorMessage is msg as a record keeps it: trimmed, scrubbed by scrub
 // (credentials, then the org's redactor), then cut to MaxErrorMessage

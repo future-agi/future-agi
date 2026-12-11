@@ -64,6 +64,13 @@ func StripGatewayMeta(result json.RawMessage) json.RawMessage {
 // in gateway's io.futureagi/* entries. A _meta left empty by the drop is
 // removed; one that is not an object is left as it is.
 func editMeta(obj map[string]json.RawMessage, gateway map[string]json.RawMessage) {
+	// Drop any case-variant of _meta (e.g. _META, _Meta) so case-insensitive
+	// JSON clients cannot read forged gateway metadata past StripGatewayMeta.
+	for k := range obj {
+		if k != "_meta" && strings.EqualFold(k, "_meta") {
+			delete(obj, k)
+		}
+	}
 	meta := map[string]json.RawMessage{}
 	if raw, ok := obj["_meta"]; ok {
 		if json.Unmarshal(raw, &meta) != nil || meta == nil {

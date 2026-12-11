@@ -67,13 +67,30 @@ func ResolveContentMode(s ContentModeSources) models.Privacy {
 	return won
 }
 
-// RequestContentMode is the content mode a request asked for in its
-// x-agentcc-log-content header, or "" when it sent none.
+// RequestContentMode is the most restrictive content mode requested across
+// every x-agentcc-log-content header field value, or "" when none was sent.
+// Repeated headers never weaken privacy regardless of order, and any unknown
+// or proxy-coalesced value fails closed to none.
 func RequestContentMode(h http.Header) string {
 	if h == nil {
 		return ""
 	}
-	return h.Get(LogContentHeader)
+	var best models.ContentMode
+	hasAny := false
+	for _, raw := range h.Values(LogContentHeader) {
+		mode, ok := parseContentMode(raw)
+		if !ok {
+			continue
+		}
+		if !hasAny || contentModeRank[mode] > contentModeRank[best] {
+			best = mode
+			hasAny = true
+		}
+	}
+	if !hasAny {
+		return ""
+	}
+	return string(best)
 }
 
 // parseContentMode reads a raw content mode: ok is false only when it is

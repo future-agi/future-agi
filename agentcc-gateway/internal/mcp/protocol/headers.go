@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -103,6 +104,20 @@ type mirroredBody struct {
 // header that no marked parameter names is not the gateway's to judge: it
 // stays on the request, and the upstream client carries it on by value, as
 // the spec requires of intermediaries.
+// CheckEnvelope validates the spelling and uniqueness of reserved JSON-RPC
+// envelope members (jsonrpc, id, method, params) on the raw body before typed
+// decoding, preventing alias or case-variant smuggling (e.g. "Method" + "method").
+func CheckEnvelope(raw []byte) *Error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	ms, err := objectMembers(raw)
+	if err != nil {
+		return HeaderMismatch("envelope must be an object")
+	}
+	return oneSpelling(ms, "envelope", "jsonrpc", "id", "method", "params")
+}
+
 func CheckHeaders(h http.Header, method string, params json.RawMessage, meta Meta, schemas SchemaLookup) *Error {
 	if err := mirrors(h, HeaderProtocolVersion, meta.ProtocolVersion); err != nil {
 		return err
