@@ -94,6 +94,8 @@ from tracer.serializers.trace_session import (
 )
 from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
 from tracer.services.clickhouse.filter_value_reads import (
+    gate_end_user_filter_values,
+    gate_session_filter_options,
     read_session_message_filter_values,
 )
 from tracer.services.clickhouse.graph_action_deadline import (
@@ -1777,9 +1779,27 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         or value
                     )
                     values.append({"value": value, "label": str(label)})
+                values, complete = gate_session_filter_options(
+                    values,
+                    project_ids=[project_id],
+                    organization=request_organization(request),
+                    deadline=read_deadline,
+                )
+                if not complete:
+                    session_logger.warning(
+                        "session_filter_values_recording_gate_unavailable",
+                        column=column,
+                    )
+                    return self._gm.custom_error_response(
+                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "Session filter values are temporarily unavailable. "
+                        "Please retry.",
+                        code="service_unavailable",
+                    )
                 return self._gm.success_response({"values": values, "next": has_more})
 
             if ch_column in ("first_message", "last_message"):
+                session_org = request_organization(request)
                 try:
                     value_read = read_session_message_filter_values(
                         analytics,
@@ -1790,6 +1810,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         search=search,
                         page=page,
                         page_size=page_size,
+                        deadline=read_deadline,
+                        **(
+                            {"organization": session_org}
+                            if session_org is not None
+                            else {}
+                        ),
                     )
                 except Exception as exc:
                     if not is_clickhouse_api_read_unavailable_error(exc):
@@ -1864,6 +1890,27 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 for row in page_rows
                 if (row.get("val") if isinstance(row, dict) else row[0])
             ]
+            if ch_column == "user_id":
+                gated_values, complete = gate_end_user_filter_values(
+                    analytics,
+                    values,
+                    project_ids=[project_id],
+                    source_column="user_id",
+                    organization=request_organization(request),
+                    deadline=read_deadline,
+                )
+                if not complete:
+                    session_logger.warning(
+                        "session_user_filter_values_recording_gate_unavailable",
+                        column=column,
+                    )
+                    return self._gm.custom_error_response(
+                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "Session filter values are temporarily unavailable. "
+                        "Please retry.",
+                        code="service_unavailable",
+                    )
+                values = list(gated_values)
             return self._gm.success_response({"values": values, "next": has_more})
 
         except Exception as exc:

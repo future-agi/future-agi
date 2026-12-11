@@ -87,6 +87,8 @@ from tracer.services.clickhouse.dashboard_read_density import (
 )
 from tracer.services.clickhouse.filter_value_reads import (
     SYSTEM_FILTER_VALUE_METRICS,
+    gate_end_user_filter_values,
+    gate_session_filter_options,
     read_end_user_filter_value_cursor_page,
     read_session_filter_value_cursor_page,
     read_span_system_filter_value_cursor_page,
@@ -155,6 +157,7 @@ from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.value_recording_gate import value_holds_a_url
 from tracer.services.configured_value_options import configured_value_options
 from tracer.services.dashboard_metrics_catalog import (
     METRICS_CATALOG_TIMEOUT_MS,
@@ -206,6 +209,10 @@ logger = structlog.get_logger(__name__)
 
 class _PropertyCatalogValueRequestError(ValueError):
     """A catalog value request failed authorization/input binding."""
+
+
+class _FilterValueRecordingGateUnavailable(Exception):
+    """URL-bearing filter values could not be verified against trace recordings."""
 
 
 def _read_property_catalog_value_page(request, query_params, *, deadline):
@@ -3935,6 +3942,12 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "user_id_type": "user_id_type",
                     "user_id_hash": "user_id_hash",
                 }
+                filter_value_org = recording_organization(request)
+                filter_value_org_kwargs = (
+                    {"organization": filter_value_org}
+                    if filter_value_org is not None
+                    else {}
+                )
 
                 def system_value_options(raw_values):
                     if metric_name == "session":
@@ -3959,6 +3972,14 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             if display_name and external_id:
                                 option["description"] = str(external_id)
                             options.append(option)
+                        options, complete = gate_session_filter_options(
+                            options,
+                            project_ids=project_ids,
+                            organization=filter_value_org,
+                            deadline=filter_value_deadline,
+                        )
+                        if not complete:
+                            raise _FilterValueRecordingGateUnavailable()
                         return options
                     if metric_name == "project":
                         name_map = dict(
@@ -4108,7 +4129,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                                     search=search,
                                     value_after=value_after,
                                     deadline=filter_value_deadline,
+                                    **filter_value_org_kwargs,
                                 )
+                            if not getattr(page_read, "complete", True):
+                                raise _FilterValueRecordingGateUnavailable()
                             values = tuple(
                                 value
                                 for value in page_read.values
@@ -4200,7 +4224,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             seen_value_contains=seen_state.contains,
                             seen_value_count=seen_state.seen_count,
                             deadline=filter_value_deadline,
+                            **filter_value_org_kwargs,
                         )
+                        if not getattr(page_read, "complete", True):
+                            raise _FilterValueRecordingGateUnavailable()
                         appended_digests = (
                             page_read.appended_value_digests
                             or page_read.seen_value_digests[len(seen_state.digests) :]
@@ -4303,7 +4330,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                                 search=search,
                                 value_after=value_after,
                                 deadline=filter_value_deadline,
+                                **filter_value_org_kwargs,
                             )
+                        if not getattr(page_read, "complete", True):
+                            raise _FilterValueRecordingGateUnavailable()
                         next_cursor = None
                         if page_read.has_more:
                             next_cursor = encode_list_cursor(
@@ -4428,7 +4458,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         seen_value_contains=seen_state.contains,
                         seen_value_count=seen_state.seen_count,
                         deadline=filter_value_deadline,
+                        **filter_value_org_kwargs,
                     )
+                    if not getattr(page_read, "complete", True):
+                        raise _FilterValueRecordingGateUnavailable()
                     next_cursor = None
                     if page_read.has_more:
                         appended_digests = (
@@ -4493,10 +4526,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                                 _FILTER_VALUES_INTERACTIVE_TIMEOUT_MS
                             ),
                         )
-                        values = [
-                            {"value": row["val"], "label": str(row["val"])}
-                            for row in result.data
-                        ]
+                        raw_enduser_values = [str(row["val"]) for row in result.data]
                     except Exception as exc:
                         if is_clickhouse_api_read_unavailable_error(exc):
                             logger.warning(
@@ -4519,6 +4549,19 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             "Filter values could not be loaded",
                             code="server_error",
                         )
+                    gated_enduser_values, complete = gate_end_user_filter_values(
+                        analytics,
+                        raw_enduser_values,
+                        project_ids=project_ids,
+                        source_column=enduser_col,
+                        organization=filter_value_org,
+                        deadline=filter_value_deadline,
+                    )
+                    if not complete:
+                        raise _FilterValueRecordingGateUnavailable()
+                    values = [
+                        {"value": val, "label": val} for val in gated_enduser_values
+                    ]
                     return self._gm.success_response(
                         _legacy_filter_value_scope_metadata(
                             {"values": values},
@@ -4554,6 +4597,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             )
                         ),
                         deadline=filter_value_deadline,
+                        **filter_value_org_kwargs,
                     )
                     values = list(value_read.values)
                 except Exception as exc:
@@ -4578,6 +4622,12 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         "Filter values could not be loaded",
                         code="server_error",
                     )
+
+                if (
+                    not value_read.query_complete
+                    and value_read.query_error_code != "sample_limit"
+                ):
+                    raise _FilterValueRecordingGateUnavailable()
 
                 values = system_value_options(values)
                 return self._gm.success_response(
@@ -5587,6 +5637,13 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 values = []
 
             return self._gm.success_response({"values": values})
+        except _FilterValueRecordingGateUnavailable:
+            logger.warning("filter_values_recording_gate_unavailable")
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                get_error_message("FILTER_VALUES_UNAVAILABLE"),
+                code=ApiErrorCode.SERVICE_UNAVAILABLE,
+            )
         except AnnotationScoreReadUnavailable:
             logger.warning("fetch_annotation_filter_values_unavailable")
             return self._gm.custom_error_response(
@@ -6749,6 +6806,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 ),
             )
 
+        trace_breakdowns_gated = False
         if trace_prepared:
             # Cost the read before the statement, on BOTH lanes. The probe
             # reads part metadata only; charging its time to the same deadline
@@ -6852,6 +6910,28 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             ):
                 for index, result in zip(indices, results, strict=True):
                     results_by_index[trace_indices[index]] = result
+            trace_results = [results_by_index[idx] for idx in trace_indices]
+            gate_breakdowns_fn = getattr(trace_builder, "gate_breakdown_results", None)
+            if (
+                trace_results
+                and callable(gate_breakdowns_fn)
+                and any(
+                    isinstance(row.get("breakdown_value"), str)
+                    and value_holds_a_url(row.get("breakdown_value"))
+                    for _metric_info, rows in trace_results
+                    for row in rows
+                )
+            ):
+                gated_trace_results = gate_breakdowns_fn(
+                    trace_results,
+                    organization=getattr(workspace, "organization", None),
+                    deadline=read_deadline,
+                )
+                for idx, gated_result in zip(
+                    trace_indices, gated_trace_results, strict=True
+                ):
+                    results_by_index[idx] = gated_result
+                trace_breakdowns_gated = True
 
         if dataset_prepared:
             if legacy_analytics is None:
@@ -6958,9 +7038,16 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 ).values_list("id", "name")
             )
             project_name_map = {str(k): v for k, v in project_name_map.items()}
-            formatted = DashboardQueryBuilderV2(query_config).format_results(
-                metric_results, project_name_map=project_name_map
-            )
+            if trace_breakdowns_gated:
+                formatted = DashboardQueryBuilderV2(query_config).format_results(
+                    metric_results,
+                    project_name_map=project_name_map,
+                    gate_breakdowns=False,
+                )
+            else:
+                formatted = DashboardQueryBuilderV2(query_config).format_results(
+                    metric_results, project_name_map=project_name_map
+                )
         else:
             formatted = formatter.format_results(metric_results)
 
