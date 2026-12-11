@@ -72,6 +72,7 @@ export const GUARDRAIL_SECRET_KEYS = [
   "auth_token",
   "bearer_token",
   "private_key",
+  "client_id",
   "client_secret",
 ];
 const GUARDRAIL_SECRET_KEY_SET = new Set(GUARDRAIL_SECRET_KEYS);
