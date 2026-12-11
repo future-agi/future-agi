@@ -14,8 +14,7 @@ import pytest
 
 from accounts.models.user import OrgApiKey
 from model_hub.models.evals_metric import EvalTemplate
-from model_hub.models.evaluation import StatusChoices
-from sdk.models.evaluations import Evaluation
+from model_hub.models.evaluation import Evaluation, StatusChoices
 from sdk.utils.evaluations import _run_eval
 
 pytestmark = [pytest.mark.django_db]
