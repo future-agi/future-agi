@@ -168,7 +168,8 @@ def _not_measured_warnings(
         keys,
         agent_version_id=agent_version_id,
     )
-    affected, checks, tools = [], set(), set()
+    affected, checks = [], set()
+    tools: set[str] = set()
     for key, entry in entries.items():
         unverified = never_verified(entry)
         if unverified:
