@@ -97,12 +97,14 @@ export default defineConfig({
   base: "/",
   plugins: [
     react(),
-    // Vitest starts a Vite server per run; nothing reads the lint result
-    // there, and Frontend Develop lints separately.
+    // Vitest starts a Vite server per run and Frontend Develop lints separately;
+    // keep the ESLint checker on dev serve only so production/E2E builds do not
+    // run full-repo ESLint in parallel with Vite bundling.
     ...(process.env.VITEST
       ? []
       : [
           checker({
+            enableBuild: false,
             overlay: false,
             eslint: {
               lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
@@ -158,7 +160,7 @@ export default defineConfig({
       },
       // Bound concurrent file ops below Rollup's default (20) to cap peak
       // memory on 16 GiB CI runners without starving SWC across 11k+ modules.
-      maxParallelFileOps: 10,
+      maxParallelFileOps: 16,
     },
     // Disable source maps in production to save memory unless needed for debugging
     sourcemap: false,
