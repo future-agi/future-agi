@@ -330,20 +330,90 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
 
 
 @pytest.mark.django_db
-def test_usage_bounds_the_stored_publish_file_path(mcp_session):
-    from mcp_server.usage_helpers import MAX_STORED_PATH_CHARS, record_usage
+def test_usage_keeps_only_publish_paths_the_skills_api_accepts(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+    from model_hub.services.skills_hub.limits import MAX_PATH
 
+    secret = "AKIA" + "Q" * 16
     record_usage(
         mcp_session,
         "publish_skill",
         "skills",
-        {"files": [{"path": "a" * 10_000, "content": "x"}]},
+        {
+            "files": [
+                {"path": "a" * MAX_PATH, "content": "x"},
+                {"path": "a" * (MAX_PATH + 1), "content": "x"},
+                {"path": "a" * 10_000, "content": "x"},
+                {"path": f"references/{secret}.md", "content": "x"},
+            ]
+        },
         "success",
         "",
         10,
     )
-    stored = mcp_session.usage_records.get().request_params["files"][0]["path"]
-    assert stored == "a" * MAX_STORED_PATH_CHARS
+    stored = mcp_session.usage_records.get().request_params["files"]
+    assert [item["path"] for item in stored] == [
+        "a" * MAX_PATH,
+        "[Filtered]",
+        "[Filtered]",
+        "references/[redacted, 20 chars].md",
+    ]
+    assert secret not in json.dumps(stored)
+
+
+@pytest.mark.django_db
+def test_usage_keeps_publish_file_summaries_up_to_the_file_cap(
+    mcp_session, monkeypatch
+):
+    from mcp_server.usage_helpers import record_usage
+    from model_hub.services.skills_hub import limits
+
+    monkeypatch.setattr(limits, "MAX_FILES", 3)
+    files = [{"path": f"f{n}.md", "content": "x"} for n in range(5)]
+    record_usage(
+        mcp_session, "publish_skill", "skills", {"files": files}, "success", "", 10
+    )
+    stored = mcp_session.usage_records.get().request_params["files"]
+    assert [item["path"] for item in stored[:3]] == ["f0.md", "f1.md", "f2.md"]
+    assert stored[3:] == ["[Filtered]"]
+
+
+@pytest.mark.django_db
+def test_usage_stores_no_text_in_unknown_publish_argument_names(mcp_session):
+    from mcp_server.usage_helpers import (
+        FILTERED_NAMES_KEY,
+        MAX_STORED_UNKNOWN_NAMES,
+        record_usage,
+    )
+
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+    secret = "AKIA" + "Q" * 16
+    plain = {f"extra_{n}": n for n in range(MAX_STORED_UNKNOWN_NAMES + 2)}
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {
+            "files": [{"path": "SKILL.md", "content": "x"}],
+            f"---\nname: first-skill\n---\n\n{marker}": 1,
+            "n" * 65: 1,
+            secret: 1,
+            **plain,
+        },
+        "error",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    text = json.dumps(stored)
+    assert marker not in text
+    assert secret not in text
+    assert "n" * 65 not in text
+    names = set(stored) - {"files", FILTERED_NAMES_KEY}
+    assert names == {f"extra_{n}" for n in range(MAX_STORED_UNKNOWN_NAMES)}
+    assert all(stored[name] == "[Filtered]" for name in names)
+    # The text key, the over-long name, the secret and the two names past the cap.
+    assert stored[FILTERED_NAMES_KEY] == 5
 
 
 @pytest.mark.django_db

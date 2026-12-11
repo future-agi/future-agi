@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import uuid
 
 import structlog
@@ -165,8 +166,12 @@ REDACTED = "[Filtered]"
 ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
 # Tools whose ``files`` argument carries whole file texts.
 FILE_TEXT_TOOLS = frozenset({"publish_skill"})
-# A stored file path is cut to this many characters.
-MAX_STORED_PATH_CHARS = 512
+# An argument name such a tool does not define is stored, with its value
+# filtered, only when it is a short plain name with no secret in it, and only
+# for this many names; every other name is counted under FILTERED_NAMES_KEY.
+PLAIN_ARGUMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
+MAX_STORED_UNKNOWN_NAMES = 16
+FILTERED_NAMES_KEY = "[Filtered names]"
 
 
 def _param_name(key: object) -> str:
@@ -298,20 +303,57 @@ def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
     return prop.get("format") != "uuid" or _is_uuid_string(value)
 
 
+def _without_secrets(text: str) -> str:
+    """The text with each secret the skills checker finds redacted, as it does in
+    its own messages."""
+    from model_hub.services.skills_hub.checks import _redact
+
+    return _redact(text)
+
+
 def _file_summary(item: object) -> object:
-    """A file argument reduced to its path, size and sha256."""
+    """A file argument reduced to its path, size and sha256.
+
+    A path longer than the skills API accepts is not kept, and a secret in a
+    kept path is redacted.
+    """
+    from model_hub.services.skills_hub.limits import MAX_PATH
+
     if not isinstance(item, dict):
         return REDACTED
     path = item.get("path")
-    summary: dict[str, object] = {
-        "path": path[:MAX_STORED_PATH_CHARS] if isinstance(path, str) else REDACTED
-    }
+    if isinstance(path, str) and len(path) <= MAX_PATH:
+        path = _without_secrets(path)
+    else:
+        path = REDACTED
+    summary: dict[str, object] = {"path": path}
     content = item.get("content")
     if isinstance(content, str):
         data = content.encode("utf-8", "surrogatepass")
         summary["size_bytes"] = len(data)
         summary["sha256"] = hashlib.sha256(data).hexdigest()
     return summary
+
+
+def _file_summaries(files: object) -> object:
+    """A summary of each file, for at most as many files as one publish may
+    carry; past that, one REDACTED entry stands for the rest."""
+    from model_hub.services.skills_hub.limits import MAX_FILES
+
+    if not isinstance(files, list):
+        return REDACTED
+    summaries = [_file_summary(item) for item in files[:MAX_FILES]]
+    if len(files) > MAX_FILES:
+        summaries.append(REDACTED)
+    return summaries
+
+
+def _plain_argument_name(key: object) -> bool:
+    return (
+        isinstance(key, str)
+        and PLAIN_ARGUMENT_NAME.fullmatch(key) is not None
+        and _without_secrets(key) == key
+    )
 
 
 def _keep_file_digests_only(tool_name: str, params: object) -> object:
@@ -321,8 +363,12 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     secret warning flagged would otherwise be stored verbatim. Dry runs send the
     same files, so they are covered too. Neither transport validates the
     arguments before recording, so only the tool's own argument names keep
-    their values, and only when the value fits that argument's schema; any
-    other key or value is stored redacted.
+    their values, and only when the value fits that argument's schema (``note``
+    is free text, kept as sent within its schema's length); any other value is
+    stored as REDACTED. A name the tool does not define is stored only when it
+    is plain (see PLAIN_ARGUMENT_NAME), up to MAX_STORED_UNKNOWN_NAMES of them;
+    the rest are only counted. Each file keeps its path (cut and redacted as in
+    _file_summary), size and sha256.
     """
     if tool_name not in FILE_TEXT_TOOLS:
         return params
@@ -330,17 +376,20 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
         return params if not params else REDACTED
     allowed = _file_text_tool_keys(tool_name)
     kept: dict[object, object] = {}
+    unknown_names = 0
+    filtered_names = 0
     for key, value in params.items():
         if key == "files":
-            kept[key] = (
-                [_file_summary(item) for item in value]
-                if isinstance(value, list)
-                else REDACTED
-            )
-        elif key in allowed and _schema_accepts(tool_name, key, value):
-            kept[key] = value
-        else:
+            kept[key] = _file_summaries(value)
+        elif key in allowed:
+            kept[key] = value if _schema_accepts(tool_name, key, value) else REDACTED
+        elif unknown_names < MAX_STORED_UNKNOWN_NAMES and _plain_argument_name(key):
+            unknown_names += 1
             kept[key] = REDACTED
+        else:
+            filtered_names += 1
+    if filtered_names:
+        kept[FILTERED_NAMES_KEY] = filtered_names
     return kept
 
 
