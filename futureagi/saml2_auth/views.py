@@ -85,6 +85,7 @@ from saml2_auth.services import (
     validate_next_path,
     verify_assertion_bindings,
 )
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.settings.settings import (
     AUTH0_CALLBACK_URL,
     AUTH0_CLIENT_ID,
@@ -109,7 +110,6 @@ from tfc.settings.settings import (
     get_started_url,
     marketplace_signup_next_url,
 )
-from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
