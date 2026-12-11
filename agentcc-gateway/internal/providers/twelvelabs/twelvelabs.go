@@ -76,11 +76,16 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		baseURL = defaultBaseURL
 	}
 
+	// The configured dialer and proxy carry the gateway's outbound connection
+	// checks (an organization's own base_url is dialled through them), so the
+	// transport uses them as the other provider packages do.
 	transport := &http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
+		DialContext:         cfg.DialContext,
+		Proxy:               cfg.Proxy,
 	}
 
 	return &Provider{
@@ -97,6 +102,11 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 }
 
 func (p *Provider) ID() string { return p.id }
+
+// ClientTimeout reports the timeout on this provider's HTTP client. It bounds
+// the whole exchange, so it is a hard ceiling on any request this provider
+// serves.
+func (p *Provider) ClientTimeout() time.Duration { return p.httpClient.Timeout }
 
 func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	select {
