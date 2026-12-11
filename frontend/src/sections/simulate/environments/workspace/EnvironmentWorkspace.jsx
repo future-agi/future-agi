@@ -677,6 +677,17 @@ export default function EnvironmentWorkspace() {
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
   const compareMatch = useMatch(COMPARE_PATTERN);
 
+  // A message another page left for the builder (Add cases on the launch form):
+  // pinned once the chat is mounted, then dropped so a reload doesn't pin it again.
+  const location = useLocation();
+  const builderMessage = location.state?.builderMessage;
+  const chatMounted = !!env && !executionMatch && !improvementMatch;
+  useEffect(() => {
+    if (!builderMessage || !chatMounted) return;
+    injectComposerScaffold(builderMessage);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [builderMessage, chatMounted, location.pathname, location.search, navigate]);
+
   // Adapt to my agent opens its design at once, before the job has anything else to show;
   // nothing is built until it's approved, so the build stage never shows.
   if (
@@ -690,17 +701,6 @@ export default function EnvironmentWorkspace() {
   if (jobQuery.data?.job?.metadata?.customization) {
     return <CustomizeTheCopy jobId={envId} job={jobQuery.data} chat={chat} />;
   }
-
-  // A message another page left for the builder (Add cases on the launch form):
-  // pinned once the chat is mounted, then dropped so a reload doesn't pin it again.
-  const location = useLocation();
-  const builderMessage = location.state?.builderMessage;
-  const chatMounted = !!env && !executionMatch && !improvementMatch;
-  useEffect(() => {
-    if (!builderMessage || !chatMounted) return;
-    injectComposerScaffold(builderMessage);
-    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
-  }, [builderMessage, chatMounted, location.pathname, location.search, navigate]);
 
   if (notFound) {
     return (
