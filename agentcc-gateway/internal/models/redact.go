@@ -206,8 +206,9 @@ func RedactCredentials(message string) string {
 	var misread map[string]bool
 	rest := message
 	inOuterQuery := false
+	hasScheme := strings.Contains(rest, "://")
 	for {
-		i, isSchemeRel := nextURLIndex(rest)
+		i, isSchemeRel := nextURLIndex(rest, hasScheme)
 		if i < 0 {
 			if inOuterQuery {
 				out.WriteString(redactOuterQueryWord(rest))
@@ -215,6 +216,9 @@ func RedactCredentials(message string) string {
 				out.WriteString(rest)
 			}
 			return removeMisreadUserinfo(out.String(), misread)
+		}
+		if !isSchemeRel && hasScheme {
+			hasScheme = strings.Contains(rest[i+3:], "://")
 		}
 		var start, end int
 		var text string
@@ -265,8 +269,11 @@ func RedactCredentials(message string) string {
 
 // nextURLIndex returns the index of the next scheme-ful ("://") or
 // scheme-relative ("//") URL marker in s, and whether it is scheme-relative.
-func nextURLIndex(s string) (int, bool) {
-	schemeIdx := strings.Index(s, "://")
+func nextURLIndex(s string, hasScheme bool) (int, bool) {
+	schemeIdx := -1
+	if hasScheme {
+		schemeIdx = strings.Index(s, "://")
+	}
 	search := 0
 	for {
 		rel := strings.Index(s[search:], "//")
@@ -316,6 +323,14 @@ func redactSchemeRelative(raw string) (string, []string) {
 	at := strings.LastIndexByte(after, '@')
 	if at < 0 {
 		return raw, nil
+	}
+	// Do not mistake an email address inside a path or query string
+	// (e.g. //api.example.com/users?email=alice@corp.com) for userinfo.
+	if slashOrQuery := strings.IndexAny(after, "/?"); slashOrQuery >= 0 && slashOrQuery < at {
+		lead := after[:slashOrQuery]
+		if !strings.Contains(lead, ":") && looksLikeAuthorityHost(lead) {
+			return raw, nil
+		}
 	}
 	hostPart := after[at+1:]
 	hostEnd := strings.IndexAny(hostPart, "/?#")
@@ -608,7 +623,11 @@ func urlEnd(s string, start, from int) int {
 	if end == len(s) {
 		return end
 	}
-	if at := strings.LastIndexByte(s[end:urlBoundary(s, start, end)], '@'); at >= 0 {
+	limit := urlBoundary(s, start, end)
+	if limit-end > 4096 {
+		limit = end + 4096
+	}
+	if at := strings.LastIndexByte(s[end:limit], '@'); at >= 0 {
 		end += at
 		for end < len(s) && !isURLTerminator(s[end]) {
 			end++
@@ -619,14 +638,19 @@ func urlEnd(s string, start, from int) int {
 
 // urlBoundary is as far as the userinfo of the URL that starts at start in s,
 // cut at end, may run: the closing quote of a URL in double quotes, and
-// otherwise the end of the line or the start of the next URL.
+// otherwise the end of the line or the start of the next URL (bounded to avoid
+// O(n^2) scanning on //-dense inputs).
 func urlBoundary(s string, start, end int) int {
+	maxEnd := len(s)
+	if maxEnd-end > 4096 {
+		maxEnd = end + 4096
+	}
 	if escapes := openingQuoteEscapes(s, start); escapes >= 0 {
-		if closing := closingQuote(s, end, escapes); closing >= 0 {
+		if closing := closingQuote(s[:maxEnd], end, escapes); closing >= 0 {
 			return closing
 		}
 	}
-	for i := end; i < len(s); i++ {
+	for i := end; i < maxEnd; i++ {
 		if s[i] == '\n' || s[i] == '\r' {
 			return i
 		}
@@ -636,8 +660,11 @@ func urlBoundary(s string, start, end int) int {
 			}
 			return i
 		}
+		if strings.HasPrefix(s[i:], "//") && i > end && isSchemeRelBoundary(s[i-1]) {
+			return i
+		}
 	}
-	return len(s)
+	return maxEnd
 }
 
 // openingQuoteEscapes is how many backslashes escape the double quote right

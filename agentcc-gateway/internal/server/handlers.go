@@ -2088,6 +2088,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 
 	if chunks == nil {
+		// Release any pre-plugin budget hold before returning an error response.
+		rc.Errors = append(rc.Errors, models.ErrInternal("no stream from provider"))
+		h.engine.RunPostPlugins(ctx, rc)
 		models.WriteError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
