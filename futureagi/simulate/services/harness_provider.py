@@ -854,7 +854,13 @@ def _scoped_job(request, pk, *, preview_cache=False):
     if preview_cache:
         from simulate.services.harness_releases import with_world_preview_cache
 
-        jobs = with_world_preview_cache(jobs)
+        # The bounded preview's SQL only changes a job that holds a release
+        # environment; any other job reads its column as stored, without planning
+        # that expression.
+        if jobs.filter(
+            stage_outputs__contains=[{"id": "release-environment"}]
+        ).exists():
+            jobs = with_world_preview_cache(jobs)
     return jobs.first()
 
 

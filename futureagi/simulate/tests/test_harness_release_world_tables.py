@@ -341,6 +341,28 @@ def test_running_job_reads_never_load_the_stage_outputs_column(
 
 
 @pytest.mark.django_db
+def test_detail_read_of_a_job_without_a_world_skips_the_preview_expression(
+    completed_composition,
+):
+    job = completed_composition
+    contract, _world, _stores = harness_releases.composition_stage_outputs(job)
+    job.stage_outputs = [contract]
+    job.state = HostedHarnessJob.State.RUNNING
+    job.save(update_fields=["stage_outputs", "state"])
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    provider = HostedHarnessProvider()
+    with CaptureQueriesContext(connection) as captured:
+        row = provider.retrieve(request, job.pk).data
+
+    assert not [
+        query["sql"]
+        for query in captured.captured_queries
+        if "world_preview_cache" in query["sql"]
+    ]
+    assert row["stage_outputs"] == [contract]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("real", "extra_cached_row"), [(1e300, False), (1e-300, False), (None, True)]
 )
