@@ -16,6 +16,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
     SCENARIO_FAILURE_CODES,
@@ -482,6 +483,16 @@ def ingest_result_receipt(
     return receipt, True
 
 
+def _artifact_object_exists(object_key: str) -> bool:
+    try:
+        get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return False
+        raise
+    return True
+
+
 def ingest_artifact(
     attempt: HostedHarnessAttempt,
     *,
@@ -503,6 +514,7 @@ def ingest_artifact(
         raise HostedHarnessError(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
+    stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
@@ -529,14 +541,19 @@ def ingest_artifact(
                     "artifact digest already exists with different metadata",
                     status_code=409,
                 )
-            return existing, False
-        absolute_budget = int(job.max_artifact_bytes * 1.1)
-        if job.uploaded_artifact_bytes + size > absolute_budget:
-            raise HostedHarnessError(
-                "artifact_budget_exceeded",
-                "artifact exceeds the remaining job upload budget",
-                status_code=413,
-            )
+            stored = existing
+        else:
+            absolute_budget = int(job.max_artifact_bytes * 1.1)
+            if job.uploaded_artifact_bytes + size > absolute_budget:
+                raise HostedHarnessError(
+                    "artifact_budget_exceeded",
+                    "artifact exceeds the remaining job upload budget",
+                    status_code=413,
+                )
+
+    # Checked outside the transaction so row locks are not held over storage I/O.
+    if stored is not None and _artifact_object_exists(stored.object_key):
+        return stored, False
 
     temporary = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     actual_size = 0
@@ -573,6 +590,11 @@ def ingest_artifact(
         TRIAL_MEDIA_PREFIX if kind in _PRIVATE_MEDIA_ARTIFACT_KINDS else "alk-harness/"
     )
     object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
+    if stored is not None:
+        # Restoring a missing object: keep the row's own key and type, and leave the job's
+        # byte accounting alone because the row was already counted when it was created.
+        object_key = stored.object_key
+        content_type = stored.content_type
     try:
         get_storage_client().put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
@@ -585,6 +607,8 @@ def ingest_artifact(
         # Every scenario can upload artifacts concurrently; do not retain a spooled file when
         # storage is unavailable or rejects the object.
         temporary.close()
+    if stored is not None:
+        return stored, False
 
     try:
         with transaction.atomic():

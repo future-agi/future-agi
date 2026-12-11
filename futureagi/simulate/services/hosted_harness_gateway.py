@@ -2186,15 +2186,24 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
-# A read that raises when unset (``os.environ["X"]``): always strictly required.
-_HARD_API_KEY_READS = _hard_env_reads(_API_KEY)
+# A read that raises when unset (``os.environ["X"]``), or a nullable read with no default
+# passed straight to a key argument (``api_key=os.getenv("X")``): always strictly required.
+_HARD_API_KEY_READS = (
+    *_hard_env_reads(_API_KEY),
+    re.compile(
+        r"""[(,]\s*(?:api_key|api_secret|secret|token)\s*=\s*(?:os\.)?"""
+        r"""(?:environ\.get|getenv)\s*\(\s*["']"""
+        + _API_KEY
+        + r"""["']\s*\)(?=\s*[,)])"""
+    ),
+)
 # A JS/TS ``process.env`` read is nullable (returns ``undefined`` when unset). It is
 # required when alone or for a dedicated service, while multiple model-provider keys
 # read only this way form an OR choice in preflight.
 _NULLABLE_API_KEY_READS = _nullable_js_env_reads(_API_KEY)
 _API_KEY_READS = (*_HARD_API_KEY_READS, *_NULLABLE_API_KEY_READS)
-# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
-# is listed as optional: asked for, never required.
+# Any other nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so
+# its key is listed as optional: asked for, never required.
 _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
