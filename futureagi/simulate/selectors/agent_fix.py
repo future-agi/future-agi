@@ -1308,12 +1308,23 @@ def outside_attempt_hold_usd(
     searched = len(set(request.target_scenario_keys) - held_back)
     reused = [] if attempt_of is None else _reused_baselines(attempt_of)
     lacking = runs_lacking_verdicts(reused, config_ids)
-    to_grade = sum(1 for run in reused if run.graded_at is None or run.id in lacking)
+    reused_trials = sum(
+        len(span)
+        for run in reused
+        if (span := _covered_repeats(run, _BASELINE_LABEL)) is not None
+    )
+    to_grade_trials = sum(
+        len(span)
+        for run in reused
+        if (run.graded_at is None or run.id in lacking)
+        and (span := _covered_repeats(run, _BASELINE_LABEL)) is not None
+    )
     screen = (2 * searched + len(held_back)) * ungraded
     final = every * OUTSIDE_REPEATS * graded
     confirm = every * OUTSIDE_REPEATS * ungraded
     baseline = every * (
-        (OUTSIDE_REPEATS - len(reused)) * graded + to_grade * (graded - ungraded)
+        (OUTSIDE_REPEATS - reused_trials) * graded
+        + to_grade_trials * (graded - ungraded)
     )
     return screen + final + confirm + baseline
 
@@ -1922,20 +1933,30 @@ def estimated_seconds_remaining(fix_run: AgentFixRun) -> int | None:
         plan = fix_run.plan or {}
         max_candidates = int(plan.get("max_candidates") or 4)
         repeats = int(plan.get("repeats") or 2)
-        completed_baselines = sum(
-            1
+        completed_runs = [
+            r
             for r in check_runs
             if r.state == HostedHarnessJob.State.COMPLETED
-            and _BASELINE_LABEL.match(r.fix_label or "")
+            and r.terminal_at is not None
+            and r.created_at is not None
+        ]
+        completed_baselines = sum(
+            len(span)
+            for r in check_runs
+            if r.state == HostedHarnessJob.State.COMPLETED
+            and (span := _covered_repeats(r, _BASELINE_LABEL)) is not None
         )
         completed_finalists = sum(
-            1
+            len(span)
             for r in check_runs
             if r.state == HostedHarnessJob.State.COMPLETED
-            and _FINALIST_LABEL.match(r.fix_label or "")
+            and (span := _covered_repeats(r, _FINALIST_LABEL)) is not None
         )
-        completed_screens = max(
-            0, len(durations) - completed_baselines - completed_finalists
+        completed_screens = sum(
+            1
+            for r in completed_runs
+            if not _BASELINE_LABEL.match(r.fix_label or "")
+            and not _FINALIST_LABEL.match(r.fix_label or "")
         )
         step = fix_run.step or ""
         if step == FixStep.VERIFY.value:
@@ -1948,7 +1969,11 @@ def estimated_seconds_remaining(fix_run: AgentFixRun) -> int | None:
             )
         else:
             remaining_steps = max(
-                1, repeats + max_candidates + repeats - len(durations)
+                1,
+                repeats
+                + max_candidates
+                + repeats
+                - (completed_baselines + completed_screens + completed_finalists),
             )
     active_credit = 0.0
     for run in check_runs:
@@ -2346,12 +2371,17 @@ def answers_request(
     return check_run_reusable(run) if usable is None else usable
 
 
+def _expected_packed_baseline_trials() -> dict[int, int]:
+    """Start repeat -> trials that `all`-mode packing requests for OUTSIDE_REPEATS."""
+    if OUTSIDE_REPEATS >= 3:
+        return {1: OUTSIDE_REPEATS - 1, OUTSIDE_REPEATS: 1}
+    return {1: OUTSIDE_REPEATS}
+
+
 def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
     """The baseline repeats the next outside attempt after ``attempt_of`` reads again.
-    The next attempt asks what the last asked, so each finished baseline is matched to
-    the newest one's scenarios and trials, at the parallelism the next one runs at. This
-    mirrors _finished_earlier's criteria (answers_request), so the hold never counts a
-    run start_check_run runs again."""
+    Mirrors _finished_earlier's exact criteria (label shape, scenarios, trials,
+    parallelism, and usability) for the active pack mode so the hold never under-reserves."""
     finished = list(
         HostedHarnessJob.no_workspace_objects.filter(
             fix_run_id__in=fix_lineage(attempt_of),
@@ -2363,15 +2393,43 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
     if not finished:
         return []
     newest = (finished[-1].payload or {}).get("metadata") or {}
+    newest_keys = requested_scenario_keys(newest)
     parallelism = check_run_parallelism(attempt_of, for_next_attempt=True)
     usable = reusable_check_run_ids([run.id for run in finished])
-    matching = [
+    if settings.AGENT_FIX_PACK_REPEATS.strip().lower() == "all":
+        expected = _expected_packed_baseline_trials()
+        matching = [
+            run
+            for run in finished
+            if (span := _covered_repeats(run, _BASELINE_LABEL)) is not None
+            and expected.get(span.start) == len(span)
+            and answers_request(
+                run,
+                scenario_keys=newest_keys,
+                trials=len(span),
+                parallelism=parallelism,
+                usable=run.id in usable,
+            )
+        ]
+        return _each_repeat(reversed(matching), _BASELINE_LABEL, first_wins=True)
+    unpacked = [
         run
         for run in finished
+        if (m := _BASELINE_LABEL.match(run.fix_label or "")) is not None
+        and m.group(2) is None
+    ]
+    if not unpacked:
+        return []
+    newest_unpacked_trials = ((unpacked[-1].payload or {}).get("metadata") or {}).get(
+        "trials"
+    )
+    matching = [
+        run
+        for run in unpacked
         if answers_request(
             run,
-            scenario_keys=requested_scenario_keys(newest),
-            trials=newest.get("trials"),
+            scenario_keys=newest_keys,
+            trials=newest_unpacked_trials,
             parallelism=parallelism,
             usable=run.id in usable,
         )
@@ -2438,8 +2496,8 @@ def _pooled(
 
 # The base version's repeats and a candidate's final check, the runs a winner's evals compare.
 # A repeat that failed on our side is asked for once more as ``<label>-again``.
-_BASELINE_LABEL = re.compile(r"^baseline-r(\d+)(?:-again)?$")
-_FINALIST_LABEL = re.compile(r"^c\d+-finalist-r(\d+)(?:-again)?$")
+_BASELINE_LABEL = re.compile(r"^baseline-r(\d+)(?:x(\d+))?(?:-again)?$")
+_FINALIST_LABEL = re.compile(r"^c\d+-finalist-r(\d+)(?:x(\d+))?(?:-again)?$")
 
 
 _UNGRADED_STATES = (
@@ -2449,21 +2507,62 @@ _UNGRADED_STATES = (
 )
 
 
+def _covered_repeats(run: HostedHarnessJob, label: re.Pattern[str]) -> range | None:
+    """Logical repeat range covered by ``run`` (e.g. baseline-r1x2 covers 1..2; unpacked covers 1)."""
+    found = label.match(run.fix_label or "")
+    if found is None:
+        return None
+    start = int(found.group(1))
+    packed = int(found.group(2)) if found.group(2) is not None else 1
+    return range(start, start + max(1, packed))
+
+
+def _repeat_start(run: HostedHarnessJob, label: re.Pattern[str]) -> int:
+    span = _covered_repeats(run, label)
+    return span.start if span is not None else 0
+
+
 def _each_repeat(
-    runs: Iterable[HostedHarnessJob], label: re.Pattern[str]
+    runs: Iterable[HostedHarnessJob],
+    label: re.Pattern[str],
+    *,
+    first_wins: bool = False,
 ) -> list[HostedHarnessJob]:
     """Each repeat's run: its replacement when the first failed and the engine asked for it
-    again, else the first. A run that failed or was cancelled is never one, so a repeat
-    with no other is left out."""
-    chosen: dict[str, HostedHarnessJob] = {}
+    again, else the first. Packed runs (e.g. baseline-r1x2) claim their full logical repeat
+    span without overlapping unpacked runs. When ``first_wins`` is true, the first valid run
+    seen for a repeat span wins (for newest-first streams)."""
+    if first_wins:
+        selected: list[HostedHarnessJob] = []
+        covered: set[int] = set()
+        for run in runs:
+            if run.state in _UNGRADED_STATES:
+                continue
+            span = _covered_repeats(run, label)
+            if span is None or any(r in covered for r in span):
+                continue
+            covered.update(span)
+            selected.append(run)
+        return sorted(selected, key=lambda run: _repeat_start(run, label))
+    chosen: dict[range, HostedHarnessJob] = {}
     for run in runs:
-        found = label.match(run.fix_label)
-        if found is None or run.state in _UNGRADED_STATES:
+        if run.state in _UNGRADED_STATES:
             continue
-        repeat = found.group(1)
-        if repeat not in chosen or run.fix_label.endswith("-again"):
-            chosen[repeat] = run
-    return [chosen[repeat] for repeat in sorted(chosen, key=int)]
+        span = _covered_repeats(run, label)
+        if span is None:
+            continue
+        if span not in chosen or (run.fix_label or "").endswith("-again"):
+            chosen[span] = run
+    selected = []
+    covered = set()
+    for span, run in sorted(
+        chosen.items(), key=lambda item: (item[0].start, -len(item[0]))
+    ):
+        if any(r in covered for r in span):
+            continue
+        covered.update(span)
+        selected.append(run)
+    return selected
 
 
 def fix_winner(fix_run: AgentFixRun) -> AgentFixCandidate | None:
@@ -2581,7 +2680,23 @@ def graded_check_runs(
         .order_by("-created_at")
         if _BASELINE_LABEL.match(run.fix_label)
     ]
-    base = _each_repeat([*own, *adopted, *graded_earlier], _BASELINE_LABEL)
+    local_base = _each_repeat([*own, *adopted], _BASELINE_LABEL)
+    covered: set[int] = set()
+    for run in local_base:
+        span = _covered_repeats(run, _BASELINE_LABEL)
+        if span is not None:
+            covered.update(span)
+    earlier_base: list[HostedHarnessJob] = []
+    for run in _each_repeat(graded_earlier, _BASELINE_LABEL, first_wins=True):
+        span = _covered_repeats(run, _BASELINE_LABEL)
+        if span is None or any(r in covered for r in span):
+            continue
+        covered.update(span)
+        earlier_base.append(run)
+    base = sorted(
+        [*local_base, *earlier_base],
+        key=lambda run: _repeat_start(run, _BASELINE_LABEL),
+    )
     final = _each_repeat(
         (run for run in check_runs if run.agent_version_id == winner.agent_version_id),
         _FINALIST_LABEL,
