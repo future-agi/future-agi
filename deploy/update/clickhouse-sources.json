@@ -488,6 +488,11 @@
       "sha256": "d1a2c308794a390a96a6ed961f503907fb3871ae4330c7e1de3994087d5482b6"
     },
     {
+      "pattern": "e2e/flows/live-view/live_view_seed.py",
+      "reason": "Inspected live-view E2E seed (re-pinned after adding human scenario titles for e2e-06 and e2e-16): the CREATE TABLE literal is a synthetic SQLite schema.sql fixture packed into a test world archive; the module writes only Django ORM fixtures and executes no ClickHouse or raw SQL statements.",
+      "sha256": "fbfd8683b89bbdee24e0224dc3943700b2bd7e426917b641244aaa813fe16843"
+    },
+    {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
       "reason": "Inspected synthetic E2E support application: a private per-run SQLite business ledger, not product PostgreSQL or ClickHouse schema.",
       "sha256": "23eb546780624ba65a9e038a047bcd47f6d526332d628d896ec0cdb11e69df5f"

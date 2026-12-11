@@ -138,7 +138,9 @@ def _emit_jev_usage(evaluator, *, org_id: str, run_id: str) -> bool:
     return _emit_jev_usage_billed(evaluator, org_id=org_id, run_id=run_id) is not None
 
 
-def _emit_jev_usage_billed(evaluator, *, org_id: str, run_id: str):
+def _emit_jev_usage_billed(
+    evaluator, *, org_id: str, run_id: str, extra_properties=None
+):
     """``_emit_jev_usage``, returning the credits it billed, or None for an evaluator
     that is not Jev's."""
     if not _is_jev_evaluator(evaluator):
@@ -147,4 +149,11 @@ def _emit_jev_usage_billed(evaluator, *, org_id: str, run_id: str):
         from ee.jev.metering import emit_usage_events
     except ImportError:
         return None
+    if extra_properties:
+        return emit_usage_events(
+            evaluator,
+            org_id=org_id,
+            cell_or_run_id=run_id,
+            extra_properties=extra_properties,
+        )
     return emit_usage_events(evaluator, org_id=org_id, cell_or_run_id=run_id)

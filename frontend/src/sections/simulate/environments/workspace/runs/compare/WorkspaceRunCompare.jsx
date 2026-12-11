@@ -19,6 +19,7 @@ import {
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { FilterPanel } from "src/components/filter-panel";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import {
   MAX_COMPARE_RUNS,
@@ -120,6 +121,9 @@ export function RunCompare({ env, envState }) {
     return () => ro?.disconnect();
   }, [scroller]);
 
+  const { allowed: liveViewEnabled } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   const serverFilters = useMemo(() => toServerFilters(filters), [filters]);
   const { data, error, isPending, isError, isPlaceholderData } = useCompareRuns(
     env.id,
@@ -128,6 +132,7 @@ export function RunCompare({ env, envState }) {
       page,
       filters: serverFilters,
       groupBy,
+      ...(liveViewEnabled ? { liveViewEnabled: true } : {}),
     },
   );
   // A failed refetch keeps the comparison it already has on screen.

@@ -395,22 +395,96 @@ describe("mapCallRow", () => {
     expect(live.evalResults.every((e) => e.removed === false)).toBe(true);
   });
 
-  it("surfaces source scenario and trial identity for repeated executions", () => {
-    const t = mapCallRow(
+  it("preserves origin/dev source_scenario_key preference and Trial N formatting when liveViewEnabled is false", () => {
+    const legacyRow = mapCallRow(
       {
-        id: "c-trial",
+        id: "c-legacy",
         status: "completed",
-        scenario: "Shared suite",
+        scenario: "Refund duplicate charge",
         source_scenario_key: "refund-double-charge",
         trial_index: 2,
+        attempt_number: 2,
         eval_metrics: {},
       },
       evalCols,
     );
 
-    expect(t.scenario).toBe("refund-double-charge · Trial 2");
-    expect(t.sourceScenario).toBe("refund-double-charge");
-    expect(t.trialIndex).toBe(2);
+    expect(legacyRow.scenario).toBe("refund-double-charge · Trial 2");
+    expect(legacyRow.sourceScenario).toBe("refund-double-charge");
+    expect(legacyRow.sourceScenarioKey).toBe("refund-double-charge");
+    expect(legacyRow.trialIndex).toBe(2);
+    expect(legacyRow.attemptNumber).toBe(2);
+
+    const explicitOff = mapCallRow(
+      {
+        id: "c-legacy-off",
+        status: "completed",
+        scenario: "Update workspace seat count",
+        source_scenario_key: "case-002",
+        trial_index: 1,
+        attempt_number: 3,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: false },
+    );
+    expect(explicitOff.scenario).toBe("case-002 · Trial 1");
+    expect(explicitOff.sourceScenario).toBe("case-002");
+  });
+
+  it("prefers human scenario title over source_scenario_key and appends attempt > 1 when liveViewEnabled is true", () => {
+    const mapped = mapCallRow(
+      {
+        id: "c-trial",
+        status: "completed",
+        scenario: "Refund duplicate charge",
+        source_scenario_key: "refund-double-charge",
+        trial_index: 2,
+        attempt_number: 1,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: true },
+    );
+
+    expect(mapped.scenario).toBe("Refund duplicate charge · Trial 2");
+    expect(mapped.sourceScenario).toBe("Refund duplicate charge");
+    expect(mapped.sourceScenarioKey).toBe("refund-double-charge");
+    expect(mapped.trialIndex).toBe(2);
+    expect(mapped.attemptNumber).toBe(1);
+
+    const retried = mapCallRow(
+      {
+        id: "c-retried",
+        status: "completed",
+        scenario: "Update workspace seat count",
+        source_scenario_key: "case-002",
+        trial_index: 1,
+        attempt_number: 2,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: true },
+    );
+    expect(retried.scenario).toBe(
+      "Update workspace seat count · Trial 1 · attempt 2",
+    );
+    expect(retried.sourceScenarioKey).toBe("case-002");
+    expect(retried.attemptNumber).toBe(2);
+
+    const keyFallback = mapCallRow(
+      {
+        id: "c-fallback",
+        status: "completed",
+        scenario: "",
+        source_scenario_key: "case-003",
+        trial_index: 1,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: true },
+    );
+    expect(keyFallback.scenario).toBe("case-003 · Trial 1");
   });
 });
 
@@ -1138,5 +1212,69 @@ describe("toScenarioRows", () => {
       failed: 1,
       not_scored: 0,
     });
+  });
+
+  it("keeps scenario rows plain even when trial 1 was retried on attempt 2, while call rows keep Trial N · attempt M", () => {
+    const scenarioData = {
+      rows: "scenarios",
+      results: [
+        {
+          id: "c1",
+          outcome: "passed",
+          scenario: "Refuse expired refund request",
+          source_scenario_key: "case-004",
+          trial_index: 1,
+          attempt_number: 2,
+          evaluations: [],
+        },
+        {
+          id: "c2",
+          outcome: "failed",
+          scenario: "Refuse expired refund request",
+          source_scenario_key: "case-004",
+          trial_index: 2,
+          attempt_number: 1,
+          evaluations: [],
+        },
+      ],
+      scenarios: [
+        {
+          scenario_key: "case-004",
+          result: "flaky",
+          trials_passed: 1,
+          trials_total: 2,
+          trials: [
+            { trial_index: 1, call_execution_id: "c1", outcome: "passed" },
+            { trial_index: 2, call_execution_id: "c2", outcome: "failed" },
+          ],
+          metrics: {},
+        },
+      ],
+      groups: [],
+      result_counts: { passed: 0, flaky: 1, failed: 0, not_scored: 0 },
+    };
+
+    const scenarioTask = mapCallRow(
+      toScenarioRows(scenarioData).results[0],
+      [],
+      { liveViewEnabled: true },
+    );
+    expect(scenarioTask.scenario).toBe("Refuse expired refund request");
+    expect(scenarioTask.sourceScenario).toBe("Refuse expired refund request");
+    expect(scenarioTask.trialIndex).toBeNull();
+    expect(scenarioTask.attemptNumber).toBeNull();
+
+    const callTask = mapCallRow(scenarioData.results[0], [], {
+      liveViewEnabled: true,
+    });
+    expect(callTask.scenario).toBe(
+      "Refuse expired refund request · Trial 1 · attempt 2",
+    );
+    expect(callTask.sourceScenario).toBe("Refuse expired refund request");
+    expect(callTask.attemptNumber).toBe(2);
+
+    const legacyCallTask = mapCallRow(scenarioData.results[0], []);
+    expect(legacyCallTask.scenario).toBe("case-004 · Trial 1");
+    expect(legacyCallTask.sourceScenario).toBe("case-004");
   });
 });

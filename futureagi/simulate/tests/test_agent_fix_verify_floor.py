@@ -122,6 +122,7 @@ def _run_score(
         patch(f"{SERVICE}.transaction.atomic", return_value=nullcontext()),
         patch.object(AgentFixRun, "no_workspace_objects", locked_qs),
         patch(f"{SERVICE}.notify_fix_run_completed") as notify_mock,
+        patch("simulate.selectors.live_epoch.invalidate_live_snapshots_for_fix_run"),
         patch(f"{SERVICE}.schedule_epoch_update"),
     ):
         done = _score_and_finish(fix_run, source_run, check_run, req)

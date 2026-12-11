@@ -120,6 +120,8 @@ services:
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
+      LIVE_VIEW_BACKEND_LOG_PATH: ${LIVE_VIEW_BACKEND_LOG_PATH:-/tmp/futureagi-e2e-backend.log}
+      HARNESS_FAKE_GUEST_BASE_URL: ${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:80}
       # E2E throughput & latency tuning (production defaults stay unchanged).
       # postgres-schema-bootstrap already migrated Postgres and depends_on gates
       # postgres: service_healthy, so backend skips redundant wait_for_db (and
@@ -161,6 +163,7 @@ services:
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      LIVE_VIEW_WORKER_LOG_PATH: ${LIVE_VIEW_WORKER_LOG_PATH:-/tmp/futureagi-e2e-worker.log}
     depends_on:
       metrics-schema-bootstrap:
         condition: service_completed_successfully

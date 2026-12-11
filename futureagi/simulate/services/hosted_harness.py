@@ -487,6 +487,8 @@ def create_selected_harness_run(
     coding_agent_key_id: str | None = None,
     for_agent_fix: bool = False,
     split: str | None = None,
+    before_create_lock: Callable[[], None] | None = None,
+    on_child_created: Callable[[HostedHarnessJob], None] | None = None,
     reproduce_import: Any = None,
     reproduce_chunk_index: int = 0,
     reproduce_case_ids: list[str] | None = None,
@@ -697,6 +699,8 @@ def create_selected_harness_run(
             )
 
     with transaction.atomic():
+        if before_create_lock is not None:
+            before_create_lock()
         try:
             environment = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=environment.id
@@ -1137,6 +1141,8 @@ def create_selected_harness_run(
                     "case_ids": list(reproduce_case_ids or []),
                 },
             )
+        if on_child_created is not None:
+            on_child_created(child)
         return child, True
 
 
@@ -2955,6 +2961,9 @@ def rerun_calls_in_run(
         }
         next_metadata.pop("usage_limit", None)
         payload["metadata"] = next_metadata
+        from simulate.services.harness_cancel import ensure_active_stop_record
+
+        ensure_active_stop_record(job)
         job.payload = payload
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
@@ -3008,6 +3017,9 @@ def rerun_calls_in_run(
             ]
         )
         update_execution_counts(job)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(job.test_execution_id)
 
     _launch_hosted_rerun_workflow(job, base_url)
     return job
@@ -3246,6 +3258,9 @@ def resume_run(
         }
         next_metadata.pop("usage_limit", None)
         payload["metadata"] = next_metadata
+        from simulate.services.harness_cancel import ensure_active_stop_record
+
+        ensure_active_stop_record(job)
         job.payload = payload
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
@@ -3311,6 +3326,9 @@ def resume_run(
             ]
         )
         update_execution_counts(job)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(job.test_execution_id)
 
     _launch_hosted_rerun_workflow(job, base_url)
     logger.info("hosted_run_resumed", job=str(job.id), calls=len(call_ids))
@@ -3421,6 +3439,9 @@ def fail_unscheduled_run(run: HostedHarnessJob) -> bool:
                 completed_at=timezone.now(),
                 error_reason=failure["message"],
             )
+            from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+            invalidate_live_run_snapshot(run.test_execution_id)
     return bool(failed)
 
 
@@ -4038,6 +4059,7 @@ def _register_attempt(
             provider_ref=provider_ref,
             snapshot_name=snapshot_name,
             snapshot_digest=snapshot_digest,
+            uploaded_tool_traces={},
         )
         job.current_attempt_number = attempt_number
         if attempt_number == 1:
@@ -4079,6 +4101,9 @@ def _register_attempt(
                 completed_at=None,
                 error_reason=None,
             )
+            from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+            invalidate_live_run_snapshot(job.test_execution_id)
 
     base = endpoint_base_url.rstrip("/")
     prefix = f"{base}/simulate/api/harness/attempts/{attempt.id}"
@@ -4271,26 +4296,33 @@ def delete_environment(
                 parent_cancel_id = str(locked.id)
                 jobs_to_cancel.append(parent_cancel_id)
 
+    from simulate.tasks.hosted_harness_cancel import schedule_deferred_harness_cancel
+
     for job_id in jobs_to_cancel:
         try:
             cancel_hosted_harness_gateway_workflow(job_id)
         except Exception:
             logger.exception("hosted_harness_delete_cancel_failed", job_id=job_id)
-            try:
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
-                )
+            if not schedule_deferred_harness_cancel(
+                job_id, reason=DELETE_CANCEL_REASON
+            ):
+                try:
+                    from simulate.services.hosted_harness_gateway import (
+                        HostedHarnessGateway,
+                    )
 
-                cancel_job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
-                HostedHarnessGateway(require_provider=False).cancel(
-                    cancel_job, reason=DELETE_CANCEL_REASON
-                )
-            except Exception:
-                logger.exception(
-                    "hosted_harness_delete_direct_cancel_failed", job_id=job_id
-                )
-                if job_id == parent_cancel_id:
-                    _soft_delete(HostedHarnessJob.no_workspace_objects.get(id=job_id))
+                    cancel_job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+                    HostedHarnessGateway(require_provider=False).cancel(
+                        cancel_job, reason=DELETE_CANCEL_REASON
+                    )
+                except Exception:
+                    logger.exception(
+                        "hosted_harness_delete_direct_cancel_failed", job_id=job_id
+                    )
+                    if job_id == parent_cancel_id:
+                        _soft_delete(
+                            HostedHarnessJob.no_workspace_objects.get(id=job_id)
+                        )
 
 
 def _close_build_source_review(job: HostedHarnessJob) -> None:
@@ -4394,6 +4426,12 @@ def validate_cancellation_reason(reason: str) -> None:
 
 
 def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob:
+    from simulate.services.harness_cancel import (
+        ensure_active_stop_record,
+        record_stop_request,
+    )
+    from simulate.services.live_listen_cache import clear_job_listen_urls
+
     validate_cancellation_reason(reason)
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -4405,14 +4443,20 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
             HostedHarnessJob.State.CANCELED,
         }:
             return locked
+        if (
+            locked.state == HostedHarnessJob.State.CLEANING_UP
+            and locked.cancel_requested_at is not None
+        ):
+            ensure_active_stop_record(locked)
+            return locked
         from simulate.services.harness_design_review import close_open_review
 
         closed_review = close_open_review(locked)
         if closed_review:
             _close_build_source_review(locked)
+        now = timezone.now()
         if locked.state == HostedHarnessJob.State.PARKED:
             # A parked copy has no sandbox or workflow left to stop: it ends here.
-            now = timezone.now()
             locked.cancel_requested_at = now
             locked.cancel_reason = reason
             locked.state = HostedHarnessJob.State.CANCELED
@@ -4429,29 +4473,34 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     *(["payload"] if closed_review else []),
                 ]
             )
-            return locked
-        locked.cancel_requested_at = timezone.now()
-        locked.cancel_reason = reason
-        locked.cancel_confirmed_at = None
-        locked.cancel_confirmed_by = ""
-        locked.state = HostedHarnessJob.State.CLEANING_UP
-        # State and stage are both part of the public read model. Leaving the
-        # previous authoring stage here makes a successful cancel request look
-        # like it did nothing until remote sandbox cleanup finishes.
-        locked.current_stage = HostedHarnessJob.State.CLEANING_UP
-        locked.save(
-            update_fields=[
-                "cancel_requested_at",
-                "cancel_reason",
-                "cancel_confirmed_at",
-                "cancel_confirmed_by",
-                "state",
-                "current_stage",
-                "updated_at",
-                *(["payload"] if closed_review else []),
-            ]
-        )
-        return locked
+        else:
+            locked.cancel_requested_at = now
+            locked.cancel_reason = reason
+            locked.cancel_confirmed_at = None
+            locked.cancel_confirmed_by = ""
+            locked.state = HostedHarnessJob.State.CLEANING_UP
+            # State and stage are both part of the public read model. Leaving the
+            # previous authoring stage here makes a successful cancel request look
+            # like it did nothing until remote sandbox cleanup finishes.
+            locked.current_stage = HostedHarnessJob.State.CLEANING_UP
+            locked.save(
+                update_fields=[
+                    "cancel_requested_at",
+                    "cancel_reason",
+                    "cancel_confirmed_at",
+                    "cancel_confirmed_by",
+                    "state",
+                    "current_stage",
+                    "updated_at",
+                    *(["payload"] if closed_review else []),
+                ]
+            )
+        record_stop_request(locked, requested_at=now, cancel_reason=reason)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(locked.test_execution_id)
+    clear_job_listen_urls(locked)
+    return locked
 
 
 def _is_bare_uuid(value: str) -> bool:
@@ -5393,6 +5442,9 @@ def begin_scenarios(
         for registration, call in zip(registrations, mapped_calls, strict=True):
             registration.call_execution = call
             registration.save(update_fields=["call_execution", "updated_at"])
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(locked.test_execution_id)
     return _begin_response(locked, registrations)
 
 
@@ -5570,6 +5622,84 @@ def _narrow_retry_scope(job: HostedHarnessJob, missing: list[str] | None) -> Non
                 RERUN_EXECUTION_KEYS: missing,
             },
         }
+
+
+_TERMINAL_ATTEMPT_STATES = frozenset(
+    {
+        HostedHarnessAttempt.State.SUPERSEDED,
+        HostedHarnessAttempt.State.COMPLETED,
+        HostedHarnessAttempt.State.FAILED,
+        HostedHarnessAttempt.State.CANCELED,
+    }
+)
+
+
+def settle_cleanup_exhausted_job(
+    job_id: Any, *, attempt_id: Any = None
+) -> HostedHarnessJob | None:
+    """Settle a canceled job out of cleaning_up once cleanup retries are exhausted."""
+    now = timezone.now()
+    with transaction.atomic():
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .filter(id=job_id)
+            .first()
+        )
+        if job is None or job.cancel_requested_at is None:
+            return None
+        if job.state in _TERMINAL_STATES:
+            return job
+        attempt = None
+        if attempt_id is not None:
+            attempt = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .filter(id=attempt_id, job=job)
+                .first()
+            )
+        if attempt is None:
+            attempt = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .filter(job=job)
+                .order_by("-attempt_number")
+                .first()
+            )
+        if attempt is not None:
+            if attempt.state not in _TERMINAL_ATTEMPT_STATES:
+                attempt.state = HostedHarnessAttempt.State.CANCELED
+                if attempt.terminal_stage != "completed":
+                    attempt.terminal_stage = "canceled"
+                    attempt.terminal_reason = (
+                        attempt.terminal_reason or job.cancel_reason or "user_canceled"
+                    )
+                attempt.save(
+                    update_fields=[
+                        "state",
+                        "terminal_stage",
+                        "terminal_reason",
+                        "updated_at",
+                    ]
+                )
+            _cancel_completion_missing_results(job, attempt)
+            _settle_job(job, attempt, now)
+        else:
+            job.state = HostedHarnessJob.State.CANCELED
+            job.current_stage = HostedHarnessJob.State.CANCELED
+            job.terminal_at = now
+            job.failure = None
+            job.content_updated_at = now
+            job.save(
+                update_fields=[
+                    "state",
+                    "current_stage",
+                    "terminal_at",
+                    "failure",
+                    "content_updated_at",
+                    "updated_at",
+                    *finish_deferred_delete(job),
+                ]
+            )
+            project_terminal_job_onto_run(job, now)
+        return job
 
 
 def _settle_job(
@@ -5818,12 +5948,18 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
             from simulate.services.harness_usage import finalize_run_cost
 
             transaction.on_commit(partial(finalize_run_cost, job.id), robust=True)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(job.test_execution_id)
         return
     TestExecution.no_workspace_objects.filter(id=job.test_execution_id).update(
         status=execution_status,
         completed_at=now,
         error_reason=message if job.state == HostedHarnessJob.State.FAILED else None,
     )
+    from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+    invalidate_live_run_snapshot(job.test_execution_id)
     from simulate.services.harness_usage import finalize_run_cost
 
     transaction.on_commit(partial(finalize_run_cost, job.id), robust=True)

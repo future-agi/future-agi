@@ -18,12 +18,14 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import tokenize
 import uuid
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -4343,6 +4345,34 @@ def _load_bundle_scenarios(manifest: dict, job: HostedHarnessJob) -> list[dict]:
     return results
 
 
+class LaunchCancelledError(RuntimeError):
+    """Raised inside HostedHarnessGateway.launch when cancellation is requested."""
+
+
+_LAUNCH_CANCEL_EVENT: ContextVar[threading.Event | None] = ContextVar(
+    "_hosted_harness_launch_cancel_event", default=None
+)
+
+
+@contextmanager
+def launch_cancellation_scope(cancel_event: threading.Event) -> Iterator[None]:
+    token = _LAUNCH_CANCEL_EVENT.set(cancel_event)
+    try:
+        yield
+    finally:
+        _LAUNCH_CANCEL_EVENT.reset(token)
+
+
+def check_launch_cancelled(job_id: uuid.UUID | str) -> None:
+    event = _LAUNCH_CANCEL_EVENT.get()
+    if event is not None and event.is_set():
+        raise LaunchCancelledError("launch cancelled by signal")
+    if HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id, cancel_requested_at__isnull=False
+    ).exists():
+        raise LaunchCancelledError("launch cancelled in database")
+
+
 # The payload sections launch and authoring may change; they merge key by key.
 _LAUNCH_PAYLOAD_SECTIONS = ("source", "agent", "metadata")
 
@@ -4710,6 +4740,7 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        check_launch_cancelled(job.id)
         provided_bundle = bool(
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
@@ -4743,6 +4774,13 @@ class HostedHarnessGateway:
                 raise certify_wait
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
+        cancel_event = _LAUNCH_CANCEL_EVENT.get()
+        if cancel_event is not None and cancel_event.is_set():
+            raise LaunchCancelledError("launch cancelled during source acquisition")
+        if HostedHarnessJob.no_workspace_objects.filter(
+            id=job.id, cancel_requested_at__isnull=False
+        ).exists():
+            raise LaunchStopped()
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (
             (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
@@ -5121,6 +5159,7 @@ class HostedHarnessGateway:
                 "configured resource profile does not match the selected sandbox runtime",
                 status_code=503,
             )
+        check_launch_cancelled(job.id)
         try:
             capability = register_attempt(
                 job.id,
@@ -5223,13 +5262,38 @@ class HostedHarnessGateway:
                 unrestricted_egress=unrestricted,
                 runtime_name=selected_snapshot,
             )
+            with transaction.atomic():
+                locked_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                    .select_related("job")
+                    .get(id=attempt.id)
+                )
+                cancel_event = _LAUNCH_CANCEL_EVENT.get()
+                if (
+                    (cancel_event is not None and cancel_event.is_set())
+                    or locked_attempt.job.cancel_requested_at is not None
+                    or locked_attempt.job.state == HostedHarnessJob.State.CANCELED
+                    or locked_attempt.cleanup_verified_at is not None
+                ):
+                    raise LaunchCancelledError(
+                        "launch cancelled before sandbox creation"
+                    )
+                locked_attempt.state = HostedHarnessAttempt.State.PROVISIONING
+                locked_attempt.save(update_fields=["state", "updated_at"])
+            attempt.state = HostedHarnessAttempt.State.PROVISIONING
             sandbox = self.client.create(
                 launch_spec, timeout=self.client.create_timeout_seconds
             )
             if not self._record_created_sandbox(attempt, sandbox):
+                cancel_event = _LAUNCH_CANCEL_EVENT.get()
+                if cancel_event is not None and cancel_event.is_set():
+                    raise LaunchCancelledError(
+                        "launch cancelled during sandbox creation"
+                    )
                 # A Stop landed (or the job settled) while the sandbox was created.
                 bundle_cache.release_certify_claim_best_effort(job)
                 return self._end_stopped_launch(attempt, sandbox)
+            check_launch_cancelled(job.id)
             if certify and not provided_bundle:
                 # Refresh the certification lease after sandbox creation so a slow create
                 # cannot let the claim expire before uploads and the first poll complete.
@@ -5352,6 +5416,7 @@ class HostedHarnessGateway:
             overlay = _alk_source_overlay()
             if overlay is not None:
                 sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+            check_launch_cancelled(job.id)
             prepared = sandbox.process.exec(
                 (
                     "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
@@ -5643,6 +5708,7 @@ class HostedHarnessGateway:
                 _hold_chat(attempt, _seed_hold_end(), dispatch_to=endpoint_base_url)
             # The last point a Stop can keep the guest from starting at all.
             ensure_launch_not_stopped(attempt)
+            check_launch_cancelled(job.id)
             require_isolation = bool(
                 getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
             ) and any(step.harness for step in steps)
@@ -5728,6 +5794,61 @@ class HostedHarnessGateway:
             if certify and not provided_bundle:
                 bundle_cache.renew_certify_claim(job)
             return attempt
+        except LaunchCancelledError:
+            from simulate.services.harness_cancel import confirm_cancel
+
+            bundle_cache.release_certify_claim_best_effort(job)
+
+            cancel_reason = (
+                HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+                .values_list("cancel_reason", flat=True)
+                .first()
+                or "user_canceled"
+            )
+            if sandbox is None:
+                attempt.refresh_from_db()
+                if attempt.cleanup_verified_at is not None:
+                    attempt.job = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+                    return attempt
+                attempt.terminal_stage = "canceled"
+                attempt.terminal_reason = cancel_reason
+                attempt.terminal_failure = None
+                attempt.state = HostedHarnessAttempt.State.CANCELED
+                attempt.save(
+                    update_fields=[
+                        "terminal_stage",
+                        "terminal_reason",
+                        "terminal_failure",
+                        "state",
+                        "updated_at",
+                    ]
+                )
+                job = record_cleanup(
+                    attempt.id,
+                    provider_ref="",
+                    verified_absent=True,
+                    retry_pending=False,
+                    details={"provider": self.client.name, "sandbox_created": False},
+                )
+            else:
+                attempt.terminal_stage = "canceled"
+                attempt.terminal_reason = cancel_reason
+                attempt.terminal_failure = None
+                attempt.state = HostedHarnessAttempt.State.CLEANING_UP
+                attempt.save(
+                    update_fields=[
+                        "terminal_stage",
+                        "terminal_reason",
+                        "terminal_failure",
+                        "state",
+                        "updated_at",
+                    ]
+                )
+                job = self._delete_and_record(attempt, retry_pending=False)
+            forget_attempt_redaction_values(attempt.id)
+            confirm_cancel(job)
+            attempt.job = job
+            return attempt
         except LaunchStopped:
             # A Stop landed (or the job settled) during the uploads, before the guest
             # started: the launch ends as one stopped during creation does.
@@ -5735,6 +5856,44 @@ class HostedHarnessGateway:
             return self._end_stopped_launch(attempt, sandbox)
         except Exception as exc:
             bundle_cache.release_certify_claim_best_effort(job)
+            if (
+                sandbox is None
+                and HostedHarnessJob.no_workspace_objects.filter(
+                    id=job.id, cancel_requested_at__isnull=False
+                ).exists()
+            ):
+                from simulate.services.harness_cancel import confirm_cancel
+
+                cancel_reason = (
+                    HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+                    .values_list("cancel_reason", flat=True)
+                    .first()
+                    or "user_canceled"
+                )
+                attempt.terminal_stage = "canceled"
+                attempt.terminal_reason = cancel_reason
+                attempt.terminal_failure = None
+                attempt.state = HostedHarnessAttempt.State.CANCELED
+                attempt.save(
+                    update_fields=[
+                        "terminal_stage",
+                        "terminal_reason",
+                        "terminal_failure",
+                        "state",
+                        "updated_at",
+                    ]
+                )
+                job = record_cleanup(
+                    attempt.id,
+                    provider_ref="",
+                    verified_absent=True,
+                    retry_pending=False,
+                    details={"provider": self.client.name, "sandbox_created": False},
+                )
+                forget_attempt_redaction_values(attempt.id)
+                confirm_cancel(job)
+                attempt.job = job
+                return attempt
             provider_status_code = getattr(exc, "status_code", None)
             provider_reason = None
             provider_message = str(exc).lower()
@@ -7447,7 +7606,9 @@ class HostedHarnessGateway:
         for offset in range(0, len(events), 100):
             if window_ended(f"{events_name}@{offset}"):
                 return False
-            ingest_event_batch(attempt, events[offset : offset + 100])
+            ingest_event_batch(
+                attempt, events[offset : offset + 100], live_delivery=False
+            )
 
         receipt_prefix = "outbound-spool/receipts/"
         receipts = [
@@ -7516,9 +7677,24 @@ class HostedHarnessGateway:
         from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
 
         job = request_cancellation(job, reason)
-        attempt = HostedHarnessAttempt.no_workspace_objects.filter(
-            job=job, attempt_number=job.current_attempt_number
-        ).first()
+        with transaction.atomic():
+            attempt = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .filter(job=job, attempt_number=job.current_attempt_number)
+                .first()
+            )
+            if (
+                attempt is not None
+                and attempt.cleanup_verified_at is None
+                and not attempt.provider_ref
+                and attempt.state == HostedHarnessAttempt.State.PROVISIONING
+            ):
+                raise HostedHarnessError(
+                    "sandbox_creation_pending",
+                    "sandbox creation is still in flight; cleanup will retry once it settles",
+                    status_code=409,
+                    retryable=True,
+                )
 
         # Where no sandbox is left to hold the stop open, the job is settled first and
         # the phone rooms are closed best effort after, so a failing hangup can never

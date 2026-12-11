@@ -29,7 +29,9 @@ def validate_jsonb_strings(value: object, *, field: str) -> None:
                     f"{field} contains U+0000; encode binary output before sending",
                     status_code=400,
                 )
-            if any("\ud800" <= char <= "\udfff" for char in item):
+            if not item.isascii() and any(
+                "\ud800" <= char <= "\udfff" for char in item
+            ):
                 raise HostedHarnessError(
                     "invalid_jsonb_string",
                     f"{field} contains an invalid Unicode surrogate",
@@ -60,7 +62,11 @@ def jsonb_keys_storable(value: object) -> bool:
         if isinstance(item, dict):
             for key in item:
                 if isinstance(key, str) and (
-                    "\x00" in key or any("\ud800" <= char <= "\udfff" for char in key)
+                    "\x00" in key
+                    or (
+                        not key.isascii()
+                        and any("\ud800" <= char <= "\udfff" for char in key)
+                    )
                 ):
                     return False
             pending.extend(item.values())
@@ -79,8 +85,9 @@ def storable_jsonb_strings(value: object) -> object:
     """
 
     def storable(text: str) -> str:
-        text = text.replace("\x00", "")
-        if any("\ud800" <= char <= "\udfff" for char in text):
+        if "\x00" in text:
+            text = text.replace("\x00", "")
+        if not text.isascii() and any("\ud800" <= char <= "\udfff" for char in text):
             text = "".join(
                 "\N{REPLACEMENT CHARACTER}" if "\ud800" <= char <= "\udfff" else char
                 for char in text
@@ -107,6 +114,73 @@ def storable_jsonb_strings(value: object) -> object:
             container[slot] = copied_list
             pending.extend((copied_list, index) for index in range(len(copied_list)))
     return root[0]
+
+
+def prepare_storable_jsonb_payload(
+    value: object, *, field: str
+) -> tuple[object, bool, bool]:
+    """Validate finite JSON numbers and return ``(cleaned, changed, json_primitive)``.
+
+    Single-pass equivalent to ``cleaned = storable_jsonb_strings(value)`` followed
+    by ``validate_jsonb_strings(cleaned, field=field)``. Returns the original
+    object without allocating copies when no NUL or lone surrogate is present.
+    """
+    needs_clean = False
+    all_json_primitive = True
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if item is None:
+            continue
+        if isinstance(item, str):
+            if type(item) is not str:
+                all_json_primitive = False
+            if "\x00" in item or (
+                not item.isascii()
+                and any("\ud800" <= char <= "\udfff" for char in item)
+            ):
+                needs_clean = True
+        elif isinstance(item, bool):
+            continue
+        elif isinstance(item, int):
+            if type(item) is not int:
+                all_json_primitive = False
+        elif isinstance(item, float):
+            if type(item) is not float:
+                all_json_primitive = False
+            if not math.isfinite(item):
+                raise HostedHarnessError(
+                    "invalid_jsonb_number",
+                    f"{field} contains a non-finite number",
+                    status_code=400,
+                )
+        elif isinstance(item, dict):
+            if type(item) is not dict:
+                all_json_primitive = False
+            for key, child in item.items():
+                if isinstance(key, str):
+                    if type(key) is not str:
+                        all_json_primitive = False
+                    if "\x00" in key or (
+                        not key.isascii()
+                        and any("\ud800" <= char <= "\udfff" for char in key)
+                    ):
+                        needs_clean = True
+                else:
+                    all_json_primitive = False
+                pending.append(child)
+        elif isinstance(item, list):
+            if type(item) is not list:
+                all_json_primitive = False
+            pending.extend(item)
+        elif isinstance(item, tuple):
+            all_json_primitive = False
+            pending.extend(item)
+        else:
+            all_json_primitive = False
+    if needs_clean:
+        return storable_jsonb_strings(value), True, False
+    return value, False, all_json_primitive
 
 
 def receipt_timestamp(value: object, *, field: str) -> datetime:

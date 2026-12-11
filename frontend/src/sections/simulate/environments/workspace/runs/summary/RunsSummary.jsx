@@ -21,6 +21,7 @@ import {
   useRunFilterIndex,
 } from "src/api/simulate-environments/runs";
 import { MAX_COMPARE_RUNS } from "src/api/simulate-environments/compareRuns";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import SectionCard from "../../../components/SectionCard";
 import { useRunsSummary } from "./useRunsSummary";
@@ -69,6 +70,9 @@ export default function RunsSummary({
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [baselineState, setBaselineState] = useState(null);
   const navigate = useNavigate();
+  const { allowed: liveViewEnabled } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   const filterCount = countRunFilters(filters);
   const filterIndex = useRunFilterIndex(env, envState);
   const matchedIds = useMemo(
@@ -533,6 +537,7 @@ export default function RunsSummary({
           selectedIds={selectedIds}
           canSelect={canSelect}
           onToggleSelect={toggleSelect}
+          liveViewEnabled={liveViewEnabled}
         />
         {count > RUNS_PAGE_SIZE && (
           <Box

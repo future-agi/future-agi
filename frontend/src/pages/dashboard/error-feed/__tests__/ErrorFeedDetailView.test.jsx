@@ -12,6 +12,7 @@ const detailMock = vi.hoisted(() => ({
   project_id: "proj-1",
   status_origin: "system",
   status_changed_at: null,
+  error_type: "llm",
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -30,7 +31,10 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
       row: {
         cluster_id: CLUSTER_ID,
         project_id: detailMock.project_id,
-        error: { name: "Agent picks the wrong region", type: "llm" },
+        error: {
+          name: "Agent picks the wrong region",
+          type: detailMock.error_type,
+        },
         status: detailMock.status,
         status_origin: detailMock.status_origin,
         status_changed_at: detailMock.status_changed_at,
@@ -236,5 +240,20 @@ describe("Error Feed detail: Reopened banner", () => {
 
     await userEvent.click(screen.getByTestId("reopened-fix-again"));
     expect(screen.getByTestId("run-epoch-open")).toBeInTheDocument();
+  });
+
+  it("omits the error type pill chip when error.type formats to an empty label", () => {
+    const previousType = detailMock.error_type;
+    detailMock.error_type = "Error";
+    try {
+      const { container } = render(<ErrorFeedDetailView />);
+      const chipLabels = Array.from(
+        container.querySelectorAll(".MuiChip-label"),
+      ).map((element) => element.textContent?.trim() ?? "");
+      expect(chipLabels.every((label) => label.length > 0)).toBe(true);
+      expect(screen.queryByLabelText("Error type")).not.toBeInTheDocument();
+    } finally {
+      detailMock.error_type = previousType;
+    }
   });
 });

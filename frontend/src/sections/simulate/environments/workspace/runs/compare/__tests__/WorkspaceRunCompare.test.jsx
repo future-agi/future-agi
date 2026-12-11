@@ -11,6 +11,21 @@ import {
 
 import { DiffArrow, RunBadge } from "../compareCells";
 
+const liveViewAllowed = vi.fn(() => false);
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useFeatureAllowed: (feature) => ({
+      allowed:
+        feature === actual.CAPABILITY.SIMULATE_LIVE_VIEW
+          ? liveViewAllowed()
+          : false,
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -101,6 +116,7 @@ const groupToggles = (expanded = "") =>
 const groupHeads = () => [...groupToggles()].map((b) => b.closest("tr"));
 
 beforeEach(() => {
+  liveViewAllowed.mockReturnValue(false);
   axios.get.mockReset();
   filterPanel.mockReset();
   bars.mockReset();
@@ -936,6 +952,26 @@ describe("RunCompare", () => {
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
     expect(screen.getByText(`Hello from ${CALL.bRefund1}`)).toBeInTheDocument();
+  });
+
+  it("shows resolved human scenario titles in Compare when simulate.liveView is enabled", async () => {
+    liveViewAllowed.mockReturnValue(true);
+    const response = compareRunsResponse();
+    response.rows[0].calls[RUN.a][0].attempt_number = 2;
+    renderCompare({ response });
+    await loaded();
+
+    expect(
+      screen.getAllByText("Routine refund · Trial 1")[0],
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Open calls for Routine refund · Trial 1",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("refund-double-charge · Trial 1"),
+    ).not.toBeInTheDocument();
   });
 
   it("asks for two runs when the URL has fewer", () => {

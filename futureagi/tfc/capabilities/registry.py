@@ -39,6 +39,8 @@ class FeatureDefinition:
     air_gap_behavior: AirGapBehavior = AirGapBehavior.AVAILABLE
     allowed_during_grace: bool = True
     quota_key: str | None = None
+    flag_setting: str | None = None
+    org_ids_setting: str | None = None
 
 
 # --- OSS Baseline Features (always available, may have quota) ---
@@ -289,6 +291,16 @@ FEATURE_REQUIRED_LABELS = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
+FEATURE_SIMULATE_LIVE_VIEW = FeatureDefinition(
+    id="simulate.liveView",
+    display_name="Simulation Live View",
+    oss_baseline=True,
+    requires_license=False,
+    execution_location=ExecutionLocation.LOCAL,
+    flag_setting="SIMULATE_LIVE_VIEW_ENABLED",
+    org_ids_setting="SIMULATE_LIVE_VIEW_ORG_IDS",
+)
+
 
 _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_KNOWLEDGE_BASE,
@@ -318,6 +330,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_AGREEMENT_METRICS,
     FEATURE_REQUIRED_LABELS,
     FEATURE_JEV_MODELS,
+    FEATURE_SIMULATE_LIVE_VIEW,
 )
 
 
@@ -325,7 +338,7 @@ FEATURE_REGISTRY: dict[str, FeatureDefinition] = {f.id: f for f in _ALL_FEATURES
 
 
 OSS_BASELINE_FEATURES: frozenset[str] = frozenset(
-    f.id for f in _ALL_FEATURES if f.oss_baseline
+    f.id for f in _ALL_FEATURES if f.oss_baseline and not f.flag_setting
 )
 
 PAID_FEATURES: frozenset[str] = frozenset(

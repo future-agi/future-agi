@@ -92,8 +92,9 @@ class MembershipSocketGuard:
     and nothing is delivered until a check succeeds.
     """
 
-    def __init__(self, consumer):
+    def __init__(self, consumer, *, close_code: int = MEMBERSHIP_CLOSE_CODE):
         self.consumer = consumer
+        self._close_code = close_code
         self.closed = False
         self.template_id: UUID | None = None
         self.workspace_id: str | None = None
@@ -240,14 +241,15 @@ class MembershipSocketGuard:
     def stop(self) -> None:
         self.closed = True
 
-    async def _close(self, *, code: int = MEMBERSHIP_CLOSE_CODE) -> None:
+    async def _close(self, *, code: int | None = None) -> None:
         if self.closed:
             return
         self.closed = True
+        close_code = self._close_code if code is None else code
         logger.info(
             "socket_membership_closed",
             organization_id=str(self.consumer.organization_id),
             user_id=str(self.consumer.user.id),
-            close_code=code,
+            close_code=close_code,
         )
-        await self.consumer.close(code=code)
+        await self.consumer.close(code=close_code)

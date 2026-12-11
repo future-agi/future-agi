@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { harnessEnvironmentKey } from "./environment";
 import { runEvaluationsAgain } from "./harnessEnvironments";
+import { liveRunKey, liveRunTrialsKeyPrefix } from "./liveRun";
+import { runCostKey } from "./runCost";
 
 // Prefixes of the run page's own reads: the header summary and every table
 // page share the first, analytics has its own.
@@ -24,6 +26,11 @@ export const callDetailKeyPrefix = ["simulation-call-detail-v3"];
 export function refreshGradedRun(queryClient, executionId) {
   queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
   queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+  queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
+  queryClient.invalidateQueries({
+    queryKey: liveRunTrialsKeyPrefix(executionId),
+  });
+  queryClient.invalidateQueries({ queryKey: runCostKey(executionId) });
   // A call drawer opened from here on must not serve the old verdict.
   queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
 }
@@ -62,6 +69,11 @@ export function useRunNewEvals() {
       const status = error?.statusCode;
       if (status == null || status >= 500 || status === 409) {
         queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
+        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
+        queryClient.invalidateQueries({
+          queryKey: liveRunTrialsKeyPrefix(executionId),
+        });
+        queryClient.invalidateQueries({ queryKey: runCostKey(executionId) });
       }
     },
   });

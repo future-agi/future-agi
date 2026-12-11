@@ -1111,6 +1111,11 @@ def close_fix_run(
                     "updated_at",
                 ]
             )
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(locked.id)
             logger.info("agent_fix_run_closed", fix_run=str(locked.id), state=state)
             schedule_epoch_update(locked, event="state_changed")
             schedule_org_queue_changed(locked.organization_id)

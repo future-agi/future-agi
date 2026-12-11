@@ -12,15 +12,19 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 const TOOL = "lookup_order";
 
 // Renders one tool call and returns its header (the role="button" element).
-const renderCall = (args = "{}") => {
-  render(<ToolCallCard toolCall={{ name: TOOL, arguments: args }} />);
-  return screen.getByRole("button", { name: TOOL });
+const renderCall = (args = "{}", extraProps = {}) => {
+  render(
+    <ToolCallCard toolCall={{ name: TOOL, arguments: args }} {...extraProps} />,
+  );
+  return screen.getByRole("button", { name: extraProps.label || TOOL });
 };
 
 // Renders one tool result and returns its header.
-const renderResult = (content) => {
-  render(<ToolResultCard content={content} />);
-  return screen.getByRole("button", { name: "Tool result" });
+const renderResult = (content, extraProps = {}) => {
+  render(<ToolResultCard content={content} {...extraProps} />);
+  return screen.getByRole("button", {
+    name: extraProps.label || "Tool result",
+  });
 };
 
 // The body sits in a Collapse, which keeps it mounted while closed. useId ids
@@ -87,6 +91,17 @@ describe("ToolCallCard", () => {
     const header = renderCall(args);
     expect(preOf(header).textContent).toBe(args);
   });
+
+  it("supports opt-in defaultOpen and custom label", () => {
+    const header = renderCall(
+      { order_id: "o-1" },
+      { label: "Arguments", defaultOpen: true },
+    );
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    expect(preOf(header).textContent).toBe(
+      JSON.stringify({ order_id: "o-1" }, null, 2),
+    );
+  });
 });
 
 describe("ToolResultCard", () => {
@@ -108,5 +123,11 @@ describe("ToolResultCard", () => {
     const content = { status: "shipped", items: [1, 2] };
     const header = renderResult(content);
     expect(preOf(header).textContent).toBe(JSON.stringify(content, null, 2));
+  });
+
+  it("supports opt-in defaultOpen and custom label", () => {
+    const header = renderResult("ok", { label: "Output", defaultOpen: true });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    expect(preOf(header).textContent).toBe("ok");
   });
 });

@@ -92,8 +92,9 @@ class CallSnapshotReferenceTests(unittest.TestCase):
     def test_container_programs_compile_against_source_inventory(self):
         for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
             compile(shipping.DJANGO_PREFIX + program, '<call-snapshot-product-operation>', 'exec')
-            self.assertNotIn('customer_cost_cents', program)
-            self.assertNotIn('customer_cost_breakdown', program)
+            self.assertNotIn('customer_call_id', program)
+        self.assertIn('customer_cost_cents', reference.PREPARE)
+        self.assertIn('customer_cost_breakdown', reference.PREPARE)
         self.assertIn('mapped==columns', reference.PREPARE)
         self.assertIn('SET TRANSACTION READ ONLY', reference.VERIFY)
 

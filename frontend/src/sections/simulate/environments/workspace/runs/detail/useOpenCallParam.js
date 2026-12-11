@@ -41,6 +41,7 @@ export default function useOpenCallParam({
   executionId,
   tableQuery,
   tableShown,
+  liveViewEnabled = false,
 }) {
   const [openCall, setOpenCall] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -97,6 +98,7 @@ export default function useOpenCallParam({
   const page = useRunCalls(executionId, {
     ...(tableQuery ?? {}),
     enabled: !!pending && !!tableQuery,
+    ...(liveViewEnabled ? { liveViewEnabled: true } : {}),
   });
   const pageRow =
     pending && tableQuery
@@ -124,7 +126,7 @@ export default function useOpenCallParam({
       showCall({ task: pageRow, source: "table", page: null });
     } else if (detailWanted && detail.data) {
       showCall({
-        task: taskFromCallDetail(detail.data),
+        task: taskFromCallDetail(detail.data, { liveViewEnabled }),
         source: pageOwner ? "table" : "link",
         page: null,
       });
@@ -146,6 +148,7 @@ export default function useOpenCallParam({
     detail.data,
     detail.error,
     pageOwner,
+    liveViewEnabled,
     showCall,
     writeRowId,
     openCall,

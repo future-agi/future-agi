@@ -348,6 +348,14 @@ def add_candidate(
                     else [list(one) for one in counted],
                     summary=summary[:4000],
                 )
+                if locked.diagnosis is None and (
+                    locked.stage or ""
+                ).strip().lower().startswith("diagnos"):
+                    from simulate.selectors.live_epoch import (
+                        invalidate_live_snapshots_for_fix_run,
+                    )
+
+                    invalidate_live_snapshots_for_fix_run(locked.id)
                 logger.info(
                     "agent_fix_candidate_added",
                     fix_run=str(fix_run.id),
@@ -956,6 +964,16 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 "updated_at",
             ]
         )
+        if (
+            locked.stage != prev_stage
+            or locked.step != prev_step
+            or (locked.diagnosis is not None) != (prev_diagnosis is not None)
+        ):
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(locked.id)
         for update in report.candidates:
             candidate_qs = AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, id=update.candidate_id

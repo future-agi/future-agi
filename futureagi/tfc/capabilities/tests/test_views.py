@@ -122,3 +122,46 @@ def test_self_hosted_routes_expose_status_not_control_plane():
     finally:
         reload(tfc.urls)
         clear_url_caches()
+
+
+def test_simulate_live_view_registered_in_feature_registry_without_simulate_import(
+    active_license,
+):
+    from pathlib import Path
+
+    from tfc.capabilities.registry import FEATURE_REGISTRY
+
+    assert "simulate.liveView" in FEATURE_REGISTRY
+    views_source = (Path(__file__).resolve().parents[1] / "views.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from simulate" not in views_source
+    assert "import simulate" not in views_source
+
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
+    request.organization = SimpleNamespace(id="org-allowlisted")
+
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+    ):
+        resp_off = CapabilitiesView().get(request)
+    assert resp_off.data["features"]["simulate.liveView"] == {
+        "display_name": "Simulation Live View",
+        "allowed": False,
+        "reason_code": None,
+        "requires_network": False,
+        "oss_baseline": True,
+    }
+
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset({"org-allowlisted"}),
+    ):
+        resp_org = CapabilitiesView().get(request)
+    assert resp_org.data["features"]["simulate.liveView"]["allowed"] is True
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        resp_on = CapabilitiesView().get(request)
+    assert resp_on.data["features"]["simulate.liveView"]["allowed"] is True

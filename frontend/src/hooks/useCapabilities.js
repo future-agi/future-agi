@@ -22,6 +22,7 @@ export const CAPABILITY = Object.freeze({
   INSTANT_EVAL: "instant_eval",
   INSIGHTS: "insights",
   FIX_MY_AGENT: "fix_my_agent",
+  SIMULATE_LIVE_VIEW: "simulate.liveView",
 });
 
 export function useCapabilities() {

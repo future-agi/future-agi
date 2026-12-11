@@ -765,6 +765,7 @@ class TestCreatorsPolicyAndIdempotency:
             "harness_provider.py": "apply_policy=True",
             "hosted_harness_conversation.py": "apply_policy=True",
             "agent_fix_issue.py": "apply_policy=True",
+            "run_groups.py": "apply_policy=True",
             "harness_releases.py": "apply_policy=False",
             "agent_fix_engine.py": "apply_policy=False",
             "agent_fix_verify.py": "apply_policy=False",

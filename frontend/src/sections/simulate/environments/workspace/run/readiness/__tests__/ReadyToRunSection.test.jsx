@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import { enqueueSnackbar } from "notistack";
 
@@ -26,6 +26,11 @@ vi.mock("notistack", async (importOriginal) => ({
 
 vi.mock("src/api/simulate-environments/readiness", () => ({
   useRecheck: () => ({ mutate: recheck, reset, ...recheckResult }),
+  usePatchRunPlanBlocker: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    reset: vi.fn(),
+  }),
   useReadinessCases: (envId, { enabled }) => ({
     data: enabled
       ? cases.map((name, at) => ({ key: `k${at}`, name }))
@@ -657,5 +662,167 @@ describe("ReadyToRunSection", () => {
     render(<Section picks={picks} />);
     expect(screen.getByText(text)).toBeVisible();
     if (message) expect(screen.getByText(message)).toBeVisible();
+  });
+
+  it("dedupes Starts and replies (even with preflight fix) and Tools wired to the test world and renders Can't start when blocked", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "ready" },
+      pairing: { evidence: "pair_certificate", agent_version: { id: "a1" } },
+      answer: { kind: "blocked" },
+      selection: {
+        requested: 4,
+        running: 0,
+        held_back: { count: 4, keys: [] },
+      },
+      areas: [
+        { id: "start_and_message", status: "blocked", rows: ["start"] },
+        {
+          id: "tool_binding",
+          status: "untested",
+          rows: ["tool_discovery", "tool_routing"],
+        },
+      ],
+      rows: [
+        {
+          id: "start",
+          area: "start_and_message",
+          status: "blocked",
+          measured: true,
+          reason: "Agent start-up check failed: Packaging",
+          affected: { count: 4 },
+          fix: { type: "preflight", action: "Fix packaging" },
+        },
+        {
+          id: "tool_discovery",
+          area: "tool_binding",
+          status: "untested",
+          measured: true,
+          reason: "Waits on start",
+          affected: { count: 4 },
+        },
+      ],
+    };
+
+    render(
+      <Section
+        planBlockers={[
+          {
+            code: "runtime_native_command_missing",
+            field: "start_command",
+            message: "No start command configured for this agent.",
+            fix: "Add the command that starts your agent server, then save and re-check.",
+          },
+        ]}
+        planReadinessLines={[
+          {
+            check: "start",
+            status: "blocked",
+            detail: "Missing start command",
+          },
+          {
+            check: "tool_routing",
+            status: "untested",
+            detail: "Waits on tool_discovery",
+          },
+          { check: "message", status: "untested", detail: "Waits on start" },
+        ]}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).toHaveTextContent("1 blocker to fix");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+    expect(screen.getAllByText("Starts and replies")).toHaveLength(1);
+    expect(
+      screen.queryByText(/Agent start-up check failed/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Tools wired to the test world/)).toHaveLength(
+      1,
+    );
+    expect(screen.getByText(/One-turn messages: Untested/)).toBeInTheDocument();
+  });
+
+  it("never renders Ready to run while validating when selection.running is 0 or blockers exist", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "validating" },
+      areas: [],
+      rows: [],
+      grading: { total: 4, gradable: 4, not_gradable: 0 },
+    };
+
+    const { rerender } = render(
+      <Section
+        selection={{
+          running: 0,
+          requested: 4,
+          held_back: { count: 4 },
+        }}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).toHaveTextContent("Checking these versions together…");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+
+    report = {
+      ...blockedReport("pair"),
+      validation: { state: "validating" },
+    };
+    rerender(<Section selection={{ running: 2, requested: 4 }} />);
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+  });
+
+  it("shows the held reason instead of No blocker when blocked from starting with 0 blockers", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "checked" },
+      areas: [{ id: "tool_binding", rows: ["r-limit"] }],
+      rows: [
+        {
+          id: "r-limit",
+          area: "tool_binding",
+          status: "partial",
+          measured: true,
+          reason:
+            "Not yet shown reaching the test world: issue_refund (no call observed yet)",
+        },
+      ],
+      grading: { total: 4, gradable: 4, not_gradable: 0 },
+    };
+
+    const { rerender } = render(
+      <Section
+        selection={{
+          running: 0,
+          requested: 4,
+          held_back: { count: 4 },
+        }}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent(
+      "Can't start · All 4 picked scenarios are held back",
+    );
+    expect(readyCard).not.toHaveTextContent("No blocker");
+
+    const limitRow = screen.getByTestId("known-limit");
+    const reasonText = within(limitRow).getByText(
+      /Not yet shown reaching the test world: issue_refund/,
+    );
+    expect(reasonText).not.toHaveStyle({ whiteSpace: "nowrap" });
+
+    report = {
+      ...report,
+      validation: { state: "failed", error: { reason: "agent crashed" } },
+    };
+    rerender(<Section selection={{ running: 0, requested: 4 }} />);
+    expect(readyCard).toHaveTextContent("Can't start · The last check failed");
+    expect(readyCard).not.toHaveTextContent("No blocker");
   });
 });

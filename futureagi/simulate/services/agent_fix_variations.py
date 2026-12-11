@@ -261,6 +261,11 @@ def _advance(fix_run_id: str, *, segment: int | None = None) -> VariationsStep:
             AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
                 step=FixStep.VARIATIONS, updated_at=timezone.now()
             )
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(fix_run.id)
             fix_run.step = FixStep.VARIATIONS.value
             schedule_epoch_update(fix_run, event="stage_changed")
     if fix_run.suite_version_id is None:

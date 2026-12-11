@@ -8,6 +8,7 @@ class HostedHarnessGatewayCheckpoint:
     attempt_id: str | None
     backoff_seconds: float
     cancel_requested: bool
+    cancel_started_at_iso: str | None = None
 
 
 @dataclass(frozen=True)
@@ -29,11 +30,13 @@ class HostedHarnessGatewayOutput:
 @dataclass(frozen=True)
 class HostedHarnessAttemptInput:
     attempt_id: str
+    job_id: str = ""
 
 
 @dataclass(frozen=True)
 class HostedHarnessLaunchOutput:
     attempt_id: str | None = None
+    canceled: bool = False
     wait_seconds: float | None = None
 
 
@@ -59,3 +62,10 @@ class HostedHarnessPollOutput:
     done: bool
     state: str
     retryable: bool = False
+    cancel_requested: bool = False
+
+
+@dataclass
+class DeferredHostedHarnessCancelInput:
+    job_id: str
+    reason: str = "user_canceled"

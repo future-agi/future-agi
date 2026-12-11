@@ -284,15 +284,33 @@ def test_stop_with_no_gateway_workflow_and_no_sandbox_provider_still_cancels_the
     run, _attempt = running_run
     stopped = _call(run, STOPPED)
 
-    with patch(
-        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
-        side_effect=RuntimeError("workflow not found"),
+    from simulate.tasks.hosted_harness_cancel import deferred_cancel_hosted_harness_job
+
+    with (
+        patch(
+            "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+            side_effect=RuntimeError("workflow not found"),
+        ),
+        patch(
+            "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+            return_value=True,
+        ) as defer_cancel,
     ):
         response = auth_client.post(
             f"/simulate/test-executions/{run.test_execution_id}/cancel/"
         )
 
     assert response.status_code == 200, response.content
+    defer_cancel.assert_called_once_with(str(run.id), reason="user_canceled")
+    run.refresh_from_db()
+    assert run.state == HostedHarnessJob.State.CLEANING_UP
+
+    with patch(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        side_effect=RuntimeError("workflow not found"),
+    ):
+        deferred_cancel_hosted_harness_job._original_func(str(run.id), "user_canceled")
+
     run.refresh_from_db()
     stopped.refresh_from_db()
     assert run.state == HostedHarnessJob.State.CANCELED

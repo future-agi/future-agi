@@ -21,8 +21,19 @@ import {
   runStateFor,
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
+import { RUN_STOP_STATUS } from "src/sections/simulate/environments/workspace/runs/detail/live/liveStop.constants";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
 import { scenarioCountsOf } from "./runs";
+
+const SETTLED_STOP_STATUSES = new Set([
+  RUN_STOP_STATUS.CONFIRMED,
+  RUN_STOP_STATUS.UNCONFIRMED,
+  RUN_STOP_STATUS.CLEANUP_FAILED,
+]);
+
+const isExecutionStopSettled = (execution) =>
+  execution?.status === "cancelling" &&
+  SETTLED_STOP_STATUSES.has(execution?.stop?.status);
 
 /**
  * The run/execution DETAIL data source.
@@ -200,7 +211,8 @@ export function useRunDetail(
     enabled: !!executionId && !callsShown,
     // Like the calls table, a finished run is read again while calls are scoring.
     refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
+      (ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) &&
+        !isExecutionStopSettled(query.state.data?.execution)) ||
       query.state.data?.summary?.scoring?.pending > 0
         ? 3000
         : false,
@@ -252,7 +264,9 @@ export function useRunDetail(
       startedAt: execution.started_at ?? null,
       status:
         execution.status === "cancelling"
-          ? "cancelling"
+          ? isExecutionStopSettled(execution)
+            ? "cancelled"
+            : "cancelling"
           : staleQueued
             ? summary?.outcomes?.passed > 0
               ? "passed"

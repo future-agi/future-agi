@@ -12,6 +12,8 @@ against the first list by the name ``SOCKET_ROUTE_NAMES`` gives its path.
 Requests and sockets without the mark are never checked here.
 """
 
+import re
+
 from django.urls import Resolver404, resolve
 from rest_framework.exceptions import PermissionDenied
 
@@ -101,8 +103,29 @@ SOCKET_ROUTE_NAMES = {
     "/ws/graphs/": "socket-graphs",
     "/ws/prompt-stream/": "socket-prompt-stream",
     "/ws/simulation-updates/": "socket-simulation-updates",
+    "/ws/simulate/runs/<test_execution_id>/": "socket-simulate-run-live",
     "/ws/falcon-ai/": "socket-falcon-ai",
 }
+
+_SOCKET_PARAM_RE = re.compile(r"<[^>]+>")
+
+
+def _compile_socket_route_pattern(route_path):
+    parts = []
+    pos = 0
+    for match in _SOCKET_PARAM_RE.finditer(route_path):
+        parts.append(re.escape(route_path[pos : match.start()]))
+        parts.append(r"[^/]+")
+        pos = match.end()
+    parts.append(re.escape(route_path[pos:]))
+    return re.compile("".join(parts))
+
+
+_SOCKET_ROUTE_PATTERNS = tuple(
+    (_compile_socket_route_pattern(route_path), name)
+    for route_path, name in SOCKET_ROUTE_NAMES.items()
+    if "<" in route_path
+)
 
 
 def request_url_name(request):
@@ -142,8 +165,15 @@ def refuse_without_workspace(request):
 def socket_route_name(scope):
     """The name ``SOCKET_ROUTE_NAMES`` gives the path of socket ``scope``, or
     None for any other path."""
-    remainder = scope.get("path", "").removeprefix(scope.get("root_path", ""))
-    return SOCKET_ROUTE_NAMES.get("/" + remainder.lstrip("/"))
+    remainder = (scope.get("path") or "").removeprefix(scope.get("root_path") or "")
+    normalized = "/" + remainder.lstrip("/")
+    exact = SOCKET_ROUTE_NAMES.get(normalized)
+    if exact is not None:
+        return exact
+    for pattern, name in _SOCKET_ROUTE_PATTERNS:
+        if pattern.fullmatch(normalized):
+            return name
+    return None
 
 
 def socket_allowed_without_workspace(scope):

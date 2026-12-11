@@ -1746,4 +1746,51 @@ describe("RunTraceTable", () => {
     await user.click(screen.getByRole("button", { name: "menu edit" }));
     expect(onEdit).toHaveBeenCalledWith({ id: "eval-1" });
   });
+
+  it("preserves run-wide scenario result chip counts across pages under finishedOnly by subtracting dropped rows", () => {
+    useRunCalls.mockReturnValue({
+      tasks: [
+        { ...TASKS[0], id: "c1", status: "passed", scenarioResult: "passed" },
+        { ...TASKS[1], id: "c2", status: "failed", scenarioResult: "failed" },
+        { ...TASKS[2], id: "c3", status: "cancelled", scenarioResult: "not_scored" },
+      ],
+      columns: COLUMNS,
+      groups: [],
+      facets: {},
+      count: 83,
+      totalPages: 2,
+      statusCounts: { passed: 60, failed: 12, inconclusive: 11 },
+      scenarioStatusCounts: {
+        passed: 60,
+        failed: 12,
+        flaky: 3,
+        not_scored: 8,
+        running: 5,
+      },
+      isLoading: false,
+      error: null,
+    });
+
+    renderTable({
+      finishedOnly: true,
+      liveTrials: [
+        { call_execution_id: "c1", state: "done" },
+        { call_execution_id: "c2", state: "done" },
+        { call_execution_id: "c3", state: "interrupted" },
+      ],
+    });
+
+    expect(screen.getByRole("button", { name: "Passed" })).toHaveTextContent(
+      "60",
+    );
+    expect(screen.getByRole("button", { name: "Failed" })).toHaveTextContent(
+      "12",
+    );
+    expect(screen.getByRole("button", { name: "Flaky" })).toHaveTextContent(
+      "3",
+    );
+    expect(
+      screen.getByRole("button", { name: "Not scored" }),
+    ).toHaveTextContent("7");
+  });
 });

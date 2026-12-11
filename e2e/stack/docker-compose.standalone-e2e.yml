@@ -71,6 +71,9 @@ services:
       # Route unlicensed agent evaluator calls straight to mock-llm (bypassing the in-app gateway).
       FALCON_AI_LLM_URL: http://mock-llm:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      LIVE_VIEW_BACKEND_LOG_PATH: ${LIVE_VIEW_BACKEND_LOG_PATH:-/tmp/futureagi-e2e-backend.log}
+      LIVE_VIEW_WORKER_LOG_PATH: ${LIVE_VIEW_WORKER_LOG_PATH:-/tmp/futureagi-e2e-worker.log}
+      HARNESS_FAKE_GUEST_BASE_URL: ${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:8000}
       # E2E throughput & latency tuning (production defaults stay unchanged).
       GRANIAN_WORKERS: "2"
       GRANIAN_THREADS: "2"

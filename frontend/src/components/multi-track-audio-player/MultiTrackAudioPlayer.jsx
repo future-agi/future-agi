@@ -9,8 +9,8 @@ import React, {
 } from "react";
 import MultiTrack from "wavesurfer-multitrack";
 import PropTypes from "prop-types";
-import { Icon } from "@iconify/react";
-import { Box, IconButton, Stack, Typography, useTheme } from "@mui/material";
+import { alpha, useTheme } from "@mui/material/styles";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import { darkenColor } from "src/utils/utils";
 import AudioDownloadButton from "src/sections/test-detail/AudioDownloadButton";
 import RecordingFailure from "./RecordingFailure";
@@ -42,8 +42,10 @@ const MultiTrackAudioPlayer = ({
   onInstance,
 }) => {
   const theme = useTheme();
+  const isDarkMode = theme.palette.mode === "dark";
   const cursorColor = theme.palette.text.primary;
   const trackBackground = theme.palette.background.paper;
+  const fallbackWaveColor = theme.palette.text.secondary;
   const multiTrackAudioRef = useRef(null);
   const mtRef = useRef(null);
   const mediasRef = useRef([]);
@@ -66,8 +68,24 @@ const MultiTrackAudioPlayer = ({
   // readiness only counts for the load that recorded it, so a rebuild shows
   // the loader in the same render that asks for it.
   const load = useMemo(
-    () => ({ playable, height, cursorColor, trackBackground, attempt }),
-    [playable, height, cursorColor, trackBackground, attempt],
+    () => ({
+      playable,
+      height,
+      cursorColor,
+      trackBackground,
+      isDarkMode,
+      fallbackWaveColor,
+      attempt,
+    }),
+    [
+      playable,
+      height,
+      cursorColor,
+      trackBackground,
+      isDarkMode,
+      fallbackWaveColor,
+      attempt,
+    ],
   );
   const isReady = loaded?.load === load && !failure;
 
@@ -137,13 +155,22 @@ const MultiTrackAudioPlayer = ({
     };
     medias.forEach((media) => media.addEventListener("pause", onMediaPause));
 
-    const tracks = playable.map(({ url, color, name, peaks }, index) => ({
+    const tracks = playable.map(({ url, color, name, peaks }, index) => {
+      const darkBaseColor = color || fallbackWaveColor;
+      const lightBaseColor = color || "#94A3B8";
+      const waveColor = isDarkMode ? alpha(darkBaseColor, 0.42) : lightBaseColor;
+      const progressColor = isDarkMode
+        ? darkBaseColor
+        : lightBaseColor.startsWith("#")
+          ? darkenColor(lightBaseColor, 0.5, 0.5)
+          : alpha(lightBaseColor, 0.65);
+      return {
       id: `track-${index}`,
       url,
       peaks: peaks ? [peaks] : undefined,
       options: {
-        waveColor: color || "#94A3B8",
-        progressColor: darkenColor(color || "#94A3B8", 0.5, 0.5),
+        waveColor,
+        progressColor,
         height: height,
         barWidth: 2,
         barGap: 5,
@@ -156,7 +183,8 @@ const MultiTrackAudioPlayer = ({
         media: medias[index],
       },
       name: `${name}`,
-    }));
+      };
+    });
 
     const multitrack = new MultiTrack(tracks, {
       container: multiTrackAudioRef.current,
@@ -222,7 +250,15 @@ const MultiTrackAudioPlayer = ({
     };
     // `load` changes with every input above and with `attempt`, the retry
     // lever: bumping it tears the tracks down and rebuilds them from scratch.
-  }, [load, playable, height, cursorColor, trackBackground]);
+  }, [
+    load,
+    playable,
+    height,
+    cursorColor,
+    trackBackground,
+    isDarkMode,
+    fallbackWaveColor,
+  ]);
 
   useEffect(() => {
     if (!isReady) return;
@@ -363,12 +399,13 @@ const MultiTrackAudioPlayer = ({
               opacity: isReady ? 1 : 0.5,
             }}
           >
-            <Icon
+            <Iconify
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
               width={20}
-              height={20}
-              color="text.primary"
-              style={{ pointerEvents: "none" }}
+              sx={{
+                ...(isDarkMode ? { color: "text.primary" } : {}),
+                pointerEvents: "none",
+              }}
             />
           </IconButton>
           <ShowComponent condition={allowDownload && isReady}>

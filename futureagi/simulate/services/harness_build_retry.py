@@ -244,6 +244,9 @@ def retry_failed_build(
             # The stored job is sent again as it is: check its agent the way a
             # new build is checked, completing it only from its pinned version.
             changed = _checked_agent(locked)
+            from simulate.services.harness_cancel import ensure_active_stop_record
+
+            ensure_active_stop_record(locked)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None

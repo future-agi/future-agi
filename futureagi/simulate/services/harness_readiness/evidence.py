@@ -1013,13 +1013,49 @@ def _continuity(runs: list[Any]) -> Reading:
     )
 
 
+def _is_voice_pairing(
+    pairing: Pairing, *, contract: Mapping[str, Any] | None = None
+) -> bool:
+    resolved = contract_of(pairing) if contract is None else contract
+    contract_modality = str(resolved.get("modality") or "").strip().lower()
+    if contract_modality:
+        return contract_modality == "voice"
+
+    from simulate.services.harness_environment import _VOICE_CONNECTORS
+
+    runtime = getattr(pairing, "runtime", None)
+    runtime_payload = getattr(runtime, "agent_payload", None)
+    runtime_payload = runtime_payload if isinstance(runtime_payload, Mapping) else {}
+    environment = getattr(pairing, "environment", None)
+    environment_payload = getattr(environment, "payload", None)
+    environment_agent = (
+        environment_payload.get("agent")
+        if isinstance(environment_payload, Mapping)
+        else None
+    )
+    connector = (
+        str(
+            runtime_payload.get("connector")
+            or (
+                environment_agent.get("connector")
+                if isinstance(environment_agent, Mapping)
+                else ""
+            )
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    return connector in _VOICE_CONNECTORS
+
+
 def _streaming(
     pairing: Pairing, *, contract: Mapping[str, Any] | None = None
 ) -> Reading:
     contract = contract_of(pairing) if contract is None else contract
     interface = (contract.get("runtime") or {}).get("interface") or {}
     kind = str(interface.get("kind") or "") if isinstance(interface, Mapping) else ""
-    if str(contract.get("modality") or "").lower() == "voice":
+    if _is_voice_pairing(pairing, contract=contract):
         return Reading(
             "not_applicable",
             "voice_call",
@@ -1052,8 +1088,7 @@ def _audio(
     *,
     contract: Mapping[str, Any] | None = None,
 ) -> Reading:
-    resolved = contract_of(pairing) if contract is None else contract
-    if str(resolved.get("modality") or "").lower() != "voice":
+    if not _is_voice_pairing(pairing, contract=contract):
         return Reading(
             "not_applicable", "not_voice", "A chat connection carries no audio"
         )

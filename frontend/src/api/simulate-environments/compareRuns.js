@@ -155,7 +155,7 @@ export function mapCallDiff(diff) {
  * the run detail's `mapCallRow`, so a call reads the same on both pages.
  * @param {Object} data
  */
-export function mapCompareResponse(data) {
+export function mapCompareResponse(data, { liveViewEnabled = false } = {}) {
   const evalColumns = data?.evaluation_columns ?? [];
   const runs = (data?.runs ?? []).map(mapCompareRun);
   const mapCalls = (calls) =>
@@ -163,7 +163,7 @@ export function mapCompareResponse(data) {
       runs.map((run) => [
         run.id,
         (calls?.[run.id] ?? []).map((call) => ({
-          ...mapCallRow(call, evalColumns),
+          ...mapCallRow(call, evalColumns, { liveViewEnabled }),
           diff: mapCallDiff(call.diff),
         })),
       ]),
@@ -250,10 +250,11 @@ const retryServerFailures = (failureCount, error) => {
  * @param {{ page?: number, pageSize?: number, search?: string, filters?: Object, groupBy?: string, ordering?: string }} [opts]
  */
 export function compareRunsQueryOptions(envId, runIds, opts) {
+  const { liveViewEnabled = false, ...queryOpts } = opts ?? {};
   return {
-    queryKey: compareRunsKey(envId, runIds, opts),
-    queryFn: () => getRunComparison(envId, runIds, opts),
-    select: mapCompareResponse,
+    queryKey: compareRunsKey(envId, runIds, queryOpts),
+    queryFn: () => getRunComparison(envId, runIds, queryOpts),
+    select: (data) => mapCompareResponse(data, { liveViewEnabled }),
     enabled: Boolean(envId) && runIds.length >= 2,
     placeholderData: keepPreviousData,
     retry: retryServerFailures,
