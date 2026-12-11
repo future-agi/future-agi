@@ -24,6 +24,7 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Lists the staff accounts the admin code step would refuse, before
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
+        "omega_hub_maintainer",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -59,6 +60,12 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "drop_legacy_observation_span",
         "harness_versions_backfill",
         "migrate",
+        "omega_hub_import_official",
+        "omega_hub_ensure_official_publisher",
+        "omega_hub_outbox",
+        "omega_hub_retention",
+        "omega_hub_rules_notify",
+        "omega_hub_storage",
         "provision_grouping_features",
         "enable_sampled_grouping",
         "requeue_budget_grouping",
