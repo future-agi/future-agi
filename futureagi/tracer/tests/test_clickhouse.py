@@ -963,7 +963,7 @@ class TestClickHouseFilterBuilder:
             ]
         )
 
-        assert "trace_id IN" in where
+        assert "(project_id, trace_id) IN (SELECT project_id, trace_id FROM" in where
         assert "project_id IN %(project_ids)s" in where
         assert "project_id = %(project_id)s" not in where
         assert "project_id" not in params
@@ -986,6 +986,7 @@ class TestClickHouseFilterBuilder:
                 }
             ]
         )
+        assert "trace_id IN (SELECT trace_id FROM" in where_pid
         assert "project_id = %(project_id)s" in where_pid
         assert "project_id IN %(project_ids)s" not in where_pid
 

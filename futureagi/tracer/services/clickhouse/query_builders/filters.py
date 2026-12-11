@@ -3456,9 +3456,14 @@ class ClickHouseFilterBuilder:
             if self.span_version_scope
             else ""
         )
+        # Multi-project queries can contain the same trace_id in more than one
+        # project; correlate membership on (project_id, trace_id) so each
+        # project's spans only match traces in that same project.
+        identity = "project_id, trace_id" if self._org_scoped else "trace_id"
+        lhs = f"({identity})" if self._org_scoped else identity
         return (
-            f"trace_id IN ("
-            f"SELECT trace_id FROM {self.table} "
+            f"{lhs} IN ("
+            f"SELECT {identity} FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
             f"{self._span_membership_date_filter()}"
             f"{version_filter} "
