@@ -67853,6 +67853,17 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
       "checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists.",
     ),
   failure: zod.union([zod.object({}).passthrough(), zod.null()]),
+  retry: zod
+    .union([
+      zod
+        .object({})
+        .passthrough()
+        .describe(
+          "For a failed adaptation: the request that starts it again (POST harness-adaptations/ with a new idempotency_key). Null otherwise.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   composition_id: zod.union([zod.string().uuid(), zod.null()]),
   recovery: zod
     .union([

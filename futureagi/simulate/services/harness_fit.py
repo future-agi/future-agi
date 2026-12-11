@@ -571,6 +571,37 @@ def adaptation_failure(job: HostedHarnessJob) -> dict[str, Any] | None:
     return job.failure or result.get("compose")
 
 
+# Endings the person chose in the chat (cancel, or change the mapping or agent): not retried.
+_ENDED_BY_THE_PERSON = frozenset(
+    {"adaptation_declined", "adaptation_revision_requested"}
+)
+
+
+def adaptation_retry(job: HostedHarnessJob, suite) -> dict[str, Any] | None:
+    """What starts a failed adaptation again (`POST harness-adaptations/`): the same ready
+    environment, agent version and reviewed pairing. None unless the job itself failed."""
+    if job.state != HostedHarnessJob.State.FAILED or (
+        (job.failure or {}).get("code") in _ENDED_BY_THE_PERSON
+    ):
+        return None
+    adaptation = adaptation_of(job) or {}
+    request: dict[str, Any] = {
+        "suite_id": str(suite.id),
+        "agent_version_id": str(adaptation["agent_version_id"]),
+        "name": str(
+            ((job.payload or {}).get("metadata") or {}).get("name")
+            or job.name
+            or "Adaptation"
+        ),
+        "mode": adaptation.get("mode") or "review",
+    }
+    if adaptation.get("pairing"):
+        request["pairing"] = adaptation["pairing"]
+    if adaptation.get("target_id"):
+        request["environment_id"] = adaptation["target_id"]
+    return request
+
+
 def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
     """The newest connect of an agent onto `environment`, so a closed connect drawer can be
     found again. Only a Build from scratch environment takes one (`connect_target`)."""
@@ -624,6 +655,7 @@ def adaptation_design(job) -> dict[str, Any]:
     return {
         "state": state,
         "failure": adaptation_failure(job) if state == "failed" else None,
+        "retry": adaptation_retry(job, suite),
         "composition_id": result.get("composition_id"),
         "recovery": recovery if state == "needs_input" else None,
         "ready_environment_id": str(environment.id),

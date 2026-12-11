@@ -88509,6 +88509,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        retry: {
+          title: "Retry",
+          description:
+            "For a failed adaptation: the request that starts it again (POST harness-adaptations/ with a new idempotency_key). Null otherwise.",
+          type: "object",
+          "x-nullable": true,
+        },
         composition_id: {
           title: "Composition id",
           type: "string",

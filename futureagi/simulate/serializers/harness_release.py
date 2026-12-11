@@ -419,6 +419,14 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
         ),
     )
     failure = serializers.JSONField(allow_null=True)
+    retry = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "For a failed adaptation: the request that starts it again (POST "
+            "harness-adaptations/ with a new idempotency_key). Null otherwise."
+        ),
+    )
     composition_id = serializers.UUIDField(allow_null=True)
     recovery = serializers.JSONField(
         required=False,
