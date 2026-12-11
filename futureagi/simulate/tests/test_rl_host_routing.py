@@ -8,15 +8,12 @@ from django.urls import resolve
 from accounts.tests.test_rbac_regressions import _make_workspace_user
 from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
 from simulate.services import harness_releases
+from simulate.services.rl_sessions import rl_api_base_url
 from simulate.tests.test_rl_front_door import _Client, published_lock, trainer_client
 from simulate.tests.test_rl_ready_releases import _manifest
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-from tfc.middleware.rl_host_routing import (
-    apply_rl_api_hosts,
-    parse_rl_api_hosts,
-    rl_api_base_url,
-)
+from tfc.middleware.rl_host_routing import apply_rl_api_hosts, parse_rl_api_hosts
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 
 pytestmark = pytest.mark.django_db
@@ -68,9 +65,9 @@ def test_apply_rl_api_hosts_extends_restricted_allowed_hosts_and_csrf():
 
 @pytest.mark.parametrize(
     "bad_host",
-    ["*", "*.wildcard.example.com", "rl.example.com:9000"],
+    ["*", "*.example.com", ".example.com", "rl.example.com:9000"],
 )
-def test_rl_api_hosts_rejects_wildcards_and_ports(bad_host):
+def test_rl_api_hosts_rejects_wildcards_leading_dots_and_ports(bad_host):
     with pytest.raises(ValueError):
         parse_rl_api_hosts([bad_host])
     with pytest.raises(ValueError):

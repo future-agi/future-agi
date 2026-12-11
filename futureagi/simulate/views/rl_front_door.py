@@ -38,7 +38,6 @@ from simulate.services import rl_evaluations, rl_runs, rl_sessions
 from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
-from tfc.middleware.rl_host_routing import rl_api_base_url
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.errors import format_validation_error
@@ -648,7 +647,7 @@ class ReadyRlAccessView(_RlAccessScreenView):
                 "train_tasks": splits.count("train"),
                 "test_tasks": splits.count("test"),
                 "env_name": playable.public_name,
-                "base_url": rl_api_base_url(request),
+                "base_url": rl_sessions.rl_api_base_url(request),
                 "reward_version": rl_sessions.REWARD_VERSION,
                 "sessions": rows,
             }
