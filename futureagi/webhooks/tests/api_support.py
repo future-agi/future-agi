@@ -108,7 +108,6 @@ def client_for(user, org, ws=None, *, pinned: bool = False) -> APIClient:
     """An API client with the user's own key; ``pinned`` binds the key to ``ws`` (a workspace-pinned key). The
     thread-local context is cleared first: FA's auto-assignment signal would otherwise pin the key to it."""
     from accounts.tests.personal_keys import personal_key_for
-
     from tfc.middleware.workspace_context import clear_workspace_context
 
     clear_workspace_context()

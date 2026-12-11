@@ -6,6 +6,7 @@ returns; the workflow then continues as new, so its history stays small. Activit
 """
 
 from datetime import timedelta
+from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -62,7 +63,7 @@ class WebhooksHealthWorkflow:
             retry_policy=OPS_RETRY,
         )
         out["dispatchers_ensured"] = ensured
-        return out
+        return dict(out)
 
 
 @workflow.defn(name="WebhooksRetentionWorkflow")
@@ -70,13 +71,14 @@ class WebhooksRetentionWorkflow:
     """``webhooks-retention`` (daily, ``30 3 * * *``): the chunked purges of section 13.4."""
 
     @workflow.run
-    async def run(self) -> dict:
-        return await workflow.execute_activity(
+    async def run(self) -> dict[Any, Any]:
+        result: dict[Any, Any] = await workflow.execute_activity(
             "webhooks_retention_pass",
             start_to_close_timeout=RETENTION_TIMEOUT,
             heartbeat_timeout=None,
             retry_policy=OPS_RETRY,
         )
+        return result
 
 
 __all__ = [

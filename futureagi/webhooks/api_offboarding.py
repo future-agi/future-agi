@@ -21,6 +21,7 @@ How each of FA's member changes reaches the check:
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from django.db import transaction
 from django.db.models import QuerySet
@@ -85,7 +86,8 @@ def _logged(out: list[str]) -> list[str]:
 
 def reconcile_owner(organization_id, user_id) -> list[str]:
     """Turn off the owner's enabled endpoints in this org that they may no longer manage. Returns their ids."""
-    out, orgs = [], {}
+    out: list[str] = []
+    orgs: dict[Any, Any] = {}
     eps = Endpoint.objects.filter(
         organization_id=organization_id,
         owner_id=user_id,
@@ -151,7 +153,8 @@ def offboard_deleted_account(user_id, skip_organization_ids=frozenset()) -> list
     extra = {"account": "deleted"}
     if getattr(asker, "pk", None) is not None and asker.pk != user_id:
         extra["requested_by"] = str(asker.pk)
-    out, orgs = [], {}
+    out: list[str] = []
+    orgs: dict[Any, Any] = {}
     eps = (
         Endpoint.objects.filter(owner_id=user_id, deleted=False, status="enabled")
         .exclude(organization_id__in=list(skip_organization_ids))

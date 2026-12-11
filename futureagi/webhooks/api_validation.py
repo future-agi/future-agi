@@ -103,7 +103,7 @@ def check_url(organization_id, workspace_id, url: str) -> UrlDecision:
     message = _URL_COPY.get(d.rule or "")
     if d.rule == "url.scheme" and not profile.hosted and profile.allow_http:
         message = "Webhook URLs must use HTTPS or HTTP."
-    raise WebhookApiError(d.code, message, attr="url", rule=d.rule)
+    raise WebhookApiError(d.code or "invalid_url", message, attr="url", rule=d.rule)
 
 
 def check_headers(headers: Mapping[str, str]) -> dict:

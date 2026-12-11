@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 CONFORMANCE_VERSION = "1.4.0"
 
@@ -28,7 +29,7 @@ PROJECT = "8d3e5f10-2a4b-4c6d-8e9f-0a1b2c3d4e5f"
 # The webhook-id of the DESIGN.md section 5.6 signing vector.
 DESIGN_5_6_ID = "evt_01JBF3Q7Z8X4N6R2T5V9W0YB1C"
 
-DOC_FACTS = {
+DOC_FACTS: dict[str, dict[str, Any]] = {
     "design_5_6": {
         "bytes": 354,
         "sha256": "ac7e28475e9235c1b98d946d2a765d7fa2a23cfef772e04595e9be8c80fd11ee",

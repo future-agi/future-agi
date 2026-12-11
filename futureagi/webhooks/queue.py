@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import Any
 
 from webhooks.publish import NOTIFY_CHANNEL, notify
 
@@ -22,7 +23,7 @@ log = logging.getLogger("webhooks.queue")
 class PgQueue:
     def __init__(self, dsn: str | None):
         self.dsn = dsn
-        self._conn = None
+        self._conn: Any = None
         self._sleep = threading.Event()
 
     def __repr__(self) -> str:
@@ -34,6 +35,7 @@ class PgQueue:
     def _connect(self):
         import psycopg
 
+        assert self.dsn is not None
         conn = psycopg.connect(self.dsn, autocommit=True, connect_timeout=5)
         conn.execute(f"LISTEN {NOTIFY_CHANNEL}")
         return conn

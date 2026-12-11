@@ -16,12 +16,12 @@ import json
 from datetime import timedelta
 
 import pytest
-from accounts.tests.hard_erase_fixture import migration_fixture_cursor
 from django.db import connection
 from django.db.models import Count, Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
+from accounts.tests.hard_erase_fixture import migration_fixture_cursor
 from tfc.constants.levels import Level
 from webhooks.models import Delivery, Event, Payload
 from webhooks.tests.api_support import (

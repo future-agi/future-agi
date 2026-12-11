@@ -197,8 +197,9 @@ class ClaimMixin:
         with connection.cursor() as cur:
             cur.execute("SELECT clock_timestamp()")
             db_now_ms = ms_of(cur.fetchone()[0])
+        assert db_now_ms is not None
         start, tat, wait_ms = ratelimit.reserve(ms_of(st.rate_tat), db_now_ms, rate)
-        if start is None:
+        if start is None or tat is None:
             return wait_ms, 0
         st.rate_tat, st.in_flight = dt_of(int(tat)), st.in_flight + 1
         # An UPDATE, not save(): no FA save receivers on the hot path (store_rows.insert_row).
@@ -302,14 +303,14 @@ class ClaimMixin:
         return Claim(
             delivery_id=d.id,
             lease_token=token,
-            lease_until_ms=ms_of(d.lease_until),
+            lease_until_ms=ms_of(d.lease_until) or 0,
             event_id=d.event_id,
             event_type=d.event.type,
             seq=d.seq,
             is_test=d.is_test,
             attempt_n=n,
             trigger="test" if d.is_test else "redeliver" if redelivered else "auto",
-            created_at_ms=ms_of(d.created_at),
+            created_at_ms=ms_of(d.created_at) or 0,
             body=bytes(d.payload.body) if d.payload.body is not None else b"",
             endpoint=endpoint_config(d.endpoint, now, decrypt=decrypt),
             history=history(d.id),

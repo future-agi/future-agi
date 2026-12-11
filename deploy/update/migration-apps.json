@@ -303,6 +303,14 @@
       "migrations": true
     },
     {
+      "label": "webhooks",
+      "module": "webhooks",
+      "source_root": "webhooks",
+      "location": "backend",
+      "condition": "if_present",
+      "migrations": true
+    },
+    {
       "label": "workspace_config",
       "module": "workspace_config",
       "source_root": "workspace_config",

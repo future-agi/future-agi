@@ -35,7 +35,7 @@ LANE_SQL = (
 HELD_WINDOW_S = 60
 HELD_SHARE = 0.8
 
-BACKLOG_SQL = f"""
+BACKLOG_SQL = """
 WITH sent AS (
   SELECT d.endpoint_id, count(*) AS n, coalesce(sum(a.duration_ms), 0) AS busy_ms
   FROM webhooks_attempt a JOIN webhooks_delivery d ON d.id = a.delivery_id
@@ -51,7 +51,7 @@ held AS (
           THEN GREATEST(e.rate_limit_per_s / 2.0, %(min_rate)s) ELSE e.rate_limit_per_s END
      OR x.busy_ms >= %(share)s * %(window_s)s * 1000 * e.max_in_flight
 )
-SELECT {LANE_SQL} AS lane, count(*),
+SELECT CASE WHEN s.lane = 'slow' AND s.slow_until > %(now)s THEN 'slow' ELSE 'normal' END AS lane, count(*),
        EXTRACT(EPOCH FROM (%(now)s - min(d.next_attempt_at))),
        count(*) FILTER (WHERE h.endpoint_id IS NOT NULL),
        EXTRACT(EPOCH FROM (%(now)s - min(d.next_attempt_at) FILTER (WHERE h.endpoint_id IS NULL)))
@@ -130,7 +130,7 @@ def snapshot(now: datetime, scale: float = 1.0) -> dict:
             },
         )
         due = {"normal": 0, "slow": 0}
-        oldest = {"normal": None, "slow": None}
+        oldest: dict[str, float | None] = {"normal": None, "slow": None}
         oldest_ours: list[float] = []
         held = 0
         for lane, n, age, n_held, age_ours in cur.fetchall():
@@ -193,8 +193,9 @@ def snapshot(now: datetime, scale: float = 1.0) -> dict:
     }
     out["loop_beat_age_seconds"] = beat_ages
     # The stalest configured loop (None while one has never beaten).
+    beat_vals = [v for v in beat_ages.values() if v is not None]
     out["last_beat_age_seconds"] = (
-        None if None in beat_ages.values() else max(beat_ages.values(), default=None)
+        None if len(beat_vals) != len(beat_ages) else max(beat_vals, default=None)
     )
     live = _window(now, 120, scale)
     out["slots_busy"] = [

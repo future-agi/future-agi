@@ -4,6 +4,7 @@ claim time) and a delivery's earlier answers for the schedule."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any, TypeVar, overload
 
 from django.db.models import Q
 
@@ -11,13 +12,16 @@ from webhooks import crypto
 from webhooks.core.ports import EndpointConfig
 from webhooks.models import Attempt, Endpoint, Policy, Secret
 
+_ModelT = TypeVar("_ModelT")
 
-def insert_row(obj):
+
+def insert_row(obj: _ModelT) -> _ModelT:
     """INSERT ``obj`` as ``Model.objects.create`` would, without FA's global pre/post_save receivers
     (``tfc.utils.signals``): they read the ``organization`` foreign key on every save, one more SELECT per row the
     dispatcher writes (WT-30's profile). The webhooks rows set their organization themselves and have no workspace to
     fill (``Event`` and the configuration rows keep the ordinary path)."""
-    type(obj).objects.bulk_create([obj])
+    model: Any = type(obj)
+    model.objects.bulk_create([obj])
     return obj
 
 
@@ -36,6 +40,14 @@ def write_row(obj) -> None:
 
 def dt_of(ms: int) -> datetime:
     return datetime.fromtimestamp(ms / 1000, UTC)
+
+
+@overload
+def ms_of(dt: datetime) -> int: ...
+
+
+@overload
+def ms_of(dt: None) -> None: ...
 
 
 def ms_of(dt: datetime | None) -> int | None:
@@ -68,7 +80,7 @@ def endpoint_config(
         organization_id=str(ep.organization_id),
         url=crypto.decrypt(ep.url_encrypted) or "",
         secrets_newest_first=tuple(
-            crypto.decrypt(s.secret_encrypted) for s in secret_rows
+            crypto.decrypt(s.secret_encrypted) or "" for s in secret_rows
         ),
         custom_headers=tuple((crypto.decrypt_json(ep.headers_encrypted) or {}).items()),
         timeout_ms=ep.timeout_ms,
@@ -102,6 +114,7 @@ def history(delivery_id: str) -> tuple[dict, ...]:
         .order_by("n", "id")
     ):
         settled = ms_of(a.settled_at) or ms_of(a.started_at)
+        ans: dict[str, Any]
         if a.response_status is not None:
             ans = {"status": a.response_status, "settled_at_ms": settled}
             ra = (a.response_headers or {}).get("retry-after")

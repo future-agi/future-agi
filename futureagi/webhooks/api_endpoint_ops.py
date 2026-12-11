@@ -269,7 +269,7 @@ def rotate_secret(
                 "overlap_seconds": overlap,
                 "expires_at": None
                 if previous is None
-                else previous["expires_at"].isoformat(),
+                else previous["expires_at"].isoformat(),  # type: ignore[attr-defined]
                 "revoked_tails": revoked,
                 "imported": secret is not None,
             },

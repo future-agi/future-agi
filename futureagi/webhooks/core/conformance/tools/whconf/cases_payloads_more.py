@@ -4,6 +4,7 @@ customer-chosen context keys, and how FA reads the X-Omega-Deployment-Name heade
 from __future__ import annotations
 
 import copy
+from typing import Any
 
 from . import reference as R
 from .cases_b8_notices import b8_build_input
@@ -94,6 +95,7 @@ def header_cases() -> list[dict]:
         ),
         ("control-character", "a\tb", ""),
     ]:
+        expected: dict[str, Any]
         try:
             expected = {"name": R._pct_decode(value)}
         except R.InvalidHeader:

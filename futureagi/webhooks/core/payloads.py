@@ -45,6 +45,7 @@ def es_number(value: float | int) -> str:
     if x < 0:
         return "-" + es_number(-x)
     _sign, digits, exp = Decimal(repr(x)).as_tuple()
+    assert isinstance(exp, int)
     ds = "".join(map(str, digits)).rstrip("0")
     exp += len(digits) - len(ds)
     ds = ds.lstrip("0") or "0"
@@ -134,7 +135,7 @@ def envelope(
     test: bool = False,
 ) -> dict:
     """Section 14.1: id, type, api_version, timestamp, organization_id, workspace_id, [test], data."""
-    env = {
+    env: dict[str, Any] = {
         "id": event_id,
         "type": type_,
         "api_version": API_VERSION,

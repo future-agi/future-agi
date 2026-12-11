@@ -38,6 +38,7 @@ def es_number(v) -> str:
     if x < 0:
         return "-" + es_number(-x)
     sign, digits, exp = Decimal(repr(x)).as_tuple()
+    assert isinstance(exp, int)
     ds = "".join(map(str, digits)).rstrip("0")
     exp += len(digits) - len(ds)
     ds = ds.lstrip("0") or "0"

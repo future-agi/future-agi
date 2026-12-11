@@ -221,7 +221,7 @@ def address_cases() -> list[dict]:
     )
     # 1.4.0: an embedded IPv4 address is judged as that IPv4 address. A translator prefix in the
     # CIDRs admits public targets behind it; a private one must sit inside an IPv4 CIDR itself (10.20.0.0/16 here).
-    for cid, ans, note in [
+    for cid, ans_ip, note in [
         (
             "self-nat64-private-outside-cidr",
             "64:ff9b::a00:1",
@@ -264,7 +264,7 @@ def address_cases() -> list[dict]:
             "Teredo, server 8.8.8.8, client 10.20.0.5 (inside 10.20.0.0/16)",
         ),
     ]:
-        a(cid, "self_hosted", [ans], 443, note + "; ruling 76 addendum")
+        a(cid, "self_hosted", [ans_ip], 443, note + "; ruling 76 addendum")
     a("self-public", "self_hosted", ["93.184.215.14"], 443, "")
     return addr_cases
 

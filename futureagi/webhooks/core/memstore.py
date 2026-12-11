@@ -86,7 +86,7 @@ class MemStore:
                 "fanout_state": "pending",
             }
             self.source_keys[k] = (eid, source_hash)
-            return eid
+            return str(eid)
 
     # ---- Store port --------------------------------------------------------------------------------------------
 

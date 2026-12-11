@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 from django.db import transaction
 from django.db.models import F
@@ -278,7 +279,7 @@ def _audit_turn_off(endpoint_id: str, status: str, reason: str) -> None:
     ``webhook.endpoint.blocked_by_policy`` for a send the policy refused. In a savepoint: FA's ``log_audit`` swallows
     its own INSERT failure, which would otherwise leave the settle's transaction aborted; a failed entry is logged and
     never undoes the turn-off."""
-    st = (
+    st: Mapping[str, Any] = (
         EndpointState.objects.filter(endpoint_id=endpoint_id)
         .values("last_status_code", "last_outcome", "failing_since")
         .first()

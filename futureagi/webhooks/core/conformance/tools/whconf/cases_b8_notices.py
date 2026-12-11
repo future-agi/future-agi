@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from typing import Any
 
 from . import reference as R
 from .common import (
@@ -125,7 +126,7 @@ def delivered_fixture() -> dict:
 
 
 def b8_build_input(notice: dict, which: str, **over) -> dict:
-    inp = {
+    inp: dict[str, Any] = {
         "dep_id": "dep-3f9a0c1d2e4b5a69",
         "notice_b64": b64(R.canonical(notice)),
         "headers": {

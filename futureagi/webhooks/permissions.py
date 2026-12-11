@@ -15,6 +15,7 @@ workspace context, so the same rules serve the offboarding check, which runs out
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from tfc.constants.levels import Level
 from webhooks.api_errors import WebhookApiError
@@ -148,8 +149,8 @@ def may_still_manage(user_id, ep: Endpoint) -> tuple[bool, int]:
 
 @dataclass
 class Caller:
-    user: object
-    organization: object
+    user: Any
+    organization: Any
     org_level: int
     pinned_workspace_id: str | None = None
     request_workspace_id: str | None = None
@@ -174,7 +175,7 @@ class Caller:
             self._ws[key] = workspace_level_of(
                 self.user_id, self.organization_id, workspace_id, self.org_level
             )
-        return self._ws[key]
+        return int(self._ws[key])
 
     def org_wide_level(self) -> int:
         """Who sees org-wide rows (read-only in the workspace list): Member+ in the org, or in the request's
@@ -231,12 +232,15 @@ class Caller:
         else:
             # Below org Admin, a person opens only the workspaces they are a member of: one query, not one per
             # workspace of the org.
-            candidates = WorkspaceMembership.no_workspace_objects.filter(
-                user_id=self.user_id,
-                workspace__organization_id=self.organization_id,
-                workspace__is_active=True,
-                is_active=True,
-            ).values_list("workspace_id", flat=True)
+            candidates = [
+                str(w)
+                for w in WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=self.user_id,
+                    workspace__organization_id=self.organization_id,
+                    workspace__is_active=True,
+                    is_active=True,
+                ).values_list("workspace_id", flat=True)
+            ]
         return sorted({str(w) for w in candidates if self.can(action, w)})
 
     def sees_org_wide(self, action: str = VIEW) -> bool:

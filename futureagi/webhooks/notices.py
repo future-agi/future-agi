@@ -94,7 +94,12 @@ def recipients(ep: Endpoint) -> list[str]:
         # workspace role text admit Workspace Admin (strict WA rule).
         out += [seat.user.email for seat in seats if seat_admits_workspace_admin(seat)]
     seen: set[str] = set()
-    return [e for e in out if e and not (e.lower() in seen or seen.add(e.lower()))]
+    deduped: list[str] = []
+    for e in out:
+        if e and e.lower() not in seen:
+            seen.add(e.lower())
+            deduped.append(e)
+    return deduped
 
 
 def _deliver(subject: str, template: str, context: dict, to: list[str]) -> None:

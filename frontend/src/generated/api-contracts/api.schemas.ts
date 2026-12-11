@@ -62948,6 +62948,693 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
+export type DeliveryOutApiLastAttempt = { [key: string]: string };
+
+export interface DeliveryOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  event_id: string;
+  /** @minLength 1 */
+  event_type: string;
+  /** @minLength 1 */
+  subject: string;
+  /** @minLength 1 */
+  endpoint_id: string;
+  seq: number;
+  /** @minLength 1 */
+  status: string;
+  attempts_count: number;
+  is_test: boolean;
+  last_attempt: DeliveryOutApiLastAttempt;
+  /** @minLength 1 */
+  body?: string;
+}
+
+export interface DeliveryPageOutApi {
+  results: DeliveryOutApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
+export interface WebhookDeliveryPageResponseApi {
+  result: DeliveryPageOutApi;
+  status?: boolean;
+}
+
+export type BulkRedeliverRequestApiStatus =
+  (typeof BulkRedeliverRequestApiStatus)[keyof typeof BulkRedeliverRequestApiStatus];
+
+export const BulkRedeliverRequestApiStatus = {
+  failed: "failed",
+  succeeded: "succeeded",
+  skipped: "skipped",
+} as const;
+
+export type BulkRedeliverRequestApiEventType =
+  (typeof BulkRedeliverRequestApiEventType)[keyof typeof BulkRedeliverRequestApiEventType];
+
+export const BulkRedeliverRequestApiEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
+
+export interface BulkRedeliverRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  endpoint: string;
+  status: BulkRedeliverRequestApiStatus;
+  event_type?: BulkRedeliverRequestApiEventType;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /** @minimum 1 */
+  seq_from?: number;
+  /** @minimum 1 */
+  seq_to?: number;
+  dry_run?: boolean;
+}
+
+export interface BulkRedeliverOutApi {
+  count: number;
+  queued: number;
+  expired: number;
+  dry_run: boolean;
+}
+
+export interface WebhookBulkRedeliverResponseApi {
+  result: BulkRedeliverOutApi;
+  status?: boolean;
+}
+
+export type DeliveryDetailOutApiLastAttempt = { [key: string]: string };
+
+export type DeliveryDetailOutApiRequestHeaders = { [key: string]: string };
+
+export type DeliveryDetailOutApiAttemptsItem = { [key: string]: string };
+
+export interface DeliveryDetailOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  event_id: string;
+  /** @minLength 1 */
+  event_type: string;
+  /** @minLength 1 */
+  subject: string;
+  /** @minLength 1 */
+  endpoint_id: string;
+  seq: number;
+  /** @minLength 1 */
+  status: string;
+  attempts_count: number;
+  is_test: boolean;
+  last_attempt: DeliveryDetailOutApiLastAttempt;
+  /** @minLength 1 */
+  body?: string;
+  request_headers: DeliveryDetailOutApiRequestHeaders;
+  attempts: DeliveryDetailOutApiAttemptsItem[];
+}
+
+export interface WebhookDeliveryDetailResponseApi {
+  result: DeliveryDetailOutApi;
+  status?: boolean;
+}
+
+export interface RedeliverOutApi {
+  /** @minLength 1 */
+  delivery_id: string;
+  queued: boolean;
+  attempt: number;
+}
+
+export interface WebhookRedeliverResponseApi {
+  result: RedeliverOutApi;
+  status?: boolean;
+}
+
+export type EgressOutApiRegionsItem = { [key: string]: string };
+
+export interface EgressOutApi {
+  hosted: boolean;
+  regions: EgressOutApiRegionsItem[];
+}
+
+export interface WebhookEgressResponseApi {
+  result: EgressOutApi;
+  status?: boolean;
+}
+
+export type EndpointWarningOutApiCode =
+  (typeof EndpointWarningOutApiCode)[keyof typeof EndpointWarningOutApiCode];
+
+export const EndpointWarningOutApiCode = {
+  webhook_url_unencrypted: "webhook_url_unencrypted",
+} as const;
+
+export interface EndpointWarningOutApi {
+  code: EndpointWarningOutApiCode;
+  /** @minLength 1 */
+  message: string;
+}
+
+export type EndpointOutApiUrlScheme =
+  (typeof EndpointOutApiUrlScheme)[keyof typeof EndpointOutApiUrlScheme];
+
+export const EndpointOutApiUrlScheme = {
+  http: "http",
+  https: "https",
+} as const;
+
+export type SubscriptionOutApiFilters = { [key: string]: string };
+
+export interface SubscriptionOutApi {
+  /** @minLength 1 */
+  event_type: string;
+  filters: SubscriptionOutApiFilters;
+}
+
+export type EndpointOutApiHealth = { [key: string]: string };
+
+export type EndpointOutApiSecretsItem = { [key: string]: string };
+
+export type EndpointOutApiBacklog = { [key: string]: string };
+
+export interface EndpointOutApi {
+  warnings?: EndpointWarningOutApi[];
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  /** @minLength 1 */
+  workspace_id: string;
+  org_wide: boolean;
+  url_host: string;
+  url_scheme: EndpointOutApiUrlScheme;
+  /**
+   * Query values masked; admins only
+   * @minLength 1
+   */
+  url: string;
+  header_names: string[];
+  subscriptions: SubscriptionOutApi[];
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  disabled_reason: string;
+  disabled_at: string;
+  /** @minLength 1 */
+  payload_mode: string;
+  include_people_names: boolean;
+  accepts_run_targeting: boolean;
+  /** @minLength 1 */
+  api_version: string;
+  timeout_ms: number;
+  rate_limit_per_s: number;
+  max_in_flight: number;
+  max_age_s: number;
+  /** @minLength 1 */
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+  can_manage: boolean;
+  health: EndpointOutApiHealth;
+  secrets?: EndpointOutApiSecretsItem[];
+  backlog?: EndpointOutApiBacklog;
+}
+
+export interface EndpointListOutApi {
+  results: EndpointOutApi[];
+}
+
+export interface WebhookEndpointListResponseApi {
+  result: EndpointListOutApi;
+  status?: boolean;
+}
+
+export type EndpointCreateRequestApiKind =
+  (typeof EndpointCreateRequestApiKind)[keyof typeof EndpointCreateRequestApiKind];
+
+export const EndpointCreateRequestApiKind = {
+  http: "http",
+} as const;
+
+export type EndpointCreateRequestApiHeaders = { [key: string]: string };
+
+export type EndpointCreateRequestApiPayloadMode =
+  (typeof EndpointCreateRequestApiPayloadMode)[keyof typeof EndpointCreateRequestApiPayloadMode];
+
+export const EndpointCreateRequestApiPayloadMode = {
+  thin: "thin",
+  full: "full",
+} as const;
+
+export type SubscriptionInputApiFilters = { [key: string]: string };
+
+export interface SubscriptionInputApi {
+  /**
+   * A catalog type or prompt.* / deployment.run.*
+   * @minLength 1
+   * @maxLength 100
+   */
+  event_type: string;
+  filters?: SubscriptionInputApiFilters;
+}
+
+export interface EndpointCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  url: string;
+  kind?: EndpointCreateRequestApiKind;
+  /** Absent: the current workspace. Null: org-wide (org admins). */
+  workspace_id?: string;
+  subscriptions: SubscriptionInputApi[];
+  headers?: EndpointCreateRequestApiHeaders;
+  payload_mode?: EndpointCreateRequestApiPayloadMode;
+  include_people_names?: boolean;
+  accepts_run_targeting?: boolean;
+  /**
+   * @minimum 5000
+   * @maximum 30000
+   */
+  timeout_ms?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  rate_limit_per_s?: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  max_in_flight?: number;
+  /**
+   * @minimum 3600
+   * @maximum 259200
+   */
+  max_age_s?: number;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  secret?: string;
+}
+
+export type CreateWarningOutApiCode =
+  (typeof CreateWarningOutApiCode)[keyof typeof CreateWarningOutApiCode];
+
+export const CreateWarningOutApiCode = {
+  webhook_url_unencrypted: "webhook_url_unencrypted",
+  WEBHOOK_URL_QUERY_SECRET: "WEBHOOK_URL_QUERY_SECRET",
+} as const;
+
+export interface CreateWarningOutApi {
+  code: CreateWarningOutApiCode;
+  /** @minLength 1 */
+  message: string;
+  params?: string[];
+}
+
+export interface EndpointCreatedOutApi {
+  endpoint: EndpointOutApi;
+  /**
+   * whsec_…, shown once
+   * @minLength 1
+   */
+  secret: string;
+  warnings: CreateWarningOutApi[];
+}
+
+export interface WebhookEndpointCreatedResponseApi {
+  result: EndpointCreatedOutApi;
+  status?: boolean;
+}
+
+export interface WebhookEndpointResponseApi {
+  result: EndpointOutApi;
+  status?: boolean;
+}
+
+export type EndpointUpdateRequestApiHeaders = { [key: string]: string };
+
+export type EndpointUpdateRequestApiPayloadMode =
+  (typeof EndpointUpdateRequestApiPayloadMode)[keyof typeof EndpointUpdateRequestApiPayloadMode];
+
+export const EndpointUpdateRequestApiPayloadMode = {
+  thin: "thin",
+  full: "full",
+} as const;
+
+export interface EndpointUpdateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name?: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  url?: string;
+  subscriptions?: SubscriptionInputApi[];
+  headers?: EndpointUpdateRequestApiHeaders;
+  payload_mode?: EndpointUpdateRequestApiPayloadMode;
+  include_people_names?: boolean;
+  accepts_run_targeting?: boolean;
+  /**
+   * @minimum 5000
+   * @maximum 30000
+   */
+  timeout_ms?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  rate_limit_per_s?: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  max_in_flight?: number;
+  /**
+   * @minimum 3600
+   * @maximum 259200
+   */
+  max_age_s?: number;
+}
+
+/**
+ * {deleted: true, cancelled_deliveries}
+ */
+export type WebhookEndpointDeletedResponseApiResult = { [key: string]: string };
+
+export interface WebhookEndpointDeletedResponseApi {
+  /** {deleted: true, cancelled_deliveries} */
+  result: WebhookEndpointDeletedResponseApiResult;
+  status?: boolean;
+}
+
+export interface ActivityActorOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Before and after per field; only for those who see the endpoint's URL, else null.
+ */
+export type ActivityOutApiChanges = { [key: string]: string };
+
+export type ActivityOutApiMetadata = { [key: string]: string };
+
+export interface ActivityOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  action: string;
+  at: string;
+  actor: ActivityActorOutApi;
+  /** No person did it (the dispatcher, a health rule, offboarding). */
+  system: boolean;
+  /** The names of the fields that changed. */
+  changed: string[];
+  /** Before and after per field; only for those who see the endpoint's URL, else null. */
+  changes: ActivityOutApiChanges;
+  metadata: ActivityOutApiMetadata;
+}
+
+export interface ActivityPageOutApi {
+  results: ActivityOutApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
+export interface WebhookActivityPageResponseApi {
+  result: ActivityPageOutApi;
+  status?: boolean;
+}
+
+export interface ToggleRequestApi {
+  /** @maxLength 500 */
+  reason?: string;
+}
+
+export type ResumeRequestApiMode =
+  (typeof ResumeRequestApiMode)[keyof typeof ResumeRequestApiMode];
+
+export const ResumeRequestApiMode = {
+  send: "send",
+  skip: "skip",
+} as const;
+
+export interface ResumeRequestApi {
+  mode: ResumeRequestApiMode;
+}
+
+export interface ResumeOutApi {
+  /** @minLength 1 */
+  mode: string;
+  sent: number;
+  skipped: number;
+  past_max_age: number;
+  backlog_capped: number;
+}
+
+export interface WebhookResumeResponseApi {
+  result: ResumeOutApi;
+  status?: boolean;
+}
+
+export interface RevokeOutApi {
+  revoked_tails: string[];
+}
+
+export interface WebhookRevokePreviousResponseApi {
+  result: RevokeOutApi;
+  status?: boolean;
+}
+
+export interface RotateRequestApi {
+  /**
+   * @minimum 0
+   * @maximum 604800
+   */
+  overlap_seconds?: number;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  secret?: string;
+}
+
+export type RotateOutApiPrevious = { [key: string]: string };
+
+export interface RotateOutApi {
+  /** @minLength 1 */
+  secret: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  tail: string;
+  previous: RotateOutApiPrevious;
+  revoked_tails: string[];
+}
+
+export interface WebhookRotateSecretResponseApi {
+  result: RotateOutApi;
+  status?: boolean;
+}
+
+export interface TestRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  event_type: string;
+}
+
+export interface TestOutApi {
+  /** @minLength 1 */
+  event_id: string;
+  /** @minLength 1 */
+  delivery_id: string;
+  status_code?: number;
+  /** @minLength 1 */
+  outcome?: string;
+  latency_ms?: number;
+  /** @minLength 1 */
+  response_excerpt?: string;
+}
+
+export interface WebhookTestResponseApi {
+  result: TestOutApi;
+  status?: boolean;
+}
+
+export type EventTypeOutApiSchema = { [key: string]: string };
+
+export interface EventTypeOutApi {
+  /** @minLength 1 */
+  type: string;
+  /** @minLength 1 */
+  group: string;
+  /** @minLength 1 */
+  description: string;
+  filters: string[];
+  schema: EventTypeOutApiSchema;
+}
+
+/**
+ * The schemas the per-type schemas refer to by $id (the envelope, deployment.run)
+ */
+export type EventTypesOutApiSharedSchemas = { [key: string]: string };
+
+export interface EventTypesOutApi {
+  results: EventTypeOutApi[];
+  groups: string[];
+  /** The schemas the per-type schemas refer to by $id (the envelope, deployment.run) */
+  shared_schemas: EventTypesOutApiSharedSchemas;
+}
+
+export interface WebhookEventTypesResponseApi {
+  result: EventTypesOutApi;
+  status?: boolean;
+}
+
+export type EventOutApiData = { [key: string]: string };
+
+export interface EventOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  type: string;
+  /** @minLength 1 */
+  api_version: string;
+  timestamp: string;
+  /** @minLength 1 */
+  workspace_id: string;
+  /** @minLength 1 */
+  subject: string;
+  data: EventOutApiData;
+  delivery_count: number;
+}
+
+export interface EventPageOutApi {
+  results: EventOutApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
+export interface WebhookEventPageResponseApi {
+  result: EventPageOutApi;
+  status?: boolean;
+}
+
+export interface UrlPolicyOutApi {
+  http_allowed: boolean;
+  private_addresses_blocked: boolean;
+}
+
+export type PolicyOutApiEffective = { [key: string]: string };
+
+export interface PolicyOutApi {
+  url_policy: UrlPolicyOutApi;
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  workspace_id: string;
+  allowed_hosts: string[];
+  members_can_manage: boolean;
+  effective: PolicyOutApiEffective;
+  blocked_endpoint_ids?: string[];
+  /** Full-mode endpoints moved to thin because full_payload_allowed is off. */
+  downgraded_endpoint_ids?: string[];
+}
+
+export interface WebhookPolicyResponseApi {
+  result: PolicyOutApi;
+  status?: boolean;
+}
+
+export interface PolicyRequestApi {
+  allowed_hosts?: string[];
+  members_can_manage?: boolean;
+  full_payload_allowed?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  max_endpoints_per_workspace?: number;
+  /**
+   * @minimum 7
+   * @maximum 365
+   */
+  log_retention_days?: number;
+}
+
+export interface WorkspacePolicyRequestApi {
+  allowed_hosts?: string[];
+  members_can_manage?: boolean;
+}
+
+export type PreviewRequestApiPayloadMode =
+  (typeof PreviewRequestApiPayloadMode)[keyof typeof PreviewRequestApiPayloadMode];
+
+export const PreviewRequestApiPayloadMode = {
+  thin: "thin",
+  full: "full",
+} as const;
+
+export type PreviewRequestApiHeaders = { [key: string]: string };
+
+export interface PreviewRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  event_type: string;
+  payload_mode?: PreviewRequestApiPayloadMode;
+  include_people_names?: boolean;
+  headers?: PreviewRequestApiHeaders;
+}
+
+export interface PreviewOutApi {
+  /** @minLength 1 */
+  method: string;
+  headers: string[][];
+  /** @minLength 1 */
+  body: string;
+  body_bytes: number;
+}
+
+export interface WebhookPreviewResponseApi {
+  result: PreviewOutApi;
+  status?: boolean;
+}
+
 export interface WorkspaceRefApi {
   id: string;
   /** @minLength 1 */
@@ -71113,6 +71800,213 @@ export type UsageWorkspaceUsageSummaryListParams = {
   month?: number;
   year?: number;
 };
+
+export type WebhooksDeliveriesListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  endpoint?: string;
+  status?: WebhooksDeliveriesListStatus;
+  event_type?: WebhooksDeliveriesListEventType;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  event?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minimum 1
+   */
+  seq_from?: number;
+  /**
+   * @minimum 1
+   */
+  seq_to?: number;
+  include_body?: boolean;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksDeliveriesListStatus =
+  (typeof WebhooksDeliveriesListStatus)[keyof typeof WebhooksDeliveriesListStatus];
+
+export const WebhooksDeliveriesListStatus = {
+  pending: "pending",
+  sending: "sending",
+  retrying: "retrying",
+  succeeded: "succeeded",
+  failed: "failed",
+  paused: "paused",
+  skipped: "skipped",
+  cancelled: "cancelled",
+} as const;
+
+export type WebhooksDeliveriesListEventType =
+  (typeof WebhooksDeliveriesListEventType)[keyof typeof WebhooksDeliveriesListEventType];
+
+export const WebhooksDeliveriesListEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
+
+export type WebhooksEndpointsListParams = {
+  workspace?: string;
+  event_type?: WebhooksEndpointsListEventType;
+  status?: WebhooksEndpointsListStatus;
+  kind?: WebhooksEndpointsListKind;
+};
+
+export type WebhooksEndpointsListEventType =
+  (typeof WebhooksEndpointsListEventType)[keyof typeof WebhooksEndpointsListEventType];
+
+export const WebhooksEndpointsListEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  "prompt*": "prompt.*",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+  "deploymentrun*": "deployment.run.*",
+} as const;
+
+export type WebhooksEndpointsListStatus =
+  (typeof WebhooksEndpointsListStatus)[keyof typeof WebhooksEndpointsListStatus];
+
+export const WebhooksEndpointsListStatus = {
+  enabled: "enabled",
+  disabled_manual: "disabled_manual",
+  disabled_auto: "disabled_auto",
+  blocked_by_policy: "blocked_by_policy",
+} as const;
+
+export type WebhooksEndpointsListKind =
+  (typeof WebhooksEndpointsListKind)[keyof typeof WebhooksEndpointsListKind];
+
+export const WebhooksEndpointsListKind = {
+  http: "http",
+  github_dispatch: "github_dispatch",
+} as const;
+
+export type WebhooksEndpointsActivityListParams = {
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksEndpointsDeliveriesListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  endpoint?: string;
+  status?: WebhooksEndpointsDeliveriesListStatus;
+  event_type?: WebhooksEndpointsDeliveriesListEventType;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  event?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minimum 1
+   */
+  seq_from?: number;
+  /**
+   * @minimum 1
+   */
+  seq_to?: number;
+  include_body?: boolean;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksEndpointsDeliveriesListStatus =
+  (typeof WebhooksEndpointsDeliveriesListStatus)[keyof typeof WebhooksEndpointsDeliveriesListStatus];
+
+export const WebhooksEndpointsDeliveriesListStatus = {
+  pending: "pending",
+  sending: "sending",
+  retrying: "retrying",
+  succeeded: "succeeded",
+  failed: "failed",
+  paused: "paused",
+  skipped: "skipped",
+  cancelled: "cancelled",
+} as const;
+
+export type WebhooksEndpointsDeliveriesListEventType =
+  (typeof WebhooksEndpointsDeliveriesListEventType)[keyof typeof WebhooksEndpointsDeliveriesListEventType];
+
+export const WebhooksEndpointsDeliveriesListEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
+
+export type WebhooksEventsListParams = {
+  type?: WebhooksEventsListType;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksEventsListType =
+  (typeof WebhooksEventsListType)[keyof typeof WebhooksEventsListType];
+
+export const WebhooksEventsListType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
 
 export type WorkspaceConfigPlansListParams = {
   applied?: boolean;

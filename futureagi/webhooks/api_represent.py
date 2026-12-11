@@ -47,8 +47,8 @@ def represent(caller, ep: Endpoint, *, detail: bool = False) -> dict:
     admin_view = caller.can(VIEW_URL, ep.workspace_id)
     st = EndpointState.objects.filter(endpoint_id=ep.id).first()
     # url_display is saved by the validator and masks query values, not the scheme.
-    scheme = urlsplit(ep.url_display or "").scheme.lower()
-    scheme = scheme if scheme in ("http", "https") else None
+    raw_scheme = urlsplit(ep.url_display or "").scheme.lower()
+    scheme: str | None = raw_scheme if raw_scheme in ("http", "https") else None
     out = {
         "id": ep.id,
         "kind": ep.kind,

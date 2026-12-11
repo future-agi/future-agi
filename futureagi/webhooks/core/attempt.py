@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from . import schedule, signing
 from .addresses import (
@@ -106,7 +107,10 @@ class AttemptRecord:
     def answer(self) -> dict:
         """The schedule's view: ``{status, retry_after}`` or ``{error}``, plus ``settled_at_ms``."""
         if self.response_status is not None:
-            a = {"status": self.response_status, "settled_at_ms": self.settled_at_ms}
+            a: dict[str, Any] = {
+                "status": self.response_status,
+                "settled_at_ms": self.settled_at_ms,
+            }
             if self.retry_after is not None:
                 a["retry_after"] = self.retry_after
             return a
@@ -168,6 +172,7 @@ class Sender:
             if budget <= 0:
                 rec.outcome = "timeout"
                 return
+            assert url.host is not None
             try:
                 answers = list(self.resolver.resolve(url.host, budget))
             except ResolveError as exc:
@@ -177,6 +182,7 @@ class Sender:
                 rec.staff_detail = str(exc)[:200]
                 return
             rec.dns_ms = int((self.clock.monotonic() - t0) * 1000)
+        assert url.port is not None
         decision = address_decision(answers, url.port, self.profile)
         if not decision.allow:
             rec.outcome = decision.outcome or "ssrf_blocked"

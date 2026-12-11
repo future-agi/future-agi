@@ -127,6 +127,8 @@ def erase_member(organization_id, user_id) -> dict[str, int]:
             if not rows:
                 break
             for p in rows:
+                if p.body is None:
+                    continue
                 body, found = lifecycle.erase_body(bytes(p.body), person)
                 if body is None:
                     continue
@@ -143,14 +145,14 @@ def erase_member(organization_id, user_id) -> dict[str, int]:
     last = ""
     while True:
         with transaction.atomic():
-            rows = list(
+            event_rows = list(
                 Event.objects.select_for_update()
                 .filter(organization_id=organization_id, id__gt=last)
                 .order_by("id")[:CHUNK]
             )
-            if not rows:
+            if not event_rows:
                 break
-            for ev in rows:
+            for ev in event_rows:
                 data, f1 = lifecycle.erase_person(ev.data, person)
                 built, f2 = lifecycle.erase_person(ev.builder_input, person)
                 if f1 or f2 or data != ev.data or built != ev.builder_input:
@@ -163,7 +165,7 @@ def erase_member(organization_id, user_id) -> dict[str, int]:
                     counts["attempts"] += _scrub_excerpts(
                         Delivery.objects.filter(event_id=ev.id), f1 + f2
                     )
-            last = rows[-1].id
+            last = event_rows[-1].id
     log.info(
         "webhooks member erased",
         extra={"metric": "webhooks.lifecycle.member_erased", **counts},

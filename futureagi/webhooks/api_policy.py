@@ -18,6 +18,7 @@ they were made with under the policy of their time.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
@@ -92,7 +93,7 @@ def represent(p: Policy | None, *, organization_id, workspace_id=None) -> dict:
         organization_id=organization_id, workspace__isnull=True
     ).first()
     profile = config.profile()
-    base = {
+    base: dict[str, Any] = {
         "url_policy": {
             "http_allowed": not profile.hosted and profile.allow_http,
             "private_addresses_blocked": profile.hosted
@@ -147,7 +148,7 @@ def put_policy(caller, data: dict, workspace_id=None) -> dict:
                 "WEBHOOK_FORBIDDEN",
                 "Only org admins can change the organization's webhook policy.",
             )
-        fields = ORG_FIELDS
+        fields: tuple[str, ...] = ORG_FIELDS
     else:
         caller.require(ADMIN, workspace_id)
         fields = WS_FIELDS

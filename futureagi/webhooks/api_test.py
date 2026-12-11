@@ -43,7 +43,7 @@ def envelope_workspace(caller, workspace_id) -> str | None:
     if workspace_id is not None:
         return str(workspace_id)
     if caller.request_workspace_id:
-        return caller.request_workspace_id
+        return str(caller.request_workspace_id)
     from accounts.models.workspace import Workspace
 
     ws = (

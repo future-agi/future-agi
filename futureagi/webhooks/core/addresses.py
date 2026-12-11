@@ -11,6 +11,7 @@ import ipaddress
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 from .ipclass import NEVER, PRIVATE, Profile, classify, private_admitted
@@ -94,7 +95,7 @@ class UrlDecision:
     def as_dict(self) -> dict:
         if not self.allow:
             return {"allow": False, "code": self.code, "rule": self.rule}
-        out = {
+        out: dict[str, Any] = {
             "allow": True,
             "code": None,
             "rule": None,

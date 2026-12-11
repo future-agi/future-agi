@@ -134,6 +134,13 @@
       "operations_without_error_response_schema": 0,
       "broad_error_response_schemas": 0
     },
+    "webhooks": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
     "workspace-config": {
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,

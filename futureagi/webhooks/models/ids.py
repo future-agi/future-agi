@@ -4,6 +4,7 @@ reference them by name (``webhooks.models.new_endpoint_id`` and so on)."""
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from webhooks.core import ids
 
@@ -45,4 +46,4 @@ def new_policy_id() -> str:
     return _new("whpol")
 
 
-ID = {"primary_key": True, "max_length": 40, "editable": False}
+ID: dict[str, Any] = {"primary_key": True, "max_length": 40, "editable": False}

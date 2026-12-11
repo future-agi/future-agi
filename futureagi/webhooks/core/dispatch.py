@@ -106,6 +106,7 @@ class Dispatcher:
         """The last pass fanned out, reaped, started or released something (there may be more)."""
 
     def _new_pool(self) -> ThreadPoolExecutor:
+        assert self.slots is not None
         return ThreadPoolExecutor(
             max_workers=sum(self.slots.values()), thread_name_prefix="webhooks-send"
         )
@@ -126,6 +127,7 @@ class Dispatcher:
                     log, "webhooks reap failed", exc, metric="webhooks.reap.failed"
                 )
         started = released = 0
+        assert self.slots is not None
         share = per_org_share(sum(self.slots.values()))
         for lane in (NORMAL, SLOW):
             with self._lock:

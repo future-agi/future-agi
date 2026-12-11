@@ -196,7 +196,7 @@ class EventOut(serializers.Serializer):
     timestamp = serializers.DateTimeField()
     workspace_id = serializers.CharField(allow_null=True)
     subject = serializers.CharField(allow_null=True)
-    data = serializers.DictField()
+    data = serializers.DictField()  # type: ignore[assignment]
     delivery_count = serializers.IntegerField()
 
 

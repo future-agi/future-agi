@@ -42,6 +42,7 @@ def session_client_for(user, org, workspace=None):
     """Exercise the same live access-session authenticator as the browser."""
     from django.utils import timezone
     from rest_framework.test import APIClient
+
     from accounts.authentication import generate_encrypted_message
     from accounts.models.auth_token import AuthToken, AuthTokenType
 

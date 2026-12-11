@@ -5,6 +5,7 @@
 forking it: the address classes live in one place.
 """
 
+import contextlib
 import socket
 import ssl
 
@@ -64,7 +65,9 @@ def _hosts_file_answers(host: str) -> list[str]:
         with open(HOSTS_FILE, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 fields = line.split("#", 1)[0].split()
-                if len(fields) < 2 or name not in (alias.lower() for alias in fields[1:]):
+                if len(fields) < 2 or name not in (
+                    alias.lower() for alias in fields[1:]
+                ):
                     continue
                 try:
                     address = str(ipaddress.ip_address(fields[0].split("%", 1)[0]))
@@ -209,6 +212,7 @@ def safe_post(
         remaining = deadline - now()
         if remaining <= 0:
             return PostResult(error="timeout", detail="deadline passed before connect")
+        conn: urllib3.connection.HTTPConnection
         if scheme == "https":
             conn = urllib3.connection.HTTPSConnection(
                 ip,
@@ -309,8 +313,6 @@ def safe_post(
         finally:
             if token is not None:
                 watchdog.cancel(token)
-            try:
+            with contextlib.suppress(Exception):
                 conn.close()
-            except Exception:  # noqa: BLE001
-                pass
     return last

@@ -55,9 +55,9 @@ def signing_files(delivered: dict) -> dict[str, bytes]:
         and r1b.endswith(g["sig_b_suffix"]),
         "rev 1 vectors reproduce",
     )
-    tampered = bytearray(body)
-    tampered[10] ^= 0x01
-    tampered = bytes(tampered)
+    tampered_buf = bytearray(body)
+    tampered_buf[10] ^= 0x01
+    tampered = bytes(tampered_buf)
     overlap = f"v1,{sa} v1,{sb}"
     b8_body = base64.b64decode(delivered["body_bytes_b64"])
     b8_t = delivered["timestamp"]

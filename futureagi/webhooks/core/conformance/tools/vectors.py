@@ -54,13 +54,15 @@ def manifest(files: dict[str, bytes]) -> bytes:
         entries[rel] = {"bytes": len(data), "sha256": sha(data)}
     for rel, data in files.items():
         entries.setdefault(rel, {"bytes": len(data), "sha256": sha(data)})
-    return dump(
-        {
-            "conformance_version": CONFORMANCE_VERSION,
-            "note": "sha256 of every vector, fixture and schema file; vendored copies (EE, OSS, SDK, ports) "
-            "compare against these (B8-EVENT-CONTRACT.md section 14)",
-            "files": dict(sorted(entries.items())),
-        }
+    return bytes(
+        dump(
+            {
+                "conformance_version": CONFORMANCE_VERSION,
+                "note": "sha256 of every vector, fixture and schema file; vendored copies (EE, OSS, SDK, ports) "
+                "compare against these (B8-EVENT-CONTRACT.md section 14)",
+                "files": dict(sorted(entries.items())),
+            }
+        )
     )
 
 

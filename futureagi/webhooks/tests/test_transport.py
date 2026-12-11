@@ -337,13 +337,16 @@ class ClassifyIpUnwrapTests(unittest.TestCase):
                 self.assertIs(ssrf_guard.classify_ip(addr), ssrf_guard.IPClass.NEVER)
 
     def test_agrees_with_the_core_on_unwrapped_classes(self):
-        # The core is stricter in one place: it refuses IPv4-mapped forms of public addresses (outside 2000::/3),
-        # where the general guard judges them as the IPv4 address. Webhook sends are gated by the core.
+        # The core is stricter for non-2000::/3 embeddings of public IPv4
+        # (IPv4-mapped ::ffff:8.8.8.8 and NAT64 64:ff9b::808:808), where the
+        # general guard judges them as the embedded IPv4 address. Webhook sends
+        # are gated by the core.
+        self.assertEqual(classify("64:ff9b::808:808"), "private")
+        self.assertEqual(ssrf_guard.classify_ip("64:ff9b::808:808").value, "public")
         for addr in (
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
             "2002:a00:1::",
-            "64:ff9b::808:808",
             "93.184.215.14",
             "10.0.0.1",
             "169.254.169.254",
