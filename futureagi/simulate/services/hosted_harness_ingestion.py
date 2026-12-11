@@ -1376,7 +1376,7 @@ def _apply_receipt_to_call(
             )
 
             for rec_kind, rec_art in (("combined", combined), ("stereo", stereo)):
-                if rec_art is not None and getattr(rec_art, "size", 0):
+                if rec_art is not None and rec_art.size:
                     _emit_sim_recording_bytes(
                         call_execution=call,
                         size_bytes=int(rec_art.size),

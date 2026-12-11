@@ -16,7 +16,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import structlog
 from django.db import transaction
@@ -238,7 +238,7 @@ def _emit_eval_result_bytes(
     event_id = (
         str(uuid5(NAMESPACE_URL, f"eval-result-bytes:{org_id}:{row_id}"))
         if row_id
-        else None
+        else str(uuid4())
     )
     try:
         emit(

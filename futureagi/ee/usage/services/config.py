@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from decimal import Decimal
-from typing import Optional, Union
+from typing import Optional, Union, overload
 
 import structlog
 import yaml
@@ -209,6 +209,19 @@ class BillingConfig:
             return Decimal(str(val))
 
         return None
+
+    @overload
+    def get_free_allowance(self, dimension: str, plan: str) -> Decimal: ...
+
+    @overload
+    def get_free_allowance(
+        self, dimension: str, plan: str, *, default: Decimal
+    ) -> Decimal: ...
+
+    @overload
+    def get_free_allowance(
+        self, dimension: str, plan: str, *, default: None
+    ) -> Decimal | None: ...
 
     def get_free_allowance(
         self,

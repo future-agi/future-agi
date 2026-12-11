@@ -16,6 +16,7 @@ import os
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 
 import structlog
 from redis.exceptions import NoScriptError, RedisError
@@ -128,7 +129,7 @@ def _get_cached_billing_status(org_id: str) -> str:
 
 
 def _lookup_configured_free_allowance(
-    config: BillingConfig, dimension: str, plan: str
+    config: Any, dimension: str, plan: str
 ) -> Decimal | None:
     """Return the configured free allowance, distinguishing explicit 0 from unset (None)."""
     if isinstance(config, BillingConfig):
@@ -178,12 +179,14 @@ def _check_developer_v2_admission(
         return None
 
     res_dim = str(v2_res.get("dimension") or v2_dimension)
+    current_usage = float(v2_res.get("current_usage") or 0.0)
+    limit = float(v2_res.get("free_allowance") or 0.0)
     if v2_res.get("allowed"):
         return CheckResult(
             allowed=True,
             dimension=res_dim,
-            current_usage=v2_res.get("current_usage"),
-            limit=v2_res.get("free_allowance"),
+            current_usage=current_usage,
+            limit=limit,
         )
     return CheckResult(
         allowed=False,
@@ -193,8 +196,8 @@ def _check_developer_v2_admission(
             or f"Developer plan {res_dim} allowance and credits exhausted"
         ),
         dimension=res_dim,
-        current_usage=v2_res.get("current_usage"),
-        limit=v2_res.get("free_allowance"),
+        current_usage=current_usage,
+        limit=limit,
         upgrade_cta=UpgradeCTA(
             text="Upgrade to Team for pay-as-you-go usage",
             plan="team",
