@@ -14,6 +14,7 @@ from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from integrations.models.integration_connection import IntegrationPlatform
 from integrations.services.credentials import CredentialManager
 from tfc.utils.api_contracts import validated_request
@@ -249,7 +250,9 @@ def _linear_connection_for_cluster(request, cluster):
 class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
     """POST /tracer/feed/issues/{cluster_id}/create-linear-issue/"""
 
-    permission_classes = [IsAuthenticated]
+    # A support session signs in as the user but may not act in the
+    # organization's connected Linear account.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -391,7 +394,8 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
 
     # The integration is the one connected for the request's organization and
     # workspace (``_linear_connection_for_request``), never the profile org's.
-    permission_classes = [IsAuthenticated]
+    # A support session may not read it.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
     _gm = GeneralMethods()
 
     @validated_request(

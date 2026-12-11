@@ -41,6 +41,7 @@ from tfc.middleware.workspace_context import (
     get_current_workspace,
     set_workspace_context,
 )
+from tfc.tests.sign_in import SignedInClient, password_sign_in
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.utils.feed import post_rca_comment_to_linked_issue
@@ -686,3 +687,82 @@ def test_rca_comment_for_a_project_without_workspace_is_not_posted(
 
     assert posted is False
     create_comment.assert_not_called()
+
+
+def _support_session(user, organization, workspace):
+    """A client carrying a session support started for ``user``."""
+    from accounts.services.sos_service import start_sos_session
+
+    access = start_sos_session(user, source="test")["access"]
+    client = SignedInClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {access}",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    return client
+
+
+def _linear_calls():
+    return (
+        patch(
+            "tracer.views.feed.linear_issue_view.CredentialManager.decrypt",
+            side_effect=_decrypt_stub,
+        ),
+        patch(
+            "integrations.services.linear_service.requests.post",
+            side_effect=_linear_http_response,
+        ),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_a_support_session_cannot_list_linear_teams(user, organization, workspace):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    url = "/tracer/feed/integrations/linear/teams/"
+    support = _support_session(user, organization, workspace)
+    own_sign_in = password_sign_in(user, workspace)
+    decrypt, post = _linear_calls()
+
+    with decrypt, post as http_post:
+        refused = support.get(url)
+
+        assert refused.status_code == 403, refused.content
+        assert refused.json()["code"] == "support_session"
+        http_post.assert_not_called()
+
+        own = own_sign_in.get(url)
+
+    assert own.status_code == 200, own.content
+    assert _used_keys(http_post) == [TOKEN_A]
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_a_support_session_cannot_create_a_linear_issue(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster = _feed_cluster(organization, workspace, "E-SUPPORT")
+    url = f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/"
+    body = {"team_id": "team-local-test"}
+    support = _support_session(user, organization, workspace)
+    own_sign_in = password_sign_in(user, workspace)
+    decrypt, post = _linear_calls()
+
+    with decrypt, post as http_post:
+        refused = support.post(url, body, format="json")
+
+        assert refused.status_code == 403, refused.content
+        assert refused.json()["code"] == "support_session"
+        http_post.assert_not_called()
+        cluster.refresh_from_db()
+        assert not cluster.external_issue_id
+
+        own = own_sign_in.post(url, body, format="json")
+
+    assert own.status_code == 200, own.content
+    assert _used_keys(http_post) == [TOKEN_A]
+    cluster.refresh_from_db()
+    assert cluster.external_issue_id == f"KEY-{TOKEN_A}"
