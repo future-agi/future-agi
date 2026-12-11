@@ -53,4 +53,7 @@ Share this file (mode 0600, read-only) with both Omega Gateway and Omega EE:
   OMEGA_HOST_EVENTS_SECRETS_FILE=${OUT_FILE}
   OMEGA_GATEWAY_HOST_EVENTS_KEY_ID=${KEY_ID}
   OMEGA_GATEWAY_ROUTE_POLICY_FILE=${POLICY_FILE}
+  # When running behind local Caddy or nginx on loopback (so real client IPs
+  # are extracted from X-Forwarded-For instead of sharing one proxy bucket):
+  OMEGA_GATEWAY_TRUSTED_PROXIES=127.0.0.1/32,::1/128
 EOF

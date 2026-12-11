@@ -102,8 +102,18 @@ omega_issuer_unavailable`; any other refusal is `401 omega_session_unavailable`.
    | `read`         | 30/s, burst 60                                | user and workspace                                                                |
    | `write`        | 5/s, burst 10                                 | user and workspace                                                                |
    | `model-start`  | 20/min per user **and** 120/min per workspace | user and workspace; workspace                                                     |
-   | `public-share` | 60/min                                        | client IP (closed by default; `OMEGA_GATEWAY_PUBLIC_SHARE` opens it)              |
-   | `channel`      | 40/s, burst 120                               | user and workspace of the key that minted the channel token (channel routes only) |
+   | `public-share`    | 60/min                                        | client IP (closed by default; `OMEGA_GATEWAY_PUBLIC_SHARE` opens it)              |
+   | `trigger-ingress` | 60/min                                        | client IP and trigger route (`client-ip.mjs`)                                     |
+   | `channel`         | 40/s, burst 120                               | user and workspace of the key that minted the channel token (channel routes only) |
+
+   **Trusted reverse proxies (Caddy / nginx / ingress).** By default the gateway uses the socket
+   peer address as the client IP so direct callers cannot spoof `X-Forwarded-For`. Behind a
+   reverse proxy (such as Caddy or nginx on loopback, or a Kubernetes ingress), set
+   `OMEGA_GATEWAY_TRUSTED_PROXIES` (or `TRUSTED_PROXY_CIDRS`, e.g. `127.0.0.1/32,::1/128`) so
+   the gateway extracts the real client IP right-to-left from `X-Forwarded-For` when the peer
+   matches a trusted CIDR. If `X-Forwarded-For` arrives while no trusted proxy CIDR or hop count
+   is configured, the gateway ignores the header and emits one
+   `omega-gateway.untrusted-forwarded-for` warning log line.
 
    Over the limit: `429 omega_rate_limited` with `Retry-After` and `retryAfterSeconds`. Buckets
    live in Redis (`ratelimit-redis.mjs`, one Lua script on Redis's clock), so a limit holds

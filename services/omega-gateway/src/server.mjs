@@ -292,6 +292,7 @@ export function createGateway({
   const jsonBodyBudget = createBodyBufferBudget(maxJsonBufferedBytes, {
     maxPerKeyBytes: maxWorkspaceJsonBufferedBytes,
   });
+  const proxyWarningState = { warned: false };
   const deps = {
     config,
     fetchImpl,
@@ -305,6 +306,8 @@ export function createGateway({
     channels,
     bodyBudget,
     jsonBodyBudget,
+    log,
+    proxyWarningState,
   };
 
   function dispatch(listener) {
@@ -400,6 +403,8 @@ async function handle(
     channels,
     bodyBudget,
     jsonBodyBudget,
+    log,
+    proxyWarningState,
   },
 ) {
   const isConsole = context.listener === "console";
@@ -715,6 +720,23 @@ async function handle(
     return respond(403, { error: "origin_not_allowed" });
   }
   const derivedIp = clientIp(request, config);
+  if (
+    proxyWarningState &&
+    !proxyWarningState.warned &&
+    (!Array.isArray(config.trustedProxies) || config.trustedProxies.length === 0) &&
+    !(Number(config.trustedProxyHops || 0) > 0) &&
+    typeof request.headers?.["x-forwarded-for"] === "string" &&
+    request.headers["x-forwarded-for"].trim() !== ""
+  ) {
+    proxyWarningState.warned = true;
+    log?.({
+      event: "omega-gateway.untrusted-forwarded-for",
+      level: "warn",
+      peer: derivedIp,
+      message:
+        "Received X-Forwarded-For without OMEGA_GATEWAY_TRUSTED_PROXIES/TRUSTED_PROXY_CIDRS or OMEGA_GATEWAY_TRUSTED_PROXY_HOPS configured; falling back to socket peer address. Configure OMEGA_GATEWAY_TRUSTED_PROXIES behind Caddy or nginx so clients do not share one rate-limit bucket.",
+    });
+  }
   if (decision.route.credential === "channel") {
     if (decision.route.hiddenBy !== undefined) return respondHidden();
     return serveChannelRequest({
@@ -1077,6 +1099,8 @@ if (
           mode: config.mode,
           rateStore: gateway.rateLimiter.storeKind,
           otlp: gateway.exporter.enabled,
+          trustedProxyCount: config.trustedProxies?.length ?? 0,
+          trustedProxyHops: config.trustedProxyHops ?? 0,
         });
         resolve();
       });

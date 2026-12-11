@@ -155,6 +155,78 @@ test("per-trigger webhook buckets isolate one noisy trigger from another trigger
   assert.equal(hookB.status, 200);
 });
 
+test("two distinct clients behind a trusted loopback proxy have isolated trigger-webhook buckets", async (t) => {
+  let clock = 1_500_000;
+  const { base } = await startGateway(t, {
+    config: loadConfig(
+      cloudEnv(t, {
+        OMEGA_GATEWAY_TRUSTED_PROXIES: "127.0.0.1/32,::1/128",
+      }),
+    ),
+    rateLimiter: createRateLimiter({ now: () => clock }),
+  });
+
+  // Sender A (198.51.100.10) exhausts hook-a (60/min), even when prepending spoofed XFF IPs.
+  for (let i = 0; i < 61; i += 1) {
+    const res = await fetch(`${base}/workspace/x-fixture/hooks/hook-a/events`, {
+      method: "POST",
+      body: "{}",
+      headers: {
+        "x-forwarded-for": `203.0.113.${(i % 200) + 1}, 198.51.100.10`,
+      },
+    });
+    assert.equal(res.status, i < 60 ? 200 : 429, `sender A hook-a #${i}`);
+    await res.arrayBuffer();
+  }
+
+  // Sender B (198.51.100.20) arriving through the same loopback proxy is NOT blocked
+  // on either the same trigger (hook-a) or another trigger (hook-b).
+  const senderBSameTrigger = await fetch(
+    `${base}/workspace/x-fixture/hooks/hook-a/events`,
+    {
+      method: "POST",
+      body: "{}",
+      headers: { "x-forwarded-for": "198.51.100.20" },
+    },
+  );
+  assert.equal(senderBSameTrigger.status, 200);
+
+  const senderBOtherTrigger = await fetch(
+    `${base}/workspace/x-fixture/hooks/hook-b/events`,
+    {
+      method: "POST",
+      body: "{}",
+      headers: { "x-forwarded-for": "198.51.100.20" },
+    },
+  );
+  assert.equal(senderBOtherTrigger.status, 200);
+});
+
+test("logs one warning when X-Forwarded-For arrives without trusted proxies configured", async (t) => {
+  const logs = [];
+  const { base } = await startGateway(t, {
+    config: loadConfig(cloudEnv(t)),
+    log: (record) => logs.push(record),
+  });
+
+  for (let i = 0; i < 3; i += 1) {
+    const res = await fetch(`${base}/workspace/x-fixture/hooks/hook-a/events`, {
+      method: "POST",
+      body: "{}",
+      headers: { "x-forwarded-for": `198.51.100.${i + 1}` },
+    });
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+  }
+
+  const warnings = logs.filter(
+    (entry) => entry.event === "omega-gateway.untrusted-forwarded-for",
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].level, "warn");
+  assert.equal(warnings[0].peer, "127.0.0.1");
+});
+
 test("pre-exchange rate limit throttles failed exchanges before calling Django while refunding successful ones", async (t) => {
   let clock = 2_000_000;
   let allowExchange = false;
