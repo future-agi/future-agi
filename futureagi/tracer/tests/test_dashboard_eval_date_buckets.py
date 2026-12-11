@@ -539,11 +539,11 @@ def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_bucket
         """
         INSERT INTO usage_apicalllog
             (id, workspace_id, source_id, created_at, status, config, _peerdb_version)
-        SELECT 2000000 + number, seed.workspace_id, seed.source_id,
-               seed.created_at + toIntervalMicrosecond(number + 1),
+        SELECT 2000000 + rerun.number, seed.workspace_id, seed.source_id,
+               seed.created_at + toIntervalMicrosecond(rerun.number + 1),
                seed.status, seed.config, 1
         FROM (SELECT * FROM usage_apicalllog WHERE id = 1) AS seed
-        CROSS JOIN numbers(%(reruns)s)
+        CROSS JOIN numbers(%(reruns)s) AS rerun
         """,
         {"reruns": reruns},
     )

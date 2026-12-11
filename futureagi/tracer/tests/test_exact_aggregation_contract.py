@@ -1103,7 +1103,10 @@ def test_dashboard_eval_poll_accepts_the_matching_worker_result(
         assert post(url)["query_status"] == "pending"
         read.assert_not_called()
 
-        refresh_exact_aggregation_snapshot.run_sync(**task_kwargs)
+        # ``._original_func`` for the same reason ``inline_temporal`` uses it: the
+        # temporal_activity wrapper's close_old_connections() drops pytest-django's
+        # test transaction. The body it wraps is the one Temporal runs.
+        refresh_exact_aggregation_snapshot._original_func(**task_kwargs)
         polled = post(url)
         read.assert_called_once()
 
