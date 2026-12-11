@@ -337,10 +337,24 @@ class HarnessReleaseFitRowSerializer(serializers.Serializer):
     world = serializers.CharField()
     agent = serializers.CharField(allow_null=True)
     kind = serializers.ChoiceField(choices=("matched", "mapped", "missing"))
+    world_fields = serializers.ListField(child=serializers.CharField())
+    agent_fields = serializers.ListField(child=serializers.CharField())
+    required_fields = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Fields required by the tool schema or at least one reference route.",
+    )
+    missing_fields = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+    )
 
 
 class HarnessReleaseFitToolSerializer(serializers.Serializer):
     name = serializers.CharField()
+    # DRF's metaclass collects this API field before Serializer.fields is accessed.
+    fields = serializers.ListField(  # type: ignore[assignment]
+        child=serializers.CharField(), required=False
+    )
     description = serializers.CharField(allow_null=True, required=False)
 
 
