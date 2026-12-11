@@ -63,7 +63,8 @@ const environmentsText = (count) => {
   return `${count} environment${count === 1 ? "" : "s"}`;
 };
 
-function NewVersionButton({ agent }) {
+// `onMade` gets the id of a version this button actually created.
+export function NewVersionButton({ agent, onMade }) {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
@@ -76,6 +77,7 @@ function NewVersionButton({ agent }) {
       { kind: "sync" },
       {
         onSuccess: (data) => {
+          if (!data.up_to_date) onMade?.(data.version.id);
           const label = data.version.version_name_display;
           const current = isProviderSource(agent.source)
             ? `${label} already matches what's on ${sourceLabel(agent.source)}`
@@ -122,19 +124,32 @@ function NewVersionButton({ agent }) {
           agent={agent}
           open
           onClose={() => setAdding(false)}
+          onMade={onMade}
         />
       )}
       {adding && next.kind === "manual" && (
-        <AddVersionDialog agent={agent} open onClose={() => setAdding(false)} />
+        <AddVersionDialog
+          agent={agent}
+          open
+          onClose={() => setAdding(false)}
+          onMade={onMade}
+        />
       )}
       {adding && next.kind === "edit" && (
-        <SyncAgentDialog agent={agent} onClose={() => setAdding(false)} />
+        <SyncAgentDialog
+          agent={agent}
+          onClose={() => setAdding(false)}
+          onMade={onMade}
+        />
       )}
     </>
   );
 }
 
-NewVersionButton.propTypes = { agent: PropTypes.object.isRequired };
+NewVersionButton.propTypes = {
+  agent: PropTypes.object.isRequired,
+  onMade: PropTypes.func,
+};
 
 function SyncedAt({ checkedAt, intervalSeconds }) {
   const tip = syncTooltip(intervalSeconds);

@@ -20,7 +20,12 @@ from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    no_rows_q,
+    reads_no_workspace_rows,
+    withholds_workspace_rows,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
@@ -328,6 +333,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads no project; otherwise
+            # the organization filter is the whole scope.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return models.Q()
 
         if getattr(workspace, "is_default", False):
@@ -379,6 +388,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         # project.  The explicit no-workspace manager keeps authorization bound
         # to the authenticated request while avoiding inherited worker/request
         # context from changing the result.
+        #
+        # The viewset mixin's rule still holds: no workspace for a caller below
+        # organization Admin, or a request authentication marked, reads no
+        # project. Admins and Owners without one read the organization's.
+        if reads_no_workspace_rows(getattr(self, "request", None)):
+            return Project.no_workspace_objects.none()
         queryset = self._project_scope_queryset()
 
         project_id = self.kwargs.get("pk")

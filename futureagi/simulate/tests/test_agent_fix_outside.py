@@ -12,9 +12,10 @@ from contextlib import ExitStack, nullcontext
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -106,6 +107,7 @@ from simulate.tests.test_agent_fix_services import (
     KEYS,
     _candidate,
     _check,
+    _complete_check,
     _degraded,
     _executions,
     _finished_and_sealed,
@@ -256,6 +258,8 @@ def _add(fix_run, files=FIXED, attempt=1):
 
 def _finished(fix_run, label, *, state="completed", key=None):
     run = _run(fix_run.environment, keys=[KEYS[0]], key=key or label, fix_run=fix_run)
+    if state == "completed":
+        _complete_check(run)
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         fix_label=label, state=state
     )
@@ -1104,9 +1108,7 @@ class TestLineage:
         mine = _check(
             first, label="c1-target", version_id=first_candidate.agent_version_id
         )
-        HostedHarnessJob.no_workspace_objects.filter(
-            id__in=[baseline.id, mine.id]
-        ).update(state="completed")
+        _complete_check(baseline, mine)
         close_fix_run(first.id, State.NO_IMPROVEMENT)
 
         second = _submit(
@@ -1147,9 +1149,7 @@ class TestLineage:
         )
         won = _add(first)
         baseline = _check(first, label="baseline-r1")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         if first_won:
             AgentFixCandidate.no_workspace_objects.filter(id=won.id).update(
                 outcome="winner"
@@ -1473,9 +1473,7 @@ class TestLineage:
             _check(first, label=f"baseline-r{n}", keys=KEYS, repeat=n)
             for n in (1, 2, 3)
         ]
-        HostedHarnessJob.no_workspace_objects.filter(
-            id__in=[run.id for run in repeats]
-        ).update(state="completed")
+        _complete_check(*repeats)
         request = FixRequest.model_validate(first.request)
         nothing = outside_attempt_hold_usd(source_run, request, None)
         # Each repeat read again holds its evals only, not its simulation.
@@ -1507,9 +1505,7 @@ class TestLineage:
         _mapped_eval(source_run)
         first = _attempt(source_run, 1, state=State.RUNNING)
         baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixRun.no_workspace_objects.filter(id=first.id).update(
             state=State.NO_IMPROVEMENT
         )
@@ -1525,6 +1521,40 @@ class TestLineage:
 
         assert again.id == baseline.id
 
+    def test_the_hold_and_next_attempt_do_not_reuse_an_errored_baseline(
+        self, source_run, temporal
+    ):
+        _mapped_eval(source_run)
+        first = _attempt(source_run, 1, state=State.RUNNING)
+        baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "harness", "code": "sealed_without_door"},
+                    "sub_goals": [],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=first.id).update(
+            state=State.NO_IMPROVEMENT
+        )
+        second = _attempt(source_run, 2, previous=first, state=State.RUNNING)
+        request = FixRequest.model_validate(second.request)
+
+        assert outside_attempt_hold_usd(
+            source_run, request, first
+        ) == outside_attempt_hold_usd(source_run, request, None)
+        assert (
+            _check(second, label="baseline-r1", keys=KEYS, repeat=1).id != baseline.id
+        )
+
     def test_a_claimed_repeat_is_graded_as_the_attempt_read_it_again(
         self, source_run, settings, temporal
     ):
@@ -1536,9 +1566,10 @@ class TestLineage:
             _check(first, label=f"baseline-r{n}", keys=KEYS, repeat=n)
             for n in (1, 2, 3)
         ]
+        _complete_check(*repeats)
         HostedHarnessJob.no_workspace_objects.filter(
             id__in=[run.id for run in repeats]
-        ).update(state="completed", graded_at=timezone.now())
+        ).update(graded_at=timezone.now())
         # The first repeat ran at 2, the later ones at 1; its winner claimed all three.
         _degraded(repeats[1], to=1)
         _degraded(repeats[2], to=1)
@@ -1549,8 +1580,9 @@ class TestLineage:
         # Asked at 1, the first repeat runs again; its winner claims it.
         own = _check(second, label="baseline-r1", keys=KEYS, repeat=1)
         assert own.id != repeats[0].id
+        _complete_check(own)
         HostedHarnessJob.no_workspace_objects.filter(id=own.id).update(
-            state="completed", graded_at=timezone.now()
+            graded_at=timezone.now()
         )
         AgentFixRun.no_workspace_objects.filter(id=second.id).update(
             state=State.NO_IMPROVEMENT
@@ -1562,6 +1594,121 @@ class TestLineage:
         base, _final = graded_check_runs(third, SimpleNamespace(agent_version_id=None))
 
         assert [run.id for run in base] == [own.id, repeats[1].id, repeats[2].id]
+
+    def test_hold_and_next_attempt_unlock_after_snapshot_digest_upgrade(
+        self, source_run, settings, temporal
+    ):
+        """After a snapshot digest upgrade, the hold does not assume reuse of clamped
+        pre-upgrade baselines, matching start_check_run running fresh at configured
+        parallelism."""
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        _mapped_eval(source_run)
+        first = _attempt(source_run, 1, state=State.RUNNING)
+        repeats = [
+            _check(first, label=f"baseline-r{n}", keys=KEYS, trials=3, repeat=n)
+            for n in (1, 2, 3)
+        ]
+        for run in repeats:
+            _degraded(run, to=1, snapshot_digest="build-old")
+
+        # Upgrade active snapshot digest to certified build-new.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+        request = FixRequest.model_validate(first.request)
+        nothing = outside_attempt_hold_usd(source_run, request, None)
+        assert outside_attempt_hold_usd(source_run, request, first) == nothing
+
+        AgentFixRun.no_workspace_objects.filter(id=first.id).update(
+            state=State.NO_IMPROVEMENT
+        )
+        second = _attempt(source_run, 2, previous=first, state=State.RUNNING)
+        fresh = _check(second, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        assert fresh.id != repeats[0].id
+        assert fresh.payload["runtime"]["parallelism"] == 6
+
+    def test_outside_attempt_latches_already_graded_reused_baseline_across_mid_run_upgrade(
+        self, auth_client, source_run, settings, temporal
+    ):
+        """An outside attempt that already reused graded baselines on an old digest stays
+        at that parallelism across a mid-run deploy, while the next attempt still unlocks."""
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        _mapped_eval(source_run)
+        first = _running(
+            AgentFixRun.no_workspace_objects.get(
+                id=_submit(auth_client, source_run).json()["id"]
+            )
+        )
+        repeats = [
+            _check(first, label=f"baseline-r{n}", keys=KEYS, trials=3, repeat=n)
+            for n in (1, 2, 3)
+        ]
+        for run in repeats:
+            _degraded(run, to=1, snapshot_digest="build-old")
+        # Already graded by first's winner: second never writes graded_for on reuse.
+        HostedHarnessJob.no_workspace_objects.filter(
+            id__in=[run.id for run in repeats]
+        ).update(graded_at=timezone.now())
+        close_fix_run(first.id, State.NO_IMPROVEMENT)
+
+        # Second attempt starts on build-old and reuses baseline-r1 at parallelism 1.
+        other = {**FIXED, "agent.py": b"PROMPT = 'second'\n"}
+        second = _running(
+            AgentFixRun.no_workspace_objects.get(
+                id=_submit(auth_client, source_run, other).json()["id"]
+            )
+        )
+        assert (
+            _check(second, label="baseline-r1", keys=KEYS, trials=3, repeat=1).id
+            == repeats[0].id
+        )
+
+        # Mid-run deploy upgrades active digest to certified build-new.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+
+        # Second stays anchored at 1 for remaining repeats and its candidate.
+        assert (
+            _check(second, label="baseline-r2", keys=KEYS, trials=3, repeat=2).id
+            == repeats[1].id
+        )
+        candidate = _add(second, other)
+        cand_run = _check(
+            second,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert cand_run.payload["runtime"]["parallelism"] == 1
+
+        # Next attempt (third) ignores second's latch: hold reserves full simulation and third runs at 6.
+        request = FixRequest.model_validate(second.request)
+        nothing = outside_attempt_hold_usd(source_run, request, None)
+        assert outside_attempt_hold_usd(source_run, request, second) == nothing
+        close_fix_run(second.id, State.NO_IMPROVEMENT)
+        third_tree = {**FIXED, "agent.py": b"PROMPT = 'third'\n"}
+        third = _running(
+            AgentFixRun.no_workspace_objects.get(
+                id=_submit(auth_client, source_run, third_tree).json()["id"]
+            )
+        )
+        fresh = _check(third, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        assert fresh.id != repeats[0].id
+        assert fresh.payload["runtime"]["parallelism"] == 6
 
     def test_a_later_winner_prices_only_the_runs_it_grades(
         self, auth_client, source_run
@@ -1576,9 +1723,7 @@ class TestLineage:
         )
         won = _add(first)
         baseline = _check(first, label="baseline-r1")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         AgentFixCandidate.no_workspace_objects.filter(id=won.id).update(
             outcome="winner"
         )
@@ -2130,10 +2275,11 @@ class TestOldEngineTemplate:
             _check(attempt, label="baseline-r1").id
         )
 
+    @pytest.mark.django_db(transaction=True)
     def test_a_model_call_is_refused_without_reaching_the_gateway(
         self, api_client, attempt
     ):
-        with patch("simulate.services.agent_fix_models.httpx.post") as gateway:
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as gateway:
             response = _engine(
                 api_client,
                 "post",
