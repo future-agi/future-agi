@@ -88,7 +88,14 @@ def generate_authorization_code() -> str:
 
 
 def generate_oauth_token(
-    user_id, org_id, workspace_id, client_id, scope, expires_in=3600
+    user_id,
+    org_id,
+    workspace_id,
+    client_id,
+    scope,
+    expires_in=3600,
+    *,
+    grant_id: str | None = None,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
@@ -101,6 +108,8 @@ def generate_oauth_token(
         "scope": scope,
         "expires_at": expires_at.isoformat(),
     }
+    if grant_id:
+        payload["grant_id"] = grant_id
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode(), expires_at
