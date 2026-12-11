@@ -16,9 +16,12 @@ postal code, ticket and case, freeze and lock made one word):
 - its description, as words weighted by how rare they are.
 
 A world tool whose name is the agent tool's, as written or in another case, pairs at once. A
-pair that scores high and clearly ahead of the next is taken; a world tool nothing scores near is
-left without one; the rest are `undecided` and go to the model together, each with its closest
-candidates. A tool that does two of the world's jobs (lock a card and open a dispute) is
+pair that scores high and clearly ahead of the next is taken, unless the agent tool lacks an id
+the world tool needs or names none of its things (`doubts`); a world tool nothing scores near is
+left without one. The rest are `undecided` and go to the model together, each with its closest
+candidates. The rules say "no match" only when they can read the agent: when they pair almost
+none of its tools, or one of its tools shares no word with the world (another language), every
+world tool left goes to the model with those tools as candidates. A tool that does two of the world's jobs (lock a card and open a dispute) is
 offered for the second only to the model, or taken without one when its description names both.
 """
 
@@ -39,6 +42,12 @@ _RELATED_WEIGHT = 0.7
 _FALLBACK_AT = 0.5
 # How many candidates the model sees for an undecided world tool.
 _CANDIDATES = 3
+# Below this share of the agent's tools (or the world's, if fewer) paired, the rules can't read the agent well enough to
+# say a world tool has no match: the model is shown every free agent tool instead.
+_FEW_PAIRED = 1 / 4
+# An argument this share of the world's tools require (a session, the signed-in customer) says
+# little of a tool's job when an agent tool leaves it out.
+_COMMON_ARGUMENT = 0.4
 
 # Actions, each a set of the words that say it. A name's first action word decides; a tool
 # whose name says none takes the first one its description says.
@@ -62,7 +71,7 @@ _ACTIONS: dict[str, set[str]] = {
         "trace",
         "display",
     },
-    "find": {"find", "search", "list", "query", "browse", "filter", "recent", "all"},
+    "find": {"find", "search", "list", "query", "browse", "filter"},
     "verify": {
         "verify",
         "validate",
@@ -82,8 +91,6 @@ _ACTIONS: dict[str, set[str]] = {
         "calculate",
         "eligibility",
         "eligible",
-        "simulate",
-        "classify",
     },
     "check": {"check", "confirm"},
     "create": {
@@ -161,14 +168,12 @@ _ACTIONS: dict[str, set[str]] = {
         "notify",
         "sms",
         "message",
-        "queue",
         "remind",
         "reminder",
     },
     "label": {"label", "tag"},
     "refund": {"refund", "reimburse", "pay", "payout"},
     "close": {"close", "deactivate"},
-    "play": {"play", "translate"},
 }
 _ACTION_OF = {word: action for action, words in _ACTIONS.items() for word in words}
 # Actions that do the same thing, or nearly: how alike (1 is the same action).
@@ -206,26 +211,17 @@ _SYNONYMS = {
     "subscriber": "customer",
     "member": "customer",
     "identity": "customer",
-    "user": "customer",
     "guest": "customer",
     "visit": "appointment",
     "appt": "appointment",
     "opening": "slot",
     "availability": "slot",
     "available": "slot",
-    "free": "slot",
-    "time": "slot",
-    "times": "slot",
     "insurer": "payer",
     "instalment": "installment",
     "paperwork": "form",
     "human": "staff",
     "specialist": "staff",
-    "person": "staff",
-    "team": "staff",
-    "desk": "staff",
-    "nurse": "staff",
-    "agent": "staff",
     "package": "shipment",
     "parcel": "shipment",
     "delivery": "shipment",
@@ -233,8 +229,6 @@ _SYNONYMS = {
     "tracking": "shipment",
     "bill": "invoice",
     "receipt": "invoice",
-    "statement": "invoice",
-    "folio": "invoice",
     "rule": "policy",
     "term": "policy",
     "terms": "policy",
@@ -251,7 +245,6 @@ _SYNONYMS = {
     "doc": "file",
     "phone": "contact",
     "setting": "control",
-    "limit": "control",
     "ticket": "case",
     "engineer": "technician",
     "tech": "technician",
@@ -260,39 +253,22 @@ _SYNONYMS = {
     "troubleshooting": "diagnostic",
     "troubleshoot": "diagnostic",
     "booking": "reservation",
-    "stay": "reservation",
-    "hotel": "property",
-    "number": "id",
-    "no": "id",
-    "num": "id",
-    "identifier": "id",
-    "code": "id",
-    "ref": "id",
-    "reference": "id",
-    "idempotency": "request",
-    "ok": "confirmed",
     "confirm": "confirmed",
     "confirmation": "confirmed",
-    "why": "reason",
     "cause": "reason",
     "title": "subject",
-    "headline": "subject",
     "body": "detail",
     "details": "detail",
     "description": "detail",
     "notes": "detail",
     "note": "detail",
-    "summary": "detail",
     "lines": "item",
     "line": "item",
     "items": "item",
     "dob": "birth",
     "birthdate": "birth",
     "birthday": "birth",
-    "method": "channel",
-    "from": "start",
     "begin": "start",
-    "to": "end",
     "until": "end",
 }
 # Words a name says that name no thing.
@@ -414,10 +390,6 @@ _NOT_AN_ACTION = {
     "charge",
     "pay",
     "hold",
-    "free",
-    "all",
-    "recent",
-    "time",
 }
 
 
@@ -458,10 +430,22 @@ def _parameters(tool: dict[str, Any]) -> tuple[dict[str, Any], set[str]]:
     )
 
 
+# Words that, ending an argument's name, say it identifies a thing (`order_number`, `case_ref`).
+# Only there: elsewhere "number" or "code" is a thing of its own (a phone number, a promo code).
+_ID_SUFFIXES = {"id", "number", "no", "num", "ref", "reference", "identifier"}
+
+
 def _argument_key(name: str) -> str:
     """An argument as one key: `order_id`, `orderId`, `order` and `order_number` are `order`."""
     kept = [_canon(w) for w in words(name)]
+    if len(kept) > 1 and kept[-1] in _ID_SUFFIXES:
+        kept = [*kept[:-1], "id"]
     return " ".join([w for w in kept if w not in {"id", "new", "the", "a"}] or kept)
+
+
+def _identifies(name: str) -> bool:
+    found = words(name)
+    return len(found) > 1 and found[-1] in _ID_SUFFIXES
 
 
 def _first_clause(description: str) -> list[str]:
@@ -480,6 +464,8 @@ class _Tool:
     text: Counter
     arguments: dict[str, str | None]
     required: set[str]
+    # The arguments that identify a thing (`order_id`, `customerId`).
+    ids: set[str] = field(default_factory=set)
 
 
 def _action_of(name: list[str], raw: list[str], opening: list[str]) -> str:
@@ -568,6 +554,9 @@ def _read(tool: dict[str, Any]) -> _Tool:
         text=text,
         arguments=arguments,
         required={_argument_key(argument) for argument in required},
+        ids={
+            _argument_key(argument) for argument in properties if _identifies(argument)
+        },
     )
 
 
@@ -623,7 +612,9 @@ def _normalized_name(name: str) -> str:
 
 
 class _Scorer:
-    def __init__(self, world_tools, agent_tools):
+    def __init__(
+        self, world_tools: list[dict[str, Any]], agent_tools: list[dict[str, Any]]
+    ) -> None:
         self.world = {tool["name"]: _read(tool) for tool in world_tools}
         self.agent = {tool["name"]: _read(tool) for tool in agent_tools}
         everything = [*self.world.values(), *self.agent.values()]
@@ -634,6 +625,44 @@ class _Scorer:
         self.world_text = {
             name: set(tool.text) | tool.nouns for name, tool in self.world.items()
         }
+        self.world_vocabulary = set().union(*self.world_text.values())
+        # Arguments most of the world's tools take (a session, the signed-in customer): leaving
+        # one out says little of the job.
+        taken_by = Counter(key for tool in self.world.values() for key in tool.required)
+        self.common_arguments = {
+            key
+            for key, n in taken_by.items()
+            if n >= len(self.world) * _COMMON_ARGUMENT
+        } | _GENERIC
+
+    def unread(self, agent_name: str) -> bool:
+        """Whether the agent tool's name shares no word with any world tool (another language,
+        or words the rules don't know): the rules can't judge it, only the model can."""
+        named = {
+            _canon(w)
+            for w in words(agent_name)
+            if w not in _FILLER and w not in _NAME_FILLER and w not in _ACTION_OF
+        } - _GENERIC
+        return bool(named) and not named & self.world_vocabulary
+
+    def doubts(self, world_name: str, agent_name: str) -> list[str]:
+        """Why a pair that scores well should still be checked: the world tool acts on a thing
+        by an id the agent tool never takes (`update_shipping_address` needs an order;
+        `update_customer_address` changes a profile), or on things the agent tool never
+        names at all."""
+        world, agent = self.world[world_name], self.agent[agent_name]
+        found = []
+        missing_ids = sorted(
+            key
+            for key in world.required - set(agent.arguments) - self.common_arguments
+            if key in world.ids
+        )
+        if missing_ids:
+            found.append("it takes no " + ", ".join(missing_ids))
+        things = world.nouns - _GENERIC
+        if things and not things & (agent.nouns | set(agent.text)):
+            found.append("it never names " + ", ".join(sorted(things)))
+        return found
 
     def score(self, world_name: str, agent_name: str) -> tuple[float, float, list[str]]:
         """How alike two tools are, 0 to 1; how related their things, words and arguments are
@@ -792,7 +821,7 @@ def match_tools(
             ],
             default=0.0,
         )
-        if s - runner_up < _MARGIN:
+        if s - runner_up < _MARGIN or scorer.doubts(world, agent):
             continue
         pairs[world] = Pair(
             world,
@@ -801,10 +830,19 @@ def match_tools(
             "; ".join(["it does the same job", *scores[(world, agent)][1]]),
         )
         taken.add(agent)
+    # The rules close a world tool as unpaired only when they can read the agent: when they
+    # paired almost nothing, or an agent tool shares no word with the world, every world tool
+    # left goes to the model with every free agent tool (or the unread ones) as candidates.
+    unread = [name for name in agent_names if name not in taken and scorer.unread(name)]
+    paired = sum(1 for pair in pairs.values() if pair.agent)
+    broad = paired < min(len(world_tools), len(agent_names)) * _FEW_PAIRED
     for world in rest:
         if world in pairs:
             continue
         candidates = [a for s, a in shown[world] if s >= _REJECT_BELOW][:_CANDIDATES]
+        if broad:
+            candidates = [a for _s, a in shown[world] if a not in taken]
+        candidates += [a for a in unread if a not in candidates]
         # A tool already paired is offered again when it says it does this job too.
         coarse = [
             agent
@@ -843,15 +881,13 @@ def match_tools(
     for s, world, agent in claims:
         second = ranked[world][1][0] if len(ranked[world]) > 1 else 0.0
         notes = scores[(world, agent)][1]
-        named = scorer.agent[agent].nouns | set(scorer.agent[agent].text)
-        things = scorer.world[world].nouns - _GENERIC
         if (
             s >= _FALLBACK_AT
             and s - second >= _MARGIN / 2
             and agent not in taken
             and not any(note.startswith("it is about") for note in notes)
-            # It names the world tool's own thing somewhere.
-            and (not things or bool(things & named))
+            # It takes the world tool's ids and names its thing.
+            and not scorer.doubts(world, agent)
         ):
             pairs[world].fallback = agent
             taken.add(agent)

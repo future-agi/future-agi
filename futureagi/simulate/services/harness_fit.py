@@ -25,6 +25,7 @@ import httpx
 import structlog
 from django.core.cache import cache
 
+from accounts.models.organization import Organization
 from simulate.models import (
     AgentVersion,
     HarnessSuiteRelease,
@@ -80,8 +81,10 @@ FIT_STEPS = (
 )
 
 
-def _progress_key(organization, progress_id: str) -> str:
-    return f"harness-fit:progress:{organization.id}:{progress_id}"
+def _progress_key(organization: Organization, progress_id: str) -> str:
+    # Kept per organization, so one organization never reads another's fit. A UUID reads the
+    # same in either case.
+    return f"harness-fit:progress:{organization.id}:{progress_id.lower()}"
 
 
 class FitProgress:
@@ -103,7 +106,9 @@ class FitProgress:
         return cls(None)
 
     @classmethod
-    def for_request(cls, organization, progress_id: str | None) -> "FitProgress":
+    def for_request(
+        cls, organization: Organization, progress_id: str | None
+    ) -> "FitProgress":
         return cls(_progress_key(organization, progress_id) if progress_id else None)
 
     def state(self) -> dict[str, Any]:
@@ -152,19 +157,10 @@ class FitProgress:
             self._mark(str(found["key"]), "failed", reason)
 
 
-def fit_progress(organization, progress_id: str) -> dict[str, Any] | None:
+def fit_progress(organization: Organization, progress_id: str) -> dict[str, Any] | None:
     """Where the fit the page asked for under `progress_id` has got; None before it starts."""
     progress = cache.get(_progress_key(organization, progress_id))
     return progress if isinstance(progress, dict) else None
-
-
-def suggested_pairing(
-    agent_tools: list[dict[str, Any]], world_tools: list[dict[str, Any]]
-) -> dict[str, str | None]:
-    """World tool → the agent tool it is paired with, by the rules alone (no model)."""
-    return harness_tool_matching.rules_pairing(
-        harness_tool_matching.match_tools(agent_tools, world_tools)
-    )
 
 
 @lru_cache(maxsize=32)
@@ -249,10 +245,9 @@ def _ask_model(
     material: dict[str, Any],
     *,
     effort: str | None = None,
-    budget: float | None = None,
 ) -> dict[str, Any]:
     """One JSON answer from the model the environment builder uses, through AgentCC, within
-    `budget` seconds. `effort` is how hard a Gemini model thinks first (`reasoning_effort`);
+    `_MODEL_BUDGET_SECONDS`. `effort` is how hard a Gemini model thinks first (`reasoning_effort`);
     unset, the model decides."""
     url, key = platform_model_gateway()
     model = (
@@ -274,7 +269,7 @@ def _ask_model(
     }
     # One retry: a dropped connection or a gateway hiccup is common. Both tries share the one
     # budget, so the request never waits longer than it in total.
-    deadline = time.monotonic() + (_MODEL_BUDGET_SECONDS if budget is None else budget)
+    deadline = time.monotonic() + _MODEL_BUDGET_SECONDS
     for attempt in (1, 2):
         remaining = deadline - time.monotonic()
         if remaining < 1:
@@ -377,8 +372,9 @@ def model_pairing(
     matching = harness_tool_matching.match_tools(agent["tools"], world_tools)
     pairing = {world: pair.agent for world, pair in matching.pairs.items()}
     undecided = {pair.world: pair for pair in matching.undecided}
+    # Only real pairs count as mapped: a world tool the rules left without one is not.
     progress.done(
-        "map", f"{len(pairing) - len(undecided)} of {len(pairing)} tools mapped"
+        "map", f"{sum(1 for a in pairing.values() if a)} of {len(pairing)} tools mapped"
     )
     if not undecided:
         progress.skip("check", "Nothing left unclear")
@@ -582,7 +578,13 @@ def release_fit(
         raise
 
 
-def _release_fit(suite, agent_version, pairing, frozen, progress) -> dict[str, Any]:
+def _release_fit(
+    suite: HarnessSuiteRelease,
+    agent_version: AgentVersion,
+    pairing: dict[str, str | None] | None,
+    frozen: bool,
+    progress: FitProgress,
+) -> dict[str, Any]:
     progress.start("agent")
     agent = agent_of(agent_version)
     agent_tools, platform_actions = agent["tools"], agent["platform_actions"]

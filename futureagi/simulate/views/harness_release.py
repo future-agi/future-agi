@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from simulate.constants.harness_environment import FIT_PROGRESS_ID_CHARS
 from simulate.models import HostedHarnessJob
 from simulate.serializers.harness_job import HarnessJobReadSerializer
 from simulate.serializers.harness_release import (
@@ -221,7 +222,7 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
             return _no_organization()
         data = request.validated_data
         progress = FitProgress.for_request(
-            organization, str(data["progress_id"]) if data.get("progress_id") else None
+            organization, data.get("progress_id") or None
         )
         try:
             return Response(
@@ -242,15 +243,12 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
             return Response(exc.as_dict(), status=exc.status_code)
 
     @validated_request(
-        responses={
-            200: HarnessReleaseFitProgressSerializer,
-            404: ApiTextErrorResponseSerializer,
-        },
+        responses={200: HarnessReleaseFitProgressSerializer},
     )
     @action(
         detail=False,
         methods=["get"],
-        url_path=r"fit/progress/(?P<progress_id>[0-9a-fA-F-]{36})",
+        url_path=rf"fit/progress/(?P<progress_id>{FIT_PROGRESS_ID_CHARS})",
     )
     def fit_progress(self, request, progress_id=None):
         """Where a fit asked with this `progress_id` has got, step by step, while it runs: the
@@ -260,8 +258,7 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         return Response(
-            fit_progress(organization, progress_id.lower())
-            or FitProgress.silent().state()
+            fit_progress(organization, progress_id) or FitProgress.silent().state()
         )
 
     @viewer_denied("customize a ready environment")

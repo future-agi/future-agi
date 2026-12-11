@@ -23,8 +23,8 @@ from simulate.services.harness_fit import (
     release_conflicts,
     release_fit,
     resolved_pairing,
-    suggested_pairing,
 )
+from simulate.services.harness_tool_matching import match_tools, rules_pairing
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
@@ -77,7 +77,7 @@ class TestSuggestedPairing:
     def test_tools_that_read_alike_are_paired_each_once(self):
         assert {
             world: agent
-            for world, agent in suggested_pairing(AGENT, WORLD).items()
+            for world, agent in rules_pairing(match_tools(AGENT, WORLD)).items()
             if agent
         } == {
             "verify_order_owner": "check_owner",
@@ -88,12 +88,12 @@ class TestSuggestedPairing:
         }
 
     def test_the_same_name_is_paired_first(self):
-        pairing = suggested_pairing([_tool("get_order", "order_id")], WORLD)
+        pairing = rules_pairing(match_tools([_tool("get_order", "order_id")], WORLD))
         assert pairing["get_order"] == "get_order"
         assert pairing["get_order_invoice"] is None
 
     def test_a_tool_with_nothing_in_common_stays_unpaired(self):
-        pairing = suggested_pairing([_tool("play_music", "song")], WORLD)
+        pairing = rules_pairing(match_tools([_tool("play_music", "song")], WORLD))
         assert not any(pairing.values())
 
 
@@ -387,6 +387,45 @@ class TestReleaseFit:
         }
         assert after["done"] == after["total"] == 4
         assert after["current"] is None and after["failed"] is False
+
+    def test_a_page_without_randomuuid_follows_its_fit_with_another_id(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        # Outside a secure context the browser has no `crypto.randomUUID`, so the page sends
+        # another random key; the fit must neither refuse it nor lose its steps.
+        progress_id = "harness-lx2k9a1b-4f8q0z3w"
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["done"] == body["total"] == 4
+
+    def test_a_progress_id_outside_the_safe_characters_is_refused(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        for progress_id in ("x" * 65, "a b", "a:b"):
+            response = auth_client.post(
+                "/simulate/api/harness-releases/fit/",
+                {
+                    "suite_id": str(retail.id),
+                    "agent_version_id": str(shopmate.id),
+                    "progress_id": progress_id,
+                },
+                format="json",
+            )
+            assert response.status_code == 400, (progress_id, response.content)
 
     def test_a_failed_fit_names_the_step_and_why(
         self, auth_client, retail, shopmate, fitted, monkeypatch

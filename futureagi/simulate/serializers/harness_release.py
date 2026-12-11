@@ -6,6 +6,7 @@ from simulate.constants.harness_environment import (
     ADAPTATION_STATES,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
+    FIT_PROGRESS_ID_PATTERN,
 )
 from simulate.serializers.harness_image_world import (
     HarnessReleaseContainerImageSerializer,
@@ -331,10 +332,15 @@ class HarnessReleaseFitRequestSerializer(serializers.Serializer):
     pairing = serializers.DictField(
         child=serializers.CharField(allow_null=True), required=False
     )
-    progress_id = serializers.UUIDField(
+    # Any short id the page makes: a UUID where the browser can make one, else another random
+    # key (`crypto.randomUUID` is missing outside secure contexts), so the fit never fails on it.
+    progress_id = serializers.RegexField(
+        FIT_PROGRESS_ID_PATTERN,
+        max_length=64,
         required=False,
         help_text="An id the page makes, to read this fit's steps while it runs "
-        "(`GET harness-releases/fit/progress/{progress_id}/`).",
+        "(`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, "
+        "dashes or underscores.",
     )
 
 

@@ -9,7 +9,7 @@ from django.core.cache.backends.locmem import LocMemCache
 
 from simulate.services import harness_fit
 from simulate.services.harness_tool_matching import match_tools, rules_pairing
-from simulate.tests.tool_matching_cases import CASES, WORLDS, acceptable, score
+from simulate.tests.tool_matching_cases import CASES, WORLDS, T, acceptable, score
 
 # The pairing by names the fit made before (`suggested_pairing` on dev, without a model): how
 # many world tools it paired as the labels say, per case. The rules alone leave to the model
@@ -121,7 +121,6 @@ class TestRules:
         [
             "retail-complete-camel",
             "appointments-complete-renamed",
-            "appointments-nothing-matches",
             "appointments-partial-types",
             "banking-units-formats",
         ],
@@ -198,11 +197,49 @@ class TestRules:
         # Its description names no replacement: the rules never take it there.
         assert pairs["request_replacement_card"].fallback is None
 
-    def test_an_agent_with_nothing_in_common_pairs_nothing(self):
+    def test_an_agent_with_nothing_in_common_is_left_to_the_model(self):
+        # The rules pair nothing, so they can't say nothing matches: every world tool goes to
+        # the model with every agent tool, and without it nothing is paired.
         case, world = _case("appointments-nothing-matches")
         matching = match_tools(case["tools"], world)
         assert not any(rules_pairing(matching).values())
-        assert all(pair.decided for pair in matching.pairs.values())
+        names = {tool["name"] for tool in case["tools"]}
+        for pair in matching.pairs.values():
+            assert not pair.decided and set(pair.candidates) == names, pair
+
+    def test_tools_named_in_another_language_reach_the_model(self):
+        tools = [
+            T("obtener_pedido", "Obtiene los datos de un pedido.", ["pedido_id"]),
+            T(
+                "anular_pedido",
+                "Anula un pedido que aún no se ha enviado.",
+                ["pedido_id", "motivo"],
+            ),
+            T("get_product", "Product details by SKU.", ["sku"]),
+        ]
+        matching = match_tools(tools, WORLDS["retail"])
+        assert matching.pairs["get_product"].agent == "get_product"
+        for world in ("get_order", "cancel_order"):
+            pair = matching.pairs[world]
+            assert not pair.decided
+            assert {"obtener_pedido", "anular_pedido"} <= set(pair.candidates)
+
+    def test_a_pair_missing_the_world_tools_id_is_checked_not_taken(self):
+        # A profile address is not an order's shipping address: it scores well on its words,
+        # but takes no order, so the model decides and the rules alone leave it unpaired.
+        tools = [
+            T(
+                "update_customer_address",
+                "Change the address on the customer's profile, not on any order.",
+                ["customer_id", "new_address"],
+            ),
+            T("get_order", "Read an order.", ["order_id"]),
+        ]
+        matching = match_tools(tools, WORLDS["retail"])
+        pair = matching.pairs["update_shipping_address"]
+        assert not pair.decided
+        assert "update_customer_address" in pair.candidates
+        assert rules_pairing(matching)["update_shipping_address"] is None
 
 
 class TestWithTheModel:
@@ -237,11 +274,14 @@ class TestWithTheModel:
             "_ask_model",
             lambda task, material, **options: {
                 "pairs": [
-                    {"world": "get_product", "agent": "refund_payment"},
+                    # `get_order` is already paired by its name: never a candidate.
+                    {"world": "get_product", "agent": "get_order"},
                     {"world": "not_a_world_tool", "agent": "get_order"},
                 ]
             },
         )
+        matching = match_tools(case["tools"], world)
+        assert "get_order" not in matching.pairs["get_product"].candidates
 
         pairing = harness_fit.model_pairing(
             {"tools": case["tools"], "digest": "d"}, world, "world"
@@ -272,6 +312,21 @@ class TestWithTheModel:
             or first["verify_identity"] == "authenticate"
         )
         assert len(calls) == 1
+
+    def test_only_real_pairs_count_as_mapped(self, cache, monkeypatch):
+        case, world = _case("appointments-nothing-matches")
+        monkeypatch.setattr(
+            harness_fit, "_ask_model", lambda task, material, **options: {"pairs": []}
+        )
+        progress = harness_fit.FitProgress(f"progress:{uuid.uuid4()}")
+        monkeypatch.setattr(harness_fit, "cache", cache)
+
+        harness_fit.model_pairing(
+            {"tools": case["tools"], "digest": "d"}, world, "w", progress=progress
+        )
+
+        steps = {step["key"]: step for step in progress.state()["steps"]}
+        assert steps["map"]["detail"] == f"0 of {len(world)} tools mapped"
 
     def test_the_model_is_asked_to_think_little(self, cache, monkeypatch):
         case, world = _case("retail-renamed-partial")
