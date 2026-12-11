@@ -1709,10 +1709,10 @@ def resolve_execution_agent_type(test_execution: Any) -> str:
             or AgentDefinition.AgentTypeChoices.VOICE
         )
     if agent_definition:
-        return agent_definition.agent_type
+        return str(agent_definition.agent_type)
     if run_test.agent_definition:
         # Fallback to run_test's agent_definition for legacy executions
-        return run_test.agent_definition.agent_type
+        return str(run_test.agent_definition.agent_type)
     # Prompt-based simulations are always TEXT/chat type
     return AgentDefinition.AgentTypeChoices.TEXT
 
@@ -1950,15 +1950,15 @@ def repair_execution_column_order(
         for col in column_order:
             if not isinstance(col, dict):
                 continue
-            column_id = col.get("id")
-            if column_id not in required_voice_columns:
+            existing_col_id = col.get("id")
+            if existing_col_id not in required_voice_columns:
                 continue
 
             if "columnName" in col and "column_name" not in col:
                 col["column_name"] = col.pop("columnName")
                 did_update_columns = True
 
-            required_col = required_voice_columns[column_id]
+            required_col = required_voice_columns[existing_col_id]
             required_name = required_col["column_name"]
             if col.get("column_name") != required_name:
                 col["column_name"] = required_name

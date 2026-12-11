@@ -3297,7 +3297,7 @@ class TestExecutionDetailView(APIView):
             )
 
             page_detail_context = build_call_detail_page_context(
-                paginated_calls,
+                paginated_calls or [],
                 is_replay=is_replay,
             )
 
