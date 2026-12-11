@@ -1270,8 +1270,8 @@ it off. If you change no setting, the upgrade does the following:
   `FI_TRAJECTORY_DEDUP_MODE` is anything other than `off`, when
   `FI_TRAJECTORY_DEDUP_PROJECTS` (or the collector config's canary project
   list) names a project, or when `FI_COMPACT_SPAN_ATTRS` or
-  `FI_BILL_DEDUPED_BYTES` is `true` (`false` is accepted for both). Leave
-  them unset.
+  `FI_BILL_DEDUPED_BYTES` is set to a true value (`true`, `1`, `yes` or
+  `on`); a false value is accepted for both. Leave them unset.
 - **Rolling back.** v1.60 and later releases accept `spans` with all six
   columns and ignore `trajectory_items`, so you can roll back to them as
   usual. Releases before v1.60 do not support the new columns (their schema
