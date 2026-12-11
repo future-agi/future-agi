@@ -190,3 +190,99 @@ class TestMixedOrgBatch:
         assert refused[0]["sqlstate"].startswith("22")
         assert "m" * 300 not in str(logs)
         assert "before" not in str(logs)
+
+
+_DISPATCH_WEBHOOKS = "agentcc.services.log_ingestion._dispatch_webhook_events"
+
+
+def _last_used(gateway_key_id):
+    return AgentccAPIKey.no_workspace_objects.get(
+        gateway_key_id=gateway_key_id
+    ).last_used_at
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("org_keys")
+class TestKeyUseStaysWithItsOrg:
+    def test_only_the_key_that_placed_the_entry_is_marked_used(self, organization):
+        count = ingest_request_logs(
+            [
+                {
+                    **_entry("both-keys"),
+                    "auth_key_id": "key-owner",
+                    "api_key_id": "key-other",
+                }
+            ]
+        )
+
+        assert count == 1
+        assert _stored_orgs() == {"both-keys": organization.id}
+        stored = AgentccRequestLog.no_workspace_objects.get(request_id="both-keys")
+        assert stored.api_key_id == "key-owner"
+        assert _last_used("key-owner") is not None
+        assert _last_used("key-other") is None
+
+    @pytest.mark.parametrize("field", ["auth_key_id", "api_key_id"])
+    def test_either_key_field_marks_its_key_used(self, organization, field):
+        count = ingest_request_logs([{**_entry("one-key"), field: "key-owner"}])
+
+        assert count == 1
+        assert _last_used("key-owner") is not None
+
+    def test_a_key_now_in_another_org_is_not_marked_used(self, organization, other_org):
+        def move_key(org, logs):
+            # The key changes organization after its entry was placed.
+            key = AgentccAPIKey.no_workspace_objects.filter(gateway_key_id="key-owner")
+            key.update(organization=other_org)
+
+        with patch(_DISPATCH_WEBHOOKS, move_key):
+            count = ingest_request_logs([_entry("moved-key", "key-owner")])
+
+        assert count == 1
+        assert _stored_orgs() == {"moved-key": organization.id}
+        assert _last_used("key-owner") is None
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("org_keys")
+class TestKeyIdsThatAreNotText:
+    @pytest.mark.parametrize("second", [["key-other"], {"key": "key-other"}])
+    def test_a_second_key_field_that_is_not_text_keeps_the_batch(
+        self, organization, other_org, second
+    ):
+        count = ingest_request_logs(
+            [
+                {**_entry("owner-1", "key-owner"), "api_key_id": second},
+                _entry("other-1", "key-other"),
+            ]
+        )
+
+        assert count == 2
+        assert _stored_orgs() == {
+            "owner-1": organization.id,
+            "other-1": other_org.id,
+        }
+        assert _last_used("key-owner") is not None
+        assert _last_used("key-other") is not None
+
+    @pytest.mark.parametrize(
+        "key_id",
+        [["key-owner"], {"key": "key-owner"}, [], {}, 0, False],
+        ids=["list", "dict", "empty-list", "empty-dict", "zero", "false"],
+    )
+    def test_an_entry_whose_key_id_is_not_text_is_left_out_alone(
+        self, organization, other_org, key_id
+    ):
+        count = ingest_request_logs(
+            [
+                {
+                    **_entry("not-text"),
+                    "api_key_id": key_id,
+                    "metadata": {"org_id": str(organization.id)},
+                },
+                _entry("other-1", "key-other"),
+            ]
+        )
+
+        assert count == 1
+        assert _stored_orgs() == {"other-1": other_org.id}
