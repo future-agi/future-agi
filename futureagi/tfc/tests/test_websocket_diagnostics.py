@@ -1206,9 +1206,7 @@ def test_forged_truncated_compact_json_with_raw_cookie_is_filtered(tmp_path):
     assert MARKER not in handler.lines[0]
 
 
-def test_traceback_quoting_get_query_string_is_filtered_narrowly(
-    tmp_path, monkeypatch
-):
+def test_traceback_quoting_get_query_string_is_filtered_narrowly(tmp_path, monkeypatch):
     class _FailingWebSocketScope:
         def get(self, key, default=b""):
             raise ValueError(f"websocket handshake rejected for {key}")
