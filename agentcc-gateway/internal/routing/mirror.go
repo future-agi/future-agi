@@ -35,6 +35,9 @@ type MirrorRule struct {
 // Passed to ExecuteAsync so the goroutine can build the complete comparison.
 type ProductionInfo struct {
 	RequestID  string
+	AuthKeyID  string
+	OrgID      string
+	KeyOrgID   string
 	Model      string
 	Response   string // first 2000 chars of response text
 	LatencyMs  int64
@@ -281,6 +284,9 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 				store.Add(ShadowResult{
 					RequestID:       prod.RequestID,
 					ExperimentID:    experimentID,
+					AuthKeyID:       prod.AuthKeyID,
+					OrgID:           prod.OrgID,
+					KeyOrgID:        prod.KeyOrgID,
 					SourceModel:     sourceModel,
 					ShadowModel:     mirrorReq.Model,
 					SourceResponse:  prod.Response,
@@ -315,6 +321,9 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 				store.Add(ShadowResult{
 					RequestID:       prod.RequestID,
 					ExperimentID:    experimentID,
+					AuthKeyID:       prod.AuthKeyID,
+					OrgID:           prod.OrgID,
+					KeyOrgID:        prod.KeyOrgID,
 					SourceModel:     sourceModel,
 					ShadowModel:     mirrorReq.Model,
 					SourceResponse:  prod.Response,

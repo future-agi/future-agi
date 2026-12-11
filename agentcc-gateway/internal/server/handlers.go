@@ -1428,6 +1428,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			}
 			prod = &routing.ProductionInfo{
 				RequestID:  rc.RequestID,
+				AuthKeyID:  rc.Metadata["auth_key_id"],
+				OrgID:      rc.Metadata["org_id"],
+				KeyOrgID:   rc.Metadata["key_org_id"],
 				Model:      rc.Model,
 				Response:   prodResponse,
 				LatencyMs:  time.Since(rc.StartTime).Milliseconds(),
