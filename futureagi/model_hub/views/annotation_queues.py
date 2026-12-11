@@ -8759,7 +8759,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 error=str(exc),
             )
             return self._gm.internal_server_error_response(
-                f"Failed to schedule rule run: {exc}"
+                "Failed to schedule rule run. Please retry."
             )
 
         return Response(

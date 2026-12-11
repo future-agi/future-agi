@@ -6,12 +6,17 @@ automation rules must only expose rules whose parent queue is visible in
 the caller's organization and workspace.
 """
 
+import importlib.util
 import uuid
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from django.urls import resolve
 from rest_framework import status
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -115,24 +120,54 @@ def _dispatch_request(
         clear_workspace_context()
 
 
-def _create_seatless_member(organization):
+def _allow_automation_rule_entitlements():
+    """Allow rule creation in EE shards while staying compatible with OSS stubs."""
+    stack = ExitStack()
+    try:
+        has_entitlements = (
+            importlib.util.find_spec("ee.usage.services.entitlements") is not None
+        )
+    except (ModuleNotFoundError, ValueError):
+        # ValueError: OSS stub in root conftest has __spec__=None.
+        has_entitlements = False
+    if has_entitlements:
+        stack.enter_context(
+            patch(
+                "ee.usage.services.entitlements.Entitlements.can_create",
+                return_value=SimpleNamespace(allowed=True, reason=None),
+            )
+        )
+    return stack
+
+
+def _create_org_user(organization, *, email_prefix, name, org_level, org_role):
     member = User.objects.create_user(
-        email=f"seatless-{uuid.uuid4().hex[:8]}@futureagi.com",
+        email=f"{email_prefix}-{uuid.uuid4().hex[:8]}@futureagi.com",
         password=PASSWORD,
-        name="Seatless Member",
+        name=name,
         organization=organization,
-        organization_role=OrganizationRoles.MEMBER,
+        organization_role=org_role,
     )
     OrganizationMembership.no_workspace_objects.update_or_create(
         user=member,
         organization=organization,
         defaults={
-            "role": OrganizationRoles.MEMBER,
-            "level": Level.MEMBER,
+            "role": org_role,
+            "level": org_level,
             "is_active": True,
         },
     )
     return member
+
+
+def _create_seatless_member(organization):
+    return _create_org_user(
+        organization,
+        email_prefix="seatless",
+        name="Seatless Member",
+        org_level=Level.MEMBER,
+        org_role=OrganizationRoles.MEMBER,
+    )
 
 
 @pytest.mark.parametrize(
@@ -306,14 +341,23 @@ def test_caller_without_workspace_reads_no_rules_below_admin(organization, user)
     assert seatless_detail.json().get("code") == NO_WORKSPACE_ACCESS_CODE
 
 
-def test_org_owner_without_workspace_reads_own_org_rules(organization, user):
+@pytest.mark.parametrize(
+    ("org_level", "org_role"),
+    [
+        pytest.param(Level.OWNER, OrganizationRoles.OWNER, id="owner"),
+        pytest.param(Level.ADMIN, OrganizationRoles.ADMIN, id="admin"),
+    ],
+)
+def test_org_admin_and_owner_without_workspace_read_own_org_rules(
+    organization, user, org_level, org_role
+):
     clear_workspace_context()
-    ws_a = _create_workspace(organization, user, name="WS-OwnerA")
-    ws_b = _create_workspace(organization, user, name="WS-OwnerB")
-    queue_a = _create_queue(organization, ws_a, name="Owner Queue A")
-    queue_b = _create_queue(organization, ws_b, name="Owner Queue B")
-    rule_a = _create_rule(queue_a, name="Owner Rule A")
-    rule_b = _create_rule(queue_b, name="Owner Rule B")
+    ws_a = _create_workspace(organization, user, name="WS-OrgA")
+    ws_b = _create_workspace(organization, user, name="WS-OrgB")
+    queue_a = _create_queue(organization, ws_a, name="Org Queue A")
+    queue_b = _create_queue(organization, ws_b, name="Org Queue B")
+    rule_a = _create_rule(queue_a, name="Org Rule A")
+    rule_b = _create_rule(queue_b, name="Org Rule B")
 
     other_org_name = f"Other Org {uuid.uuid4().hex[:8]}"
     other_org = Organization.objects.create(name=other_org_name)
@@ -321,12 +365,20 @@ def test_org_owner_without_workspace_reads_own_org_rules(organization, user):
     other_queue = _create_queue(other_org, other_ws, name="Other Org Queue")
     other_rule = _create_rule(other_queue, name="Other Org Rule")
 
-    # Organization Owner with active membership reads all org workspaces.
+    actor = _create_org_user(
+        organization,
+        email_prefix=f"nows-{org_role.lower()}",
+        name=f"Org {org_role}",
+        org_level=org_level,
+        org_role=org_role,
+    )
+
+    # Organization Admin/Owner with active membership reads all org workspaces.
     for queue, rule in ((queue_a, rule_a), (queue_b, rule_b)):
         listed = _dispatch_request(
             "get",
             _rules_url(queue.id),
-            user=user,
+            user=actor,
             organization=organization,
             workspace=None,
         )
@@ -336,7 +388,7 @@ def test_org_owner_without_workspace_reads_own_org_rules(organization, user):
         detail = _dispatch_request(
             "get",
             _rule_detail_url(queue.id, rule.id),
-            user=user,
+            user=actor,
             organization=organization,
             workspace=None,
         )
@@ -346,7 +398,7 @@ def test_org_owner_without_workspace_reads_own_org_rules(organization, user):
     other_list = _dispatch_request(
         "get",
         _rules_url(other_queue.id),
-        user=user,
+        user=actor,
         organization=organization,
         workspace=None,
     )
@@ -356,24 +408,24 @@ def test_org_owner_without_workspace_reads_own_org_rules(organization, user):
     other_detail = _dispatch_request(
         "get",
         _rule_detail_url(other_queue.id, other_rule.id),
-        user=user,
+        user=actor,
         organization=organization,
         workspace=None,
     )
     assert other_detail.status_code == status.HTTP_404_NOT_FOUND
 
     # Legacy role without an active OrganizationMembership reads nothing.
-    legacy_owner = User.objects.create_user(
-        email=f"legacy-owner-{uuid.uuid4().hex[:8]}@futureagi.com",
+    legacy_actor = User.objects.create_user(
+        email=f"legacy-{org_role.lower()}-{uuid.uuid4().hex[:8]}@futureagi.com",
         password=PASSWORD,
-        name="Legacy Owner",
+        name=f"Legacy {org_role}",
         organization=organization,
-        organization_role=OrganizationRoles.OWNER,
+        organization_role=org_role,
     )
     legacy_list = _dispatch_request(
         "get",
         _rules_url(queue_a.id),
-        user=legacy_owner,
+        user=legacy_actor,
         organization=organization,
         workspace=None,
     )
@@ -383,7 +435,7 @@ def test_org_owner_without_workspace_reads_own_org_rules(organization, user):
     legacy_detail = _dispatch_request(
         "get",
         _rule_detail_url(queue_a.id, rule_a.id),
-        user=legacy_owner,
+        user=legacy_actor,
         organization=organization,
         workspace=None,
     )
@@ -455,29 +507,50 @@ def test_write_and_action_endpoints_scope_parent_queue_to_request_workspace(
     queue_b = _create_queue(organization, ws_b, name="Write Queue B")
     rule_b = _create_rule(queue_b, name="Original Rule Name")
 
-    member = create_workspace_member(organization, ws_a, email_prefix="ws-write")
-    AnnotationQueueAnnotator.objects.create(
-        queue=queue_b,
-        user=member,
-        role=AnnotatorRole.MANAGER.value,
-        roles=[AnnotatorRole.MANAGER.value],
+    member = create_workspace_member(organization, ws_a, email_prefix="ws-write-a")
+    ws_b_manager = create_workspace_member(
+        organization, ws_b, email_prefix="ws-write-b"
     )
+    for manager in (member, ws_b_manager):
+        AnnotationQueueAnnotator.objects.create(
+            queue=queue_b,
+            user=manager,
+            role=AnnotatorRole.MANAGER.value,
+            roles=[AnnotatorRole.MANAGER.value],
+        )
 
-    # With request.workspace=ws_a, queue_b (in ws_b) stays invisible.
-    create_resp = _dispatch_request(
-        "post",
-        _rules_url(queue_b.id),
-        user=member,
-        organization=organization,
-        workspace=ws_a,
-        data={
-            "name": "Cross workspace rule",
-            "source_type": QueueItemSourceType.TRACE.value,
-            "conditions": {},
-        },
-    )
-    assert create_resp.status_code == status.HTTP_404_NOT_FOUND
+    # Create: cross-workspace 404 beside in-scope 201 control.
+    with _allow_automation_rule_entitlements():
+        create_resp = _dispatch_request(
+            "post",
+            _rules_url(queue_b.id),
+            user=member,
+            organization=organization,
+            workspace=ws_a,
+            data={
+                "name": "Cross workspace rule",
+                "source_type": QueueItemSourceType.TRACE.value,
+                "conditions": {},
+            },
+        )
+        assert create_resp.status_code == status.HTTP_404_NOT_FOUND
 
+        own_create = _dispatch_request(
+            "post",
+            _rules_url(queue_b.id),
+            user=ws_b_manager,
+            organization=organization,
+            workspace=ws_b,
+            data={
+                "name": "Created in own workspace",
+                "source_type": QueueItemSourceType.TRACE.value,
+                "conditions": {},
+            },
+        )
+    assert own_create.status_code == status.HTTP_201_CREATED, own_create.data
+    created_rule_id = own_create.data["id"]
+
+    # Patch: cross-workspace 404 beside in-scope 200 control.
     patch_resp = _dispatch_request(
         "patch",
         _rule_detail_url(queue_b.id, rule_b.id),
@@ -487,7 +560,68 @@ def test_write_and_action_endpoints_scope_parent_queue_to_request_workspace(
         data={"name": "Updated from wrong workspace"},
     )
     assert patch_resp.status_code == status.HTTP_404_NOT_FOUND
+    rule_b.refresh_from_db()
+    assert rule_b.name == "Original Rule Name"
 
+    own_patch = _dispatch_request(
+        "patch",
+        _rule_detail_url(queue_b.id, rule_b.id),
+        user=ws_b_manager,
+        organization=organization,
+        workspace=ws_b,
+        data={"name": "Updated in own workspace"},
+    )
+    assert own_patch.status_code == status.HTTP_200_OK, own_patch.data
+    rule_b.refresh_from_db()
+    assert rule_b.name == "Updated in own workspace"
+
+    # Evaluate and preview: cross-workspace 404s beside in-scope 200 controls.
+    eval_result = {"matched": 0, "added": 0, "duplicates": 0}
+    with patch(
+        "model_hub.views.annotation_queues.evaluate_rule",
+        return_value=eval_result,
+    ):
+        eval_resp = _dispatch_request(
+            "post",
+            f"{_rule_detail_url(queue_b.id, rule_b.id)}evaluate/",
+            user=member,
+            organization=organization,
+            workspace=ws_a,
+            data={},
+        )
+        assert eval_resp.status_code == status.HTTP_404_NOT_FOUND
+
+        own_eval = _dispatch_request(
+            "post",
+            f"{_rule_detail_url(queue_b.id, rule_b.id)}evaluate/",
+            user=ws_b_manager,
+            organization=organization,
+            workspace=ws_b,
+            data={},
+        )
+        assert own_eval.status_code == status.HTTP_200_OK, own_eval.data
+        assert own_eval.data["result"] == eval_result
+
+        preview_resp = _dispatch_request(
+            "get",
+            f"{_rule_detail_url(queue_b.id, rule_b.id)}preview/",
+            user=member,
+            organization=organization,
+            workspace=ws_a,
+        )
+        assert preview_resp.status_code == status.HTTP_404_NOT_FOUND
+
+        own_preview = _dispatch_request(
+            "get",
+            f"{_rule_detail_url(queue_b.id, rule_b.id)}preview/",
+            user=ws_b_manager,
+            organization=organization,
+            workspace=ws_b,
+        )
+        assert own_preview.status_code == status.HTTP_200_OK, own_preview.data
+        assert own_preview.data["result"] == eval_result
+
+    # Delete: cross-workspace 404 beside in-scope 204 control.
     delete_resp = _dispatch_request(
         "delete",
         _rule_detail_url(queue_b.id, rule_b.id),
@@ -496,39 +630,63 @@ def test_write_and_action_endpoints_scope_parent_queue_to_request_workspace(
         workspace=ws_a,
     )
     assert delete_resp.status_code == status.HTTP_404_NOT_FOUND
-
-    eval_resp = _dispatch_request(
-        "post",
-        f"{_rule_detail_url(queue_b.id, rule_b.id)}evaluate/",
-        user=member,
-        organization=organization,
-        workspace=ws_a,
-        data={},
-    )
-    assert eval_resp.status_code == status.HTTP_404_NOT_FOUND
-
-    preview_resp = _dispatch_request(
-        "get",
-        f"{_rule_detail_url(queue_b.id, rule_b.id)}preview/",
-        user=member,
-        organization=organization,
-        workspace=ws_a,
-    )
-    assert preview_resp.status_code == status.HTTP_404_NOT_FOUND
-
     rule_b.refresh_from_db()
     assert rule_b.deleted is False
-    assert rule_b.name == "Original Rule Name"
 
-    # Control: when request.workspace matches queue_b's workspace, PATCH succeeds.
-    control_patch = _dispatch_request(
-        "patch",
-        _rule_detail_url(queue_b.id, rule_b.id),
-        user=member,
+    own_delete = _dispatch_request(
+        "delete",
+        _rule_detail_url(queue_b.id, created_rule_id),
+        user=ws_b_manager,
         organization=organization,
         workspace=ws_b,
-        data={"name": "Updated in own workspace"},
     )
-    assert control_patch.status_code == status.HTTP_200_OK, control_patch.data
-    rule_b.refresh_from_db()
-    assert rule_b.name == "Updated in own workspace"
+    assert own_delete.status_code == status.HTTP_204_NO_CONTENT
+    assert AutomationRule.all_objects.get(pk=created_rule_id).deleted is True
+
+
+def test_evaluate_scheduler_failure_returns_fixed_message(organization, user):
+    clear_workspace_context()
+    ws_a = _create_workspace(organization, user, name="WS-SchedErr")
+    queue_a = _create_queue(organization, ws_a, name="SchedErr Queue")
+    rule_a = _create_rule(queue_a, name="SchedErr Rule")
+
+    manager = create_workspace_member(organization, ws_a, email_prefix="sched-err")
+    AnnotationQueueAnnotator.objects.create(
+        queue=queue_a,
+        user=manager,
+        role=AnnotatorRole.MANAGER.value,
+        roles=[AnnotatorRole.MANAGER.value],
+    )
+    sentinel = f"internal-temporal-endpoint-{uuid.uuid4().hex}"
+
+    with (
+        capture_logs() as logs,
+        patch(
+            "model_hub.views.annotation_queues.evaluate_rule",
+            return_value={"truncated": True},
+        ),
+        patch(
+            "tfc.temporal.drop_in.runner.start_activity_sync",
+            side_effect=RuntimeError(sentinel),
+        ),
+    ):
+        resp = _dispatch_request(
+            "post",
+            f"{_rule_detail_url(queue_a.id, rule_a.id)}evaluate/",
+            user=manager,
+            organization=organization,
+            workspace=ws_a,
+            data={},
+        )
+
+    assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert resp.data["message"] == "Failed to schedule rule run. Please retry."
+    assert resp.data["result"] == "Failed to schedule rule run. Please retry."
+    assert sentinel not in str(resp.data)
+    [logged] = [
+        entry
+        for entry in logs
+        if entry["event"] == "automation_rule_manual_run_schedule_failed"
+    ]
+    assert logged["rule_id"] == str(rule_a.pk)
+    assert logged["error"] == sentinel
