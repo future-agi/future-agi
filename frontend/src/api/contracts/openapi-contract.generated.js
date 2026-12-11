@@ -63295,7 +63295,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 type: "array",
                 items: {
                   description:
-                    "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
+                    "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
                   required: [
                     "id",
                     "kind",
@@ -65412,7 +65412,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 type: "array",
                 items: {
                   description:
-                    "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
+                    "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
                   required: [
                     "id",
                     "kind",
