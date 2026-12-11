@@ -993,6 +993,17 @@ def _execution_detail(client, graph, execution):
     return response
 
 
+def _rename_port(client, graph, version, port, name):
+    """Rename ``port`` in place through the port PATCH route."""
+    url = reverse(
+        "graph-version-port-update",
+        kwargs={"pk": graph.id, "version_id": version.id, "port_id": port.id},
+    )
+    response = client.patch(url, {"display_name": name}, format="json")
+    assert response.status_code == status.HTTP_200_OK
+    return response
+
+
 @pytest.mark.unit
 class TestMaskedPortsAcrossRoutes:
     """Every route that describes ports blanks the ports of a direct or
@@ -1557,20 +1568,21 @@ class TestMaskedPortsAcrossRoutes:
         the run's payload keys of its exposed input and output. The keys of a
         node off the masked path stay."""
         node, _ = _masked_node(case, graph_version, other_org, user, node_template)
-        _custom_node(
+        apart, apart_ports = _custom_node(
             graph_version,
             dynamic_node_template,
             "Apart Node",
             [(PortDirection.INPUT, "apart_in"), (PortDirection.OUTPUT, "apart_out")],
         )
-        own_inputs = {"apart_in": "apart input"}
-        own_outputs = {"apart_out": "apart output"}
+        own_inputs = {"apart_in": "apart value"}
+        own_outputs = {"apart_out": "apart value"}
         execution = GraphExecution.no_workspace_objects.create(
             graph_version=graph_version,
             status=GraphExecutionStatus.SUCCESS,
             input_payload={"masked_question": "question value", **own_inputs},
             output_payload={"masked_answer": "answer value", **own_outputs},
         )
+        _record_run(execution, apart, apart_ports.values(), "apart value")
         deleted = authenticated_client.delete(
             _node_detail_url(graph, graph_version, node.id)
         )
@@ -1614,7 +1626,7 @@ class TestMaskedPortsAcrossRoutes:
             "Last Node",
             [(PortDirection.INPUT, "last_in"), (PortDirection.OUTPUT, "last_out")],
         )
-        _custom_node(
+        apart, apart_ports = _custom_node(
             graph_version,
             dynamic_node_template,
             "Apart Node",
@@ -1630,6 +1642,7 @@ class TestMaskedPortsAcrossRoutes:
             output_payload={"last_out": chain, "apart_out": "apart value"},
         )
         last_run = _record_run(execution, last, last_ports.values(), chain)
+        _record_run(execution, apart, apart_ports.values(), "apart value")
         deleted = authenticated_client.delete(
             _node_detail_url(graph, graph_version, last.id)
         )
@@ -1643,6 +1656,7 @@ class TestMaskedPortsAcrossRoutes:
         assert detail.data["result"]["output_payload"] == {"apart_out": "apart value"}
         assert chain not in detail.content.decode()
 
+    @pytest.mark.parametrize("left", ["hidden", "equal"])
     @pytest.mark.parametrize("case", MASKED_CASES)
     def test_output_key_shared_with_a_hidden_graph_output_is_dropped(
         self,
@@ -1654,18 +1668,20 @@ class TestMaskedPortsAcrossRoutes:
         dynamic_node_template,
         other_org,
         case,
+        left,
     ):
         """Two graph outputs share a key and one of them holds a value from
-        the masked node. The run keeps one value under that key, which may be
-        the hidden one, so the key is dropped; other keys stay."""
+        the masked node. The run keeps one value under that key: the hidden
+        one, or one equal to it. Either way the key is dropped; other keys
+        stay."""
         node, ports = _masked_node(case, graph_version, other_org, user, node_template)
-        _, middle_ports = _custom_node(
+        middle, middle_ports = _custom_node(
             graph_version,
             dynamic_node_template,
             "Middle Node",
             [(PortDirection.INPUT, "middle_in"), (PortDirection.OUTPUT, "shared")],
         )
-        _custom_node(
+        apart, apart_ports = _custom_node(
             graph_version,
             dynamic_node_template,
             "Apart Node",
@@ -1673,15 +1689,449 @@ class TestMaskedPortsAcrossRoutes:
         )
         masked_output = ports[PortDirection.OUTPUT]
         _connect(graph_version, masked_output, middle_ports["middle_in"])
+        hidden_value = "hidden shared"
+        apart_shared = hidden_value if left == "equal" else "apart shared"
         execution = GraphExecution.no_workspace_objects.create(
             graph_version=graph_version,
             status=GraphExecutionStatus.SUCCESS,
-            output_payload={"shared": "shared value", "apart_out": "apart value"},
+            output_payload={"shared": hidden_value, "apart_out": "apart value"},
+        )
+        _record_run(execution, middle, middle_ports.values(), hidden_value)
+        shared_port = apart_ports["shared"]
+        apart_run = _record_run(execution, apart, [shared_port], apart_shared)
+        ExecutionData.no_workspace_objects.create(
+            node_execution=apart_run,
+            port=apart_ports["apart_out"],
+            payload="apart value",
         )
 
         detail = _execution_detail(authenticated_client, graph, execution)
 
         assert detail.data["result"]["output_payload"] == {"apart_out": "apart value"}
+        assert hidden_value not in detail.content.decode()
+
+    @pytest.mark.parametrize("case", LINK_MASKED_CASES)
+    def test_renaming_the_masked_output_brings_no_key_back(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """Renaming the masked node's exposed output on a draft after a run
+        brings back no payload key holding its value, under the old name or
+        the new one. Other keys stay."""
+        node, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        apart, apart_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Apart Node",
+            [(PortDirection.OUTPUT, "apart_out")],
+        )
+        answer = "answer value"
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+            output_payload={"masked_answer": answer, "apart_out": "apart value"},
+        )
+        masked_output = ports[PortDirection.OUTPUT]
+        _record_run(execution, node, [masked_output], answer)
+        _record_run(execution, apart, apart_ports.values(), "apart value")
+        client = authenticated_client
+        _rename_port(client, graph, graph_version, masked_output, "renamed_answer")
+
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        assert detail.data["result"]["output_payload"] == {"apart_out": "apart value"}
+        assert answer not in detail.content.decode()
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_renaming_a_downstream_output_brings_no_key_back(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """Renaming the graph's own exposed output fed by the masked node, on
+        a draft after a run, brings back no payload key holding the copied
+        value. Other keys stay."""
+        node, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        own, own_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Own Node",
+            [(PortDirection.INPUT, "own_in"), (PortDirection.OUTPUT, "own_out")],
+        )
+        apart, apart_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Apart Node",
+            [(PortDirection.OUTPUT, "apart_out")],
+        )
+        masked_output = ports[PortDirection.OUTPUT]
+        _connect(graph_version, masked_output, own_ports["own_in"])
+        chain = "chain value"
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+            output_payload={"own_out": chain, "apart_out": "apart value"},
+        )
+        _record_run(execution, node, [masked_output], chain)
+        _record_run(execution, own, own_ports.values(), chain)
+        _record_run(execution, apart, apart_ports.values(), "apart value")
+        own_out = own_ports["own_out"]
+        _rename_port(authenticated_client, graph, graph_version, own_out, "renamed")
+
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        assert detail.data["result"]["output_payload"] == {"apart_out": "apart value"}
+        assert chain not in detail.content.decode()
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_edge_added_after_the_run_brings_no_key_back(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """Joining the masked node's exposed output to an edge on a draft
+        after a run keeps its payload key dropped, even though a shown output
+        of the same name now gives that key: the shown output recorded another
+        value in the run. Other keys stay."""
+        node, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        _, later_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Later Node",
+            [(PortDirection.INPUT, "later_in")],
+        )
+        apart, apart_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Apart Node",
+            [
+                (PortDirection.OUTPUT, "masked_answer"),
+                (PortDirection.OUTPUT, "apart_out"),
+            ],
+        )
+        answer = "answer value"
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+            output_payload={"masked_answer": answer, "apart_out": "apart value"},
+        )
+        masked_output = ports[PortDirection.OUTPUT]
+        _record_run(execution, node, [masked_output], answer)
+        apart_out = apart_ports["apart_out"]
+        apart_run = _record_run(execution, apart, [apart_out], "apart value")
+        ExecutionData.no_workspace_objects.create(
+            node_execution=apart_run,
+            port=apart_ports["masked_answer"],
+            payload="apart answer",
+        )
+        _connect(graph_version, masked_output, later_ports["later_in"])
+
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        assert detail.data["result"]["output_payload"] == {"apart_out": "apart value"}
+        assert answer not in detail.content.decode()
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_run_message_is_blanked_while_a_port_is_hidden(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        active_graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """A run's message may name a missing required input. A run of a
+        version with a hidden port shows no message; a run of a version
+        without one keeps it."""
+        _masked_node(case, graph_version, other_org, user, node_template)
+        _custom_node(
+            active_graph_version,
+            dynamic_node_template,
+            "Own Node",
+            [(PortDirection.INPUT, "own_question")],
+        )
+        missing = "Required input '{}' not provided in input_payload"
+        messages = {}
+        for version, name in (
+            (graph_version, "masked_question"),
+            (active_graph_version, "own_question"),
+        ):
+            execution = GraphExecution.no_workspace_objects.create(
+                graph_version=version,
+                status=GraphExecutionStatus.FAILED,
+                error_message=missing.format(name),
+            )
+            detail = _execution_detail(authenticated_client, graph, execution)
+            messages[name] = detail.data["result"]["error_message"]
+            if name == "masked_question":
+                assert name not in detail.content.decode()
+
+        assert messages == {
+            "masked_question": None,
+            "own_question": missing.format("own_question"),
+        }
+
+    @pytest.mark.parametrize("case", LINK_MASKED_CASES)
+    def test_renaming_the_masked_input_brings_no_key_back(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """Renaming the masked node's exposed input on a draft after a run
+        brings back no input key holding its value, under the old name or the
+        new one. Other keys stay."""
+        node, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        apart, apart_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Apart Node",
+            [(PortDirection.INPUT, "apart_in")],
+        )
+        question = "question value"
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+            input_payload={"masked_question": question, "apart_in": "apart value"},
+        )
+        masked_input = ports[PortDirection.INPUT]
+        _record_run(execution, node, [masked_input], question)
+        _record_run(execution, apart, apart_ports.values(), "apart value")
+        client = authenticated_client
+        _rename_port(client, graph, graph_version, masked_input, "renamed_question")
+
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        assert detail.data["result"]["input_payload"] == {"apart_in": "apart value"}
+        assert question not in detail.content.decode()
+
+    @pytest.mark.parametrize("case", ["stale", "no-link"])
+    def test_sub_graph_keeps_only_keys_its_own_run_backs(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """Inside sub_graph, a usable subgraph's inner run drops the payload
+        keys of ports hidden in its own version and keys no port of its run
+        backs, and shows no run message; its own keys stay."""
+        usable = _scope_version(graph, user, "Usable Graph")
+        masked, masked_ports = _masked_node(
+            case, usable, other_org, user, node_template
+        )
+        own, own_ports = _custom_node(
+            usable,
+            dynamic_node_template,
+            "Own Step",
+            [(PortDirection.INPUT, "own_in"), (PortDirection.OUTPUT, "own_out")],
+        )
+        sub = _parent_pointing_at(graph_version, usable)
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version, status=GraphExecutionStatus.FAILED
+        )
+        sub_run = _record_run(execution, sub, [], None)
+        inner_execution = GraphExecution.no_workspace_objects.create(
+            graph_version=usable,
+            parent_node_execution=sub_run,
+            status=GraphExecutionStatus.FAILED,
+            error_message="Required input 'masked_question' not provided",
+            input_payload={
+                "masked_question": "masked value",
+                "own_in": "own value",
+                "stray_in": "stray value",
+            },
+            output_payload={
+                "masked_answer": "masked value",
+                "own_out": "own value",
+                "stray_out": "stray value",
+            },
+        )
+        _record_run(inner_execution, masked, masked_ports.values(), "masked value")
+        _record_run(inner_execution, own, own_ports.values(), "own value")
+
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        nodes = {n["name"]: n for n in detail.data["result"]["nodes"]}
+        sub_graph = nodes["Parent Node"]["sub_graph"]
+        assert sub_graph is not None
+        assert sub_graph["input_payload"] == {"own_in": "own value"}
+        assert sub_graph["output_payload"] == {"own_out": "own value"}
+        assert sub_graph["error_message"] is None
+        text = detail.content.decode()
+        for value in ("masked value", "stray value", "masked_question"):
+            assert value not in text
+
+    @pytest.mark.parametrize("depth", [1, 2])
+    def test_hidden_link_inside_an_inner_run_hides_what_it_returns(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        depth,
+    ):
+        """A subgraph node whose inner run used a graph this graph may not
+        use, at any depth, hides what that run returned: its outputs, what
+        they feed and the run's output key, in node detail and execution
+        detail. This holds after the node linking that graph is deleted,
+        which leaves the subgraph node's own link usable."""
+        usable = _scope_version(graph, user, "Usable Graph")
+        inner = _inner_ports(usable, node_template, "Inner Step")
+        holder = usable
+        if depth == 2:
+            holder = _scope_version(graph, user, "Deeper Graph")
+            middle_link = _parent_pointing_at(usable, holder)
+        hidden_link = _parent_pointing_at(holder, other_org["draft"])
+        sub = _parent_pointing_at(graph_version, usable)
+        sub_output = Port.no_workspace_objects.create(
+            node=sub,
+            key="custom",
+            display_name="sub_answer",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+            ref_port=inner[PortDirection.OUTPUT],
+        )
+        fed, fed_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Fed Node",
+            [(PortDirection.INPUT, "fed_in"), (PortDirection.OUTPUT, "fed_out")],
+        )
+        apart, apart_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Apart Node",
+            [(PortDirection.OUTPUT, "apart_out")],
+        )
+        _connect(graph_version, sub_output, fed_ports["fed_in"])
+        value = "returned value"
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+            output_payload={"fed_out": value, "apart_out": "apart value"},
+        )
+        sub_run = _record_run(execution, sub, [sub_output], value)
+        inner_execution = GraphExecution.no_workspace_objects.create(
+            graph_version=usable,
+            parent_node_execution=sub_run,
+            status=GraphExecutionStatus.SUCCESS,
+        )
+        if depth == 2:
+            middle_run = _record_run(inner_execution, middle_link, [], None)
+            GraphExecution.no_workspace_objects.create(
+                graph_version=holder,
+                parent_node_execution=middle_run,
+                status=GraphExecutionStatus.SUCCESS,
+            )
+        fed_run = _record_run(execution, fed, fed_ports.values(), value)
+        _record_run(execution, apart, apart_ports.values(), "apart value")
+        Node.no_workspace_objects.filter(pk=hidden_link.pk).update(deleted=True)
+
+        shown = {}
+        for name, run in (("Parent Node", sub_run), ("Fed Node", fed_run)):
+            payloads, response = _node_payloads(authenticated_client, execution, run)
+            shown[name] = payloads
+            assert value not in response.content.decode()
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        assert shown == {"Parent Node": [None], "Fed Node": [None, None]}
+        result = detail.data["result"]
+        assert result["output_payload"] == {"apart_out": "apart value"}
+        nodes = {n["name"]: n for n in result["nodes"]}
+        assert nodes["Parent Node"]["sub_graph"] is None
+        assert value not in detail.content.decode()
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_node_detail_blanks_validity_and_status(
+        self,
+        authenticated_client,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """Node detail shows a hidden entry as valid with no errors, whatever
+        its data was, and a hidden node's run as pending, whatever it was. An
+        own node shows both as they are."""
+        node, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        own, own_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Own Node",
+            [(PortDirection.OUTPUT, "own_out")],
+        )
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version, status=GraphExecutionStatus.FAILED
+        )
+        results = {}
+        for run_node, port in (
+            (node, ports[PortDirection.OUTPUT]),
+            (own, own_ports["own_out"]),
+        ):
+            run = NodeExecution.no_workspace_objects.create(
+                graph_execution=execution,
+                node=run_node,
+                status=NodeExecutionStatus.FAILED,
+            )
+            # An integer fails the string schema, so the entry is not valid.
+            ExecutionData.no_workspace_objects.create(
+                node_execution=run, port=port, payload=123
+            )
+            url = reverse(
+                "graph-node-execution-detail",
+                kwargs={"execution_id": execution.id, "node_execution_id": run.id},
+            )
+            response = authenticated_client.get(url)
+            assert response.status_code == status.HTTP_200_OK
+            results[run_node.name] = response.data["result"]
+
+        [masked_entry] = results["Masked Node"]["outputs"]
+        assert masked_entry["is_valid"] is True
+        assert masked_entry["validation_errors"] is None
+        if case in LINK_MASKED_CASES:
+            assert results["Masked Node"]["status"] == NodeExecutionStatus.PENDING
+        [own_entry] = results["Own Node"]["outputs"]
+        assert own_entry["is_valid"] is False
+        assert own_entry["validation_errors"] is not None
+        assert results["Own Node"]["status"] == NodeExecutionStatus.FAILED
 
     @pytest.mark.parametrize("case", MASKED_CASES)
     def test_subgraph_fed_a_hidden_value_shows_no_inner_run(
@@ -1792,6 +2242,65 @@ class TestMaskedPortsAcrossRoutes:
         result = response.data["result"]
         assert [c["name"] for c in result["columns"]] == ["own_input"]
         assert "masked_question" not in response.content.decode()
+
+
+@pytest.mark.unit
+class TestRunPayloadKeysFollowPortData:
+    """Execution detail keeps a key of the run's payloads only with the port
+    data this run recorded under it."""
+
+    def test_keys_need_the_value_their_port_recorded(
+        self, authenticated_client, graph, graph_version, dynamic_node_template
+    ):
+        """A key is kept when a live exposed port carrying it recorded the same
+        value in this run. A key with no such port, with a port that recorded
+        nothing, or with a port that recorded another value is dropped."""
+        own, own_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Own Node",
+            [(PortDirection.INPUT, "own_in"), (PortDirection.OUTPUT, "own_out")],
+        )
+        _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Quiet Node",
+            [(PortDirection.INPUT, "quiet_in"), (PortDirection.OUTPUT, "quiet_out")],
+        )
+        changed, changed_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Changed Node",
+            [(PortDirection.OUTPUT, "changed_out")],
+        )
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+            input_payload={
+                "own_in": "own input",
+                "quiet_in": "quiet input",
+                "stray_in": "stray input",
+            },
+            output_payload={
+                "own_out": "own output",
+                "quiet_out": "quiet output",
+                "changed_out": "new value",
+                "stray_out": "stray output",
+            },
+        )
+        own_run = _record_run(execution, own, [own_ports["own_in"]], "own input")
+        ExecutionData.no_workspace_objects.create(
+            node_execution=own_run,
+            port=own_ports["own_out"],
+            payload="own output",
+        )
+        _record_run(execution, changed, changed_ports.values(), "old value")
+
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        result = detail.data["result"]
+        assert result["input_payload"] == {"own_in": "own input"}
+        assert result["output_payload"] == {"own_out": "own output"}
 
 
 # =====================================================================

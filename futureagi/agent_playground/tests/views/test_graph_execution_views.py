@@ -379,6 +379,12 @@ class TestGraphExecutionRetrieve:
         """A run of a subgraph node whose link may not be used shows no error
         message, and the run's payloads drop the keys of that node's ports.
         A usable link keeps both."""
+        payloads = {
+            "own_question": "a",
+            "other_question": "b",
+            "own_answer": "c",
+            "other_answer": "d",
+        }
         execution = GraphExecution.no_workspace_objects.create(
             graph_version=active_graph_version,
             status=GraphExecutionStatus.FAILED,
@@ -399,10 +405,7 @@ class TestGraphExecutionRetrieve:
             )
             node.save(skip_validation=True)
             node = store_reference(node, ref_version)
-            for direction, label in (
-                (PortDirection.INPUT, "question"),
-                (PortDirection.OUTPUT, "answer"),
-            ):
+            ports = [
                 Port.no_workspace_objects.create(
                     node=node,
                     key="custom",
@@ -410,13 +413,26 @@ class TestGraphExecutionRetrieve:
                     direction=direction,
                     data_schema={"type": "string"},
                 )
+                for direction, label in (
+                    (PortDirection.INPUT, "question"),
+                    (PortDirection.OUTPUT, "answer"),
+                )
+            ]
             messages[prefix] = f"Inner run of {ref_version.graph.name} failed"
-            NodeExecution.no_workspace_objects.create(
+            run = NodeExecution.no_workspace_objects.create(
                 graph_execution=execution,
                 node=node,
                 status=NodeExecutionStatus.FAILED,
                 error_message=messages[prefix],
             )
+            # The run's payload keys are shown only with the port data the
+            # run recorded under them.
+            for port in ports:
+                ExecutionData.no_workspace_objects.create(
+                    node_execution=run,
+                    port=port,
+                    payload=payloads[port.display_name],
+                )
 
         url = reverse(
             "graph-execution-detail",
