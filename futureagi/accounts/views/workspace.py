@@ -80,7 +80,7 @@ def _check_workspace_plan_limit(organization) -> dict | None:
 
         if DeploymentMode.is_oss():
             return None
-    except Exception:
+    except ImportError:
         return None
 
     org_id = str(organization.id)

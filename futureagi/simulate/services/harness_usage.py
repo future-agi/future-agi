@@ -100,7 +100,7 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
         from ee.cloud.billing import pricing_v2 as pv2
 
         cat = pv2.load_catalog()
-    except Exception:
+    except (ImportError, OSError, ValueError):
         return None
 
     v2_dim = _V2_DIMENSION_ALIASES.get(dimension, dimension)
@@ -121,8 +121,8 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
                 state = billing_v2_views.state_for(org, sub, cat)
                 if isinstance(state, dict) and state.get("plan"):
                     v2_plan = str(state["plan"])
-        except Exception:
-            pass
+        except (ImportError, LookupError, TypeError, ValueError):
+            logger.debug("v2_plan_lookup_skipped org_id=%s", org_id)
 
     if rate_cfg.plan_usd and v2_plan in rate_cfg.plan_usd:
         return Decimal(str(rate_cfg.plan_usd[v2_plan]))
@@ -222,7 +222,7 @@ def resolve_run_limit(
                 )
                 if org_pk:
                     org_id = str(org_pk)
-            except Exception:
+            except (ImportError, LookupError, TypeError, ValueError):
                 org_id = None
         try:
             unit_usd = dimension_unit_usd(dimension, org_id=org_id)
@@ -993,7 +993,7 @@ def emit_harness_usage(
         raw_seconds = runtime_obs.get("active_seconds", runtime_obs.get("seconds", 0))
         try:
             seconds = Decimal(str(raw_seconds or 0))
-        except Exception:
+        except (ArithmeticError, TypeError, ValueError):
             seconds = Decimal(0)
         if seconds > 0:
             hours = seconds / Decimal(3600)

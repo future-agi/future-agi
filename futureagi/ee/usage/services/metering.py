@@ -203,7 +203,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
                         not wallet.get("frozen")
                         and int(wallet.get("total_micros") or 0) > 0
                     )
-                except Exception:
+                except (ImportError, AttributeError, TypeError, ValueError):
                     wallet_has_funds = False
                 if not wallet_has_funds:
                     return CheckResult(

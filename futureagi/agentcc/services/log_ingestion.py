@@ -494,8 +494,8 @@ def _estimate_log_entries_bytes(entries: list[dict]) -> int:
     for entry in entries:
         try:
             total += len(json.dumps(entry, default=str).encode("utf-8"))
-        except Exception:
-            continue
+        except (TypeError, ValueError):
+            logger.debug("gateway_log_entry_byte_estimate_skipped")
     return total
 
 
