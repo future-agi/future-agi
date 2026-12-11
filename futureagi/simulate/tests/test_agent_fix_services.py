@@ -187,6 +187,7 @@ def temporal():
     with (
         patch(f"{runs}.start_agent_fix_workflow") as start,
         patch(f"{runs}.cancel_agent_fix_workflow") as cancel,
+        patch(f"{runs}.signal_agent_fix_ended") as ended,
         patch(f"{runs}.cancel_hosted_harness_gateway_workflow") as cancel_run,
         patch(f"{fix_engine}.start_hosted_harness_gateway_workflow") as start_run,
         patch(f"{fix_engine}.require_harness_call_usage") as usage,
@@ -198,6 +199,7 @@ def temporal():
         yield SimpleNamespace(
             start=start,
             cancel=cancel,
+            ended=ended,
             cancel_run=cancel_run,
             start_run=start_run,
             usage=usage,

@@ -96,6 +96,8 @@ import type {
   AgentDefinitionResponseApi,
   AgentFixAttemptVerdictApi,
   AgentFixCandidateCreatedApi,
+  AgentFixCheckRunCancelRequestApi,
+  AgentFixCheckRunCancelResponseApi,
   AgentFixCheckRunCreatedApi,
   AgentFixCheckRunRequestApi,
   AgentFixCodingAgentBriefApi,
@@ -81710,6 +81712,58 @@ export const simulateApiAgentFixEngineCheckRun = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiAgentFixEngineCheckRunsCancelCheckRunResponse200 = {
+  data: AgentFixCheckRunCancelResponseApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixEngineCheckRunsCancelCheckRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixEngineCheckRunsCancelCheckRunResponseSuccess =
+  simulateApiAgentFixEngineCheckRunsCancelCheckRunResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixEngineCheckRunsCancelCheckRunResponseError =
+  simulateApiAgentFixEngineCheckRunsCancelCheckRunResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixEngineCheckRunsCancelCheckRunResponse =
+  | simulateApiAgentFixEngineCheckRunsCancelCheckRunResponseSuccess
+  | simulateApiAgentFixEngineCheckRunsCancelCheckRunResponseError;
+
+export const getSimulateApiAgentFixEngineCheckRunsCancelCheckRunUrl = (
+  id: string,
+  runId: string,
+) => {
+  return `/simulate/api/agent-fix-engine/${id}/check-runs/${runId}/cancel/`;
+};
+
+/**
+ * Fields these routes do not know are ignored, not refused: the engine template and the
+platform ship apart, and a newer template must still be heard by an older platform.
+ * @summary The calls the improvement engine makes from its sandbox, for its one fix run.
+ */
+export const simulateApiAgentFixEngineCheckRunsCancelCheckRun = async (
+  id: string,
+  runId: string,
+  agentFixCheckRunCancelRequestApi: AgentFixCheckRunCancelRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixEngineCheckRunsCancelCheckRunResponse> => {
+  return apiMutator<simulateApiAgentFixEngineCheckRunsCancelCheckRunResponse>(
+    getSimulateApiAgentFixEngineCheckRunsCancelCheckRunUrl(id, runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixCheckRunCancelRequestApi),
     },
   );
 };
