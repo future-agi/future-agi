@@ -60,9 +60,22 @@ describe("Account & user quick-edit forms never fake Update success!", () => {
     vi.clearAllMocks();
   });
 
-  it("AccountGeneral submits to the real updateUserFullName endpoint", async () => {
+  it("AccountGeneral displays only persisted profile fields and submits edited displayName to updateUserFullName", async () => {
     axiosPostMock.mockResolvedValueOnce({ status: 200 });
     render(<AccountGeneral />);
+
+    // Unpersisted template fields are hidden so every editable control is saved
+    expect(screen.queryByLabelText(/phone number/i)).toBeNull();
+    expect(screen.queryByLabelText(/^address$/i)).toBeNull();
+    expect(screen.queryByLabelText(/zip\/code/i)).toBeNull();
+    expect(screen.queryByLabelText(/about/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /delete user/i })).toBeNull();
+
+    const emailInput = screen.getByLabelText(/email address/i);
+    expect(emailInput.disabled).toBe(true);
+
+    const nameInput = screen.getByLabelText(/^name$/i);
+    fireEvent.change(nameInput, { target: { value: "Grace Hopper" } });
 
     const submit = screen.getByRole("button", { name: /save changes/i });
     fireEvent.click(submit);
@@ -70,7 +83,7 @@ describe("Account & user quick-edit forms never fake Update success!", () => {
     await waitFor(() => {
       expect(axiosPostMock).toHaveBeenCalledWith(
         "/accounts/update-user-full-name/",
-        { name: "Ada Lovelace" },
+        { name: "Grace Hopper" },
       );
     });
     expect(enqueueSnackbarMock).toHaveBeenCalledWith("Profile updated.", {

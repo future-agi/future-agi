@@ -14,7 +14,7 @@ import {
 } from "@mui/material";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
@@ -212,6 +212,60 @@ const withoutJevFields = (payload) => {
   );
 };
 
+const serializeDirtySnapshot = ({
+  mode,
+  name,
+  description,
+  instructions,
+  code,
+  tags,
+  messages,
+  compositeName,
+  compositeDescription,
+  selectedChildren,
+  aggregationEnabled,
+  aggregationFunction,
+  childWeights,
+  compositeChildAxis,
+}) =>
+  JSON.stringify({
+    mode,
+    name: (name || "").trim(),
+    description: (description || "").trim(),
+    instructions: (instructions || "").trim(),
+    code: code ?? "",
+    tags: Array.isArray(tags) ? tags : [],
+    messages: Array.isArray(messages) ? messages : [],
+    compositeName: (compositeName || "").trim(),
+    compositeDescription: (compositeDescription || "").trim(),
+    selectedChildren: Array.isArray(selectedChildren)
+      ? selectedChildren.map((c) => c?.id ?? c)
+      : [],
+    aggregationEnabled: Boolean(aggregationEnabled),
+    aggregationFunction: aggregationFunction || "weighted_avg",
+    childWeights: childWeights || {},
+    compositeChildAxis: compositeChildAxis || "pass_fail",
+  });
+
+const INITIAL_EVAL_MESSAGES = [{ role: "system", content: "" }];
+
+const INITIAL_DIRTY_SNAPSHOT = serializeDirtySnapshot({
+  mode: "single",
+  name: "",
+  description: "",
+  instructions: "",
+  code: PYTHON_CODE_TEMPLATE,
+  tags: [],
+  messages: INITIAL_EVAL_MESSAGES,
+  compositeName: "",
+  compositeDescription: "",
+  selectedChildren: [],
+  aggregationEnabled: true,
+  aggregationFunction: "weighted_avg",
+  childWeights: {},
+  compositeChildAxis: "pass_fail",
+});
+
 // The form creates and autosaves a draft as soon as it mounts, so a role that
 // can't edit evals never reaches it.
 const EvalCreatePage = () => {
@@ -296,17 +350,9 @@ function EvalCreateForm() {
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   const [tags, setTags] = useState([]);
-  useEvalDrawerDirty(
-    Boolean(
-      name.trim() ||
-        description.trim() ||
-        instructions.trim() ||
-        tags.length > 0,
-    ),
-  );
   const [customTagInput, setCustomTagInput] = useState("");
   const [fewShotExamples, setFewShotExamples] = useState([]);
-  const [messages, setMessages] = useState([{ role: "system", content: "" }]);
+  const [messages, setMessages] = useState(INITIAL_EVAL_MESSAGES);
   const [templateFormat, setTemplateFormat] = useState("mustache");
   const [datasetColumns, setDatasetColumns] = useState([]);
   const [datasetJsonSchemas, setDatasetJsonSchemas] = useState({});
@@ -343,6 +389,44 @@ function EvalCreateForm() {
     useState("weighted_avg");
   const [childWeights, setChildWeights] = useState({}); // { childId: weight }
   const [compositeChildAxis, setCompositeChildAxis] = useState("pass_fail");
+  const [dirtyBaseline, setDirtyBaseline] = useState(INITIAL_DIRTY_SNAPSHOT);
+
+  const currentDirtySnapshot = useMemo(
+    () =>
+      serializeDirtySnapshot({
+        mode,
+        name,
+        description,
+        instructions,
+        code,
+        tags,
+        messages,
+        compositeName,
+        compositeDescription,
+        selectedChildren,
+        aggregationEnabled,
+        aggregationFunction,
+        childWeights,
+        compositeChildAxis,
+      }),
+    [
+      mode,
+      name,
+      description,
+      instructions,
+      code,
+      tags,
+      messages,
+      compositeName,
+      compositeDescription,
+      selectedChildren,
+      aggregationEnabled,
+      aggregationFunction,
+      childWeights,
+      compositeChildAxis,
+    ],
+  );
+  useEvalDrawerDirty(currentDirtySnapshot !== dirtyBaseline);
 
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
@@ -408,9 +492,15 @@ function EvalCreateForm() {
           const d = data?.result;
           if (d) {
             const config = d.config || {};
+            const hydratedInstructions = d.instructions || "";
+            const hydratedCode = config.code || d.code || PYTHON_CODE_TEMPLATE;
+            const hydratedDescription = d.description || "";
+            const hydratedTags = getEvalTags(d);
+            const hydratedMessages = config.messages || INITIAL_EVAL_MESSAGES;
+
             setEvalType(d.eval_type || "agent");
-            setInstructions(d.instructions || "");
-            setCode(config.code || d.code || PYTHON_CODE_TEMPLATE);
+            setInstructions(hydratedInstructions);
+            setCode(hydratedCode);
             setCodeLanguage(config.language || "python");
             setModel(config.model || d.model || "turing_large");
             setOutputType(d.output_type_normalized || "pass_fail");
@@ -424,7 +514,7 @@ function EvalCreateForm() {
               ),
             );
             setMultiChoice(d.multi_choice ?? config.multi_choice ?? false);
-            setDescription(d.description || "");
+            setDescription(hydratedDescription);
             setCheckInternet(config.check_internet ?? false);
             setAgentMode(config.agent_mode || "agent");
             setSummaryType(resolveSummaryType(config.summary));
@@ -441,15 +531,33 @@ function EvalCreateForm() {
                 config.error_localizer_enabled ||
                 false,
             );
-            setTags(getEvalTags(d));
+            setTags(hydratedTags);
             setTemplateFormat(
               d.template_format || config.template_format || "mustache",
             );
-            if (config.messages) setMessages(config.messages);
+            if (config.messages) setMessages(hydratedMessages);
             setJevMapping(config.jev_mapping || {});
             if (config.few_shot_examples) {
               setFewShotExamples(config.few_shot_examples || []);
             }
+            setDirtyBaseline(
+              serializeDirtySnapshot({
+                mode: "single",
+                name: "",
+                description: hydratedDescription,
+                instructions: hydratedInstructions,
+                code: hydratedCode,
+                tags: hydratedTags,
+                messages: hydratedMessages,
+                compositeName: "",
+                compositeDescription: "",
+                selectedChildren: [],
+                aggregationEnabled: true,
+                aggregationFunction: "weighted_avg",
+                childWeights: {},
+                compositeChildAxis: "pass_fail",
+              }),
+            );
           }
         } catch {
           // Draft not found — create a new one
