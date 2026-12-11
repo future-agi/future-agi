@@ -124,6 +124,57 @@ class TestMemberRemoval:
             user=member_user, organization=organization, is_active=True
         ).exists()
 
+    def test_remove_member_updates_only_seats_in_target_org(
+        self,
+        auth_client,
+        member_user,
+        organization,
+        user,
+        django_capture_on_commit_callbacks,
+        monkeypatch,
+    ):
+        manager = WorkspaceMembership.no_workspace_objects
+        membership = member_user.get_membership(organization)
+        other_org = Organization.objects.create(name="Other organization")
+        other_membership = OrganizationMembership.no_workspace_objects.create(
+            user=member_user,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+        )
+
+        def add_seat(org, name, org_membership):
+            workspace = Workspace.objects.create(
+                name=name, organization=org, created_by=user
+            )
+            return manager.create(
+                workspace=workspace,
+                user=member_user,
+                organization_membership=org_membership,
+            )
+
+        linked = add_seat(organization, "Research", membership)
+        legacy = add_seat(organization, "Support", None)
+        other = add_seat(other_org, "Research", other_membership)
+
+        invalidations = []
+        monkeypatch.setattr(
+            "accounts.views.workspace_management.clear_user_redis_cache",
+            invalidations.append,
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _remove_member(auth_client, member_user)
+            assert not invalidations
+        assert invalidations == [member_user.pk]
+
+        for seat in (linked, legacy, other):
+            seat.refresh_from_db()
+        assert not linked.is_active
+        assert not legacy.is_active
+        assert other.is_active
+        other_membership.refresh_from_db()
+        assert other_membership.is_active
+
     def test_remove_member_preserves_data(self, auth_client, member_user, organization):
         """Soft-delete preserves the membership row for audit/re-invite."""
         _remove_member(auth_client, member_user)

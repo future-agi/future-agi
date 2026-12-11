@@ -114,6 +114,7 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
     EvalScoringSpec,
+    LiveEval,
     LiveEvals,
     judged_by_required_evals,
     live_eval_specs,
@@ -2058,6 +2059,29 @@ def _run_pairs(
     }
 
 
+def cell_expressions(eval_id: str, live: LiveEval | None) -> tuple[Any, Q, Q, Q]:
+    """One evaluation cell's score, pass, fail and measured expressions.
+
+    These are the expressions the run's per-evaluation figures use: a live
+    config grades by its binding settings, and any other key by the config-less
+    rule. Analytics surfaces aggregate them so they grade each cell the same way.
+    """
+    if live is None:
+        score = _eval_score(eval_id)
+        passed_q = _eval_verdict_q(
+            {eval_id}, [True, "true", "pass", "passed", "success", "successful"]
+        )
+        failed_q = _eval_verdict_q(
+            {eval_id},
+            [False, "false", "fail", "failed", "failure", "unsuccessful"],
+        )
+    else:
+        score, passed_q, failed_q = _configured_eval_verdict(
+            eval_id, live.config, live.spec
+        )
+    return score, passed_q, failed_q, _eval_measured_q(eval_id)
+
+
 def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
     return build_reliability(
         run_calls_queryset(execution), execution.trials, ended=run_ended(execution)
@@ -2110,20 +2134,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
     evaluation_expressions = {}
     for config in configs:
         eval_id = config["id"]
-        live = live_evals.get(eval_id)
-        if live is None:
-            score = _eval_score(eval_id)
-            passed_q = _eval_verdict_q(
-                {eval_id}, [True, "true", "pass", "passed", "success", "successful"]
-            )
-            failed_q = _eval_verdict_q(
-                {eval_id},
-                [False, "false", "fail", "failed", "failure", "unsuccessful"],
-            )
-        else:
-            score, passed_q, failed_q = _configured_eval_verdict(
-                eval_id, live.config, live.spec
-            )
+        score, passed_q, failed_q, _ = cell_expressions(
+            eval_id, live_evals.get(eval_id)
+        )
         evaluation_expressions[f"passed_{eval_id}"] = Count("id", filter=passed_q)
         evaluation_expressions[f"failed_{eval_id}"] = Count("id", filter=failed_q)
         evaluation_expressions[f"present_{eval_id}"] = Count(

@@ -208,6 +208,22 @@ export function seedCallExecutions(opts: {
   }
 }
 
+export interface SimulateListRow { id: string; name: string }
+type AgentTypeRows = { voice: SimulateListRow; chat: SimulateListRow };
+
+/** A voice and a chat scenario, each linked to its own simulation in the actor's workspace. */
+export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: string }) {
+  const suffix = seedSuffix();
+  const search = `e2e-sim2-${suffix}`;
+  const rows = runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./agent_type_list_seed.py', import.meta.url)),
+    `agent-type-list-${suffix}.py`,
+    { SEED_ORG_ID: opts.organizationId, SEED_WORKSPACE_ID: opts.workspaceId, SEED_NAME: search },
+  ) as { scenario: AgentTypeRows; run: AgentTypeRows; executions: { belowMinimum: string; atMinimum: string } };
+  return { ...rows, search };
+}
+
 /** A built, versioned Environment and the ids of its default pairing. */
 export interface HarnessEnvironmentSeed {
   environmentId: string;
@@ -321,6 +337,8 @@ export interface HarnessEnvironmentSeedOptions {
   mustPassKeys?: string[];
   /** Opt-in: use_case (Goal group) name per scenario key or "@n" index; omitted scenarios stay ungrouped. */
   useCases?: Record<string, string>;
+  /** Opt-in: catalog eval names the build suggests, read back as the detail's evaluations.suggested. */
+  suggestedEvals?: string[];
 }
 
 export function buildHarnessEnvironmentSeedOptions(
@@ -359,6 +377,7 @@ export function buildHarnessEnvironmentSeedOptions(
     editable_scenarios: opts.editableScenarios ?? false,
     must_pass_keys: opts.mustPassKeys ?? null,
     use_cases: opts.useCases ?? null,
+    suggested_evals: opts.suggestedEvals ?? null,
   };
 }
 
