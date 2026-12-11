@@ -24,6 +24,7 @@ from simulate.models import (
 from simulate.pydantic_schemas.agent_fix import OUTSIDE_ATTEMPTS_MAX
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    VERIFY_CHANGE_Q,
     active_fix_blocker,
     held_back_keys,
     preload_variations_progress,
@@ -44,8 +45,6 @@ from simulate.services.harness_versioning.locked_versions import run_locked_vers
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 
-# Match on a nested required key so JSON `null` stored on regular Epochs never matches.
-VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
 OUTSIDE_CANDIDATE_Q = Q(request__outside_candidate__number__isnull=False)
 VERIFY_MODE_Q = VERIFY_CHANGE_Q | OUTSIDE_CANDIDATE_Q
 

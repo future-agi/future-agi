@@ -210,8 +210,11 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
     "variations_blocked",
     "agent",
     "ship",
+    "quotas",
     "must_pass_summary",
   ],
+  // Unlimited monthly spend sends remaining_spend_credits as null.
+  AgentFixOrgQuotas: [],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
