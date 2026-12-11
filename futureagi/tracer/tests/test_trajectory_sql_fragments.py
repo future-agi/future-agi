@@ -104,6 +104,8 @@ def test_the_production_scopes_predicates_and_identifiers_are_accepted():
         "project_id IN (%(a)s, %(b)s)",
         "tenant_id = %(pid)s",
         "project_id  = %(pid)s",
+        "PROJECT_ID = %(pid)s",
+        "project_id\t= %(pid)s",
         "s.t.project_id = %(pid)s",
         _Text("project_id = %(pid)s"),
     ],
@@ -158,6 +160,7 @@ def test_an_unregistered_scope_is_refused(kwargs):
         "trace_id IN %(t)s # x",
         "trace_id IN $$x$$",
         "trace_id IN %(t)s\nAND 1",
+        "trace_id IN %(t)s\rAND 1",
         "trace_id LIKE %",
         # unbalanced: it would close the helper's own parenthesis
         "1) OR (1",
@@ -169,8 +172,23 @@ def test_an_unregistered_scope_is_refused(kwargs):
     ],
 )
 def test_a_scope_of_another_shape_cannot_be_registered(sql):
-    with pytest.raises(ValueError, match="scope fragment"):
+    with pytest.raises(ValueError, match="scope fragment") as refused:
         trajectory_sql.scope_fragment(sql)
+    assert "DROP" not in str(refused.value)
+
+
+def test_unpaired_scopes_are_refused_before_any_predicate_is_compiled():
+    compiled = []
+
+    def compile_predicate(expression):
+        compiled.append(expression)
+        return f"{expression} = %(q)s"
+
+    with pytest.raises(ValueError, match="go together"):
+        trajectory_sql.logical_text_predicate(
+            SIDE, compile_predicate, project_sql=BOUND, span_scope_sql=SCOPE
+        )
+    assert compiled == []
 
 
 def test_a_scope_is_checked_again_at_use(monkeypatch):
@@ -217,8 +235,11 @@ def test_only_the_two_sides_are_accepted():
         lambda: trajectory_sql.logical_text_predicate(
             other, lambda e: f"{e} = %(q)s", project_sql=BOUND
         ),
-        lambda: trajectory_sql.logical_text_join_sql(other, project_sql=BOUND),
+        lambda: trajectory_sql.logical_text_join_sql(
+            other, project_sql=BOUND, alias="s"
+        ),
         lambda: trajectory_sql.side_is_inline_sql(other),
+        lambda: trajectory_sql.side_key_sql(other),
         lambda: trajectory_sql.logical_length_sql(other),
         lambda: trajectory_sql.inline_scope_guard_text_sql(other),
         lambda: trajectory_sql.inline_scope_guard_sql(
@@ -250,6 +271,10 @@ def test_a_compiled_guard_predicate_keeps_its_or_inside_its_parentheses():
         "input = %(a)s /* x */",
         "input = 'x'",
         "input = %(a)s; DROP TABLE spans",
+        "input = %(a)s # x",
+        "input = $$x$$",
+        "input = %(a)s\nAND 1",
+        "input LIKE %",
         "",
         _Text("input = %(a)s"),
     ],
