@@ -685,7 +685,7 @@ class TestSDKTokenEndpointCodeReplay:
         monkeypatch.setattr(
             oauth_provider,
             "_grant_connection",
-            lambda *args, **kwargs: "connection-1",
+            lambda *args, **kwargs: ("connection-1", "gen-1", None),
         )
         monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
         cache.clear()

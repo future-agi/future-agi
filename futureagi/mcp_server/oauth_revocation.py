@@ -3,17 +3,141 @@
 from __future__ import annotations
 
 import hmac
+import secrets
 from datetime import UTC, datetime
 from typing import Any
 
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q, QuerySet
+from django.utils import timezone
 
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
+
+# Cache key prefixes for connection disable generations and legacy code bindings.
+CONNECTION_GENERATION_PREFIX = "mcp_oauth_conn_gen:"
+CONNECTION_DISABLED_AT_PREFIX = "mcp_oauth_conn_disabled_at:"
+LEGACY_CODE_BINDING_PREFIX = "mcp_oauth_legacy_code:"
+LEGACY_CODE_TTL = 10 * 60
+
+
+def _tokens_equal(left: str, right: str) -> bool:
+    """Constant-time comparison over UTF-8 bytes so non-ASCII input returns False."""
+    try:
+        return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+    except (TypeError, UnicodeEncodeError):
+        return False
+
+
+def connection_generation_key(connection_id: Any) -> str:
+    """Cache key storing the active disable generation for an MCPConnection."""
+    return f"{CONNECTION_GENERATION_PREFIX}{connection_id}"
+
+
+def get_connection_generation(connection_id: Any) -> str | None:
+    """Return the current disable generation for ``connection_id``, or None."""
+    value = cache.get(connection_generation_key(connection_id))
+    return value if isinstance(value, str) and value else None
+
+
+def ensure_connection_generation(connection_id: Any) -> str:
+    """Return the connection's current disable generation, creating one if absent."""
+    key = connection_generation_key(connection_id)
+    for _ in range(5):
+        existing = cache.get(key)
+        if isinstance(existing, str) and existing:
+            return existing
+        candidate = secrets.token_urlsafe(16)
+        if cache.add(key, candidate, timeout=None):
+            return candidate
+    candidate = secrets.token_urlsafe(16)
+    cache.set(key, candidate, timeout=None)
+    return candidate
+
+
+def bump_connection_generation(connection_id: Any) -> str:
+    """Advance the disable generation for ``connection_id`` to end earlier grants."""
+    new_generation = secrets.token_urlsafe(16)
+    cache.set(connection_generation_key(connection_id), new_generation, timeout=None)
+    cache.set(
+        f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}",
+        timezone.now().timestamp(),
+        timeout=None,
+    )
+    return new_generation
+
+
+def connection_generation_matches(
+    connection_id: Any,
+    expected_generation: Any,
+) -> bool:
+    """Whether ``expected_generation`` matches the connection's current generation."""
+    if not isinstance(expected_generation, str) or not expected_generation:
+        return False
+    current = get_connection_generation(connection_id)
+    if current is None:
+        return False
+    return _tokens_equal(current, expected_generation)
+
+
+def connection_disabled_since(
+    connection_id: Any,
+    issued_at: datetime | float | None,
+) -> bool:
+    """Whether ``connection_id`` was disabled at or after ``issued_at``."""
+    disabled_at = cache.get(f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}")
+    if not isinstance(disabled_at, (int, float)):
+        return False
+    if issued_at is None:
+        return True
+    if isinstance(issued_at, datetime):
+        issued_ts = issued_at.timestamp()
+    else:
+        issued_ts = float(issued_at)
+    return float(disabled_at) >= issued_ts
+
+
+def record_legacy_code_binding(code_id: Any, connection: MCPConnection) -> None:
+    """Record the connection generation and linked API key for a legacy auth code."""
+    cache.set(
+        f"{LEGACY_CODE_BINDING_PREFIX}{code_id}",
+        {
+            "connection_id": str(connection.pk),
+            "connection_generation": ensure_connection_generation(connection.pk),
+            "api_key_id": (
+                str(connection.api_key_id)
+                if connection.api_key_id is not None
+                else None
+            ),
+        },
+        timeout=LEGACY_CODE_TTL,
+    )
+
+
+def get_legacy_code_binding(code_id: Any) -> dict[str, Any] | None:
+    """Return cached connection binding metadata for a legacy auth code, if present."""
+    data = cache.get(f"{LEGACY_CODE_BINDING_PREFIX}{code_id}")
+    return data if isinstance(data, dict) else None
+
+
+def invalidate_connections_for_api_key(api_key_id: Any) -> None:
+    """Invalidate grants on connections linked to an OrgApiKey before hard delete."""
+    if not api_key_id:
+        return
+    conn_ids = list(
+        _all_connections().filter(api_key_id=api_key_id).values_list("pk", flat=True)
+    )
+    if not conn_ids:
+        return
+    _all_connections().filter(pk__in=conn_ids).update(
+        oauth_refresh_token_encrypted=None
+    )
+    for conn_id in conn_ids:
+        bump_connection_generation(conn_id)
 
 
 def _all_connections() -> QuerySet[MCPConnection]:
@@ -96,8 +220,17 @@ def resolve_accessible_workspace(
     return workspace, True
 
 
-def connection_api_key_is_usable(connection: MCPConnection) -> bool:
-    """Whether any OrgApiKey attached to ``connection`` is still active and valid."""
+def connection_api_key_is_usable(
+    connection: MCPConnection,
+    *,
+    expected_api_key_id: Any = None,
+) -> bool:
+    """Whether any OrgApiKey attached to or bound on ``connection`` is still usable."""
+    if expected_api_key_id is not None:
+        if connection.api_key_id is None:
+            return False
+        if str(connection.api_key_id) != str(expected_api_key_id):
+            return False
     if connection.api_key_id is None:
         return True
     key = (
@@ -147,6 +280,9 @@ def connection_is_usable(
     *,
     connection_id: Any = None,
     require_row: bool = False,
+    expected_generation: str | None = None,
+    require_generation: bool = False,
+    expected_api_key_id: Any = None,
     expected_db_token: str | None = None,
 ) -> bool:
     """Whether the MCPConnection backing a grant or token is still active."""
@@ -179,11 +315,16 @@ def connection_is_usable(
 
     if not connection.is_active:
         return False
-    if not connection_api_key_is_usable(connection):
+    if not connection_api_key_is_usable(
+        connection, expected_api_key_id=expected_api_key_id
+    ):
         return False
+    if require_generation or expected_generation is not None:
+        if not connection_generation_matches(connection.pk, expected_generation):
+            return False
     if expected_db_token is not None:
         stored = connection.oauth_token_encrypted or ""
-        if not hmac.compare_digest(stored, expected_db_token):
+        if not _tokens_equal(stored, expected_db_token):
             return False
     return True
 
@@ -194,6 +335,8 @@ def grant_connection_is_usable(
     workspace: Workspace,
     *,
     connection_id: Any = None,
+    expected_generation: str | None = None,
+    expected_api_key_id: Any = None,
     issued_at: datetime | float | None = None,
 ) -> bool:
     """Whether an authorization code's connection has not been disabled or
@@ -205,6 +348,9 @@ def grant_connection_is_usable(
             workspace,
             connection_id=connection_id,
             require_row=True,
+            expected_generation=expected_generation,
+            require_generation=expected_generation is not None,
+            expected_api_key_id=expected_api_key_id,
         )
     if _connection_deleted_since(user, workspace, issued_at):
         return False
@@ -214,12 +360,22 @@ def grant_connection_is_usable(
         deleted=False,
     ).first()
     if connection is None:
-        return True
+        return expected_api_key_id is None
     if connection.organization_id != organization.id:
         return False
     if not connection.is_active:
         return False
-    return connection_api_key_is_usable(connection)
+    if not connection_api_key_is_usable(
+        connection, expected_api_key_id=expected_api_key_id
+    ):
+        return False
+    if expected_generation is not None and not connection_generation_matches(
+        connection.pk, expected_generation
+    ):
+        return False
+    if connection_disabled_since(connection.pk, issued_at):
+        return False
+    return True
 
 
 def ensure_active_grant_connection(
@@ -228,6 +384,8 @@ def ensure_active_grant_connection(
     workspace: Workspace,
     *,
     connection_id: Any = None,
+    expected_generation: str | None = None,
+    expected_api_key_id: Any = None,
     issued_at: datetime | float | None = None,
     lock: bool = False,
 ) -> MCPConnection | None:
@@ -255,7 +413,15 @@ def ensure_active_grant_connection(
         if (
             connection is None
             or not connection.is_active
-            or not connection_api_key_is_usable(connection)
+            or not connection_api_key_is_usable(
+                connection, expected_api_key_id=expected_api_key_id
+            )
+            or (
+                expected_generation is not None
+                and not connection_generation_matches(
+                    connection.pk, expected_generation
+                )
+            )
         ):
             return None
         MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
@@ -270,7 +436,10 @@ def ensure_active_grant_connection(
         deleted=False,
     ).first()
 
+    created = False
     if connection is None:
+        if expected_api_key_id is not None:
+            return None
         try:
             with transaction.atomic():
                 connection = MCPConnection.no_workspace_objects.create(
@@ -279,6 +448,7 @@ def ensure_active_grant_connection(
                     workspace=workspace,
                     is_active=True,
                 )
+                created = True
         except IntegrityError:
             connection = qs.filter(
                 user=user,
@@ -291,7 +461,14 @@ def ensure_active_grant_connection(
     if (
         connection.organization_id != organization.id
         or not connection.is_active
-        or not connection_api_key_is_usable(connection)
+        or not connection_api_key_is_usable(
+            connection, expected_api_key_id=expected_api_key_id
+        )
+        or (
+            expected_generation is not None
+            and not connection_generation_matches(connection.pk, expected_generation)
+        )
+        or (not created and connection_disabled_since(connection.pk, issued_at))
     ):
         return None
 

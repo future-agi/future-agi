@@ -97,8 +97,10 @@ def _workspace_and_connection_is_active(
     organization_id,
     workspace_id=None,
     connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
 ) -> bool:
-    """Whether the token's workspace access and MCPConnection are still active."""
+    """Whether the token's workspace access and bound MCPConnection are still active."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
@@ -108,6 +110,8 @@ def _workspace_and_connection_is_active(
         resolve_accessible_workspace,
     )
 
+    if not connection_id:
+        return False
     try:
         user = User.objects.filter(id=user_id).first()
         organization = Organization.objects.filter(id=organization_id).first()
@@ -123,7 +127,10 @@ def _workspace_and_connection_is_active(
         organization,
         workspace,
         connection_id=connection_id,
-        require_row=bool(connection_id),
+        require_row=True,
+        expected_generation=connection_generation,
+        require_generation=True,
+        expected_api_key_id=api_key_id,
     )
 
 
@@ -133,16 +140,19 @@ def _grant_connection(
     workspace_id=None,
     *,
     connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
     issued_at=None,
-) -> str | None:
+) -> tuple[str, str, str | None] | None:
     """Verify an authorization code's principal, workspace and connection,
-    returning the active MCPConnection id or None when revoked."""
+    returning (connection_id, connection_generation, api_key_id) or None."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
     from accounts.models.user import User
     from mcp_server.oauth_revocation import (
         ensure_active_grant_connection,
+        ensure_connection_generation,
         resolve_accessible_workspace,
     )
 
@@ -163,11 +173,17 @@ def _grant_connection(
         organization,
         workspace,
         connection_id=connection_id,
+        expected_generation=connection_generation,
+        expected_api_key_id=api_key_id,
         issued_at=issued_at,
     )
     if connection is None:
         return None
-    return str(connection.id)
+    generation = ensure_connection_generation(connection.pk)
+    bound_api_key_id = (
+        str(connection.api_key_id) if connection.api_key_id is not None else None
+    )
+    return str(connection.id), generation, bound_api_key_id
 
 
 def _principal_is_active_on_fresh_connection(
@@ -175,6 +191,8 @@ def _principal_is_active_on_fresh_connection(
     organization_id,
     workspace_id=None,
     connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
 ) -> bool:
     """Run the account, workspace and connection check with the connection
     handling Django's request cycle would give it. The OAuth app is served
@@ -185,7 +203,12 @@ def _principal_is_active_on_fresh_connection(
         if not _principal_is_active(user_id, organization_id):
             return False
         return _workspace_and_connection_is_active(
-            user_id, organization_id, workspace_id, connection_id
+            user_id,
+            organization_id,
+            workspace_id,
+            connection_id,
+            connection_generation,
+            api_key_id,
         )
     finally:
         close_old_connections()
@@ -197,8 +220,10 @@ def _grant_connection_on_fresh_connection(
     workspace_id=None,
     *,
     connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
     issued_at=None,
-) -> str | None:
+) -> tuple[str, str, str | None] | None:
     """Run the authorization-code principal and connection check on a fresh DB
     connection."""
     close_old_connections()
@@ -208,6 +233,8 @@ def _grant_connection_on_fresh_connection(
             organization_id,
             workspace_id,
             connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
             issued_at=issued_at,
         )
     finally:
@@ -327,6 +354,8 @@ class FutureAGIAuthorizationCode(AuthorizationCode):
     organization_id: str
     workspace_id: str | None = None
     connection_id: str | None = None
+    connection_generation: str | None = None
+    api_key_id: str | None = None
     issued_at: float | None = Field(default_factory=time.time)
 
 
@@ -337,6 +366,8 @@ class FutureAGIAccessToken(AccessToken):
     organization_id: str
     workspace_id: str | None = None
     connection_id: str | None = None
+    connection_generation: str | None = None
+    api_key_id: str | None = None
     cache_backed: bool = False
     # Hash of the refresh token issued with this one. None for tokens issued
     # before pairs were recorded and for tokens loaded from their own contents.
@@ -350,6 +381,8 @@ class FutureAGIRefreshToken(RefreshToken):
     organization_id: str
     workspace_id: str | None = None
     connection_id: str | None = None
+    connection_generation: str | None = None
+    api_key_id: str | None = None
     # Hash and expiry of the access token issued with this one. None for
     # tokens issued before pairs were recorded.
     access_token_hash: str | None = None
@@ -625,11 +658,13 @@ class FutureAGIOAuthProvider:
         # raises AccountCheckUnavailable so the client can retry; a confirmed
         # revocation consumes the code and refuses the exchange.
         try:
-            connection_id = await sync_to_async(_grant_connection_on_fresh_connection)(
+            grant_binding = await sync_to_async(_grant_connection_on_fresh_connection)(
                 authorization_code.user_id,
                 authorization_code.organization_id,
                 authorization_code.workspace_id,
                 connection_id=authorization_code.connection_id,
+                connection_generation=authorization_code.connection_generation,
+                api_key_id=authorization_code.api_key_id,
                 issued_at=authorization_code.issued_at,
             )
         except (DatabaseError, InterfaceError) as e:
@@ -639,7 +674,7 @@ class FutureAGIOAuthProvider:
                 error_type=type(e).__name__,
             )
             raise AccountCheckUnavailable("the account could not be checked") from e
-        if connection_id is None:
+        if grant_binding is None:
             await sync_to_async(cache.delete)(code_key)
             logger.warning(
                 "oauth_code_exchange_revoked",
@@ -650,6 +685,7 @@ class FutureAGIOAuthProvider:
                 error="invalid_grant",
                 error_description="authorization code is no longer valid",
             )
+        connection_id, connection_generation, api_key_id = grant_binding
 
         # Claim and mirror the owner before consuming the code or writing tokens.
         # If cache.add or the metadata write fails, the client can retry the code
@@ -684,6 +720,8 @@ class FutureAGIOAuthProvider:
             client_id=authorization_code.client_id,
             scope=authorization_code.scopes,
             connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
             cache_backed=True,
         )
 
@@ -707,6 +745,8 @@ class FutureAGIOAuthProvider:
             organization_id=authorization_code.organization_id,
             workspace_id=authorization_code.workspace_id,
             connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
             cache_backed=True,
             refresh_token_hash=_refresh_token_hash(refresh_token_str),
         )
@@ -720,6 +760,8 @@ class FutureAGIOAuthProvider:
             organization_id=authorization_code.organization_id,
             workspace_id=authorization_code.workspace_id,
             connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )
@@ -798,6 +840,8 @@ class FutureAGIOAuthProvider:
             organization_id=payload["org_id"],
             workspace_id=payload.get("workspace_id"),
             connection_id=payload.get("connection_id"),
+            connection_generation=payload.get("connection_generation"),
+            api_key_id=payload.get("api_key_id"),
             cache_backed=bool(payload.get("cache_backed", False)),
         )
 
@@ -847,6 +891,8 @@ class FutureAGIOAuthProvider:
                 refresh_token.organization_id,
                 refresh_token.workspace_id,
                 refresh_token.connection_id,
+                refresh_token.connection_generation,
+                refresh_token.api_key_id,
             )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
@@ -899,6 +945,8 @@ class FutureAGIOAuthProvider:
             client_id=refresh_token.client_id,
             scope=effective_scopes,
             connection_id=refresh_token.connection_id,
+            connection_generation=refresh_token.connection_generation,
+            api_key_id=refresh_token.api_key_id,
             cache_backed=True,
         )
 
@@ -920,6 +968,8 @@ class FutureAGIOAuthProvider:
             organization_id=refresh_token.organization_id,
             workspace_id=refresh_token.workspace_id,
             connection_id=refresh_token.connection_id,
+            connection_generation=refresh_token.connection_generation,
+            api_key_id=refresh_token.api_key_id,
             cache_backed=True,
             refresh_token_hash=_refresh_token_hash(new_refresh_str),
         )
@@ -933,6 +983,8 @@ class FutureAGIOAuthProvider:
             organization_id=refresh_token.organization_id,
             workspace_id=refresh_token.workspace_id,
             connection_id=refresh_token.connection_id,
+            connection_generation=refresh_token.connection_generation,
+            api_key_id=refresh_token.api_key_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )

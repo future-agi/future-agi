@@ -21,8 +21,12 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_revocation import (
     connection_api_key_is_usable,
+    connection_generation_matches,
     ensure_active_grant_connection,
+    ensure_connection_generation,
+    get_legacy_code_binding,
     grant_connection_is_usable,
+    record_legacy_code_binding,
     resolve_accessible_workspace,
 )
 from mcp_server.oauth_utils import (
@@ -280,9 +284,27 @@ class MCPOAuthConsentView(APIView):
                 status=403,
             )
 
+        existing_connection = MCPConnection.no_workspace_objects.filter(
+            user=user,
+            workspace=resolved_workspace,
+            deleted=False,
+        ).first()
+        if existing_connection is not None and (
+            existing_connection.organization_id != organization.id
+            or not existing_connection.is_active
+            or not connection_api_key_is_usable(existing_connection)
+        ):
+            return Response(
+                {
+                    "status": False,
+                    "error": "MCP connection is disabled or unavailable",
+                },
+                status=403,
+            )
+
         # Approved — generate authorization code
         code_value = generate_authorization_code()
-        MCPOAuthCode.objects.create(
+        auth_code = MCPOAuthCode.objects.create(
             code=code_value,
             client=client,
             user=user,
@@ -292,6 +314,8 @@ class MCPOAuthConsentView(APIView):
             scope=selected_groups,
             state=state,
         )
+        if existing_connection is not None:
+            record_legacy_code_binding(auth_code.pk, existing_connection)
 
         logger.info(
             "oauth_code_issued",
@@ -536,6 +560,11 @@ class MCPOAuthTokenView(APIView):
                 error_description="Redirect URI mismatch",
             )
 
+        code_binding = get_legacy_code_binding(auth_code.pk) or {}
+        expected_connection_id = code_binding.get("connection_id")
+        expected_generation = code_binding.get("connection_generation")
+        expected_api_key_id = code_binding.get("api_key_id")
+
         workspace, workspace_ok = resolve_accessible_workspace(
             auth_code.user,
             auth_code.organization,
@@ -550,6 +579,9 @@ class MCPOAuthTokenView(APIView):
                 auth_code.user,
                 auth_code.organization,
                 workspace,
+                connection_id=expected_connection_id,
+                expected_generation=expected_generation,
+                expected_api_key_id=expected_api_key_id,
                 issued_at=auth_code.created_at,
             )
         ):
@@ -620,6 +652,9 @@ class MCPOAuthTokenView(APIView):
                 auth_code.user,
                 auth_code.organization,
                 locked_workspace,
+                connection_id=expected_connection_id,
+                expected_generation=expected_generation,
+                expected_api_key_id=expected_api_key_id,
                 issued_at=auth_code.created_at,
                 lock=True,
             )
@@ -637,6 +672,13 @@ class MCPOAuthTokenView(APIView):
                     status=400,
                 )
 
+            connection_generation = ensure_connection_generation(connection.pk)
+            bound_api_key_id = (
+                str(connection.api_key_id)
+                if connection.api_key_id is not None
+                else None
+            )
+
             # Generate tokens bound to this active connection row.
             access_token, expires_at = generate_oauth_token(
                 user_id=auth_code.user.id,
@@ -645,6 +687,8 @@ class MCPOAuthTokenView(APIView):
                 client_id=client_id,
                 scope=auth_code.scope,
                 connection_id=connection.pk,
+                connection_generation=connection_generation,
+                api_key_id=bound_api_key_id,
                 db_backed=True,
             )
             refresh_token = generate_refresh_token(
@@ -652,6 +696,9 @@ class MCPOAuthTokenView(APIView):
                 org_id=auth_code.organization.id,
                 client_id=client_id,
                 scope=auth_code.scope,
+                connection_id=connection.pk,
+                connection_generation=connection_generation,
+                api_key_id=bound_api_key_id,
             )
 
             updated = MCPConnection.no_workspace_objects.filter(
@@ -783,6 +830,24 @@ class MCPOAuthTokenView(APIView):
                 error_description="Authorize again to renew this grant",
             )
 
+        if connection.workspace_id is None:
+            log_token_warning(
+                request,
+                "mcp_oauth_refresh_revoked",
+                reason="connection_missing_workspace",
+            )
+            return Response(
+                {
+                    "error": "invalid_grant",
+                    "error_description": "Authorize again to renew this grant",
+                },
+                status=400,
+            )
+
+        expected_connection_id = payload.get("connection_id")
+        expected_generation = payload.get("connection_generation")
+        expected_api_key_id = payload.get("api_key_id")
+
         workspace, workspace_ok = resolve_accessible_workspace(
             connection.user,
             connection.organization,
@@ -793,7 +858,19 @@ class MCPOAuthTokenView(APIView):
             or connection.user.get_membership_level(connection.organization) is None
             or not workspace_ok
             or workspace is None
-            or not connection_api_key_is_usable(connection)
+            or (
+                expected_connection_id is not None
+                and str(connection.pk) != str(expected_connection_id)
+            )
+            or (
+                expected_generation is not None
+                and not connection_generation_matches(
+                    connection.pk, expected_generation
+                )
+            )
+            or not connection_api_key_is_usable(
+                connection, expected_api_key_id=expected_api_key_id
+            )
         ):
             log_token_warning(
                 request,
@@ -808,6 +885,18 @@ class MCPOAuthTokenView(APIView):
                 status=400,
             )
 
+        active_generation = (
+            str(expected_generation)
+            if expected_generation is not None
+            else ensure_connection_generation(connection.pk)
+        )
+        if expected_api_key_id is not None:
+            active_api_key_id: str | None = str(expected_api_key_id)
+        elif connection.api_key_id is not None:
+            active_api_key_id = str(connection.api_key_id)
+        else:
+            active_api_key_id = None
+
         # Generate the new access token, then lock and conditionally update the
         # row so an in-flight refresh cannot complete after revocation commits.
         access_token, expires_at = generate_oauth_token(
@@ -817,6 +906,8 @@ class MCPOAuthTokenView(APIView):
             client_id=client_id,
             scope=scope,
             connection_id=connection.pk,
+            connection_generation=active_generation,
+            api_key_id=active_api_key_id,
             db_backed=True,
         )
 
@@ -828,13 +919,14 @@ class MCPOAuthTokenView(APIView):
                     pk=connection.pk,
                     user_id=user_id,
                     organization_id=org_id,
+                    workspace_id=connection.workspace_id,
                     oauth_refresh_token_encrypted=refresh_token,
                     is_active=True,
                     deleted=False,
                 )
                 .first()
             )
-            if locked is None:
+            if locked is None or locked.workspace_id is None:
                 log_token_warning(
                     request,
                     "mcp_oauth_refresh_revoked",
@@ -857,7 +949,15 @@ class MCPOAuthTokenView(APIView):
                 or locked.user.get_membership_level(locked.organization) is None
                 or not locked_workspace_ok
                 or locked_workspace is None
-                or not connection_api_key_is_usable(locked)
+                or (
+                    expected_generation is not None
+                    and not connection_generation_matches(
+                        locked.pk, expected_generation
+                    )
+                )
+                or not connection_api_key_is_usable(
+                    locked, expected_api_key_id=expected_api_key_id
+                )
             ):
                 log_token_warning(
                     request,
@@ -875,6 +975,7 @@ class MCPOAuthTokenView(APIView):
                 pk=locked.pk,
                 user_id=user_id,
                 organization_id=org_id,
+                workspace_id=locked.workspace_id,
                 oauth_refresh_token_encrypted=refresh_token,
                 is_active=True,
                 deleted=False,

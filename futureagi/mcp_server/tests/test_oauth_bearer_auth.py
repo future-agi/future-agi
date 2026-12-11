@@ -48,6 +48,13 @@ def _authenticate(token):
     return _authenticate_via_oauth(token)
 
 
+@pytest.fixture(autouse=True)
+def _keep_test_connection(monkeypatch):
+    # The grant and account checks recycle stale connections; inside a test
+    # transaction that would close the test's own connection.
+    monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
+
+
 @pytest.mark.django_db
 class TestOAuthBearerTenantClaims:
     def test_token_for_current_org_and_workspace_authenticates(self, user, workspace):

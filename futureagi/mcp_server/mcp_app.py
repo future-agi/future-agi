@@ -301,12 +301,17 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         return None
 
     connection_id = payload.get("connection_id")
+    connection_generation = payload.get("connection_generation")
+    api_key_id = payload.get("api_key_id")
     if not connection_is_usable(
         user,
         organization,
         workspace,
         connection_id=connection_id,
         require_row=bool(connection_id),
+        expected_generation=connection_generation,
+        require_generation=bool(connection_id),
+        expected_api_key_id=api_key_id,
         expected_db_token=token if payload.get("db_backed") else None,
     ):
         logger.warning(

@@ -37,9 +37,12 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_provider import (
     CODE_PREFIX,
+    REFRESH_PREFIX,
     FutureAGIOAuthProvider,
+    FutureAGIRefreshToken,
     _revoked_access_key,
 )
+from mcp_server.oauth_revocation import connection_is_usable
 from mcp_server.oauth_utils import (
     decrypt_oauth_token,
     generate_oauth_token,
@@ -135,20 +138,31 @@ async def _mcp_bearer_session(monkeypatch, token: str):
 
 
 async def _post_mcp_list_tools(token: str) -> httpx.Response:
+    prev_app = mcp_app._streamable_app
+    prev_manager = mcp_app._session_manager
+    mcp_app._streamable_app = None
+    mcp_app._session_manager = None
     mcp_app.get_mcp_streamable_app()
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=mcp_app.mcp_streamable_with_auth),
-        base_url="http://localhost",
-    ) as http_client:
-        return await http_client.post(
-            "/mcp",
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-                "Authorization": f"Bearer {token}",
-            },
-            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
-        )
+    try:
+        async with (
+            mcp_app._session_manager.run(),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=mcp_app.mcp_streamable_with_auth),
+                base_url="http://localhost",
+            ) as http_client,
+        ):
+            return await http_client.post(
+                "/mcp",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {token}",
+                },
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            )
+    finally:
+        mcp_app._streamable_app = prev_app
+        mcp_app._session_manager = prev_manager
 
 
 async def _register_sdk_client(http: httpx.AsyncClient) -> dict:
@@ -432,8 +446,8 @@ async def test_deleting_connection_ends_issued_bearer_tokens_even_after_new_conn
 async def test_org_api_key_cannot_approve_legacy_or_sdk_oauth_grants(
     monkeypatch, user, workspace
 ):
-    """Organization API keys must be refused at both /mcp/oauth/consent/ and
-    /mcp/oauth/approve/ so no grant can be minted from an API key."""
+    """Regression guard for pre-existing RequiresUserSignIn: organization API
+    keys are refused at both /mcp/oauth/consent/ and /mcp/oauth/approve/."""
     legacy_creds = await sync_to_async(_create_legacy_client)()
     key = await sync_to_async(OrgApiKey.objects.create)(
         name="Consent attempt key",
@@ -499,12 +513,12 @@ async def test_org_api_key_cannot_approve_legacy_or_sdk_oauth_grants(
     assert sdk_approve.status_code == 403
 
 
-@pytest.mark.parametrize("revoke_key", ["disable", "expire", "delete"])
+@pytest.mark.parametrize("revoke_key", ["disable", "expire", "delete", "hard_delete"])
 async def test_revoking_linked_org_api_key_ends_bearer_access_and_refresh(
     monkeypatch, user, workspace, revoke_key
 ):
     """When an MCPConnection is linked to an OrgApiKey, disabling, expiring, or
-    deleting that key immediately blocks both /mcp bearer calls and token refresh."""
+    soft/hard-deleting that key immediately ends /mcp bearer calls and refresh."""
     dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
 
     async with httpx.AsyncClient(
@@ -545,8 +559,10 @@ async def test_revoking_linked_org_api_key_ends_bearer_access_and_refresh(
             elif revoke_key == "expire":
                 key.expires_at = timezone.now() - timedelta(minutes=5)
                 key.save(update_fields=["expires_at"])
-            else:
+            elif revoke_key == "delete":
                 key.delete()
+            else:
+                QuerySet(model=OrgApiKey).filter(pk=key.pk).delete()
 
         await sync_to_async(revoke_linked_key)()
 
@@ -958,3 +974,384 @@ async def test_losing_revocation_marker_or_cache_flush_keeps_revoked_bearer_dead
         refused = await _post_mcp_list_tools(candidate)
         assert refused.status_code == 401
         assert refused.json()["error"] == "invalid_token"
+
+
+async def test_disabling_and_reenabling_connection_ends_earlier_sdk_and_legacy_grants(
+    monkeypatch, user, workspace
+):
+    """Turning an MCPConnection off and back on ends earlier SDK and legacy
+    access and refresh grants; only grants issued after re-enabling work."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    legacy_creds = await sync_to_async(_create_legacy_client)()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_oauth_app(monkeypatch)),
+        base_url="http://testserver",
+    ) as oauth_http:
+        sdk_client = await _register_sdk_client(oauth_http)
+        sdk_code = await _approve_sdk_code(oauth_http, sdk_client, dashboard)
+        sdk_resp = await _exchange_sdk_code(oauth_http, sdk_client, sdk_code)
+        assert sdk_resp.status_code == 200, sdk_resp.text
+        sdk_tokens = sdk_resp.json()
+
+        legacy_code = await sync_to_async(_approve_legacy_code)(dashboard, legacy_creds)
+        legacy_resp = await sync_to_async(_exchange_legacy_code)(
+            legacy_creds, legacy_code, remote_addr="198.51.100.40"
+        )
+        assert legacy_resp.status_code == 200, legacy_resp.data
+        legacy_tokens = legacy_resp.data
+
+        for token in (sdk_tokens["access_token"], legacy_tokens["access_token"]):
+            async with _mcp_bearer_session(monkeypatch, token) as session:
+                names = {tool.name for tool in (await session.list_tools()).tools}
+            assert "whoami" in names
+
+        disabled = await sync_to_async(dashboard.put)(
+            "/mcp/config/", {"is_active": False}, format="json"
+        )
+        assert disabled.status_code == 200, disabled.content
+        reenabled = await sync_to_async(dashboard.put)(
+            "/mcp/config/", {"is_active": True}, format="json"
+        )
+        assert reenabled.status_code == 200, reenabled.content
+
+        refused_sdk_refresh = await _refresh_sdk_token(
+            oauth_http, sdk_client, sdk_tokens["refresh_token"]
+        )
+        assert refused_sdk_refresh.status_code == 400
+        assert refused_sdk_refresh.json()["error"] == "invalid_grant"
+        assert "access_token" not in refused_sdk_refresh.json()
+
+        refused_legacy_refresh = await sync_to_async(_refresh_legacy_token)(
+            legacy_creds, legacy_tokens["refresh_token"], remote_addr="198.51.100.41"
+        )
+        assert refused_legacy_refresh.status_code == 400
+        assert refused_legacy_refresh.data["error"] == "invalid_grant"
+        assert "access_token" not in refused_legacy_refresh.data
+
+        for token in (sdk_tokens["access_token"], legacy_tokens["access_token"]):
+            refused_mcp = await _post_mcp_list_tools(token)
+            assert refused_mcp.status_code == 401
+            assert refused_mcp.json()["error"] == "invalid_token"
+
+        # A fresh authorization after re-enabling issues working grants.
+        fresh_sdk_code = await _approve_sdk_code(oauth_http, sdk_client, dashboard)
+        fresh_sdk_resp = await _exchange_sdk_code(
+            oauth_http, sdk_client, fresh_sdk_code
+        )
+        assert fresh_sdk_resp.status_code == 200, fresh_sdk_resp.text
+        fresh_sdk = fresh_sdk_resp.json()
+        rotated_sdk = await _refresh_sdk_token(
+            oauth_http, sdk_client, fresh_sdk["refresh_token"]
+        )
+        assert rotated_sdk.status_code == 200, rotated_sdk.text
+
+    fresh_legacy_code = await sync_to_async(_approve_legacy_code)(
+        dashboard, legacy_creds
+    )
+    fresh_legacy_resp = await sync_to_async(_exchange_legacy_code)(
+        legacy_creds, fresh_legacy_code, remote_addr="198.51.100.42"
+    )
+    assert fresh_legacy_resp.status_code == 200, fresh_legacy_resp.data
+    fresh_legacy_refresh = await sync_to_async(_refresh_legacy_token)(
+        legacy_creds,
+        fresh_legacy_resp.data["refresh_token"],
+        remote_addr="198.51.100.43",
+    )
+    assert fresh_legacy_refresh.status_code == 200, fresh_legacy_refresh.data
+
+
+async def test_pre_deploy_unbound_sdk_refresh_token_rejected_after_recreate(
+    monkeypatch, user, workspace
+):
+    """A pre-deploy SDK refresh token with connection_id=None gets invalid_grant
+    even after the connection is deleted and recreated via GET /mcp/config/."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    initial = await sync_to_async(dashboard.get)("/mcp/config/")
+    assert initial.status_code == 200, initial.content
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_oauth_app(monkeypatch)),
+        base_url="http://testserver",
+    ) as oauth_http:
+        sdk_client = await _register_sdk_client(oauth_http)
+        unbound_token = f"pre-deploy-refresh-{uuid4().hex}"
+        record = FutureAGIRefreshToken(
+            token=unbound_token,
+            client_id=sdk_client["client_id"],
+            scopes=["context"],
+            user_id=str(user.id),
+            organization_id=str(user.organization_id),
+            workspace_id=str(workspace.id),
+            connection_id=None,
+            connection_generation=None,
+        )
+        cache.set(
+            f"{REFRESH_PREFIX}{unbound_token}",
+            record.model_dump(mode="json"),
+            600,
+        )
+
+        def delete_connection():
+            conn = MCPConnection.no_workspace_objects.get(
+                user=user, workspace=workspace, deleted=False
+            )
+            conn.delete()
+
+        await sync_to_async(delete_connection)()
+        recreated = await sync_to_async(dashboard.get)("/mcp/config/")
+        assert recreated.status_code == 200, recreated.content
+
+        refused = await _refresh_sdk_token(oauth_http, sdk_client, unbound_token)
+        assert refused.status_code == 400
+        assert refused.json()["error"] == "invalid_grant"
+        assert "access_token" not in refused.json()
+
+
+async def test_hard_deleting_api_key_linked_before_grant_ends_sdk_and_legacy_grants(
+    monkeypatch, user, workspace
+):
+    """Hard-deleting an OrgApiKey that was linked to an MCPConnection when grants
+    were issued (triggering ON DELETE SET NULL) invalidates both SDK and legacy
+    bearer access and token refresh."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    legacy_creds = await sync_to_async(_create_legacy_client)()
+    cfg = await sync_to_async(dashboard.get)("/mcp/config/")
+    assert cfg.status_code == 200, cfg.content
+
+    def attach_key():
+        key = OrgApiKey.objects.create(
+            name="Pre-grant linked MCP key",
+            user=user,
+            organization=user.organization,
+            workspace=workspace,
+            type="mcp",
+        )
+        conn = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace, deleted=False
+        )
+        conn.api_key = key
+        conn.save(update_fields=["api_key"])
+        return key
+
+    key = await sync_to_async(attach_key)()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_oauth_app(monkeypatch)),
+        base_url="http://testserver",
+    ) as oauth_http:
+        sdk_client = await _register_sdk_client(oauth_http)
+        sdk_code = await _approve_sdk_code(oauth_http, sdk_client, dashboard)
+        sdk_resp = await _exchange_sdk_code(oauth_http, sdk_client, sdk_code)
+        assert sdk_resp.status_code == 200, sdk_resp.text
+        sdk_tokens = sdk_resp.json()
+
+        legacy_code = await sync_to_async(_approve_legacy_code)(dashboard, legacy_creds)
+        legacy_resp = await sync_to_async(_exchange_legacy_code)(
+            legacy_creds, legacy_code, remote_addr="198.51.100.50"
+        )
+        assert legacy_resp.status_code == 200, legacy_resp.data
+        legacy_tokens = legacy_resp.data
+
+        for token in (sdk_tokens["access_token"], legacy_tokens["access_token"]):
+            async with _mcp_bearer_session(monkeypatch, token) as session:
+                names = {tool.name for tool in (await session.list_tools()).tools}
+            assert "whoami" in names
+
+        def hard_delete_key():
+            QuerySet(model=OrgApiKey).filter(pk=key.pk).delete()
+            conn = MCPConnection.no_workspace_objects.get(
+                user=user, workspace=workspace, deleted=False
+            )
+            assert conn.api_key_id is None
+
+        await sync_to_async(hard_delete_key)()
+
+        for token in (sdk_tokens["access_token"], legacy_tokens["access_token"]):
+            refused_mcp = await _post_mcp_list_tools(token)
+            assert refused_mcp.status_code == 401
+            assert refused_mcp.json()["error"] == "invalid_token"
+
+        refused_sdk = await _refresh_sdk_token(
+            oauth_http, sdk_client, sdk_tokens["refresh_token"]
+        )
+        assert refused_sdk.status_code == 400
+        assert refused_sdk.json()["error"] == "invalid_grant"
+
+    refused_legacy = await sync_to_async(_refresh_legacy_token)(
+        legacy_creds, legacy_tokens["refresh_token"], remote_addr="198.51.100.51"
+    )
+    assert refused_legacy.status_code == 400
+    assert refused_legacy.data["error"] == "invalid_grant"
+
+
+async def test_non_ascii_token_comparison_returns_401_not_500(
+    monkeypatch, user, workspace
+):
+    """Non-ASCII database token values compare as UTF-8 bytes and yield 401
+    instead of raising TypeError from hmac.compare_digest."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    legacy_creds = await sync_to_async(_create_legacy_client)()
+    code = await sync_to_async(_approve_legacy_code)(dashboard, legacy_creds)
+    issued = await sync_to_async(_exchange_legacy_code)(
+        legacy_creds, code, remote_addr="198.51.100.60"
+    )
+    assert issued.status_code == 200, issued.data
+    access_token = issued.data["access_token"]
+
+    def store_non_ascii_token():
+        conn = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace, deleted=False
+        )
+        conn.oauth_token_encrypted = "revoked-token-\u00e9"
+        conn.save(update_fields=["oauth_token_encrypted"])
+        return conn.pk
+
+    conn_id = await sync_to_async(store_non_ascii_token)()
+
+    refused = await _post_mcp_list_tools(access_token)
+    assert refused.status_code == 401
+    assert refused.json()["error"] == "invalid_token"
+
+    usable = await sync_to_async(connection_is_usable)(
+        user,
+        user.organization,
+        workspace,
+        connection_id=conn_id,
+        require_row=True,
+        expected_db_token="candidate-\u00e9",
+    )
+    assert usable is False
+
+
+async def test_legacy_refresh_rejected_when_connection_has_no_workspace(
+    monkeypatch, user, workspace
+):
+    """A legacy MCPConnection whose workspace is None is refused by both /mcp
+    and POST /mcp/oauth/token/ refresh instead of minting an unusable token."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    legacy_creds = await sync_to_async(_create_legacy_client)()
+    code = await sync_to_async(_approve_legacy_code)(dashboard, legacy_creds)
+    issued = await sync_to_async(_exchange_legacy_code)(
+        legacy_creds, code, remote_addr="198.51.100.70"
+    )
+    assert issued.status_code == 200, issued.data
+    access_token = issued.data["access_token"]
+    refresh_token = issued.data["refresh_token"]
+
+    def clear_workspace():
+        conn = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace, deleted=False
+        )
+        conn.workspace = None
+        conn.save(update_fields=["workspace"])
+
+    await sync_to_async(clear_workspace)()
+
+    refused_mcp = await _post_mcp_list_tools(access_token)
+    assert refused_mcp.status_code == 401
+    assert refused_mcp.json()["error"] == "invalid_token"
+
+    refused_refresh = await sync_to_async(_refresh_legacy_token)(
+        legacy_creds, refresh_token, remote_addr="198.51.100.71"
+    )
+    assert refused_refresh.status_code == 400
+    assert refused_refresh.data["error"] == "invalid_grant"
+    assert "access_token" not in refused_refresh.data
+
+
+async def test_approve_and_consent_reject_disabled_connection(
+    monkeypatch, user, workspace
+):
+    """Both /mcp/oauth/approve/ (SDK) and /mcp/oauth/consent/ (legacy) turn away
+    approval when the workspace MCPConnection is disabled."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    legacy_creds = await sync_to_async(_create_legacy_client)()
+    cfg = await sync_to_async(dashboard.get)("/mcp/config/")
+    assert cfg.status_code == 200, cfg.content
+    disabled = await sync_to_async(dashboard.put)(
+        "/mcp/config/", {"is_active": False}, format="json"
+    )
+    assert disabled.status_code == 200, disabled.content
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_oauth_app(monkeypatch)),
+        base_url="http://testserver",
+    ) as oauth_http:
+        sdk_client = await _register_sdk_client(oauth_http)
+        auth_resp = await oauth_http.get(
+            "/authorize",
+            params={
+                "client_id": sdk_client["client_id"],
+                "redirect_uri": REDIRECT_URI,
+                "response_type": "code",
+                "code_challenge": _pkce_challenge(),
+                "code_challenge_method": "S256",
+                "scope": "context",
+                "state": "disabled-state",
+            },
+        )
+        assert auth_resp.status_code == 302
+        [request_id] = parse_qs(urlsplit(auth_resp.headers["location"]).query)[
+            "request_id"
+        ]
+
+    sdk_approve = await sync_to_async(dashboard.post)(
+        "/mcp/oauth/approve/",
+        {"request_id": request_id, "approved": True, "selected_groups": ["context"]},
+        format="json",
+    )
+    assert sdk_approve.status_code == 403
+    assert "redirect_url" not in sdk_approve.json()
+
+    legacy_consent = await sync_to_async(dashboard.post)(
+        "/mcp/oauth/consent/",
+        {
+            "client_id": legacy_creds["client_id"],
+            "redirect_uri": REDIRECT_URI,
+            "approved": True,
+            "selected_groups": ["context"],
+        },
+        format="json",
+    )
+    assert legacy_consent.status_code == 403
+    assert not await sync_to_async(
+        MCPOAuthCode.objects.filter(client__client_id=legacy_creds["client_id"]).exists
+    )()
+
+
+async def test_legacy_refresh_succeeds_and_supersedes_previous_bearer_token(
+    monkeypatch, user, workspace
+):
+    """Legacy POST /mcp/oauth/token/ refresh succeeds while active, issues a
+    working bearer token for /mcp, and supersedes the previous legacy token."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    legacy_creds = await sync_to_async(_create_legacy_client)()
+    code = await sync_to_async(_approve_legacy_code)(dashboard, legacy_creds)
+    issued = await sync_to_async(_exchange_legacy_code)(
+        legacy_creds, code, remote_addr="198.51.100.80"
+    )
+    assert issued.status_code == 200, issued.data
+    original_access = issued.data["access_token"]
+    refresh_token = issued.data["refresh_token"]
+
+    async with _mcp_bearer_session(monkeypatch, original_access) as session:
+        names = {tool.name for tool in (await session.list_tools()).tools}
+    assert "whoami" in names
+
+    refreshed = await sync_to_async(_refresh_legacy_token)(
+        legacy_creds, refresh_token, remote_addr="198.51.100.81"
+    )
+    assert refreshed.status_code == 200, refreshed.data
+    new_access = refreshed.data["access_token"]
+    assert new_access != original_access
+    assert refreshed.data["token_type"] == "Bearer"
+    assert refreshed.data["scope"] == "context"
+
+    async with _mcp_bearer_session(monkeypatch, new_access) as session:
+        refreshed_names = {tool.name for tool in (await session.list_tools()).tools}
+    assert "whoami" in refreshed_names
+
+    superseded = await _post_mcp_list_tools(original_access)
+    assert superseded.status_code == 401
+    assert superseded.json()["error"] == "invalid_token"

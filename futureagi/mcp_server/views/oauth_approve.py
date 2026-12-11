@@ -24,7 +24,11 @@ from mcp_server.oauth_provider import (
     CODE_TTL,
     FutureAGIAuthorizationCode,
 )
-from mcp_server.oauth_revocation import resolve_accessible_workspace
+from mcp_server.oauth_revocation import (
+    connection_api_key_is_usable,
+    ensure_connection_generation,
+    resolve_accessible_workspace,
+)
 from mcp_server.oauth_utils import is_allowed_redirect_uri
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -216,11 +220,38 @@ class MCPOAuthApproveView(APIView):
             workspace=resolved_workspace,
             deleted=False,
         ).first()
+        if existing_connection is not None and (
+            existing_connection.organization_id != organization.id
+            or not existing_connection.is_active
+            or not connection_api_key_is_usable(existing_connection)
+        ):
+            return Response(
+                build_error_envelope(
+                    "MCP connection is disabled or unavailable",
+                    status_code=403,
+                ),
+                status=403,
+            )
 
         code_value = secrets.token_urlsafe(32)
         scopes = selected_groups if selected_groups else data.get("scopes", [])
 
         from pydantic import AnyUrl
+
+        connection_id = (
+            str(existing_connection.id) if existing_connection is not None else None
+        )
+        connection_generation = (
+            ensure_connection_generation(existing_connection.id)
+            if existing_connection is not None
+            else None
+        )
+        api_key_id = (
+            str(existing_connection.api_key_id)
+            if existing_connection is not None
+            and existing_connection.api_key_id is not None
+            else None
+        )
 
         auth_code = FutureAGIAuthorizationCode(
             code=code_value,
@@ -236,9 +267,9 @@ class MCPOAuthApproveView(APIView):
             user_id=str(user.id),
             organization_id=str(organization.id),
             workspace_id=str(resolved_workspace.id),
-            connection_id=(
-                str(existing_connection.id) if existing_connection is not None else None
-            ),
+            connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
             issued_at=time.time(),
         )
 
