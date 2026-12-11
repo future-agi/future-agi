@@ -2,11 +2,15 @@ import structlog
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
 
-logger = structlog.get_logger(__name__)
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.error_localizer_model import (
     ErrorLocalizerStatus,
 )
 from model_hub.models.evaluation import Evaluation, StatusChoices
+from tfc.constants.levels import Level
+from tfc.constants.roles import RolePermissions
+from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.temporal import temporal_activity
 from tracer.models.custom_eval_config import (
     CustomEvalConfig,
@@ -14,6 +18,8 @@ from tracer.models.custom_eval_config import (
     InLineEvalStatus,
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+
+logger = structlog.get_logger(__name__)
 
 
 def span_in_scope(span, organization_id, workspace=None) -> bool:
@@ -52,6 +58,66 @@ def span_in_scope(span, organization_id, workspace=None) -> bool:
         project_workspace.is_default
         and project_workspace.organization_id == organization_id
     )
+
+
+def _is_workspace_unpinned(evaluation: Evaluation | None) -> bool:
+    """Whether ``evaluation`` came from a workspace-less API key without an
+    explicit workspace selector, so its stored workspace reflects the user's
+    UI workspace rather than a fixed scope."""
+    if evaluation is None:
+        return False
+    trace_data = evaluation.trace_data
+    return isinstance(trace_data, dict) and bool(trace_data.get("workspace_unpinned"))
+
+
+def _user_can_write_span_workspace(user, span, organization_id) -> bool:
+    """Whether ``user`` currently holds live write permission on ``span``'s
+    workspace inside ``organization_id``."""
+    if not span_in_scope(span, organization_id):
+        return False
+    if user is None or not getattr(user, "is_active", False):
+        return False
+
+    project_workspace = span.project.workspace
+    if project_workspace is not None and (
+        project_workspace.deleted
+        or not project_workspace.is_active
+        or project_workspace.organization_id != organization_id
+    ):
+        return False
+
+    membership = (
+        OrganizationMembership.no_workspace_objects.using("default")
+        .filter(user=user, organization_id=organization_id, is_active=True)
+        .first()
+    )
+    if membership is None:
+        return False
+    if membership.level_or_legacy >= Level.ADMIN:
+        return True
+
+    membership_q = Q(organization_membership=membership)
+    membership_q |= Q(organization_membership__isnull=True)
+    grants = WorkspaceMembership.no_workspace_objects.using("default").filter(
+        membership_q,
+        user=user,
+        workspace__organization_id=organization_id,
+        workspace__is_active=True,
+        workspace__deleted=False,
+        is_active=True,
+    )
+    if project_workspace is not None:
+        grants = grants.filter(workspace=project_workspace)
+    else:
+        grants = grants.filter(workspace__is_default=True)
+
+    for grant in grants:
+        if grant.level is not None:
+            if grant.level >= Level.WORKSPACE_MEMBER:
+                return True
+        elif grant.role in RolePermissions.WRITE_ACCESS_ROLES:
+            return True
+    return False
 
 
 def _template_usable_in_project(eval_template, project) -> bool:
@@ -149,7 +215,10 @@ def process_in_line_evals():
         # Now lock and fetch the objects
         evals_to_process = list(
             InlineEval.objects.prefetch_related(
-                "evaluation", "evaluation__error_localizer", "workspace"
+                "evaluation",
+                "evaluation__error_localizer",
+                "evaluation__user",
+                "workspace",
             )
             .select_for_update(skip_locked=True)
             .filter(id__in=processible_eval_ids, status=InLineEvalStatus.PENDING)
@@ -205,10 +274,29 @@ def process_in_line_evals():
             inline_evals_to_update.append(inline_eval)
             continue
 
+        resolved_workspace = inline_eval.workspace
+        evaluation = inline_eval.evaluation
+        if inline_eval.workspace_id is None and _is_workspace_unpinned(evaluation):
+            eval_user = evaluation.user if evaluation is not None else None
+            if not _user_can_write_span_workspace(
+                eval_user, span, inline_eval.organization_id
+            ):
+                logger.warning(
+                    "inline_eval_span_workspace_write_denied",
+                    inline_eval_id=str(inline_eval.id),
+                    organization_id=str(inline_eval.organization_id),
+                )
+                inline_eval.status = InLineEvalStatus.FAILED
+                inline_evals_to_update.append(inline_eval)
+                continue
+            resolved_workspace = span.project.workspace
+
         try:
             logger_kwargs = _get_logger_kwargs(inline_eval, span)
             eval_loggers_to_create.append(EvalLogger(**logger_kwargs))
 
+            if inline_eval.workspace_id is None and resolved_workspace is not None:
+                inline_eval.workspace = resolved_workspace
             inline_eval.status = InLineEvalStatus.COMPLETED
             inline_evals_to_update.append(inline_eval)
 
@@ -221,7 +309,7 @@ def process_in_line_evals():
         EvalLogger.objects.bulk_create(eval_loggers_to_create)
 
     if inline_evals_to_update:
-        InlineEval.objects.bulk_update(inline_evals_to_update, ["status"])
+        InlineEval.objects.bulk_update(inline_evals_to_update, ["status", "workspace"])
 
     logger.info(f"Processed {len(evals_to_process)} inline evaluations")
 
@@ -294,17 +382,37 @@ def trigger_inline_eval(evaluation: Evaluation):
         )
         return
 
+    workspace_unpinned = _is_workspace_unpinned(evaluation)
+
     # A span ingested after the eval is not here yet: the inline eval waits
     # for it, and processing checks its organization then. A span already
     # here must be in the evaluation's organization and workspace, with its
-    # trace in the same organization.
+    # trace in the same organization. For a workspace-less API key without an
+    # explicit workspace selector, a span in another workspace of the same
+    # organization is allowed when the caller can write there, and the inline
+    # eval records the span's workspace instead of the UI's current workspace.
     span = (
         ObservationSpan.no_workspace_objects.using("default")
         .filter(id=span_id)
         .select_related("project", "project__workspace", "trace", "trace__project")
         .first()
     )
-    if span is not None and not span_in_scope(
+    inline_workspace = evaluation.workspace
+    if workspace_unpinned:
+        if span is None:
+            inline_workspace = None
+        elif _user_can_write_span_workspace(
+            evaluation.user, span, evaluation.organization_id
+        ):
+            inline_workspace = span.project.workspace
+        else:
+            logger.warning(
+                "inline_eval_span_out_of_scope",
+                evaluation_id=str(evaluation.id),
+                organization_id=str(evaluation.organization_id),
+            )
+            return
+    elif span is not None and not span_in_scope(
         span, evaluation.organization_id, evaluation.workspace
     ):
         logger.warning(
@@ -314,13 +422,14 @@ def trigger_inline_eval(evaluation: Evaluation):
         )
         return
 
-    inline_eval = InlineEval.objects.create(
-        organization=evaluation.organization,
-        workspace=evaluation.workspace,
-        span_id=span_id,
-        custom_eval_name=custom_eval_name,
-        evaluation=evaluation,
-    )
+    with restored_workspace_context(workspace=inline_workspace):
+        inline_eval = InlineEval.objects.create(
+            organization=evaluation.organization,
+            workspace=inline_workspace,
+            span_id=span_id,
+            custom_eval_name=custom_eval_name,
+            evaluation=evaluation,
+        )
 
     logger.info(
         f"Created inline eval {inline_eval.id} for span {span_id} with custom eval {custom_eval_name}"
