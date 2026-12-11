@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 import structlog
 
 from ee.agent_opt.types import EvaluationResult, IterationHistory
+from tfc.utils.named_field_template import render_named_fields
 
 logger = structlog.get_logger(__name__)
 
@@ -304,11 +305,15 @@ class MetaPromptStepper(OptimizerStepper):
         annotated_results = self._format_results(iteration_history, dataset_subset)
         other_attempts = "\n---\n".join(self.previous_attempts[:-1]) or "N/A"
 
-        meta_prompt = self.meta_prompt_template.format(
-            current_prompt=prompt,
-            other_attempts=other_attempts,
-            annotated_results=annotated_results,
-            task_description=metadata.get("task_description", "Improve the prompt."),
+        task_description = metadata.get("task_description", "Improve the prompt.")
+        meta_prompt = render_named_fields(
+            self.meta_prompt_template,
+            {
+                "current_prompt": prompt,
+                "other_attempts": other_attempts,
+                "annotated_results": annotated_results,
+                "task_description": task_description,
+            },
         )
 
         generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
