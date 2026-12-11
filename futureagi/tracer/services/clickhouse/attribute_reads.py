@@ -1291,6 +1291,12 @@ class AttributeReadSelector:
     after the value read), and the operation's wall is moved forward by the
     time the check took, so the statements after it are not charged for it.
     The attribute statements keep the operation's wall.
+
+    The lookups and evidence of that check are kept in a memo of the selector,
+    or in the one the caller passes as ``recording_memo`` to share them with
+    the selectors of the same request (one organization): an entry is a fact
+    that was read, or a trace served in strict mode (withheld); a read that
+    fails stores nothing, so it is asked again.
     """
 
     def __init__(
@@ -1307,6 +1313,7 @@ class AttributeReadSelector:
         retained_lookup_deadline: ReadDeadline | None = None,
         recording_check_deadline: ReadDeadline | None = None,
         recording_check_reserve_ms: int = 0,
+        recording_memo: dict[Any, Any] | None = None,
     ):
         if not isinstance(application_read, bool):
             raise TypeError("Application read mode must be bool")
@@ -1329,9 +1336,15 @@ class AttributeReadSelector:
         self._last_query_read_bytes: int | None = None
         # The request's organization, for the recording verdict of a trace
         # whose values hold a URL, and the lookups and evidence asked for it,
-        # kept for every operation of this selector.
+        # kept for every operation of this selector. A caller that reads for
+        # several selectors in one request, all in the one organization, passes
+        # one memo for them (``recording_memo``), so a trace one of them read is
+        # not read again by the next. Every lookup of an organization carries
+        # its id in its key. Not given, the selector's own.
         self._organization = organization
-        self._recording_memo: dict[Any, Any] = {}
+        self._recording_memo: dict[Any, Any] = (
+            {} if recording_memo is None else recording_memo
+        )
         # Set by a value read for its own operation: whether replayed values
         # pass the recording gate, and whether a verdict was not reached.
         self._gates_values = False

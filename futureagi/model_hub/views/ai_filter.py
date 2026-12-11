@@ -342,6 +342,7 @@ def _fetch_trace_field_values(
     search_query,
     deadline=None,
     organization=None,
+    recording_memo=None,
 ):
     """Return an exact query-scoped value vocabulary from direct-write CH25.
 
@@ -352,6 +353,11 @@ def _fetch_trace_field_values(
     the request's, so a value holding a URL is served only where the
     recording verdict of its trace keeps it; a read whose verdict was not
     reached is refused as incomplete.
+
+    ``recording_memo``, the request's, is shared by every field the request
+    grounds, so the evidence of a trace is read once for all of them. It is
+    passed on only with the caller's ``deadline``, as the recording check's
+    wall is.
     """
     from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
     from tracer.services.clickhouse.filter_value_reads import (
@@ -374,6 +380,8 @@ def _fetch_trace_field_values(
         if deadline is not None
         else {}
     )
+    if deadline is not None and recording_memo is not None:
+        recording_check["recording_memo"] = recording_memo
     deadline = deadline or ReadDeadline.start(SMART_FILTER_VALUE_READ_WALL_MS)
 
     try:
@@ -1794,6 +1802,14 @@ class AIFilterView(APIView):
                         values_organization = getattr(
                             request.workspace, "organization", None
                         )
+                    from tracer.services.simulation_recordings import (
+                        request_recording_memo,
+                    )
+
+                    # One memo of the recording lookups and evidence for every
+                    # field this request grounds (one organization), so two
+                    # fields over the same traces read their evidence once.
+                    values_recording_memo = request_recording_memo(request)
                     schema_by_identity = {_ai_schema_identity(s): s for s in schema}
                     metric_type_by_id = {
                         identity: {
@@ -1816,6 +1832,7 @@ class AIFilterView(APIView):
                             search_query=search_query,
                             deadline=grounding_deadline,
                             organization=values_organization,
+                            recording_memo=values_recording_memo,
                         )
 
                 elif source == "simulation":

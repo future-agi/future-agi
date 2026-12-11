@@ -198,3 +198,56 @@ def test_recording_check_without_the_callers_wall_runs_in_the_selector_wall(
     # What the selector's own wall had left, and the wall does not move.
     assert handed == [3000]
     assert selector._deadline == pytest.approx(104.0)
+
+
+def test_selector_keeps_the_recording_memo_it_is_given_and_its_own_otherwise():
+    # An empty memo is given: the selector must use that object, not a new one
+    # because it is falsy. Fails where the selector builds its own memo always.
+    memo: dict = {}
+    shared = AttributeReadSelector(executor=SimpleNamespace(), recording_memo=memo)
+    sharing = AttributeReadSelector(executor=SimpleNamespace(), recording_memo=memo)
+    own = AttributeReadSelector(executor=SimpleNamespace())
+    other = AttributeReadSelector(executor=SimpleNamespace())
+
+    assert shared._recording_memo is memo
+    assert sharing._recording_memo is memo
+    # Default unchanged: each selector keeps a fresh memo of its own.
+    assert own._recording_memo == {}
+    assert own._recording_memo is not memo
+    assert own._recording_memo is not other._recording_memo
+
+
+def test_recording_check_asks_and_reads_with_the_given_memo(monkeypatch):
+    # The memo the selector was given reaches the organization lookup and the
+    # evidence read, not a memo of the selector's own.
+    clock = frozen_clock()
+    use_clock(monkeypatch, clock)
+    memo: dict = {}
+    selector = AttributeReadSelector(
+        executor=SimpleNamespace(), wall_timeout_ms=4000, recording_memo=memo
+    )
+    seen: list[Any] = []
+
+    def spans_may_link_a_call(
+        organization: Any, spans: Any, call_memo: Any, links_of: Any = None
+    ) -> bool:
+        seen.append(call_memo)
+        return True
+
+    def read_trace_evidence(keys: Any, *, execute: Any, deadline: Any, memo: Any):
+        seen.append(memo)
+        raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")
+
+    monkeypatch.setattr(
+        simulation_recordings, "spans_may_link_a_call", spans_may_link_a_call
+    )
+    monkeypatch.setattr(
+        simulation_recordings, "read_trace_evidence", read_trace_evidence
+    )
+    selector._begin_operation()
+
+    withheld = selector._withheld_trace_keys([{"key": "value"}], [("project", "trace")])
+
+    assert withheld is None
+    assert len(seen) == 2
+    assert all(item is memo for item in seen)

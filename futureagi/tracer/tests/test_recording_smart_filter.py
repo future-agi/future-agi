@@ -28,6 +28,9 @@ spans:
   workspace, so the unknown case calls the real value fetch with none;
 - where the evidence read fails, no verdict is reached: the grounding is
   unavailable (503) and nothing is handed to the model;
+- the fields of one request share one memo of the recording check, so two
+  fields over the same traces send one evidence statement, and a failed read is
+  not kept as a verdict for the next field;
 - the evidence read of a value runs in the request wall, less a reserve, not
   in the value read wall: one that outlasts the value read wall but fits what
   the request wall leaves still reaches its verdict, and one that does not fit
@@ -349,6 +352,111 @@ def test_grounding_is_unavailable_where_the_evidence_read_fails(
     assert "://" not in body
     assert withheld not in body
     assert faults.fired
+
+
+# --- Two fields over the same traces ------------------------------------------------
+
+
+def seed_two_key_traces(
+    seeded: _Seeded, organization: Any, workspace: Any
+) -> tuple[list[str], list[str]]:
+    """Two traces, each holding a URL under ``RECORDINGS_KEY`` and one under
+    ``LINKS_KEY``: one linked to a call whose run keeps no recordings, one
+    linked to a call whose run keeps them. Returns the URLs of the kept trace
+    and those of the withheld trace, each as ``[recording, link]``."""
+    withheld_call = linked_call(organization, workspace, "traces")
+    kept_call = linked_call(organization, workspace, "full")
+    kept = [recording_url("kept"), link_url("kept")]
+    withheld = [recording_url("withheld"), link_url("withheld")]
+    seed_trace(
+        seeded,
+        "withheld",
+        {RECORDINGS_KEY: [withheld[0]], LINKS_KEY: [withheld[1]]},
+        call_id=withheld_call.id,
+    )
+    seed_trace(
+        seeded,
+        "kept",
+        {RECORDINGS_KEY: [kept[0]], LINKS_KEY: [kept[1]]},
+        call_id=kept_call.id,
+    )
+    return kept, withheld
+
+
+def test_two_fields_over_the_same_traces_read_their_evidence_once(
+    auth_client, seeded, organization, workspace, grounding, monkeypatch
+):
+    # Fails where each field keeps a memo of its own: the evidence statement
+    # (the one with ``groupUniqArrayIf``) is then sent once per field, twice.
+    kept, withheld = seed_two_key_traces(seeded, organization, workspace)
+    faults = install_faults(monkeypatch)
+
+    response = grounding.ask(auth_client, seeded, RECORDINGS_KEY, LINKS_KEY)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert_complete(grounding)
+    assert len(grounding.reads) == 2
+    # The same values as with a memo per field: the URLs of the trace whose run
+    # keeps its recordings, none of the other trace's.
+    assert grounding.values == {RECORDINGS_KEY: [kept[0]], LINKS_KEY: [kept[1]]}
+    assert not any(url in json.dumps(grounding.values) for url in withheld)
+    assert grounding.refusals == []
+    # One evidence statement (and one size probe) for both fields, over both
+    # traces: the second field is answered from the first field's read.
+    evidence = [traces for kind, traces in faults.sent if kind == "evidence"]
+    probes = [traces for kind, traces in faults.sent if kind == "probe"]
+    both = {seeded.trace_ids["withheld"], seeded.trace_ids["kept"]}
+    assert [set(traces) for traces in evidence] == [both]
+    assert [set(traces) for traces in probes] == [both]
+
+
+def test_a_failed_evidence_read_is_not_kept_for_the_next_field(
+    auth_client, seeded, organization, workspace, grounding, monkeypatch
+):
+    # A guard of the shared memo, not a pin of the sharing: it passes with the
+    # memo per field too, and fails where a failure is kept as a verdict.
+    # The first field's evidence read fails, so its grounding is unavailable.
+    # The second field is then asked with the same request memo, after the
+    # store has recovered: it reads the evidence itself (were the failure kept
+    # as no evidence, it would be handed the withheld trace's URL) and is
+    # handed the kept URL only. The request still answers 503.
+    kept, withheld = seed_two_key_traces(seeded, organization, workspace)
+    faults = install_faults(monkeypatch)
+    faults.error = evidence_unavailable()
+
+    def run(
+        query: str,
+        schema: list[dict[str, Any]],
+        fetch_values: Callable[..., list[str]],
+        *,
+        deadline: Any = None,
+    ) -> list[dict[str, Any]]:
+        first, second = schema
+        try:
+            fetch_values(first["property_id"], search_query=SEARCH)
+        except ai_filter.SmartFilterGroundingError as error:
+            grounding.refusals.append((error.status_code, error.code))
+            faults.error = None
+            values = fetch_values(second["property_id"], search_query=SEARCH)
+            grounding.values[second["field"]] = sorted(values)
+            raise
+        return []
+
+    monkeypatch.setattr(ai_filter, "_run_smart_agent", run)
+
+    response = grounding.ask(auth_client, seeded, RECORDINGS_KEY, LINKS_KEY)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["code"] == "ai_filter_grounding_unavailable"
+    assert grounding.refusals == [(503, "ai_filter_grounding_unavailable")]
+    # Nothing was handed for the first field; the second got its verdict from
+    # a read of its own, and the withheld trace's URL is not in it.
+    assert grounding.values == {LINKS_KEY: [kept[1]]}
+    assert not any(url in json.dumps(grounding.values) for url in withheld)
+    # The failed statement and the second field's read of its own.
+    assert len(faults.fired) == 1
+    assert len([kind for kind, _ in faults.sent if kind == "evidence"]) == 2
+    assert "://" not in response.content.decode()
 
 
 # --- A sampled value read -----------------------------------------------------------

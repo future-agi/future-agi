@@ -134,6 +134,73 @@ def test_callers_deadline_is_lent_to_the_recording_check_with_the_reserve(
     assert 0 < wall_ms <= ai_filter.SMART_FILTER_VALUE_READ_WALL_MS
 
 
+def test_one_recording_memo_is_passed_to_every_fields_selector(monkeypatch):
+    # Fails where a field's selector is built without the request's memo (each
+    # then keeps its own and the evidence of a shared trace is read twice).
+    selectors = []
+
+    class _Selector:
+        def __init__(self, **kwargs):
+            selectors.append(kwargs)
+
+        def read_values(self, *args, **kwargs):
+            return AttributeValueRead(
+                rows=(AttributeValueRow("Aprobado", "string", 7),),
+                metadata=_attribute_metadata(complete=True),
+            )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.attribute_reads.AttributeReadSelector",
+        _Selector,
+    )
+    memo: dict = {}
+    request_deadline = ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS)
+
+    for field in ("final_status", "review_status"):
+        assert _fetch_trace_field_values(
+            [PROJECT_ID],
+            field,
+            "custom_attribute",
+            search_query="apro",
+            deadline=request_deadline,
+            recording_memo=memo,
+        ) == ["Aprobado"]
+
+    first, second = selectors
+    # The same (empty) object, not equal ones.
+    assert first["recording_memo"] is memo
+    assert second["recording_memo"] is memo
+
+
+def test_recording_memo_is_passed_only_with_the_callers_deadline(monkeypatch):
+    # The path with no caller wall is unchanged: no memo reaches the selector.
+    capture = {}
+
+    class _Selector:
+        def __init__(self, **kwargs):
+            capture["selector_kwargs"] = kwargs
+
+        def read_values(self, *args, **kwargs):
+            return AttributeValueRead(
+                rows=(AttributeValueRow("Aprobado", "string", 7),),
+                metadata=_attribute_metadata(complete=True),
+            )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.attribute_reads.AttributeReadSelector",
+        _Selector,
+    )
+
+    assert _fetch_trace_field_values(
+        [PROJECT_ID],
+        "final_status",
+        "custom_attribute",
+        search_query="apro",
+        recording_memo={},
+    ) == ["Aprobado"]
+    assert "recording_memo" not in capture["selector_kwargs"]
+
+
 @pytest.mark.parametrize(
     ("request_wall_ms", "value_wall_ms", "reserve_ms"),
     [(9_000, 4_000, 1_500), (5_000, 4_000, 1_000), (4_000, 4_000, 0)],
