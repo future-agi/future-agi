@@ -40,6 +40,7 @@ import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
+import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
 import {
   FormFooter,
   PreflightRow,
@@ -493,6 +494,7 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
       >
         <Box sx={{ flex: 1, minWidth: 0, width: "100%" }}>
           <Field
+            id={PREFLIGHT_FIELD.repo}
             label="Repository link"
             required
             mono
