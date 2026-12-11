@@ -1763,21 +1763,32 @@ class VapiService(VoiceServiceBlueprint):
         # Check URL hostname to determine if conversion is needed
         from urllib.parse import urlparse
 
-        parsed = urlparse(str(audio_url))
-        hostname = parsed.hostname or ""
+        from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+
+        redacted_source = redact_media_url(audio_url)
+        try:
+            parsed = urlparse(str(audio_url))
+            hostname = parsed.hostname or ""
+        except ValueError:
+            logger.warning(
+                f"{input.url_type} URL could not be parsed: {redacted_source}"
+            )
+            return audio_url
 
         # Already on S3
         if hostname.endswith(".amazonaws.com"):
-            logger.info(f"{input.url_type} URL is already S3: {audio_url}")
+            logger.info(f"{input.url_type} URL is already S3: {redacted_source}")
             return audio_url
 
         # Not a VAPI URL
         if not hostname.endswith("vapi.ai"):
-            logger.info(f"{input.url_type} URL is not a Vapi URL: {audio_url}")
+            logger.info(f"{input.url_type} URL is not a Vapi URL: {redacted_source}")
             return audio_url
 
         try:
-            logger.info(f"Converting {input.url_type} URL from Vapi to S3: {audio_url}")
+            logger.info(
+                f"Converting {input.url_type} URL from Vapi to S3: {redacted_source}"
+            )
 
             audio_bytes = None
             try:
@@ -1805,12 +1816,17 @@ class VapiService(VoiceServiceBlueprint):
             audio_data = {"bytes": audio_bytes}
             s3_url = upload_audio_to_s3(audio_data, object_key=object_key)
 
-            logger.info(f"Successfully converted {input.url_type} URL to S3: {s3_url}")
+            logger.info(
+                f"Successfully converted {input.url_type} URL to S3: "
+                f"{redact_media_url(s3_url)}"
+            )
             return s3_url
 
         except Exception as e:
-            logger.error(f"Error converting {input.url_type} URL to S3: {str(e)}")
-            traceback.print_exc()
+            logger.error(
+                f"Error converting {input.url_type} URL to S3: "
+                f"{redact_media_error(e, raw_url=audio_url)}"
+            )
             return audio_url
 
     # -- Client call matching -------------------------------------------------

@@ -20,6 +20,7 @@ from agentic_eval.core.embeddings.serving_client import (
     require_serving,
     serving_base_url,
 )
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -55,7 +56,7 @@ def _fetch_url_bytes(url):
             logger.warning(
                 "image_preprocess_bad_status",
                 status=response.status_code,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
         ct = (
@@ -68,13 +69,15 @@ def _fetch_url_bytes(url):
             logger.warning(
                 "image_preprocess_rejected_content_type",
                 content_type=ct,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
         return response.content, ct or "application/octet-stream"
     except Exception as e:
         logger.warning(
-            "image_preprocess_fetch_failed", url=stripped[:120], error=str(e)
+            "image_preprocess_fetch_failed",
+            url=redact_media_url(stripped),
+            error=redact_media_error(e, raw_url=stripped),
         )
         return None
 
@@ -188,7 +191,7 @@ def preprocess_inputs(eval_name, inputs):
         # Fail the eval with the reason, not a score computed without data.
         raise
     except Exception as e:
-        logger.warning(f"Preprocessing failed for {eval_name}: {e}")
+        logger.warning(f"Preprocessing failed for {eval_name}: {redact_media_error(e)}")
         return inputs
 
 
@@ -279,7 +282,8 @@ def _preprocess_clip(inputs):
         # the eval body will see no embeddings and return its standard
         # "preprocessing required" error, which is the right UX.
         logger.warning(
-            f"CLIP preprocessing failed (eval will return preprocessing-required error): {e}"
+            "CLIP preprocessing failed (eval will return preprocessing-required "
+            f"error): {redact_media_error(e)}"
         )
 
     return inputs
@@ -359,7 +363,7 @@ def _preprocess_fid(inputs):
     except ImportError as e:
         logger.warning(f"FID preprocessing requires torch/torchmetrics: {e}")
     except Exception as e:
-        logger.warning(f"FID preprocessing failed: {e}")
+        logger.warning(f"FID preprocessing failed: {redact_media_error(e)}")
 
     return inputs
 
@@ -419,7 +423,10 @@ def _preprocess_dead_air_detection(inputs):
             pad_silence=False,
         )
     except Exception as e:
-        logger.warning("dead_air_preprocess_load_failed", error=str(e))
+        logger.warning(
+            "dead_air_preprocess_load_failed",
+            error=redact_media_error(e, raw_url=audio_value),
+        )
         inputs["_dead_air_error"] = f"Could not load audio: {e}"
         return inputs
 
@@ -522,7 +529,8 @@ def _preprocess_audio_signal_metrics(inputs):
         )
     except Exception as exc:
         logger.warning(
-            "audio_metrics_preprocess_load_failed", error=str(exc), exc_info=True
+            "audio_metrics_preprocess_load_failed",
+            error=redact_media_error(exc, raw_url=audio_value),
         )
         inputs["_audio_metrics_error"] = f"Could not load audio: {exc}"
         return inputs

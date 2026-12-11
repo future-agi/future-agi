@@ -22,6 +22,7 @@ import structlog
 from agentic_eval.core.utils.functions import (
     download_audio_to_base64 as _download_audio_to_base64,
 )
+from tfc.utils.media_url_redaction import redact_media_error
 
 logger = structlog.get_logger(__name__)
 
@@ -244,8 +245,9 @@ def preprocess_messages_for_provider(messages: Messages, provider: str) -> Messa
                                     }
                                 )
                             except Exception as e:
+                                safe_err = redact_media_error(e, raw_url=url)
                                 logger.warning(
-                                    f"Failed to download audio URL for OpenAI/Azure, skipping: {e}"
+                                    f"Failed to download audio URL for OpenAI/Azure, skipping: {safe_err}"
                                 )
                                 # Skip this audio block since we can't process it
                                 pass
