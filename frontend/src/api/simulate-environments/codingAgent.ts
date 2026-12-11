@@ -224,6 +224,7 @@ export function attemptNextStep({
 }: EndedAttempt): string | null {
   const sendAgain =
     state === "out_of_budget" ||
+    state === "out_of_time" ||
     (state === "failed" && (code === "fix_deadline" || failedOnOurSide(code)));
   if (!sendAgain) return null;
   if (usedTheRunsLastAttempt(number, counted)) return RUN_AGAIN;

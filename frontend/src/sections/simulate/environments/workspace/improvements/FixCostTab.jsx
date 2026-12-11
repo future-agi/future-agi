@@ -31,6 +31,10 @@ export default function FixCostTab({ fix }) {
     fix.lineage_budget_credits ?? fix.request?.lineage_budget_credits;
   const lineageSpent = fix.lineage_spent_credits;
   const isContinued = continuedFrom != null && lineageBudget != null;
+  const showSplitLineage =
+    isContinued &&
+    (Boolean(fix.retried_from_id) ||
+      (lineageSpent != null && Number(lineageSpent) !== Number(spent)));
   const cells = verify
     ? [
         { label: "Spent", display: formatCredits(spent) },
@@ -38,17 +42,17 @@ export default function FixCostTab({ fix }) {
       ]
     : [
         {
-          label: isContinued ? "This run" : "Spent",
+          label: showSplitLineage ? "This run" : "Spent",
           display: formatCredits(spent),
         },
         { label: "Committed", display: formatCredits(committed) },
         {
-          label: isContinued ? "Total budget" : "Budget",
+          label: showSplitLineage ? "Total budget" : "Budget",
           display: formatCredits(
             isContinued ? lineageBudget : fix.request?.budget_credits,
           ),
         },
-        ...(isContinued && lineageSpent != null
+        ...(showSplitLineage && lineageSpent != null
           ? [{ label: "Total spent", display: formatCredits(lineageSpent) }]
           : []),
       ];

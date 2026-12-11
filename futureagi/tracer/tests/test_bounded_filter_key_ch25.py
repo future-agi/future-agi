@@ -113,7 +113,8 @@ def bounded_span_table(ch_client):
             attrs_string Map(String, String),
             attrs_number Map(String, Float64),
             attrs_bool Map(String, UInt8),
-            attributes_extra String
+            attributes_extra String,
+            resource_attrs JSON(max_dynamic_paths=512)
         )
         ENGINE = ReplacingMergeTree(_version, is_deleted)
         ORDER BY (

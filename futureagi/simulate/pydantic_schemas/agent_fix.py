@@ -2,7 +2,7 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -134,6 +134,7 @@ class Ending(StrEnum):
     NO_IMPROVEMENT = "no_improvement"
     NOT_REPRODUCED = "not_reproduced"
     OUT_OF_BUDGET = "out_of_budget"
+    OUT_OF_TIME = "out_of_time"
     FAILED = "failed"
 
 
@@ -244,7 +245,8 @@ class FixRequest(BaseModel):
     surfaces: list[Surface] = Field(min_length=1)
     locked_paths: list[str] = Field(default_factory=list)
     budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX / 100)
-    max_minutes: int = Field(gt=0, le=MAX_MINUTES_MAX)
+    # Cumulative time limit across in-place extensions; each segment caps at MAX_MINUTES_MAX.
+    max_minutes: int = Field(gt=0)
     # Set at launch on a run with too few failing cases: the fix's first step writes
     # variations of them, and clears it once the variations that failed are targets.
     variations_pending: bool = False
@@ -328,6 +330,8 @@ class EngineBrief(BaseModel):
     # The source run's trials that failed a sub-goal on the targets the engine searches:
     # Diagnose reads them while Reproduce runs. Never a held-back target.
     source_failures: list["CheckRecord"] = Field(default_factory=list)
+    checkpoint: dict[str, Any] | None = None
+    launch: int | None = None
 
 
 class CandidateCreated(BaseModel):
@@ -540,8 +544,9 @@ class EngineReport(BaseModel):
     # The user reads last_error in the failure message: the engine sends one of its
     # fixed sentences (lastErrorOf, workers/agent-fix/util.mjs), never its own text.
     last_error: str | None = None
-    # Set when the engine stopped at its budget cap, naming how many candidates ran.
+    # Set when the engine stopped at its budget or time cap, naming how many candidates ran.
     stopped_at_budget: StoppedAtBudget | None = None
+    checkpoint: dict[str, Any] | None = None
 
 
 class EngineModels(BaseModel):
@@ -666,6 +671,20 @@ class ShipReadiness(BaseModel):
     blocked: LaunchBlocked | None = None
 
 
+class LaunchOrgQuotas(BaseModel):
+    """Organization-wide Epoch concurrency, monthly quota, and spend cap usage."""
+
+    running: int
+    max_running: int
+    queued: int
+    max_queued: int
+    monthly_runs_used: int
+    monthly_runs_limit: int
+    monthly_spend_credits: float
+    monthly_spend_limit_credits: int
+    remaining_spend_credits: float | None = None
+
+
 class LaunchOptions(BaseModel):
     """Everything the launch form shows and prefills for one finished run."""
 
@@ -699,6 +718,8 @@ class LaunchOptions(BaseModel):
     # Scenarios in the source run that failed without any failing sub-goal and so cannot
     # be targeted by an Epoch.
     excluded_without_sub_goal_count: int = 0
+    # Organization-wide Epoch concurrency, monthly quota, and spend cap snapshot.
+    quotas: "LaunchOrgQuotas | None" = None
 
 
 class CodingAgentTarget(BaseModel):

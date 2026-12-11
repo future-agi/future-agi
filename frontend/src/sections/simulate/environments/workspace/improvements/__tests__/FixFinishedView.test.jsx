@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
+  act,
   render as rtlRender,
   screen,
   waitFor,
@@ -171,6 +172,13 @@ describe("FixVerdict", () => {
     expect(
       screen.getByText("Held-back pass rate 17% → 83%. Said by the server."),
     ).toBeInTheDocument();
+    // Caveats show as a count on the checks line; their text under Show all.
+    expect(screen.getByTestId("verdict-caveat-count")).toHaveTextContent(
+      "2 notes",
+    );
+    act(() => {
+      screen.getByRole("button", { name: "Show all" }).click();
+    });
     const caveats = within(screen.getByTestId("verdict-caveats"));
     winner.wording.caveats.forEach((caveat) =>
       expect(caveats.getByText(caveat)).toBeInTheDocument(),
@@ -1280,6 +1288,12 @@ describe("Ship, while the evals grade the winner", () => {
     expect(await shipButton()).toBeEnabled();
     // Said once, in the words the pull request uses.
     expect(screen.queryByTestId("ship-grading-note")).toBeNull();
+    expect(screen.getByTestId("verdict-caveat-count")).toHaveTextContent(
+      "1 note",
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show all" }));
     expect(
       within(screen.getByTestId("verdict-caveats")).getByText(said),
     ).toBeInTheDocument();

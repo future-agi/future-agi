@@ -48,6 +48,7 @@ const epochOfJob = (epoch) =>
         step: epoch.step,
         failure: epoch.failure_code ? { code: epoch.failure_code } : null,
         retryable: epoch.retryable,
+        continuable: epoch.continuable,
         limited_validation: epoch.limited_validation,
         summary: true,
       }

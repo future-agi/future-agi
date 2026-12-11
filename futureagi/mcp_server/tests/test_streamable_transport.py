@@ -34,7 +34,9 @@ pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 @pytest.fixture
 def protocol_client(user, workspace, monkeypatch):
     @asynccontextmanager
-    async def connect(key_workspace=None, expires_at=None, key_user=None):
+    async def connect(
+        key_workspace=None, expires_at=None, key_user=None, *, with_http=False
+    ):
         bound = key_workspace or workspace
         credentials = await sync_to_async(OrgApiKey.objects.create)(
             name="MCP transport test",
@@ -65,7 +67,7 @@ def protocol_client(user, workspace, monkeypatch):
         ):
             async with ClientSession(streams[0], streams[1]) as session:
                 await session.initialize()
-                yield session
+                yield (session, http_client) if with_http else session
 
     return connect
 
@@ -672,7 +674,7 @@ async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivate
         is_active=True,
         created_by=user,
     )
-    async with protocol_client(key_workspace=other) as client:
+    async with protocol_client(key_workspace=other, with_http=True) as (client, http):
         before = await client.call_tool(
             "create_dataset", {"new_dataset_name": "keyed before deactivation"}
         )
@@ -685,15 +687,19 @@ async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivate
         other.is_active = False
         await sync_to_async(other.save)(update_fields=["is_active"])
 
-        after = await client.call_tool(
-            "create_dataset", {"new_dataset_name": "keyed after deactivation"}
-        )
-        listed = await client.call_tool("list_datasets", {})
+        create = {
+            "name": "create_dataset",
+            "arguments": {"new_dataset_name": "keyed after deactivation"},
+        }
+        for method, params in (("tools/list", {}), ("tools/call", create)):
+            response = await http.post(
+                "/mcp",
+                headers={"Accept": "application/json, text/event-stream"},
+                json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+            )
+            assert response.status_code == 403
+            assert response.json()["error"] == "access_denied"
 
-    assert after.isError is True
-    assert after.structuredContent["error"]["code"] == "HTTP_403"
-    assert listed.isError is True
-    assert listed.structuredContent["error"]["code"] == "HTTP_403"
     assert not await sync_to_async(
         Dataset.no_workspace_objects.filter(name="keyed after deactivation").exists
     )()
