@@ -131177,6 +131177,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "unmeasured",
         "not_applicable",
         "by_kind",
+        "fingerprint",
       ],
       type: "object",
       properties: {
@@ -131210,6 +131211,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/AskKindCounts",
           },
+        },
+        fingerprint: {
+          title: "Fingerprint",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -131401,6 +131407,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Answers",
           type: "integer",
           minimum: 0,
+        },
+        fingerprints: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 5,
         },
       },
     },
@@ -177347,13 +177361,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskConfiguredEvalSummary: {
-      required: ["name", "mapping"],
+      required: ["name", "eval_config_id", "mapping", "applied_settings"],
       type: "object",
       properties: {
         name: {
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         mapping: {
           title: "Mapping",
@@ -177362,6 +177382,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        applied_settings: {
+          title: "Applied settings",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },

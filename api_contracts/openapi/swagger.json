@@ -245058,7 +245058,9 @@
         "AskConfiguredEvalSummary": {
             "required": [
                 "name",
-                "mapping"
+                "eval_config_id",
+                "mapping",
+                "applied_settings"
             ],
             "type": "object",
             "properties": {
@@ -245067,6 +245069,12 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "mapping": {
                     "title": "Mapping",
                     "type": "object",
@@ -245074,6 +245082,11 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "applied_settings": {
+                    "title": "Applied settings",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -245460,6 +245473,14 @@
                     "title": "Answers",
                     "type": "integer",
                     "minimum": 0
+                },
+                "fingerprints": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "maxItems": 5
                 }
             }
         },
@@ -245564,7 +245585,8 @@
                 "ready",
                 "unmeasured",
                 "not_applicable",
-                "by_kind"
+                "by_kind",
+                "fingerprint"
             ],
             "type": "object",
             "properties": {
@@ -245598,6 +245620,11 @@
                     "additionalProperties": {
                         "$ref": "#/definitions/AskKindCounts"
                     }
+                },
+                "fingerprint": {
+                    "title": "Fingerprint",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
