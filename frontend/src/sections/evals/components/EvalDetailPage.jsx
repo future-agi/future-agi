@@ -424,9 +424,7 @@ const EvalDetailPage = () => {
     setIsDirty(false);
     setTestPassed(false);
     setTestError(null);
-    setTestRanWorkingCopy(false);
     setIsTesting(false);
-    setCustomTagInput("");
     setNavResetTick((n) => n + 1);
   }, [evalId]);
 
