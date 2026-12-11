@@ -289,6 +289,13 @@ _RCA_TRACE_SCOPE = trajectory_sql.scope_fragment(
 _RCA_ROW_SCOPE = trajectory_sql.scope_fragment(
     f"project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
 )
+# The dev predicates, registered for the inline-scope guard.
+_RCA_DEV_INPUT_PRED = trajectory_sql.predicate_fragment(
+    "positionCaseInsensitive(input, %(q)s) > 0"
+)
+_RCA_DEV_OUTPUT_PRED = trajectory_sql.predicate_fragment(
+    "positionCaseInsensitive(output, %(q)s) > 0"
+)
 
 
 def _rca_logical_text_preds(project_id: str) -> list[str] | None:
@@ -360,10 +367,7 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
     not see fails the statement rather than match its preview (not yet
     visible, which is retryable, when it can be replica lag; unavailable
     otherwise). NOT_READY keeps the dev SQL byte for byte."""
-    preds = (
-        "positionCaseInsensitive(input, %(q)s) > 0",
-        "positionCaseInsensitive(output, %(q)s) > 0",
-    )
+    preds = (_RCA_DEV_INPUT_PRED, _RCA_DEV_OUTPUT_PRED)
     if not include_traj:
         return preds
     return (

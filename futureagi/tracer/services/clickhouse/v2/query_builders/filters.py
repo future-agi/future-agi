@@ -472,7 +472,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 return plain
             # The scope has no item: the stored column is the content, but a
             # compacted row the gate could not see fails rather than match.
-            return trajectory_sql.inline_scope_guard_sql(side, plain)
+            return trajectory_sql.inline_scope_guard_sql(side, plain, compiled=True)
         if message:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TrajectoryHydrationUnavailable,
