@@ -7,7 +7,9 @@ import pytest
 from django.db import transaction
 
 from agent_playground.models import GraphExecution
-from agent_playground.models.choices import GraphExecutionStatus
+from agent_playground.models.choices import GraphExecutionStatus, NodeType
+from agent_playground.models.node import Node
+from agent_playground.services.engine import GraphAnalyzer
 from agent_playground.utils.cascade_delete import cascade_soft_delete_graph
 from tfc.temporal.agent_playground import client
 from tfc.temporal.agent_playground.client import (
@@ -89,25 +91,68 @@ def test_deleted_execution_does_not_leave_a_running_workflow(
     assert not running
 
 
-@pytest.mark.django_db(transaction=True)
-def test_late_child_start_stops_before_input_injection(
-    active_referenced_graph_version, node_execution
-):
-    from tfc.temporal.agent_playground.activities import _inject_inputs_sync
+@pytest.fixture
+def child_topology_data(active_referenced_graph_version, node_template):
+    Node.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        type=NodeType.ATOMIC,
+        name="Referenced Node",
+        node_template=node_template,
+    )
+    return GraphAnalyzer.analyze(active_referenced_graph_version.pk).to_dict()
 
-    child = GraphExecution.no_workspace_objects.create(
+
+@pytest.fixture
+def child_execution(active_referenced_graph_version, node_execution):
+    return GraphExecution.no_workspace_objects.create(
         graph_version=active_referenced_graph_version,
         parent_node_execution=node_execution,
     )
-    child.delete()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_late_child_start_stops_before_input_injection(
+    graph, child_execution, child_topology_data
+):
+    from tfc.temporal.agent_playground.activities import _inject_inputs_sync
+
+    with (
+        patch("agent_playground.utils.cascade_delete.cancel_graph_execution"),
+        transaction.atomic(),
+    ):
+        cascade_soft_delete_graph(graph)
     with (
         patch.object(client, "cancel_graph_execution") as cancel,
         patch("agent_playground.services.engine.inject_graph_inputs") as inject,
     ):
-        result = _inject_inputs_sync(str(child.pk), str(child.graph_version_id), {}, {})
-    cancel.assert_called_once_with(str(child.pk))
+        result = _inject_inputs_sync(
+            str(child_execution.pk),
+            str(child_execution.graph_version_id),
+            {},
+            child_topology_data,
+        )
+    cancel.assert_called_once_with(str(child_execution.pk))
     inject.assert_not_called()
     assert result["status"] == "FAILED"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_live_child_start_reaches_input_injection(child_execution, child_topology_data):
+    from tfc.temporal.agent_playground.activities import _inject_inputs_sync
+
+    with (
+        patch.object(client, "cancel_graph_execution") as cancel,
+        patch("agent_playground.services.engine.inject_graph_inputs") as inject,
+    ):
+        result = _inject_inputs_sync(
+            str(child_execution.pk),
+            str(child_execution.graph_version_id),
+            {},
+            child_topology_data,
+        )
+    cancel.assert_not_called()
+    inject.assert_called_once()
+    assert result["status"] == "SUCCESS"
 
 
 @pytest.mark.unit

@@ -732,7 +732,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"]
-    default = "`3600`"
+    default = "empty: `10800`, or half of (`ALK_E2B_MAX_TTL_SECONDS` minus 300) when that limit is set and `10800` plus 300 does not fit"
     setups = ["S", "D", "H"]
     text = "Longest an authoring run may take."
 
@@ -744,7 +744,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_SANDBOX_TTL_SECONDS"]
-    default = "`7200`"
+    default = "empty: `7200`, or `ALK_E2B_MAX_TTL_SECONDS` when that limit is lower"
     setups = ["S", "D", "H"]
     text = "Lifetime of a job's sandbox."
 
@@ -2110,6 +2110,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
   heading = "Application behaviour"
 
     [[part.section.row]]
+    keys = ["ID_TOKEN_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Span-row id redaction key, shared by the backend and the collector; set the same value on both. The installer does not generate it. Empty uses plain entity tokens, and span identities that would change are not stored. In plain mode, a span whose end-user id redaction changes keeps no end-user identity. Changing it changes the tokens of data stored afterwards; tokens already stored keep their old form."
+
+    [[part.section.row]]
+    keys = ["FI_REQUIRE_ID_TOKEN_SECRET"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` makes every backend process (API, workers, bootstrap jobs) refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
+
+    [[part.section.row]]
     keys = ["ENV_TYPE"]
     default = "`local`"
     setups = ["S", "D", "H"]
@@ -2165,9 +2177,15 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
+    default = { "S D H" = "empty", dev = "Distributed dev: `10.238.0.10/32` (follows `DEV_API_PROXY_IP_ADDRESS`); otherwise empty" }
+    setups = ["S", "D", "H", "dev"]
+    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: no proxy is listed, so X-Forwarded-For is ignored and every request is keyed on the address of its connection; behind a reverse proxy that is the proxy's own address, so set this whenever the API runs behind one. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_TOKEN_PREVIOUS"]
     default = "empty"
-    setups = ["S", "D", "H"]
-    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: the first valid X-Forwarded-For entry is used, otherwise the connection's address. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+    setups = ["S", "D"]
+    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
@@ -2366,6 +2384,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`exact_aggregation`"
     setups = ["S", "D", "H"]
     text = "Queue of exact analytics, which a dedicated single-slot worker serves."
+
+    [[part.section.row]]
+    keys = ["DASHBOARD_V1_REFRESH_WORKERS_READY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Lets the backend hand dashboard chart refreshes that need the newer ordered, source-scoped or grouped-filter formats to the exact-analytics worker. Turn on only after every worker polling `EXACT_AGGREGATION_TASK_QUEUE` runs this release; while it is off, those charts are read inline."
 
     [[part.section.row]]
     keys = ["TEMPORAL_EXCLUDED_QUEUES"]
@@ -2682,7 +2706,7 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     keys = ["PROPERTY_CATALOG_KAFKA_RETENTION_MS", "PROPERTY_CATALOG_KAFKA_RETENTION_HOURS"]
     default = "`259200000`, `72`"
     setups = ["D"]
-    text = "Topic retention and the broker's log retention."
+    text = "Topic retention and the broker's log retention. The catalog consumer reads the milliseconds value as `FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS` to log its lag as a share of retention (`0` or unset: unknown)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_CPUS", "PROPERTY_CATALOG_KAFKA_MEMORY", "PROPERTY_CATALOG_KAFKA_HEAP_OPTS"]
@@ -2821,6 +2845,12 @@ Read only by `docker-compose.dev.yml` and `docker-compose.distributed.dev.yml`.
     default = "`6432`"
     setups = ["dev"]
     text = "Published PgBouncer port (Distributed dev). The app's own `PGBOUNCER_PORT` is set by the compose files."
+
+    [[part.section.row]]
+    keys = ["DEV_API_PROXY_SUBNET", "DEV_API_PROXY_IP_RANGE", "DEV_API_PROXY_IP_ADDRESS"]
+    default = "`10.238.0.0/24`, `10.238.0.128/25`, `10.238.0.10`"
+    setups = ["dev"]
+    text = "Subnet, automatic address range and fixed nginx address on the Distributed dev API proxy network. For concurrent projects on one Docker host, choose a distinct subnet per project and set all three values together. Keep the proxy address inside the subnet but outside the automatic range. The backend trusts only the proxy's `/32` by default; if you override `AUTH_TRUSTED_PROXY_CIDRS`, include that `/32` in your list. The default Compose network is unchanged."
 
     [[part.section.row]]
     keys = ["DEV_API_PROXY_OTLP_MAX_BODY_SIZE", "DEV_API_PROXY_CONNECT_TIMEOUT", "DEV_API_PROXY_READ_TIMEOUT", "DEV_API_PROXY_SEND_TIMEOUT"]

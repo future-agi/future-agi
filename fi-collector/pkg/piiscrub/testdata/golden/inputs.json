@@ -1249,7 +1249,7 @@
     {
       "id": "attr-noncontent-01",
       "attributes": {"input.mime_type": "user@example.com", "llm.model_name": "user@example.com", "service.name": "user@example.com", "openinference.span.kind": "LLM"},
-      "note": "no content substring or structural suffix; all passed through unchanged"
+      "note": "no content substring or structural suffix; llm.model_name is scrubbed as caller text, the others pass through unchanged"
     },
     {
       "id": "attr-content-int-01",

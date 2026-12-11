@@ -1,6 +1,7 @@
 package genaifmt
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -83,6 +84,98 @@ func TestCheckUniqueKeysRefuses(t *testing.T) {
 	} {
 		if err := CheckUniqueKeys([]byte(tc.body)); !errors.Is(err, tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+// checkFoldedRepeat fails unless an object naming keys a and b is refused as
+// repeating a key exactly when bytes.EqualFold reports a and b equal, and is
+// accepted otherwise.
+func checkFoldedRepeat(t *testing.T, a, b string) {
+	t.Helper()
+	want := bytes.EqualFold([]byte(a), []byte(b))
+	err := CheckUniqueKeys([]byte(`{"` + a + `":1,"` + b + `":2}`))
+	if want && !errors.Is(err, ErrRepeatedKey) || !want && err != nil {
+		t.Errorf("keys %q and %q: got %v; bytes.EqualFold reports %v", a, b, err, want)
+	}
+}
+
+// Two keys are one key exactly when bytes.EqualFold, the comparison
+// encoding/json matches a key to a struct field with, reports them equal. The
+// dotless i and the dotted capital I are their own keys, while the Kelvin sign
+// and the long s fold onto ASCII letters.
+func TestCheckUniqueKeysFoldsAsBytesEqualFold(t *testing.T) {
+	dotlessI, dottedCapitalI := string(rune(0x131)), string(rune(0x130))
+	kelvin, longS := string(rune(0x212A)), string(rune(0x17F))
+	// bytes.EqualFold gives these the same answer on every Unicode version.
+	for _, tc := range []struct {
+		a, b   string
+		repeat bool
+	}{
+		{"contents", "CONTENTS", true},
+		{"max_tokens", "Max_Tokens", true},
+		{"k", kelvin, true},
+		{"K", kelvin, true},
+		{"s", longS, true},
+		{"S", longS, true},
+		{"ask", "A" + longS + kelvin, true},
+		{"i", dotlessI, false},
+		{"I", dotlessI, false},
+		{"i", dottedCapitalI, false},
+		{"I", dottedCapitalI, false},
+		{dotlessI, dottedCapitalI, false},
+		{"id", dotlessI + "d", false},
+	} {
+		if got := bytes.EqualFold([]byte(tc.a), []byte(tc.b)); got != tc.repeat {
+			t.Fatalf("bytes.EqualFold(%q, %q) = %v; this case expects %v", tc.a, tc.b, got, tc.repeat)
+		}
+		checkFoldedRepeat(t, tc.a, tc.b)
+	}
+	// The long s t and st ligatures fold together under some versions of the
+	// Unicode tables only; they are one key exactly when this build's
+	// bytes.EqualFold says so.
+	checkFoldedRepeat(t, string(rune(0xFB05)), string(rune(0xFB06)))
+	checkFoldedRepeat(t, "st", string(rune(0xFB06)))
+}
+
+// Over every pair drawn from a set of keys, among them characters whose case
+// folding is irregular, an object naming both is refused as a repeat exactly
+// when bytes.EqualFold reports the two equal.
+func TestCheckUniqueKeysRepeatsExactlyWhenBytesEqualFold(t *testing.T) {
+	var keys []string
+	for _, r := range []rune{
+		'a', 'A', '1', '_',
+		// i and I, the dotless i, the dotted capital I.
+		'i', 'I', 0x131, 0x130,
+		// k and K, the Kelvin sign.
+		'k', 'K', 0x212A,
+		// s and S, the long s, the long s with a dot above, s with a dot above.
+		's', 'S', 0x17F, 0x1E9B, 0x1E60, 0x1E61,
+		// The sharp s and the capital sharp s.
+		0xDF, 0x1E9E,
+		// Sigma, final sigma.
+		0x3A3, 0x3C2, 0x3C3,
+		// Theta, its symbol and its capital symbol.
+		0x398, 0x3B8, 0x3D1, 0x3F4,
+		// The iota subscript and the iotas.
+		0x345, 0x399, 0x3B9, 0x1FBE,
+		// The micro sign and mu.
+		0xB5, 0x39C, 0x3BC,
+		// A with a ring above, the angstrom sign.
+		0xC5, 0xE5, 0x212B,
+		// DZ with caron in upper, title and lower case.
+		0x1C4, 0x1C5, 0x1C6,
+		// A Cherokee letter in upper and lower case.
+		0x13A0, 0xAB70,
+		// The long s t and st ligatures.
+		0xFB05, 0xFB06,
+	} {
+		keys = append(keys, string(r))
+	}
+	keys = append(keys, "st", "ST", string(rune(0x17F))+"t", "id", "ID", string(rune(0x131))+"d")
+	for _, a := range keys {
+		for _, b := range keys {
+			checkFoldedRepeat(t, a, b)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import importlib.util
 import io
 import itertools
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -505,7 +506,12 @@ class ImageWiringTest(unittest.TestCase):
         self.assertEqual(fetch.count("\n    needs:"), 1)
         shard = self.e2e["e2e"]
         # queue-forks: the cache login's fork answer, not the wheels' path.
-        self.assertIn("\n    needs: [changes, lock-wheels, queue-forks]\n", shard)
+        # e2e-images: built with the same wheels (its backend entry places them);
+        # e2e-images-frontend: the single shared frontend this leg runs.
+        self.assertIn(
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]",
+            " ".join(shard.split()).replace("[ ", "[").replace(", ]", "]"),
+        )
         # Required only when the plan has a Distributed stack.
         self.assertIn("needs.lock-wheels.result == 'success'", shard)
         self.assertIn(
@@ -1005,6 +1011,205 @@ class SavedArtifactFallbackTest(unittest.TestCase):
         self.assertIn("github.event_name == 'merge_group'", plan)
         self.assertIn("name: ${{ steps.lock-wheels.outputs.key }}", plan)
         self.assertIn("GH_TOKEN: ${{ github.token }}", plan)
+
+
+class TorchCudaSkipTest(unittest.TestCase):
+    """Non-agentic_eval backend jobs skip the ~2.6 GiB Torch/CUDA wheel stack
+    and preserve an unpruned no-torch uv wheel cache."""
+
+    def test_synthetic_lock_filter_selects_only_torch_and_cuda_packages(self):
+        synthetic = (
+            "version = 1\n"
+            + package("django", "5.1.0", REGISTRY)
+            + package("torch", "2.11.0", REGISTRY)
+            + package("torchvision", "0.26.0", REGISTRY)
+            + package("torchmetrics", "1.9.0", REGISTRY)
+            + package("torch-fidelity", "0.4.0", REGISTRY)
+            + package("triton", "3.6.0", REGISTRY)
+            + package("nvidia-cublas", "13.0.0", REGISTRY)
+            + package("nvidia-cudnn-cu13", "9.0.0", REGISTRY)
+            + package("cuda-bindings", "13.0.0", REGISTRY)
+            + package("cuda-toolkit", "13.0.0", REGISTRY)
+            + package("scipy", "1.14.0", REGISTRY)
+            + package("pytorch-unrelated", "1.0.0", REGISTRY)
+        )
+        self.assertEqual(
+            lock_wheels.torch_cuda_packages(synthetic),
+            [
+                "cuda-bindings",
+                "cuda-toolkit",
+                "nvidia-cublas",
+                "nvidia-cudnn-cu13",
+                "torch",
+                "torch-fidelity",
+                "torchmetrics",
+                "torchvision",
+                "triton",
+            ],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = pathlib.Path(tmp) / "uv.lock"
+            lock_path.write_text(synthetic)
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "skip-torch-cuda", str(lock_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stdout.splitlines(),
+                lock_wheels.torch_cuda_packages(synthetic),
+            )
+            lock_path.write_text("[[package]\n")
+            self.assertEqual(lock_wheels.main(["skip-torch-cuda", str(lock_path)]), 1)
+
+    def test_real_lock_torch_cuda_skip_set_has_no_external_non_ml_reverse_deps(self):
+        lock_path = ROOT / "futureagi/uv.lock"
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+        skipped = lock_wheels.torch_cuda_all(lock_path)
+        skipped_set = set(skipped)
+        self.assertTrue(lock_wheels.TORCH_CUDA_EXACT <= skipped_set)
+        self.assertTrue(any(name.startswith("nvidia-") for name in skipped))
+        self.assertTrue(any(name.startswith("cuda-") for name in skipped))
+        for name in skipped:
+            self.assertTrue(
+                name in lock_wheels.TORCH_CUDA_EXACT
+                or name.startswith(lock_wheels.TORCH_CUDA_PREFIXES),
+                f"unexpected package in skip set: {name}",
+            )
+        all_names = {pkg["name"] for pkg in lock["package"]}
+        for name in all_names - skipped_set:
+            self.assertNotIn(name, lock_wheels.TORCH_CUDA_EXACT)
+            self.assertFalse(
+                name.startswith(lock_wheels.TORCH_CUDA_PREFIXES),
+                f"missed Torch/CUDA package: {name}",
+            )
+        # Fail if any package outside the skip set depends on a skipped package,
+        # except core-backend's own optional `ml` extra.
+        unexpected_rdeps = []
+        for pkg in lock["package"]:
+            pname = pkg["name"]
+            if pname in skipped_set:
+                continue
+            for dep in pkg.get("dependencies", []):
+                if dep["name"] in skipped_set:
+                    unexpected_rdeps.append((pname, "dependencies", dep["name"]))
+            for group, deps in (pkg.get("optional-dependencies") or {}).items():
+                if pname == "core-backend" and group == "ml":
+                    continue
+                for dep in deps:
+                    if dep["name"] in skipped_set:
+                        unexpected_rdeps.append(
+                            (pname, f"optional[{group}]", dep["name"])
+                        )
+            for group, deps in (pkg.get("dev-dependencies") or {}).items():
+                for dep in deps:
+                    if dep["name"] in skipped_set:
+                        unexpected_rdeps.append((pname, f"dev[{group}]", dep["name"]))
+        self.assertEqual(unexpected_rdeps, [])
+
+    def test_setup_sh_skips_torch_cuda_unless_include_torch_is_true(self):
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        synthetic = (
+            "version = 1\n"
+            + package("django", "5.1.0", REGISTRY)
+            + package("torch", "2.11.0", REGISTRY)
+            + package("nvidia-cublas", "13.0.0", REGISTRY)
+            + package("cuda-toolkit", "13.0.0", REGISTRY)
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for name, body in {
+                "uv": 'echo "$*" >> "$RUNNER_TEMP/syncs"; mkdir -p .venv',
+                "docker": "exit 0",
+            }.items():
+                tool = root / name
+                tool.write_text("#!/bin/sh\n" + body + "\n")
+                tool.chmod(0o755)
+            work = root / "futureagi"
+            work.mkdir()
+            (work / "uv.lock").write_text(synthetic)
+            base_env = {
+                "PATH": f"{root}:{os.environ['PATH']}",
+                "RUNNER_TEMP": str(root),
+                "PROFILE": "tuned",
+            }
+            for include_torch, expected_tail in (
+                (
+                    None,
+                    " --no-install-package cuda-toolkit"
+                    " --no-install-package nvidia-cublas"
+                    " --no-install-package torch",
+                ),
+                (
+                    "false",
+                    " --no-install-package cuda-toolkit"
+                    " --no-install-package nvidia-cublas"
+                    " --no-install-package torch",
+                ),
+                ("true", ""),
+            ):
+                with self.subTest(include_torch=include_torch):
+                    (root / "syncs").unlink(missing_ok=True)
+                    env = dict(base_env)
+                    if include_torch is not None:
+                        env["INCLUDE_TORCH"] = include_torch
+                    subprocess.run(
+                        ["bash", str(script)],
+                        env=env,
+                        cwd=work,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    (sync,) = (root / "syncs").read_text().splitlines()
+                    self.assertEqual(
+                        sync,
+                        "sync --frozen --all-extras"
+                        " --no-install-package en-core-web-sm"
+                        " --no-install-package hdbscan"
+                        " --no-compile-bytecode --link-mode hardlink" + expected_tail,
+                    )
+
+    def test_workflow_and_action_wire_include_torch_prune_cache_and_cache_suffix(self):
+        env_action = (
+            ROOT / ".github/actions/backend-test-packages/environment/action.yml"
+        ).read_text()
+        self.assertIn("include-torch:", env_action)
+        self.assertIn("prune-cache: ${{ inputs.include-torch == 'true' }}", env_action)
+        self.assertIn(
+            "cache-suffix: ${{ inputs.include-torch == 'true' && 'full-v2' || 'no-torch-v2' }}",
+            env_action,
+        )
+        self.assertIn("INCLUDE_TORCH: ${{ inputs.include-torch }}", env_action)
+        # Default for include-torch is "false".
+        include_block = env_action.split("\n  include-torch:\n", 1)[1]
+        self.assertIn('default: "false"', include_block)
+
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        all_jobs = jobs(workflow)
+        # Only the shard job passes include-torch, and only for agentic_eval.
+        self.assertIn(
+            "include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}",
+            all_jobs["test"],
+        )
+        for name, job in all_jobs.items():
+            if name != "test":
+                self.assertNotIn(
+                    "include-torch:", job, f"{name} must inherit default false"
+                )
+        db_action = (
+            ROOT / ".github/actions/backend-test-packages/database/action.yml"
+        ).read_text()
+        self.assertNotIn("include-torch:", db_action)
+
+        # saml-multiworker preserves the no-torch wheel cache and skips Torch/CUDA.
+        saml = all_jobs["saml-multiworker"]
+        self.assertIn("prune-cache: false", saml)
+        self.assertIn("cache-suffix: no-torch-v2", saml)
+        self.assertIn("lock_wheels.py skip-torch-cuda uv.lock", saml)
+        self.assertIn('--no-install-package "$pkg"', saml)
 
 
 if __name__ == "__main__":

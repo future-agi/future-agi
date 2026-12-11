@@ -71,6 +71,20 @@ services:
       # Route unlicensed agent evaluator calls straight to mock-llm (bypassing the in-app gateway).
       FALCON_AI_LLM_URL: http://mock-llm:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      # E2E throughput & latency tuning (production defaults stay unchanged).
+      GRANIAN_WORKERS: "2"
+      GRANIAN_THREADS: "2"
+      FI_EMBEDDED_TEMPORAL_WORKER: "false"
+      CH_POOL_SIZE: "16"
+      FI_BATCH_MAX_AGE: "200ms"
+      AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
+      AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
+      FI_OUTBOX_CDC_DRAIN_SECONDS: "2"
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
     networks: [default, link-public]
     volumes:
       - google-fixture-tls:/run/google-fixture-tls:ro
@@ -85,6 +99,9 @@ services:
       - ./e2e/stack/backend/e2e_j4_evidence_clock.py:/app/backend/model_hub/views/e2e_j4_evidence_clock.py:ro
     extra_hosts:
       - "agentcc-gateway:127.0.0.1"
+    healthcheck:
+      interval: 2s
+      start_interval: 2s
     # A crash should fail the run loudly instead of restarting quietly.
     restart: "no"
   # Not started by bin/e2e (--profile ml); if it is, it reads the checkout's
@@ -94,6 +111,24 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   postgres:
+    # Preserves docker-compose.yml's settings (with larger WAL/index buffers)
+    # and disables crash-safety fsyncs: E2E Postgres is throwaway per run.
+    command: >
+      postgres
+      -c max_connections=200
+      -c shared_buffers=128MB
+      -c effective_cache_size=256MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=128MB
+      -c wal_buffers=4MB
+      -c max_wal_size=2GB
+      -c min_wal_size=64MB
+      -c wal_level=logical
+      -c max_replication_slots=25
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
+      -c checkpoint_timeout=1h
     ports:
       - "127.0.0.1:${PG_PORT:-25432}:5432"
     restart: "no"
@@ -101,6 +136,8 @@ services:
     ports:
       - "127.0.0.1:${CH_HTTP_PORT:-28123}:8123"
       - "127.0.0.1:${CH_PORT:-29000}:9000"
+    volumes:
+      - ./e2e/stack/clickhouse-e2e-users.xml:/etc/clickhouse-server/users.d/zzz-e2e-threads.xml:ro
     restart: "no"
   skills-fakes:
     networks: [default]

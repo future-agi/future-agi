@@ -387,6 +387,13 @@ test(
   **Gap:** it gives one actor. A flow with a second user (the `lib/scope-actors.ts` shape) has no
   page sign-in path for that user yet; until a helper for it exists, such a flow stays on the
   fixture it uses now.
+- **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
+  with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
+  so the test image allows Instant eval, Insights and the Turing models for its organization
+  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
+  Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
+  `harness/licensed-page-sign-in.spec.ts` pins it.
 
 `ApiClient` throws `ApiError{status, path, body}` on any response ≥ 400. Never add `||` fallback
 chains for response fields: read the serializer (or capture one live request), and code against the
@@ -684,8 +691,14 @@ passing the live-LLM filter on the command line would silently un-quarantine eve
 ## CI
 
 `.github/workflows/e2e-ci.yml` runs on PRs to and pushes on `dev`/`main`, plus merge queue entries.
-The suite runs as eight Distributed and six Standalone shards (see [Shards](#shards) below). Each shard builds the images
-from the PR's code (tagged `:e2e-ci`) with the registry layer cache, boots its own stack with
+The suite runs as eight Distributed and six Standalone shards (see [Shards](#shards) below). On a pull
+request each shard builds the images from the PR's code (tagged `:e2e-ci`) with the registry layer cache.
+On merge groups, pushes, the nightly run and dispatches, the `e2e-images` jobs build each image once
+and every shard loads it from the run's artifacts (`.github/scripts/e2e_images.py`); a shard that
+cannot load one builds its images itself and says so in one log line. `e2e-images` builds the images
+every shard runs (the services and the backends); `e2e-images-frontend` builds the single shared
+frontend image (runtime container env configures `VITE_*` flags), so backend-only legs like
+`error-feed-db-control` do not wait for it. Each shard then boots its own stack with
 `bin/e2e up` and runs its share of the spec files with `bin/e2e test`; on failure it dumps
 `bin/e2e ps` and the last 200 log lines and uploads its own Playwright report. A `report` job then
 merges every shard's results into the one Playwright HTML report (7-day retention) and proves that

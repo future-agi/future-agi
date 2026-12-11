@@ -27,6 +27,7 @@ by their sha256, and `check` imports the package after the install.
                                              verify DIR (no network), write REQ
   lock_wheels.py check [--require-built] LOCK PYTHON
                                              installed versions equal the lock
+  lock_wheels.py skip-torch-cuda LOCK        print Torch/CUDA package names in LOCK
 """
 
 import argparse
@@ -59,6 +60,13 @@ PACKAGES = ("en-core-web-sm",)
 # PyPI packages with no wheel for the runners, as {distribution: import name}.
 # Remove one when it ships a manylinux wheel (test_lock_wheels.py fails then).
 BUILT = {"hdbscan": "hdbscan"}
+# Torch/CUDA wheels in core-backend[ml] (~2.6 GiB on Linux x86_64) needed only
+# by the agentic_eval shard suite (test_image_evals.py); every other backend
+# job skips them with --no-install-package so uv sync stays fast and cacheable.
+TORCH_CUDA_EXACT = frozenset(
+    {"torch", "torchvision", "torchmetrics", "torch-fidelity", "triton"}
+)
+TORCH_CUDA_PREFIXES = ("nvidia-", "cuda-")
 # The host uv already downloads these from (its redirects included). No new hosts.
 HOST = "github.com"
 SDIST_HOST = "files.pythonhosted.org"
@@ -207,6 +215,32 @@ def built_all(lock_path):
     text = lock_path.read_text(encoding="utf-8")
     names = {p.get("name") for p in tomllib.loads(text).get("package", [])}
     return [built(text, name) for name in BUILT if name in names]
+
+
+def torch_cuda_packages(lock_text):
+    """Sorted package names in ``uv.lock`` belonging to the Torch/CUDA stack."""
+    try:
+        lock = tomllib.loads(lock_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise LockError(f"uv.lock is not TOML: {exc}") from exc
+    packages = lock.get("package")
+    if not isinstance(packages, list):
+        raise LockError("uv.lock has no [[package]] entries")
+    found = set()
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        name = pkg.get("name")
+        if not isinstance(name, str):
+            continue
+        if name in TORCH_CUDA_EXACT or name.startswith(TORCH_CUDA_PREFIXES):
+            found.add(name)
+    return sorted(found)
+
+
+def torch_cuda_all(lock_path):
+    """Sorted Torch/CUDA package names locked in ``lock_path``."""
+    return torch_cuda_packages(lock_path.read_text(encoding="utf-8"))
 
 
 def skipped(python):
@@ -676,8 +710,14 @@ def main(argv=None):
     command.add_argument("--require-built", action="store_true")
     command.add_argument("lock", type=pathlib.Path)
     command.add_argument("python")
+    command = commands.add_parser("skip-torch-cuda")
+    command.add_argument("lock", type=pathlib.Path)
     args = parser.parse_args(argv)
     try:
+        if args.command == "skip-torch-cuda":
+            for name in torch_cuda_all(args.lock):
+                say(name)
+            return 0
         items = locked_all(args.lock)
         if args.command == "key":
             say(f"key={key(items, built_all(args.lock) if args.build else ())}")

@@ -21,6 +21,8 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    no_rows_q,
+    withholds_workspace_rows,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -140,6 +142,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads none here either.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return Q()
         if getattr(workspace, "is_default", False):
             return (
@@ -422,7 +427,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 updated_instance = serializer.save()
                 updated_instance.logs.append(
                     {
-                        "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                        "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                         "message": f"Monitor {updated_instance.name} has been updated",
                         "type": "INFO",
                     }
@@ -631,7 +636,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 user_alert = serializer.save(
                     logs=[
                         {
-                            "timestamp": datetime.now().strftime(
+                            "timestamp": timezone.now().strftime(
                                 "%Y-%m-%dT%H:%M:%S.%fZ"
                             ),
                             "message": f"Monitor {data.get('name')} has been created",
@@ -737,7 +742,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             filters=monitor.filters,
             logs=[
                 {
-                    "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                     "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
                     "type": "INFO",
                 }
@@ -976,6 +981,9 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads none here either.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return Q()
         if getattr(workspace, "is_default", False):
             return (
@@ -991,6 +999,9 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _alert_workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads none here either.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return Q()
         if getattr(workspace, "is_default", False):
             return (
@@ -1141,7 +1152,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
             updated_count = log_entries.update(
-                resolved=True, resolved_at=datetime.now(), resolved_by=request.user
+                resolved=True, resolved_at=timezone.now(), resolved_by=request.user
             )
 
             return self._gm.success_response(
