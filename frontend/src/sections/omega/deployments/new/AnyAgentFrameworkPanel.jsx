@@ -3,8 +3,8 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
+import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
@@ -26,18 +26,32 @@ const FRAMEWORKS = [
 
 const TIER_ROWS = [
   { tier: "Free", runMax: "1 hr", conc: "10", replicas: "0→1", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
-  { tier: "Pro", runMax: "24 hr", conc: "100", replicas: "0→5", pg: "25 GiB", redis: "2 GiB", ha: "HA Postgres" },
-  { tier: "Team", runMax: "72 hr", conc: "500", replicas: "1→25", pg: "250 GiB", redis: "8 GiB", ha: "Multi-AZ HA" },
+  { tier: "Pro", runMax: "24 hr", conc: "50", replicas: "0→5", pg: "25 GiB", redis: "2 GiB", ha: "HA Postgres" },
+  { tier: "Team", runMax: "72 hr", conc: "100", replicas: "1→10", pg: "250 GiB", redis: "8 GiB", ha: "Multi-AZ HA" },
   { tier: "Enterprise", runMax: "Unlimited", conc: "5,000", replicas: "2→250", pg: "4 TiB", redis: "64 GiB", ha: "Multi-AZ + VPC" },
   { tier: "BYOC", runMax: "Unlimited", conc: "Unlimited", replicas: "1→Unlimited", pg: "16 TiB", redis: "256 GiB", ha: "Customer VPC" },
+];
+
+const PLATFORM_CAPABILITIES = [
+  { id: "managedMemory", label: "Managed Memory (OMEGA_MEMORY_URL)", note: "Plan / post-deploy" },
+  { id: "managedPostgres", label: "Managed Postgres + PgBouncer (DATABASE_URL)", note: "Plan / post-deploy" },
+  { id: "managedRedis", label: "Managed Redis / KV (REDIS_URL)", note: "Plan / post-deploy" },
+  { id: "managedObjectStore", label: "Object Storage & Volumes (OMEGA_STORAGE_URL)", note: "Plan / post-deploy" },
+  { id: "evalCanaryGate", label: "Eval-Gated Canary & Auto-Rollback", note: "Post-deploy" },
+  { id: "aiGatewayCap", label: "AI Gateway (0% BYOK) + Budget Cap", note: "Workspace policy" },
+  { id: "virtualMcp", label: "Virtual MCP + Connectors (/mcp & /a2a)", note: "Built-in" },
+  { id: "warmSandboxPool", label: "Attached Warm Sandbox Pool", note: "Plan / post-deploy" },
 ];
 
 function detectFromInput(text) {
   const lower = text.toLowerCase();
   if (lower.includes("langgraph.json") || lower.includes('"graphs"')) {
-    return lower.includes(".ts") || lower.includes(".js")
-      ? { id: "langgraph-js", evidence: "langgraph.json JS/TS graph entry" }
-      : { id: "langgraph-py", evidence: "langgraph.json Python graph entry" };
+    const hasJsEntry = /\.(?:m?js|cjs|m?ts|cts)(?:["':\s,}\]]|$)/.test(lower);
+    const hasPyEntry = /\.py(?:["':\s,}\]]|$)/.test(lower);
+    if (hasJsEntry && !hasPyEntry) {
+      return { id: "langgraph-js", evidence: "langgraph.json JS/TS graph entry" };
+    }
+    return { id: "langgraph-py", evidence: "langgraph.json Python graph entry" };
   }
   if (lower.includes("crewai")) return { id: "crewai", evidence: "crewai package dependency" };
   if (lower.includes("openai-agents")) return { id: "openai-agents", evidence: "openai-agents dependency" };
@@ -66,23 +80,16 @@ function detectFromInput(text) {
 export default function AnyAgentFrameworkPanel({
   selectedFramework: controlledFramework,
   onSelectFramework,
+  tracingEnabled: controlledTracing,
+  onToggleTracing,
 }) {
   const [internalFramework, setInternalFramework] = useState("omega");
   const selectedFramework = controlledFramework || internalFramework;
   const [detectInput, setDetectInput] = useState("");
-  const [selectedTier, setSelectedTier] = useState("pro");
   const [showLimits, setShowLimits] = useState(false);
-  const [addons, setAddons] = useState({
-    managedMemory: true,
-    managedPostgres: true,
-    managedRedis: true,
-    managedObjectStore: true,
-    traceAiOtlp: true,
-    evalCanaryGate: true,
-    aiGatewayCap: true,
-    virtualMcp: true,
-    warmSandboxPool: true,
-  });
+  const [internalTracing, setInternalTracing] = useState(false);
+  const tracingEnabled =
+    typeof controlledTracing === "boolean" ? controlledTracing : internalTracing;
 
   const detected = useMemo(() => detectFromInput(detectInput), [detectInput]);
   const activeFrameworkId = detected?.id || selectedFramework;
@@ -94,8 +101,9 @@ export default function AnyAgentFrameworkPanel({
     if (onSelectFramework) onSelectFramework(id);
   };
 
-  const toggleAddon = (key) => {
-    setAddons((prev) => ({ ...prev, [key]: !prev[key] }));
+  const handleTracingChange = (checked) => {
+    setInternalTracing(checked);
+    if (onToggleTracing) onToggleTracing(checked);
   };
 
   return (
@@ -147,35 +155,15 @@ export default function AnyAgentFrameworkPanel({
           </Typography>
         </Box>
 
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", sm: "1fr auto" },
-            gap: 1,
-            alignItems: "end",
-          }}
-        >
+        <Box>
           <TextField
+            fullWidth
             size="small"
             placeholder="Paste GitHub URL, langgraph.json, pyproject.toml, package.json, or Dockerfile to auto-detect..."
             value={detectInput}
             onChange={(e) => setDetectInput(e.target.value)}
             inputProps={{ "data-testid": "any-agent-detect-input" }}
           />
-          <TextField
-            select
-            size="small"
-            label="Scale tier"
-            value={selectedTier}
-            onChange={(e) => setSelectedTier(e.target.value)}
-            sx={{ minWidth: 148 }}
-          >
-            <MenuItem value="free">Free (1h runs)</MenuItem>
-            <MenuItem value="pro">Pro (24h runs)</MenuItem>
-            <MenuItem value="team">Team (72h HA)</MenuItem>
-            <MenuItem value="enterprise">Enterprise (Multi-AZ)</MenuItem>
-            <MenuItem value="byoc">BYOC (Customer VPC)</MenuItem>
-          </TextField>
         </Box>
 
         {detected && (
@@ -297,7 +285,7 @@ export default function AnyAgentFrameworkPanel({
         </Box>
       </Box>
 
-      {/* Full-stack Stateful Production Add-Ons & Future AGI Superpowers */}
+      {/* Deployment Draft Option + Informational Platform Capabilities */}
       <Box sx={{ p: 2 }}>
         <Box
           sx={{
@@ -309,9 +297,14 @@ export default function AnyAgentFrameworkPanel({
             mb: 1,
           }}
         >
-          <Typography typography="s2" fontWeight={600}>
-            Full-stack stateful attachments & Future AGI guardrails
-          </Typography>
+          <Box>
+            <Typography typography="s2" fontWeight={600}>
+              Observability &amp; platform capabilities
+            </Typography>
+            <Typography typography="s3" color="text.secondary">
+              Tracing syncs directly with Settings and Review. Managed add-ons below are informational and configured by workspace plan or post-deploy.
+            </Typography>
+          </Box>
           <Button
             size="small"
             variant="text"
@@ -323,49 +316,55 @@ export default function AnyAgentFrameworkPanel({
           </Button>
         </Box>
 
+        <Box sx={{ mb: 1.25 }}>
+          <FormControlLabel
+            control={
+              <Checkbox
+                size="small"
+                checked={tracingEnabled}
+                onChange={(e) => handleTracingChange(e.target.checked)}
+                inputProps={{ "data-testid": "preflight-tracing-checkbox" }}
+              />
+            }
+            label="Automatic traceAI OTLP Tracing (configure project & sampling in Settings)"
+          />
+        </Box>
+
         <Box
+          data-testid="preflight-capabilities-info"
           sx={{
             display: "grid",
-            gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))" },
-            gap: 0.5,
+            gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" },
+            gap: 0.75,
           }}
         >
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.managedMemory} onChange={() => toggleAddon("managedMemory")} />}
-            label="Managed Memory (OMEGA_MEMORY_URL)"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.managedPostgres} onChange={() => toggleAddon("managedPostgres")} />}
-            label="Managed Postgres + PgBouncer (DATABASE_URL)"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.managedRedis} onChange={() => toggleAddon("managedRedis")} />}
-            label="Managed Redis / KV (REDIS_URL)"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.managedObjectStore} onChange={() => toggleAddon("managedObjectStore")} />}
-            label="Object Storage & Volumes (OMEGA_STORAGE_URL)"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.evalCanaryGate} onChange={() => toggleAddon("evalCanaryGate")} />}
-            label="Eval-Gated Canary & Auto-Rollback"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.traceAiOtlp} onChange={() => toggleAddon("traceAiOtlp")} />}
-            label="Automatic traceAI OTLP Tracing"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.aiGatewayCap} onChange={() => toggleAddon("aiGatewayCap")} />}
-            label="AI Gateway (0% BYOK) + Budget Cap"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.virtualMcp} onChange={() => toggleAddon("virtualMcp")} />}
-            label="Virtual MCP + Connectors (/mcp & /a2a)"
-          />
-          <FormControlLabel
-            control={<Checkbox size="small" checked={addons.warmSandboxPool} onChange={() => toggleAddon("warmSandboxPool")} />}
-            label="Attached Warm Sandbox Pool"
-          />
+          {PLATFORM_CAPABILITIES.map((cap) => (
+            <Box
+              key={cap.id}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 1,
+                px: 1,
+                py: 0.5,
+                borderRadius: 0.75,
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.default",
+              }}
+            >
+              <Typography typography="s3" color="text.secondary" noWrap>
+                {cap.label}
+              </Typography>
+              <Chip
+                size="small"
+                variant="outlined"
+                label={cap.note}
+                sx={{ height: 20, fontSize: 11, flexShrink: 0 }}
+              />
+            </Box>
+          ))}
         </Box>
 
         {showLimits && (
@@ -432,4 +431,6 @@ export default function AnyAgentFrameworkPanel({
 AnyAgentFrameworkPanel.propTypes = {
   selectedFramework: PropTypes.string,
   onSelectFramework: PropTypes.func,
+  tracingEnabled: PropTypes.bool,
+  onToggleTracing: PropTypes.func,
 };

@@ -38,6 +38,7 @@ export default function ScalingControlsSection({
   saveError = "",
   disabled = false,
   testId = "scaling-controls-section",
+  editableReplicaPolicy = true,
 }) {
   const scaling = normalizeScaling(value || DEFAULT_SCALING);
   const planCap = PLAN_MAX_REPLICAS[plan] || PLAN_MAX_REPLICAS.team;
@@ -220,76 +221,131 @@ export default function ScalingControlsSection({
         />
 
         {/* Concurrency per replica */}
-        <TextField
-          size="small"
-          type="number"
-          label="Concurrency per replica"
-          disabled={disabled}
-          value={scaling.concurrencyPerReplica}
-          onChange={(e) => setNumeric("concurrencyPerReplica", e.target.value)}
-          error={Boolean(problems.concurrencyPerReplica)}
-          helperText={
-            problems.concurrencyPerReplica ||
-            "Simultaneous in-flight calls per replica (1–100)"
-          }
-          inputProps={{
-            min: 1,
-            max: 100,
-            step: 1,
-            "aria-label": "Concurrency per replica",
-            "data-testid": "scaling-concurrency",
-          }}
-          sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
-        />
-
-        {/* Idle scale-to-zero timeout (shown when minReplicas === 0) */}
-        {isScaleToZero && (
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-            <TextField
-              size="small"
-              type="number"
-              label="Idle scale-to-zero (seconds)"
-              disabled={disabled}
-              value={scaling.idleScaleToZeroSeconds}
-              onChange={(e) =>
-                setNumeric("idleScaleToZeroSeconds", e.target.value)
-              }
-              error={Boolean(problems.idleScaleToZeroSeconds)}
-              helperText={
-                problems.idleScaleToZeroSeconds ||
-                "Seconds with zero traffic before scaling to 0"
-              }
-              inputProps={{
-                min: 30,
-                max: 3600,
-                step: 30,
-                "aria-label": "Idle scale-to-zero seconds",
-                "data-testid": "scaling-idle-seconds",
-              }}
-              sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
-            />
-            <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
-              {IDLE_TIMEOUT_PRESETS.map((sec) => {
-                const active = scaling.idleScaleToZeroSeconds === sec;
-                return (
-                  <Chip
-                    key={sec}
-                    size="small"
-                    variant={active ? "filled" : "outlined"}
-                    color={active ? "primary" : "default"}
-                    label={`${sec}s`}
-                    disabled={disabled}
-                    onClick={() => update({ idleScaleToZeroSeconds: sec })}
-                    sx={{
-                      cursor: "pointer",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  />
-                );
-              })}
-            </Box>
+        {editableReplicaPolicy ? (
+          <TextField
+            size="small"
+            type="number"
+            label="Concurrency per replica"
+            disabled={disabled}
+            value={scaling.concurrencyPerReplica}
+            onChange={(e) => setNumeric("concurrencyPerReplica", e.target.value)}
+            error={Boolean(problems.concurrencyPerReplica)}
+            helperText={
+              problems.concurrencyPerReplica ||
+              "Simultaneous in-flight calls per replica (1–100)"
+            }
+            inputProps={{
+              min: 1,
+              max: 100,
+              step: 1,
+              "aria-label": "Concurrency per replica",
+              "data-testid": "scaling-concurrency",
+            }}
+            sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
+          />
+        ) : (
+          <Box
+            data-testid="scaling-concurrency-default"
+            sx={{
+              px: 1.5,
+              py: 1,
+              borderRadius: 1,
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.default",
+            }}
+          >
+            <Typography typography="s3" color="text.secondary">
+              Concurrency per replica (server default)
+            </Typography>
+            <Typography
+              typography="s1"
+              fontWeight={600}
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {DEFAULT_SCALING.concurrencyPerReplica} concurrent calls / replica
+            </Typography>
+            <Typography typography="s3" color="text.secondary">
+              Managed by the deployment runtime; replica min/max is submitted on create.
+            </Typography>
           </Box>
         )}
+
+        {/* Idle scale-to-zero timeout (shown when minReplicas === 0) */}
+        {isScaleToZero &&
+          (editableReplicaPolicy ? (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
+              <TextField
+                size="small"
+                type="number"
+                label="Idle scale-to-zero (seconds)"
+                disabled={disabled}
+                value={scaling.idleScaleToZeroSeconds}
+                onChange={(e) =>
+                  setNumeric("idleScaleToZeroSeconds", e.target.value)
+                }
+                error={Boolean(problems.idleScaleToZeroSeconds)}
+                helperText={
+                  problems.idleScaleToZeroSeconds ||
+                  "Seconds with zero traffic before scaling to 0"
+                }
+                inputProps={{
+                  min: 30,
+                  max: 3600,
+                  step: 30,
+                  "aria-label": "Idle scale-to-zero seconds",
+                  "data-testid": "scaling-idle-seconds",
+                }}
+                sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
+              />
+              <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
+                {IDLE_TIMEOUT_PRESETS.map((sec) => {
+                  const active = scaling.idleScaleToZeroSeconds === sec;
+                  return (
+                    <Chip
+                      key={sec}
+                      size="small"
+                      variant={active ? "filled" : "outlined"}
+                      color={active ? "primary" : "default"}
+                      label={`${sec}s`}
+                      disabled={disabled}
+                      onClick={() => update({ idleScaleToZeroSeconds: sec })}
+                      sx={{
+                        cursor: "pointer",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    />
+                  );
+                })}
+              </Box>
+            </Box>
+          ) : (
+            <Box
+              data-testid="scaling-idle-default"
+              sx={{
+                px: 1.5,
+                py: 1,
+                borderRadius: 1,
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.default",
+              }}
+            >
+              <Typography typography="s3" color="text.secondary">
+                Idle scale-to-zero (server default)
+              </Typography>
+              <Typography
+                typography="s1"
+                fontWeight={600}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {DEFAULT_SCALING.idleScaleToZeroSeconds}s idle shutdown
+              </Typography>
+              <Typography typography="s3" color="text.secondary">
+                Applies automatically when min replicas is 0.
+              </Typography>
+            </Box>
+          ))}
       </Box>
 
       {/* Live Capacity & Rate Preview Strip */}
@@ -359,4 +415,5 @@ ScalingControlsSection.propTypes = {
   saveError: PropTypes.string,
   disabled: PropTypes.bool,
   testId: PropTypes.string,
+  editableReplicaPolicy: PropTypes.bool,
 };

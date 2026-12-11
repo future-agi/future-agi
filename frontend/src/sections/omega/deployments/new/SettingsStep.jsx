@@ -255,6 +255,7 @@ export default function SettingsStep({
       <ScalingControlsSection
         value={value.scaling || DEFAULT_SCALING}
         problems={checks.scalingProblems}
+        editableReplicaPolicy={false}
         onChange={handleScalingChange}
       />
       <ObserveTracingSection

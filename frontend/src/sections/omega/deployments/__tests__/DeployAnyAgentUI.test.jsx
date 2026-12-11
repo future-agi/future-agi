@@ -56,14 +56,38 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     expect(strip.textContent).not.toMatch(/250 replicas|BYOK markup|13 frameworks|Managed Memory|Progressive 1/);
   });
 
-  it("renders AnyAgentFrameworkPanel with 13 frameworks, live auto-detect, and real omega CLI", () => {
+  it("renders AnyAgentFrameworkPanel with 13 frameworks, live auto-detect, controlled tracing, and informational capabilities", () => {
     const onSelect = vi.fn();
-    render(<AnyAgentFrameworkPanel onSelectFramework={onSelect} />);
+    const onToggleTracing = vi.fn();
+    render(
+      <AnyAgentFrameworkPanel
+        onSelectFramework={onSelect}
+        tracingEnabled={false}
+        onToggleTracing={onToggleTracing}
+      />,
+    );
     expect(screen.getByTestId("framework-tile-omega")).toBeTruthy();
     expect(screen.getByTestId("framework-tile-langgraph-py")).toBeTruthy();
     expect(screen.getByTestId("framework-tile-crewai")).toBeTruthy();
     expect(screen.getByTestId("framework-tile-mcp-server")).toBeTruthy();
     expect(screen.getByText(/omega deploy --project \./)).toBeTruthy();
+
+    // Only the wired tracing checkbox is interactive; unsupported managed add-ons are informational.
+    const checkboxes = screen.getAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(1);
+    const tracingBox = screen.getByTestId("preflight-tracing-checkbox");
+    expect(tracingBox).not.toBeChecked();
+    fireEvent.click(tracingBox);
+    expect(onToggleTracing).toHaveBeenCalledWith(true);
+    expect(screen.getByTestId("preflight-capabilities-info")).toBeTruthy();
+
+    // Python langgraph.json must not be misdetected as JS/TS due to ".js" inside "langgraph.json".
+    fireEvent.change(screen.getByTestId("any-agent-detect-input"), {
+      target: { value: 'langgraph.json {"graphs": {"agent": "./graph.py:graph"}}' },
+    });
+    expect(screen.getByTestId("any-agent-detect-evidence").textContent).toContain(
+      "LangGraph (Python)",
+    );
 
     fireEvent.change(screen.getByTestId("any-agent-detect-input"), {
       target: { value: '{"graphs": {"agent": "./src/graph.ts:graph"}}' },
@@ -74,6 +98,7 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
 
     fireEvent.click(screen.getByTestId("toggle-tier-limits"));
     expect(screen.getByTestId("production-tier-limits-table")).toBeTruthy();
+    expect(screen.getByTestId("production-tier-limits-table").textContent).toContain("1→10");
   });
 
   it("renders CanaryDeckBar idle state when no canary exists and wires API when active", async () => {

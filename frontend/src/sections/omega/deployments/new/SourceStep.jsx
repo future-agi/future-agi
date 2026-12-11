@@ -209,6 +209,8 @@ export default function SourceStep({
   onBundle,
   selectedFramework: propFramework,
   onSelectFramework,
+  tracingEnabled,
+  onToggleTracing,
 }) {
   const [localFramework, setLocalFramework] = useState("omega");
   const activeFramework = propFramework || localFramework;
@@ -254,6 +256,8 @@ export default function SourceStep({
       <AnyAgentFrameworkPanel
         selectedFramework={activeFramework}
         onSelectFramework={handleSelectFramework}
+        tracingEnabled={tracingEnabled}
+        onToggleTracing={onToggleTracing}
       />
       <ToggleButtonGroup
         exclusive
@@ -313,4 +317,6 @@ SourceStep.propTypes = {
   onBundle: PropTypes.func.isRequired,
   selectedFramework: PropTypes.string,
   onSelectFramework: PropTypes.func,
+  tracingEnabled: PropTypes.bool,
+  onToggleTracing: PropTypes.func,
 };

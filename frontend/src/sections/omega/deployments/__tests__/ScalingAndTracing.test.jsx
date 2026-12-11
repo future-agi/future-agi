@@ -182,6 +182,17 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
       "Up to 50 concurrent calls · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle)",
     );
 
+    // Concurrency and idle shutdown are read-only server defaults in the create wizard
+    // (omega-deploy/1 submits scale: { min, max } only, so no dropped custom inputs).
+    expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
+    expect(screen.getByTestId("scaling-concurrency-default")).toHaveTextContent(
+      "10 concurrent calls / replica",
+    );
+    expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
+    expect(screen.getByTestId("scaling-idle-default")).toHaveTextContent(
+      "300s idle shutdown",
+    );
+
     // Switch to Always-Warm
     await userEvent.click(screen.getByTestId("scaling-mode-warm"));
     expect(screen.getByTestId("scaling-mode-badge")).toHaveTextContent(
@@ -191,13 +202,11 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
       "~$28/mo",
     );
 
-    // Update maxReplicas -> 10, concurrency -> 20 => 200 concurrent calls
+    // Update maxReplicas -> 10 => 100 concurrent calls at server default 10/replica
     const maxInput = screen.getByTestId("scaling-max-replicas");
     fireEvent.change(maxInput, { target: { value: "10" } });
-    const concInput = screen.getByTestId("scaling-concurrency");
-    fireEvent.change(concInput, { target: { value: "20" } });
     expect(screen.getByTestId("scaling-capacity-strip")).toHaveTextContent(
-      "Up to 200 concurrent calls",
+      "Up to 100 concurrent calls",
     );
   });
 

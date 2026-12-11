@@ -154,13 +154,34 @@ function Wizard({ base, initialBundle = null }) {
     },
   );
 
+  const togglePreflightTracing = (enabled) => {
+    setSettings((s) => {
+      const current = normalizeTracing(s.tracing);
+      const fallbackName = s.name ? `deploy-${s.name}` : current.projectName;
+      return {
+        ...s,
+        tracing: {
+          ...current,
+          enabled: Boolean(enabled),
+          projectName: enabled ? current.projectName || fallbackName : current.projectName,
+        },
+      };
+    });
+    create.reset();
+  };
+
   const chooseBundle = (next) => {
     setBundle(next);
     create.reset();
     if (next && !base && !settings.name) {
+      const nextName = deploymentNameFrom(next.manifest.name);
       setSettings((s) => ({
         ...s,
-        name: deploymentNameFrom(next.manifest.name),
+        name: nextName,
+        tracing:
+          s.tracing?.enabled && !s.tracing.projectName && nextName
+            ? { ...s.tracing, projectName: `deploy-${nextName}` }
+            : s.tracing,
       }));
     }
   };
@@ -192,7 +213,12 @@ function Wizard({ base, initialBundle = null }) {
         {step === 0 && (
           <>
             <DeploymentPreviewNotice />
-            <SourceStep bundle={bundle} onBundle={chooseBundle} />
+            <SourceStep
+              bundle={bundle}
+              onBundle={chooseBundle}
+              tracingEnabled={Boolean(settings.tracing?.enabled)}
+              onToggleTracing={togglePreflightTracing}
+            />
           </>
         )}
         {step === 1 && (

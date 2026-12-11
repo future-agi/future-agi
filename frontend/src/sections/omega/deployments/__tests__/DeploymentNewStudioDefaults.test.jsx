@@ -179,4 +179,53 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     expect(validWarm.ok).toBe(true);
     expect(validWarm.studioError).toBeNull();
   });
+
+  it("syncs Source preflight tracing checkbox across Settings, Back/Continue, Review, and submitted payload", async () => {
+    const accepted = detailView({
+      status: "queued",
+      revision: 1,
+      liveRevision: null,
+      url: null,
+      studioUrl: null,
+    });
+    const api = fakeApi({
+      list: vi.fn(async () => []),
+      create: vi.fn(async () => accepted),
+    });
+
+    renderDeployments(<DeploymentNewPage />, {
+      api,
+      route: "/dashboard/deployments/new",
+    });
+
+    // Preflight tracing starts unchecked (matches Review default Off)
+    const preflightTracing = await screen.findByTestId("preflight-tracing-checkbox");
+    expect(preflightTracing).not.toBeChecked();
+
+    // Check tracing on Source and pick sample
+    await userEvent.click(preflightTracing);
+    expect(preflightTracing).toBeChecked();
+    await userEvent.click(screen.getByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+
+    // Settings step reflects tracing ON from the shared draft and shows read-only server defaults for concurrency/idle
+    expect(screen.getByTestId("tracing-enable-switch")).toBeChecked();
+    expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
+    expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
+
+    // Navigate Back -> Source still shows tracing checked
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("preflight-tracing-checkbox")).toBeChecked();
+
+    // Toggle OFF on Source -> Continue -> Settings & Review both show Off
+    await userEvent.click(screen.getByTestId("preflight-tracing-checkbox"));
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    expect(screen.getByTestId("tracing-enable-switch")).not.toBeChecked();
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    const review = screen.getByTestId("deploy-review");
+    expect(review).toHaveTextContent("Off ($0 zero-retention)");
+    expect(review).toHaveTextContent("10/replica server default");
+    expect(review).toHaveTextContent("300s server default");
+  });
 });

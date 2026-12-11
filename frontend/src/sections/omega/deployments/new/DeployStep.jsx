@@ -18,6 +18,7 @@ import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
 import { isBusy, shortDigest } from "../lib/format";
 import { deploymentPath } from "../lib/links";
 import {
+  DEFAULT_SCALING,
   formatSampleRate,
   maxConcurrentCalls,
   normalizeScaling,
@@ -101,10 +102,14 @@ export function DeployReview({ bundle, settings, env }) {
       <Row label="Scaling">
         <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
           {scaling.minReplicas}–{scaling.maxReplicas} replicas ·{" "}
-          {scaling.concurrencyPerReplica}/replica (up to{" "}
-          {maxConcurrentCalls(scaling).toLocaleString("en-US")} concurrent) ·{" "}
+          {DEFAULT_SCALING.concurrencyPerReplica}/replica server default (up to{" "}
+          {maxConcurrentCalls({
+            ...scaling,
+            concurrencyPerReplica: DEFAULT_SCALING.concurrencyPerReplica,
+          }).toLocaleString("en-US")}{" "}
+          concurrent) ·{" "}
           {scaling.minReplicas === 0
-            ? `scale-to-zero after ${scaling.idleScaleToZeroSeconds}s ($0 idle)`
+            ? `scale-to-zero after ${DEFAULT_SCALING.idleScaleToZeroSeconds}s server default ($0 idle)`
             : `always warm (~$${scaling.minReplicas * 28}/mo)`}
         </Box>
       </Row>
