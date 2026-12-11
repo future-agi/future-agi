@@ -109,6 +109,7 @@ export const PLATFORMS = [
     description: "Open-source LLM observability platform",
     wizardDescription: "Import traces, spans, and scores from Langfuse",
     logo: "/assets/icons/integrations/langfuse.svg",
+    available: true,
   },
   {
     id: "datadog",
@@ -116,6 +117,7 @@ export const PLATFORMS = [
     description: "AI Gateway request logs and metrics",
     wizardDescription: "Export AI Gateway request logs and metrics to Datadog",
     logo: "/assets/icons/integrations/datadog.svg",
+    available: true,
   },
   {
     id: "posthog",
@@ -123,6 +125,7 @@ export const PLATFORMS = [
     description: "AI Gateway request logs as PostHog events",
     wizardDescription: "Export AI Gateway request logs to PostHog as events",
     logo: "/assets/icons/integrations/posthog.svg",
+    available: true,
   },
   {
     id: "pagerduty",
@@ -130,6 +133,7 @@ export const PLATFORMS = [
     description: "Incident management and on-call alerting",
     wizardDescription: "Route AI Gateway alerts to PagerDuty incidents",
     logo: "/assets/icons/integrations/pagerduty.svg",
+    available: true,
   },
   {
     id: "mixpanel",
@@ -137,13 +141,15 @@ export const PLATFORMS = [
     description: "AI Gateway request logs as Mixpanel events",
     wizardDescription: "Export AI Gateway request logs to Mixpanel as events",
     logo: "/assets/icons/integrations/mixpanel.svg",
+    available: true,
   },
   {
     id: "cloud_storage",
     name: "Cloud Storage",
-    description: "Request log archival in Amazon S3",
-    wizardDescription: "Archive AI Gateway request logs in Amazon S3",
+    description: "S3, Azure Blob, or GCS log archival",
+    wizardDescription: "Archive AI Gateway request logs in cloud object storage",
     logo: "/assets/icons/integrations/cloud-storage.svg",
+    available: true,
   },
   {
     id: "message_queue",
@@ -151,6 +157,7 @@ export const PLATFORMS = [
     description: "SQS or Pub/Sub real-time log streaming",
     wizardDescription: "Publish request logs to a message queue",
     logo: "/assets/icons/integrations/message-queue.svg",
+    available: true,
   },
   {
     id: "slack",
@@ -161,14 +168,6 @@ export const PLATFORMS = [
     icon: "simple-icons:slack",
     // eslint-disable-next-line no-restricted-syntax -- ds: brand (Slack)
     iconColor: "#E01E5A",
-  },
-  {
-    id: "github",
-    name: "GitHub",
-    description: "Build environments from private repositories",
-    wizardDescription: "Install the GitHub App on your repositories",
-    logo: null,
-    icon: "eva:github-fill",
     available: true,
   },
   {
@@ -190,23 +189,13 @@ export const PLATFORMS = [
     icon: "simple-icons:linear",
     // eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear)
     iconColor: "#5E6AD2",
+    available: true,
   },
 ];
 
-// Destinations the Add Integration flow does not offer. A destination is
-// offered once an end-to-end flow (e2e/flows/integrations/) shows the
-// product delivering to it; it comes back by deleting its entry here.
-// "<platform>" leaves a platform out of the page grid and the wizard;
-// "<platform>/<sub_platform>" leaves one choice out of its credentials step.
-// A connection that already exists for one of them stays listed and
-// manageable on the Integrations page.
-export const UNLISTED_DESTINATIONS = [
-  "langfuse",
-  "pagerduty",
-  "message_queue",
-  "cloud_storage/azure_blob",
-  "cloud_storage/gcs",
-];
+// Destinations withheld from the Add Integration flow. All native observability,
+// archival, queue, and alerting integrations above are active and configurable.
+export const UNLISTED_DESTINATIONS = [];
 
 export const isDestinationListed = (platform, subPlatform) =>
   !UNLISTED_DESTINATIONS.includes(platform) &&
