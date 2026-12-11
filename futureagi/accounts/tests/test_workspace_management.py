@@ -3026,18 +3026,20 @@ class TestManageTeamViewGet:
         rows = {row["id"]: row for row in response.json()["result"]["results"]}
         assert rows[str(member_user.id)]["status"] == "Active"
 
-    def test_never_joined_invitee_is_still_listed(
+    def test_active_account_with_an_inactive_row_is_not_listed(
         self, auth_client, user, organization
     ):
-        invitee, _ = _never_joined_invitee(
-            organization, user, "invitee-listed@futureagi.com", is_active=True
+        # Only an inactive account is still waiting to join; an active one
+        # whose row here is inactive was removed, even if it never activated.
+        account, _ = _never_joined_invitee(
+            organization, user, "invitee-unlisted@futureagi.com", is_active=True
         )
 
         response = auth_client.get("/accounts/team/users/")
 
         assert response.status_code == status.HTTP_200_OK
         ids = [row["id"] for row in response.json()["result"]["results"]]
-        assert str(invitee.id) in ids
+        assert str(account.id) not in ids
 
     def test_pending_invitee_is_listed_with_its_status(
         self, auth_client, user, organization

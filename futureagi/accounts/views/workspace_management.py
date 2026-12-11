@@ -2128,19 +2128,15 @@ class ManageTeamView(APIView):
         )
         if is_active:
             # Leave out members whose membership here was removed or
-            # deactivated. Kept: accounts with an active row, accounts with
-            # no row at all (legacy), and invitees who have not joined yet.
+            # deactivated. Kept: accounts with an active row and accounts with
+            # no row at all (legacy). Invitees who have not joined yet are
+            # inactive accounts, listed with is_active=false.
             org_rows = OrganizationMembership._base_manager.filter(
                 user_id=OuterRef("pk"), organization=organization
             )
             live_rows = org_rows.filter(deleted=False)
             team_members_qs = team_members_qs.filter(
-                ~Q(Exists(org_rows))
-                | Q(Exists(live_rows.filter(is_active=True)))
-                | (
-                    Q(Exists(live_rows.filter(is_active=False)))
-                    & ~User.ever_activated_q()
-                )
+                ~Q(Exists(org_rows)) | Q(Exists(live_rows.filter(is_active=True)))
             )
         if search_query:
             team_members_qs = team_members_qs.filter(
