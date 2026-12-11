@@ -182,7 +182,7 @@ def test_pagination_counts_and_orders_only_the_selected_organizations_events():
     for page, expected in [(1, [1, *range(101, 2, -1)]), (2, [2])]:
         response = client.get(
             URL,
-            {"limit": 1000, "page": page, "organization_id": str(primary.pk)},
+            {"limit": 1000, "page": page},
             HTTP_X_ORGANIZATION_ID=str(selected.pk),
         )
         assert response.status_code == 200
@@ -192,6 +192,28 @@ def test_pagination_counts_and_orders_only_the_selected_organizations_events():
         assert data["total_pages"] == 2
         assert [UUID(row["id"]).int for row in data["results"]] == expected
         assert all(row["actor_id"] is None for row in data["results"])
+
+
+def test_a_query_organization_other_than_the_selected_one_is_refused():
+    primary = make_organization()
+    selected = make_organization()
+    admin = add_user(primary, level=Level.ADMIN)
+    join(admin, selected, level=Level.ADMIN)
+    AuditLog.objects.create(
+        organization=primary,
+        action=AuditAction.INVITE_RESENT,
+        scope=AuditScope.ORGANIZATION,
+        target_id=uuid4(),
+    )
+
+    response = _session(admin).get(
+        URL,
+        {"organization_id": str(primary.pk)},
+        HTTP_X_ORGANIZATION_ID=str(selected.pk),
+    )
+    assert response.status_code == 403
+    assert response.data["code"] == "tenant_selection_unavailable"
+    assert "results" not in response.data
 
 
 def test_cloud_plan_is_checked_for_the_selected_organization():
