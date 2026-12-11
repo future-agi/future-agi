@@ -37,6 +37,7 @@ from simulate.services.agent_contracts import (
 )
 from simulate.services.agent_setup import AgentStoreError, store_agent
 from simulate.services.alk_simulate_ingestion import (
+    GROUPED_SCENARIOS_ORIGIN,
     HOSTED_HARNESS_RESULT_SINK,
     ALKSimulateIngestionError,
     append_alk_sim_scenarios,
@@ -4347,20 +4348,317 @@ def _soft_delete(job: HostedHarnessJob) -> None:
     _hide_run_test(job)
 
 
-def _hide_run_test(job: HostedHarnessJob) -> None:
-    """Hide the run test of a deleted environment, and so its runs in Simulate.
+_ALK_SCENARIO_ORIGINS = (GROUPED_SCENARIOS_ORIGIN, "alk_sdk_ingestion")
+_BINDING_DIGEST_LOOKUP = "payload__metadata__release_composition__binding__digest"
+_BINDING_VERSION_LOOKUP = (
+    "payload__metadata__release_composition__binding__agent__agent_version_id"
+)
 
-    Run and child jobs share the environment's run test, so only the environment
-    job itself may hide it.
+
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def _collect_uuids(target: set[uuid.UUID], values: Iterable[uuid.UUID | None]) -> None:
+    for value in values:
+        if value is not None:
+            target.add(value)
+
+
+def _release_composition_binding(
+    job: HostedHarnessJob,
+) -> tuple[str | None, uuid.UUID | None]:
+    """Return ``(binding_digest, agent_version_id)`` from a composition payload."""
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, dict):
+        return None, None
+    composition = metadata.get("release_composition")
+    if not isinstance(composition, dict):
+        return None, None
+    binding = composition.get("binding")
+    if not isinstance(binding, dict):
+        return None, None
+    raw_digest = binding.get("digest")
+    digest = raw_digest if isinstance(raw_digest, str) and raw_digest else None
+    agent = binding.get("agent")
+    agent_version_id = (
+        _parse_uuid(agent.get("agent_version_id")) if isinstance(agent, dict) else None
+    )
+    return digest, agent_version_id
+
+
+def _hide_run_test(job: HostedHarnessJob) -> None:
+    """Soft-delete an environment's run test and exclusively owned child records.
+
+    Run and child jobs share the environment's run test and scenarios, so only
+    the environment job itself may cascade-delete them. Records still referenced
+    by another live environment, run test, or scenario are left intact.
     """
-    if job.environment_id is not None or job.run_test_id is None:
+    if job.environment_id is not None:
         return
+    from model_hub.models.choices import DatasetSourceChoices
+    from model_hub.models.develop_dataset import Dataset
+    from simulate.models.harness_release import HarnessAgentBinding, HostedAgentSpec
     from simulate.models.run_test import RunTest
+    from simulate.models.scenarios import Scenarios
+    from simulate.models.simulator_agent import SimulatorAgent
 
     now = timezone.now()
-    RunTest.no_workspace_objects.filter(id=job.run_test_id).update(
-        deleted=True, deleted_at=now, updated_at=now
-    )
+    with transaction.atomic():
+        job_ids: list[uuid.UUID] = [job.id]
+        job_ids.extend(
+            HostedHarnessJob._base_manager.filter(environment_id=job.id).values_list(
+                "id", flat=True
+            )
+        )
+        run_test_id = job.run_test_id
+
+        candidate_sim_ids: set[uuid.UUID] = set()
+        candidate_agent_version_ids: set[uuid.UUID] = set()
+        if job.agent_version_id is not None:
+            candidate_agent_version_ids.add(job.agent_version_id)
+
+        exec_ids: set[uuid.UUID] = set()
+        candidate_scenario_ids: set[uuid.UUID] = set()
+
+        if run_test_id is not None:
+            run_test_meta = (
+                RunTest._base_manager.filter(id=run_test_id)
+                .values_list("agent_version_id", "simulator_agent_id")
+                .first()
+            )
+            if run_test_meta is not None:
+                rt_agent_version_id, rt_sim_id = run_test_meta
+                if rt_agent_version_id is not None:
+                    candidate_agent_version_ids.add(rt_agent_version_id)
+                if rt_sim_id is not None:
+                    candidate_sim_ids.add(rt_sim_id)
+            exec_ids.update(
+                TestExecution.no_workspace_objects.filter(
+                    run_test_id=run_test_id, deleted=False
+                ).values_list("id", flat=True)
+            )
+            candidate_scenario_ids.update(
+                Scenarios.no_workspace_objects.filter(
+                    run_tests__id=run_test_id,
+                    organization_id=job.organization_id,
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+
+        _collect_uuids(
+            exec_ids,
+            HostedHarnessJob._base_manager.filter(
+                id__in=job_ids, test_execution_id__isnull=False
+            ).values_list("test_execution_id", flat=True),
+        )
+
+        call_ids: set[uuid.UUID] = set()
+        if exec_ids:
+            call_ids.update(
+                CallExecution.no_workspace_objects.filter(
+                    test_execution_id__in=exec_ids, deleted=False
+                ).values_list("id", flat=True)
+            )
+            _collect_uuids(
+                candidate_sim_ids,
+                TestExecution._base_manager.filter(
+                    id__in=exec_ids, simulator_agent_id__isnull=False
+                ).values_list("simulator_agent_id", flat=True),
+            )
+
+        scen_rows = HostedHarnessScenario._base_manager.filter(job_id__in=job_ids)
+        for scen_id, scen_call_id in scen_rows.values_list(
+            "scenario_id", "call_execution_id"
+        ):
+            if scen_id is not None:
+                candidate_scenario_ids.add(scen_id)
+            if scen_call_id is not None:
+                call_ids.add(scen_call_id)
+
+        exec_rows = HostedHarnessExecution._base_manager.filter(job_id__in=job_ids)
+        exec_calls = exec_rows.values_list("call_execution_id", flat=True)
+        _collect_uuids(call_ids, exec_calls)
+
+        if run_test_id is not None:
+            RunTest.no_workspace_objects.filter(id=run_test_id, deleted=False).update(
+                deleted=True, deleted_at=now, updated_at=now
+            )
+        if call_ids:
+            CallExecution.no_workspace_objects.filter(
+                id__in=call_ids, deleted=False
+            ).update(deleted=True, deleted_at=now, updated_at=now)
+        if exec_ids:
+            TestExecution.no_workspace_objects.filter(
+                id__in=exec_ids, deleted=False
+            ).update(deleted=True, deleted_at=now, updated_at=now)
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job_id__in=job_ids, deleted=False
+        ).update(deleted=True, deleted_at=now, updated_at=now)
+
+        if candidate_scenario_ids:
+            alk_scenarios = list(
+                Scenarios.no_workspace_objects.filter(
+                    id__in=candidate_scenario_ids,
+                    organization_id=job.organization_id,
+                    deleted=False,
+                    metadata__origin__in=_ALK_SCENARIO_ORIGINS,
+                ).values_list("id", "dataset_id", "simulator_agent_id")
+            )
+            alk_scenario_ids = {row[0] for row in alk_scenarios}
+            if alk_scenario_ids:
+                shared_by_run_test = set(
+                    Scenarios.no_workspace_objects.filter(
+                        id__in=alk_scenario_ids, run_tests__deleted=False
+                    ).values_list("id", flat=True)
+                )
+                shared_by_harness: set[uuid.UUID] = set()
+                _collect_uuids(
+                    shared_by_harness,
+                    HostedHarnessScenario.no_workspace_objects.filter(
+                        scenario_id__in=alk_scenario_ids,
+                        deleted=False,
+                        job__deleted=False,
+                    )
+                    .exclude(job_id__in=job_ids)
+                    .values_list("scenario_id", flat=True),
+                )
+                owned_scenario_ids = (
+                    alk_scenario_ids - shared_by_run_test - shared_by_harness
+                )
+                if owned_scenario_ids:
+                    Scenarios.no_workspace_objects.filter(
+                        id__in=owned_scenario_ids, deleted=False
+                    ).update(deleted=True, deleted_at=now, updated_at=now)
+                    candidate_dataset_ids: set[uuid.UUID] = set()
+                    for scenario_id, dataset_id, sim_id in alk_scenarios:
+                        if scenario_id not in owned_scenario_ids:
+                            continue
+                        if dataset_id is not None:
+                            candidate_dataset_ids.add(dataset_id)
+                        if sim_id is not None:
+                            candidate_sim_ids.add(sim_id)
+                    if candidate_dataset_ids:
+                        shared_dataset_ids: set[uuid.UUID] = set()
+                        _collect_uuids(
+                            shared_dataset_ids,
+                            Scenarios.no_workspace_objects.filter(
+                                dataset_id__in=candidate_dataset_ids, deleted=False
+                            ).values_list("dataset_id", flat=True),
+                        )
+                        owned_dataset_ids = candidate_dataset_ids - shared_dataset_ids
+                        if owned_dataset_ids:
+                            Dataset.no_workspace_objects.filter(
+                                id__in=owned_dataset_ids,
+                                organization_id=job.organization_id,
+                                source=DatasetSourceChoices.SCENARIO.value,
+                                deleted=False,
+                            ).update(deleted=True, deleted_at=now, updated_at=now)
+
+        if candidate_sim_ids:
+            still_in_use_sims: set[uuid.UUID] = set()
+            _collect_uuids(
+                still_in_use_sims,
+                RunTest.no_workspace_objects.filter(
+                    simulator_agent_id__in=candidate_sim_ids, deleted=False
+                ).values_list("simulator_agent_id", flat=True),
+            )
+            _collect_uuids(
+                still_in_use_sims,
+                Scenarios.no_workspace_objects.filter(
+                    simulator_agent_id__in=candidate_sim_ids, deleted=False
+                ).values_list("simulator_agent_id", flat=True),
+            )
+            _collect_uuids(
+                still_in_use_sims,
+                TestExecution.no_workspace_objects.filter(
+                    simulator_agent_id__in=candidate_sim_ids, deleted=False
+                ).values_list("simulator_agent_id", flat=True),
+            )
+            owned_sim_ids = candidate_sim_ids - still_in_use_sims
+            if owned_sim_ids:
+                SimulatorAgent.no_workspace_objects.filter(
+                    id__in=owned_sim_ids,
+                    organization_id=job.organization_id,
+                    deleted=False,
+                ).update(deleted=True, deleted_at=now, updated_at=now)
+
+        binding_digest, binding_agent_version_id = _release_composition_binding(job)
+        if binding_agent_version_id is not None:
+            candidate_agent_version_ids.add(binding_agent_version_id)
+        if binding_digest is not None:
+            binding_still_used = (
+                HostedHarnessJob.no_workspace_objects.filter(
+                    organization_id=job.organization_id,
+                    environment__isnull=True,
+                    deleted=False,
+                    **{_BINDING_DIGEST_LOOKUP: binding_digest},
+                )
+                .exclude(id=job.id)
+                .exists()
+            )
+            if not binding_still_used:
+                HarnessAgentBinding.no_workspace_objects.filter(
+                    organization_id=job.organization_id,
+                    digest=binding_digest,
+                    deleted=False,
+                ).update(deleted=True, deleted_at=now, updated_at=now)
+
+        if candidate_agent_version_ids:
+            spec_version_ids = set(
+                HostedAgentSpec.no_workspace_objects.filter(
+                    agent_version_id__in=candidate_agent_version_ids,
+                    agent_version__organization_id=job.organization_id,
+                    deleted=False,
+                ).values_list("agent_version_id", flat=True)
+            )
+            if spec_version_ids:
+                still_used_versions: set[uuid.UUID] = set()
+                _collect_uuids(
+                    still_used_versions,
+                    RunTest.no_workspace_objects.filter(
+                        agent_version_id__in=spec_version_ids, deleted=False
+                    ).values_list("agent_version_id", flat=True),
+                )
+                still_used_versions.update(
+                    HarnessAgentBinding.no_workspace_objects.filter(
+                        agent_version_id__in=spec_version_ids, deleted=False
+                    ).values_list("agent_version_id", flat=True)
+                )
+                other_live_envs = HostedHarnessJob.no_workspace_objects.filter(
+                    organization_id=job.organization_id,
+                    environment__isnull=True,
+                    deleted=False,
+                ).exclude(id=job.id)
+                _collect_uuids(
+                    still_used_versions,
+                    other_live_envs.filter(
+                        agent_version_id__in=spec_version_ids
+                    ).values_list("agent_version_id", flat=True),
+                )
+                str_version_ids = [str(ver_id) for ver_id in spec_version_ids]
+                bound_envs = other_live_envs.filter(
+                    **{f"{_BINDING_VERSION_LOOKUP}__in": str_version_ids}
+                )
+                for raw_ver_id in bound_envs.values_list(
+                    _BINDING_VERSION_LOOKUP, flat=True
+                ):
+                    parsed = _parse_uuid(raw_ver_id)
+                    if parsed is not None:
+                        still_used_versions.add(parsed)
+                owned_spec_version_ids = spec_version_ids - still_used_versions
+                if owned_spec_version_ids:
+                    HostedAgentSpec.no_workspace_objects.filter(
+                        agent_version_id__in=owned_spec_version_ids, deleted=False
+                    ).update(deleted=True, deleted_at=now, updated_at=now)
 
 
 def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
