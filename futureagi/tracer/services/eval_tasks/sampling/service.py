@@ -20,7 +20,9 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from heapq import merge
+from itertools import groupby, islice
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.db import transaction
@@ -51,6 +53,7 @@ from tracer.services.eval_tasks.sampling.policy import (
 )
 from tracer.services.eval_tasks.sampling.query import (
     BATCH_SIZE,
+    READ_SETTINGS,
     SamplingQuery,
     live_scan_windows,
     sampling_clock,
@@ -385,24 +388,38 @@ def _live_row_blocks(
     floor: datetime | None,
     windows: list[dict],
 ) -> Iterator[list[tuple]]:
-    for window in windows:
-        query = SamplingQuery(task, policy, version, now, scan_window=window)
-        statement = (
-            query.live_session_candidates(floor)
-            if task.row_type == "sessions"
-            else query.rows(arrival_floor=floor)
+    if task.row_type != "sessions":
+        for window in windows:
+            query = SamplingQuery(task, policy, version, now, scan_window=window)
+            yield from stream_query(*query.rows(arrival_floor=floor))
+        return
+
+    page_size = min(BATCH_SIZE, cast(int, READ_SETTINGS["max_result_rows"]))
+
+    def daily_ids(window: dict) -> Iterator[str]:
+        after = None
+        while True:
+            query = SamplingQuery(task, policy, version, now, scan_window=window)
+            read = stream_query(
+                *query.live_session_candidates(floor, limit=page_size, after=after)
+            )
+            # Finish the read before yielding so only one daily stream is open.
+            page = [str(row[0]) for block in read for row in block]
+            if not page:
+                return
+            if after is not None and page[0] <= after:
+                raise ValueError("Session discovery must advance in ID order.")
+            yield from page
+            if len(page) < page_size:
+                return
+            after = page[-1]
+
+    ordered = merge(*(daily_ids(window) for window in windows))
+    unique = (session_id for session_id, _ in groupby(ordered))
+    while ids := list(islice(unique, page_size)):
+        yield from stream_query(
+            *SamplingQuery(task, policy, version, now).live_session_rows(ids)
         )
-        for block in stream_query(*statement):
-            if task.row_type == "sessions":
-                # Daily rows are only discovery witnesses. Their user/custom
-                # unit can differ from the session's canonical earliest root.
-                yield from stream_query(
-                    *SamplingQuery(task, policy, version, now).live_session_rows(
-                        [str(row[0]) for row in block]
-                    )
-                )
-            else:
-                yield block
 
 
 def prepare_live_members(
@@ -681,16 +698,20 @@ def reconcile_policy(
 ) -> ReconcileResult:
     from tracer.models.observation_span import EvalEntryStatus, EvalLogger
     from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
-    from tracer.services.eval_tasks.entries import materialize_pending
+    from tracer.services.eval_tasks.entries import (
+        materialize_pending,
+        tallying_materialize,
+    )
     from tracer.services.eval_tasks.reconciler import (
         ReconcileResult,
         _continuous_requires_full_reclassification,
-        _live_count,
         _requeue_and_drop,
         _stamp_reclassified_revision,
+        log_continuous_pass,
     )
     from tracer.services.eval_tasks.sampling.pending import revalidate_pending
 
+    started = time.monotonic()
     now = _await_closed_settle(task)
     task, policy, version, cohort, fresh, fence = _acquire(
         task.pk, now, require_running=require_running
@@ -714,7 +735,6 @@ def reconcile_policy(
                 or _continuous_requires_full_reclassification(locked)
             )
             floor = None if full else locked.continuous_cursor
-            before = _live_count(locked)
             stale = EvalLogger.objects.filter(
                 eval_task_id=str(locked.id), status=EvalEntryStatus.PENDING
             ).filter(
@@ -735,6 +755,8 @@ def reconcile_policy(
             if policy["mode"] == "live"
             else None
         )
+        candidate_count = 0
+        matched_count = 0
         for block in iter_selected_row_blocks(
             task, policy, version, cohort, now, floor, live_windows=live_windows
         ):
@@ -755,8 +777,10 @@ def reconcile_policy(
                     metadata[identity] = member_metadata(
                         member, policy, version, frozen_at=cohort.frozen_at
                     )
+            candidate_count += len(candidates)
+            matched_count += len(metadata)
             trace_witnesses = witnesses.read(metadata.keys())
-            with fence.write() as locked:
+            with fence.write() as locked, tallying_materialize() as tally:
                 if trace_witnesses:
                     materialize_pending(
                         locked,
@@ -775,6 +799,8 @@ def reconcile_policy(
                 )
             result.requeued += requeued
             result.dropped += dropped
+            result.skipped += tally.skipped
+            result.created += tally.sampled_created
         result.dropped += _retire_pending_pages(
             EvalLogger.objects.filter(
                 eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
@@ -787,7 +813,6 @@ def reconcile_policy(
             task, policy, version, cohort, sampling_clock(), page_write=fence.write
         )
         with fence.write() as locked:
-            result.created = _live_count(locked) - before + result.dropped
             if locked.run_type == RunType.CONTINUOUS:
                 from tracer.services.eval_tasks.cursor_policy import (
                     CONTINUOUS_CURSOR_OVERLAP,
@@ -799,6 +824,17 @@ def reconcile_policy(
                     Q(continuous_cursor__isnull=True) | Q(continuous_cursor__lt=parked)
                 ).update(continuous_cursor=parked)
             _stamp_reclassified_revision(locked)
+        # After the commit, so the line describes work that is durable.
+        log_continuous_pass(
+            task,
+            candidates=candidate_count,
+            matched=matched_count,
+            result=result,
+            window_floor=floor,
+            covered_through=now,
+            started=started,
+            sampled=True,
+        )
         return result
     finally:
         try:

@@ -95,6 +95,9 @@ ENABLE_GRPC=${ENABLE_GRPC:-true}
 # Enable/disable HTTP server (useful for running gRPC-only microservice)
 ENABLE_HTTP=${ENABLE_HTTP:-true}
 GRANIAN_THREADS=${GRANIAN_THREADS:-2}
+# Allow disabling file-watch --reload in non-prod environments (e.g., E2E) while
+# preserving live reload by default in local development.
+GRANIAN_RELOAD=${GRANIAN_RELOAD:-true}
 DB_WAIT_TIMEOUT=${DB_WAIT_TIMEOUT:-60}
 CELERY_QUEUE=${CELERY_QUEUE:-celery}
 
@@ -284,6 +287,12 @@ create_cache_table() {
 
 # Function to collect static files with error handling
 collect_static() {
+    local marker="${STATIC_COLLECTED_MARKER:-/etc/futureagi/static-collected}"
+    local static_dir="${STATIC_ROOT_DIR:-${ENV_PROJECT_ROOT:-/app/backend}/static}"
+    if [ -f "$marker" ] && [ -d "$static_dir" ] && [ -n "$(ls -A "$static_dir" 2>/dev/null)" ]; then
+        echo "Static files already collected ($marker); skipping collectstatic"
+        return 0
+    fi
     echo "Collecting static files..."
     if ! python manage.py collectstatic --noinput --clear; then
         echo "WARNING: Static file collection failed, continuing..."
@@ -518,8 +527,8 @@ case "$SERVICE_TYPE" in
 
         # Start HTTP server with Granian
         if [ "$ENABLE_HTTP" = "true" ]; then
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                echo "Starting production backend with Granian..."
+            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$GRANIAN_RELOAD" = "false" ]; then
+                echo "Starting backend with Granian (workers=$GRANIAN_WORKERS, threads=$GRANIAN_THREADS, reload=false)..."
                 granian --interface asgi tfc.asgi:application \
                     --workers $GRANIAN_WORKERS \
                     --runtime-threads $GRANIAN_THREADS \

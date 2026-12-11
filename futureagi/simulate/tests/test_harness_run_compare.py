@@ -5,7 +5,12 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from simulate.models import HarnessEnvironmentVersion, HostedHarnessJob
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import (
+    HarnessEnvironmentVersion,
+    HostedHarnessJob,
+    SimulateEvalConfig,
+)
 from simulate.models import TestExecution as Execution
 from simulate.models.test_execution import CallExecution
 from simulate.services import run_compare
@@ -290,6 +295,32 @@ class TestTrialPassed:
         side = trials.side()
         assert (side["passed"], side["trials"], side["undecided"]) == (1, 1, 1)
 
+    @pytest.mark.parametrize(
+        ("required_rule", "judged", "sub_goals", "harness_status", "expected"),
+        [
+            (True, True, [{"name": "a", "held": True}], "passed", (0, 0, 1)),
+            (True, True, [], "passed", (0, 0, 1)),
+            (True, True, [{"name": "a", "held": False}], "passed", (0, 1, 0)),
+            (True, True, [{"name": "a", "held": True}], "failed", (0, 1, 0)),
+            (True, False, [{"name": "a", "held": True}], "passed", (1, 1, 0)),
+            (False, True, [{"name": "a", "held": True}], "passed", (1, 1, 0)),
+        ],
+    )
+    def test_inconclusive_required_eval_leaves_passing_trial_undecided(
+        self, settings, required_rule, judged, sub_goals, harness_status, expected
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        trials = run_compare.ScenarioTrials("refund")
+        trials.add(
+            sub_goals,
+            harness_status,
+            "inconclusive",
+            None,
+            judged=judged,
+        )
+
+        assert (trials.passed, trials.decided, trials.undecided) == expected
+
 
 def _pins(environment_version=None, suite_version=None, split=None, locked=None):
     return {
@@ -503,6 +534,53 @@ class TestBuildRunComparison:
         assert pair["verdict"] == "no_meaningful_change"
         assert pair["current"]["eval_pass_rate"] == 0.0
         assert pair["against"]["eval_pass_rate"] == 100.0
+
+    def test_skipped_required_eval_counts_passing_receipt_trial_as_undecided(
+        self, settings, user, workspace, storage
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        environment = _two_scenarios(user, workspace, storage, "cmp-skipped-req")
+        before = _run(environment, KEYS[:1], key="before")
+        _trials(before, [(KEYS[0], True)])
+        after = _run(environment, KEYS[:1], key="after")
+        _trials(after, [(KEYS[0], True)])
+        template = EvalTemplate.objects.create(
+            name="Coherence",
+            config={"output": "Pass/Fail"},
+            organization=workspace.organization,
+            output_type_normalized="pass_fail",
+        )
+        required = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test_id=after.run_test_id,
+            config={"required": True},
+        )
+        before_call = CallExecution.no_workspace_objects.get(
+            test_execution_id=before.test_execution_id
+        )
+        before_call.eval_outputs = {
+            str(required.id): {"status": "Completed", "output": "Passed"}
+        }
+        before_call.save(update_fields=["eval_outputs"])
+        after_call = CallExecution.no_workspace_objects.get(
+            test_execution_id=after.test_execution_id
+        )
+        after_call.eval_outputs = {
+            str(required.id): {"status": "skipped", "skipped": True, "output": None}
+        }
+        after_call.save(update_fields=["eval_outputs"])
+        _done(before, ago=timedelta(minutes=5))
+
+        pair = _by_key(_compare(_done(after)))[KEYS[0]]
+
+        assert (
+            pair["current"]["passed"],
+            pair["current"]["trials"],
+            pair["current"]["undecided"],
+        ) == (0, 0, 1)
+        assert pair["against"]["passed"] == 1
+        assert pair["verdict"] == "inconclusive"
 
     def test_against_defaults_to_the_previous_completed_run(
         self, user, workspace, storage
@@ -1012,6 +1090,9 @@ class TestRunListSummary:
         assert set(oldest) == {
             "id",
             "status",
+            "agent_version",
+            "stop",
+            "status_reason",
             "environment_version",
             "suite_version",
             "pinned_agent_version",
@@ -1021,6 +1102,9 @@ class TestRunListSummary:
         }
         assert oldest["status"] == "Completed"
         assert oldest["suite_version"]["id"] == str(first.suite_version_id)
+        assert oldest["status_reason"] is None
+        assert oldest["stop"] is None
+        assert oldest["agent_version"] == "v1"
 
 
 def test_edited_case_reads_changed_test(monkeypatch):

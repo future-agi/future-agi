@@ -105,8 +105,9 @@ One tick reads GitHub, plans, and (live mode only) acts:
    heads behind it, the open rollups not yet queued, this tick's splits and
    solos, then each batch member in order. A member that conflicts leaves
    its batch and waits until dev or its head moves; a batch left below
-   MIN_BATCH waits a tick. An own rollup UNMERGEABLE in the queue for
-   UNMERGEABLE_SECONDS is rebuilt. "log" only prints what it would do. Any
+   MIN_BATCH waits a tick. An own rollup UNMERGEABLE in the queue with no
+   group commit for UNMERGEABLE_SECONDS is rebuilt. "log" only prints what it
+   would do. Any
    git failure leaves the plan as it was. Nothing is pushed: rollups are
    still built by GitHub's merges API.
 
@@ -3244,20 +3245,23 @@ def tree_parity(candidate: dict, landed: dict) -> bool:
 
 # --- Conflict check (DEVFLOW_TRAIN_CONFLICT_CHECK) ------------------------------
 
-# An own rollup UNMERGEABLE in the queue this long is rebuilt: GitHub skips
-# it and removes it with merge_conflict only later.
+# An own rollup UNMERGEABLE in the queue with no group commit this long is
+# rebuilt: GitHub could not merge it, skips it and removes it with
+# merge_conflict only later. A built entry whose speculative checks failed
+# also reports UNMERGEABLE, with headCommit set; normal queue-red logic
+# handles that once the queue evicts it.
 UNMERGEABLE_SECONDS = 180
 # Rollups that stay open after this tick's actions.
 OPEN_ACTIONS = ("wait", "enqueue", "retry", "requeue", "hold")
 
 
 def track_unmergeable(prev: dict, entries: list, now: float) -> dict:
-    """pr -> when the loop first saw its queue entry UNMERGEABLE, for the
-    entries that still are."""
+    """pr -> when the loop first saw its queue entry UNMERGEABLE with no
+    group commit, for the entries that still are."""
     return {
         e["pullRequest"]["number"]: prev.get(e["pullRequest"]["number"], now)
         for e in entries
-        if e.get("state") == "UNMERGEABLE"
+        if e.get("state") == "UNMERGEABLE" and not (e.get("headCommit") or {}).get("oid")
     }
 
 
@@ -3631,6 +3635,8 @@ def transient_error(err: BaseException) -> bool:
     rate limit or a timeout in it. GraphQL answers a query that timed out
     with a 200 and "Something went wrong while executing your query. This
     may be the result of a timeout" (graphql). The loop never stops on these."""
+    if isinstance(err, urllib.error.HTTPError):
+        return err.code in TRANSIENT_STATUS
     if isinstance(err, (OSError, http.client.HTTPException)):
         return True
     text = str(err).lower()
@@ -3714,12 +3720,14 @@ class GitHub:
         except urllib.error.HTTPError as err:
             status, text = err.code, err.read().decode(errors="replace")
             self.note_limits(err.headers)
-            if status == 302 and raw:
+            location = err.headers.get("Location") if err.headers else None
+            if status == 302 and raw and location:
                 # Job logs redirect to a signed URL that must not get our token.
-                with urllib.request.urlopen(
-                    err.headers["Location"], timeout=60
-                ) as resp:
-                    return resp.status, resp.read().decode(errors="replace")
+                try:
+                    with urllib.request.urlopen(location, timeout=60) as resp:
+                        return resp.status, resp.read().decode(errors="replace")
+                except urllib.error.HTTPError as redir_err:
+                    return redir_err.code, redir_err.read().decode(errors="replace")
         if raw:
             return status, text
         try:

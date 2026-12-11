@@ -9,7 +9,9 @@ that records each call.
 """
 
 import base64
+import email.message
 import inspect
+import io
 import json
 import os
 import pathlib
@@ -17,6 +19,7 @@ import re
 import sys
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent
@@ -3029,6 +3032,49 @@ class UnmergeableInTheQueue(unittest.TestCase):
             train.tick(Slow(self.payload(), []), REQUIRED, cfg(conflict_check="on"), live)
         self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
 
+    def test_unmergeable_with_head_commit_is_not_tracked_or_rebuilt(self):
+        payload = self.payload()
+        payload["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            second = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [{"action": "wait", "rollup": 70}])
+        self.assertEqual(live.unmergeable, {})
+        self.assertEqual(app.log, [])
+
+    def test_head_commit_dropping_to_none_starts_timer_on_none_sighting(self):
+        with_commit = self.payload()
+        with_commit["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        without_commit = self.payload()
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            t0 = train.tick(RedReader(with_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t0["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            t1_at = clock[0]
+            t1 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t1["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: t1_at})
+            clock[0] += train.UNMERGEABLE_SECONDS - 1
+            t2 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t2["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            clock[0] += 1
+            t3 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(t3["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 3 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
     def test_a_failed_rollup_write_does_not_stop_the_next_rollup_or_the_batches(self):
         nodes = [rollup_node(70, [(1, sha(1))], in_queue=True), rollup_node(71, [(2, sha(2))], in_queue=True)]
         now = 1_800_000_000
@@ -3368,6 +3414,88 @@ class Liveness(unittest.TestCase):
         self.assertIn("DEVFLOW_TRAIN_LOOP_MINUTES || 330", live)
         self.assertIn("environment: devflow-train", live)
         self.assertNotIn("--idle-minutes", live, "the loop is the heartbeat: it never idles out")
+
+    def test_redirected_job_log_http_errors_return_status_and_retry_only_5xx(self):
+        def http_error(url, code, msg, body=b"", location=None):
+            hdrs = email.message.Message()
+            if location:
+                hdrs["Location"] = location
+            return urllib.error.HTTPError(url, code, msg, hdrs, io.BytesIO(body))
+
+        class RedirectOpener:
+            def open(self, req, timeout=60):
+                raise http_error(
+                    req.full_url,
+                    302,
+                    "Found",
+                    location="https://blob.example/job.log?sig=x",
+                )
+
+        # 302 -> 404 (missing Azure log blob): returns empty log without retrying.
+        urlopen_404 = mock.Mock(
+            side_effect=http_error(
+                "https://blob.example/job.log",
+                404,
+                "The specified blob does not exist.",
+                b"BlobNotFound",
+            )
+        )
+        gh_404 = train.GitHub("t", "o/r")
+        with (
+            mock.patch.object(train.urllib.request, "build_opener", return_value=RedirectOpener()),
+            mock.patch.object(train.urllib.request, "urlopen", urlopen_404),
+            mock.patch.object(train.time, "sleep") as sleep_404,
+        ):
+            self.assertEqual(gh_404.job_logs([{"id": 148803335376}]), [""])
+        self.assertEqual(urlopen_404.call_count, 1)
+        self.assertEqual(sleep_404.call_count, 0)
+        self.assertNotIn(148803335376, gh_404.log_cache)
+
+        # 302 -> 503 then 200: transient 5xx on the blob URL still retries cleanly.
+        class OkResp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b"2026-12-10T00:00:00Z ok log\n"
+
+        urlopen_503 = mock.Mock(
+            side_effect=[
+                http_error("https://blob.example/job.log", 503, "Service Unavailable", b"busy"),
+                OkResp(),
+            ]
+        )
+        gh_503 = train.GitHub("t", "o/r")
+        with (
+            mock.patch.object(train.urllib.request, "build_opener", return_value=RedirectOpener()),
+            mock.patch.object(train.urllib.request, "urlopen", urlopen_503),
+            mock.patch.object(train.time, "sleep") as sleep_503,
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(
+                gh_503.job_logs([{"id": 148803335377}]),
+                ["2026-12-10T00:00:00Z ok log"],
+            )
+        self.assertEqual(urlopen_503.call_count, 2)
+        self.assertEqual(sleep_503.call_count, 1)
+
+    def test_transient_error_rejects_4xx_http_errors_and_accepts_5xx(self):
+        def http_error(code, msg):
+            return urllib.error.HTTPError(
+                "https://blob.example/job.log", code, msg, email.message.Message(), io.BytesIO(b"")
+            )
+
+        self.assertFalse(train.transient_error(http_error(404, "The specified blob does not exist.")))
+        self.assertFalse(train.transient_error(http_error(403, "Forbidden")))
+        self.assertTrue(train.transient_error(http_error(502, "Bad Gateway")))
+        self.assertTrue(train.transient_error(http_error(503, "Service Unavailable")))
+        self.assertTrue(train.transient_error(TimeoutError("timed out")))
+        self.assertTrue(train.transient_error(urllib.error.URLError("connection reset")))
 
 
 class RunnerChoice(unittest.TestCase):
@@ -5620,10 +5748,19 @@ class ConflictCheck(unittest.TestCase):
         self.assertIn("would rebuild", logged["why"])
 
     def test_track_unmergeable_keeps_the_first_sighting_and_forgets_a_recovery(self):
-        entries = [{"state": "UNMERGEABLE", "pullRequest": {"number": 70}},
-                   {"state": "QUEUED", "pullRequest": {"number": 71}}]
-        self.assertEqual(train.track_unmergeable({70: 5.0, 71: 5.0}, entries, 9.0), {70: 5.0})
-        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0})
+        entries = [{"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 70}},
+                   {"state": "QUEUED", "pullRequest": {"number": 71}},
+                   {"state": "UNMERGEABLE", "headCommit": {"oid": "g72"}, "pullRequest": {"number": 72}},
+                   {"state": "UNMERGEABLE", "pullRequest": {"number": 73}}]
+        self.assertEqual(
+            train.track_unmergeable({70: 5.0, 71: 5.0, 72: 5.0}, entries, 9.0),
+            {70: 5.0, 73: 9.0},
+        )
+        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0, 73: 9.0})
+        transitioned = [
+            {"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 72}},
+        ]
+        self.assertEqual(train.track_unmergeable({}, transitioned, 20.0), {72: 20.0})
 
     def test_a_deferred_member_waits_until_dev_or_its_head_moves(self):
         payload = data([pr_node(n) for n in (1, 2, 3)])

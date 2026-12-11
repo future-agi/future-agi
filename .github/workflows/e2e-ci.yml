@@ -810,7 +810,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -914,6 +914,152 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  e2e-images:
+    # The images the heavy legs run, built once per run and handed to them as
+    # an artifact (.github/scripts/e2e_images.py). Every leg used to bake the
+    # same images itself: 208 to 370 s per leg in merge group 48216190195,
+    # because the layers this candidate's sources change miss the shared cache
+    # on every leg. A leg loads its images in about 80 to 120 s (handoff
+    # measurement run 48287690980). No pull request run: its legs read the
+    # shared cache, so their bake is about a minute.
+    # It builds as the legs do: read-only cache login, nothing pushed, no
+    # cache written. A failed entry only makes the legs build for themselves.
+    # This job holds the images every family loads (the services and both
+    # backend variants). The single shared frontend image has a job of its own
+    # below (e2e-images-frontend), which backend-only legs like
+    # error-feed-db-control do not wait for: a job's dependents wait for its
+    # slowest entry, and a frontend build takes two to four times as long.
+    name: E2E images (${{ matrix.image }})
+    needs: [changes, lock-wheels, queue-forks]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && needs.lock-wheels.result == 'success'
+      && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      # One image per entry, with the env and bake arguments of the legs that
+      # run it: the artifact's name hashes the resolved bake definition, so a
+      # leg only ever finds an image built with its own build args.
+      matrix:
+        include:
+          - { image: backend, target: backend }
+          - { image: backend-slim, target: backend, stack: standalone }
+          - { image: gateway, target: gateway }
+          - { image: fi-collector, target: fi-collector }
+          - { image: code-executor, target: code-executor }
+    env: &e2e_image_env
+      E2E_STACK: ${{ matrix.stack || 'distributed' }}
+    steps: &e2e_image_steps
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Reclaim runner disk
+        # Frontend builds use < 5 GB and do not relocate Docker's data-root, so
+        # e2e-images-frontend can run on Blacksmith as well as hosted runners.
+        if: matrix.image != 'frontend'
+        env:
+          RECLAIM_DELETE: background
+        run: scripts/reclaim-runner-disk.sh
+
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          # The runner is thrown away after this job and the builder holds
+          # the build cache: tearing it down took 50 to 57 s of every
+          # frontend job, which its dependents waited for after the artifact
+          # was up.
+          cleanup: false
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
+      - name: ghcr login for read-only cache imports
+        # The legs' login, under the same conditions (see the e2e job).
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
+          || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+          logout: false
+
+      - name: Place this run's verified lock wheels in the backend build context
+        # As in a Distributed leg; the slim build never has the wheel. The
+        # frontend jobs share these steps and skip it.
+        if: matrix.image == 'backend'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: e2e-lock-wheels
+          path: futureagi/docker/lock-wheels
+
+      - name: Build the image once and save it for the legs
+        id: save
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          BAKE_SET: ${{ matrix.set }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
+          read -ra args <<<"$BAKE_SET"
+          python3 -I .github/scripts/e2e_images.py save "$RUNNER_TEMP/e2e-images" "${args[@]}" "$TARGET"
+
+      - name: Delete the private registry config
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
+
+      - name: Hand the image to the legs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.save.outputs.name }}
+          path: ${{ steps.save.outputs.path }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  e2e-images-frontend:
+    # The single shared frontend image that every E2E leg (ordinary, Skills and
+    # Error Feed) runs, in a job of its own so backend-only legs like
+    # error-feed-db-control do not wait for it (see e2e-images). Runtime
+    # container env (VITE_HOST_API, VITE_INSIGHTS_HUB, VITE_SKILL_TRACES)
+    # configures UI flags via frontend/docker-entrypoint.sh. The env and steps
+    # are e2e-images's (Reclaim runner disk is skipped for frontend, so no
+    # data-root relocation runs here).
+    name: E2E images (${{ matrix.image }})
+    needs: [changes, queue-forks, queue-pool]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: frontend, target: frontend }
+    env: *e2e_image_env
+    steps: *e2e_image_steps
+
   e2e:
     name: e2e (${{ matrix.stack }}, ${{ matrix.shard }}/${{ matrix.total }})
     # lock-wheels: the verified wheels the Distributed (standard) backend
@@ -922,7 +1068,9 @@ jobs:
     # plan builds the slim variant, which installs no extras, so it never
     # waits on it. queue-forks: whether a merge group may log in for the
     # read-only layer cache (the login step); skipped outside merge groups.
-    needs: [changes, lock-wheels, queue-forks]
+    # e2e-images and e2e-images-frontend: the images built once for the run
+    # (services/backends and the shared frontend).
+    needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.any == 'true'
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
@@ -1120,6 +1268,59 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      # The @saml flows start e2e/lib/saml_idp_server.py on the runner. It
+      # signs with the backend's own pysaml2 fixtures, which need pysaml2,
+      # cryptography and the xmlsec1 binary; the runner's python3 lacks pysaml2
+      # and xmlsec1. Versions match futureagi/uv.lock. Start it in the
+      # background while images download/load and the harness installs; the
+      # await step below checks its exit status and exports E2E_SAML_PYTHON.
+      - name: Install the local SAML IdP's dependencies
+        shell: bash
+        run: |
+          : > /tmp/e2e-saml.log
+          rm -f /tmp/e2e-saml.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c '
+            set -o pipefail
+            status=0
+            {
+              sudo apt-get update -qq &&
+              sudo apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends xmlsec1 &&
+              python3 -m venv "$1/saml-idp" &&
+              "$1/saml-idp/bin/pip" install --quiet pysaml2==7.5.0 cryptography==46.0.5
+            } || status=$?
+            echo "$status" > /tmp/e2e-saml.status
+          ' saml "$RUNNER_TEMP" < /dev/null >> /tmp/e2e-saml.log 2>&1 &
+
+      - name: Download the images built once for this run
+        id: download-images
+        # The e2e-images job's artifacts for this stack's backend variant plus
+        # the shared services (and this run's saved DB dump when present, so
+        # legs hit the Artifacts API once instead of twice), with this job's
+        # own artifact access (no extra permission). Skipped where e2e-images
+        # did not run (pull requests). The next build step loads the ones this
+        # leg runs; a missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
+          path: ${{ runner.temp }}/e2e-images
+
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        # Move the DB dump out of $RUNNER_TEMP/e2e-images before e2e_images.py
+        # removes that workdir; only when download-images succeeded cleanly.
+        if: ${{ steps.download-images.outcome == 'success' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
@@ -1128,9 +1329,13 @@ jobs:
       # It reads the registry login (if any) from the private Docker config;
       # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
       # default one. With no login the same empty config builds cold.
+      # Outside pull requests the e2e-images job has built each image once
+      # for the whole run; the leg loads those instead, and bakes only if any
+      # of them is missing or fails its checks (it logs one line saying why).
       - name: Build the stack images from PR code
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -1139,7 +1344,9 @@ jobs:
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
-          docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          fi
 
       - name: Delete the private registry config
         # Right after the bake, pass or fail: the later steps run this
@@ -1188,7 +1395,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
 
@@ -1234,16 +1441,14 @@ jobs:
         working-directory: e2e
         run: yarn catalog:check
 
-      # The @saml flows start e2e/lib/saml_idp_server.py on the runner. It
-      # signs with the backend's own pysaml2 fixtures, which need pysaml2,
-      # cryptography and the xmlsec1 binary; the runner's python3 lacks pysaml2
-      # and xmlsec1. Versions match futureagi/uv.lock.
-      - name: Install the local SAML IdP's dependencies
+      - name: Await the local SAML IdP's dependencies
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xmlsec1
-          python3 -m venv "$RUNNER_TEMP/saml-idp"
-          "$RUNNER_TEMP/saml-idp/bin/pip" install --quiet pysaml2==7.5.0 cryptography==46.0.5
+          for _ in $(seq 300); do [ -s /tmp/e2e-saml.status ] && break; sleep 1; done
+          cat /tmp/e2e-saml.log
+          [ -s /tmp/e2e-saml.status ] || { echo "::error::The local SAML IdP dependency install did not finish."; exit 1; }
+          status=$(cat /tmp/e2e-saml.status)
+          [ "$status" = 0 ] || exit "$status"
           echo "E2E_SAML_PYTHON=$RUNNER_TEMP/saml-idp/bin/python" >> "$GITHUB_ENV"
 
       - name: Await the vendor image prefetch
@@ -1264,7 +1469,7 @@ jobs:
       # restored here before the boot when this run restores the stack, and
       # checked against a fresh migrate on shard 3 after the suite.
       - name: Download the saved database dump
-        if: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && steps.db-prefetched.outputs.staged != 'true' }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1749,7 +1954,15 @@ jobs:
   # (scripts/skills-coverage.py) and uploads a receipt the gate reconciles.
   skills:
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs: [changes, lock-wheels, skill-packages, queue-forks]
+    needs:
+      [
+        changes,
+        lock-wheels,
+        skill-packages,
+        queue-forks,
+        e2e-images,
+        e2e-images-frontend,
+      ]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -1939,6 +2152,35 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        id: download-images
+        # The e2e-images job's artifacts for this stack's backend variant plus
+        # the shared services (and this run's saved DB dump when present, so
+        # legs hit the Artifacts API once instead of twice), with this job's
+        # own artifact access (no extra permission). Skipped where e2e-images
+        # did not run (pull requests). The next build step loads the ones this
+        # leg runs; a missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
+          path: ${{ runner.temp }}/e2e-images
+
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        # Move the DB dump out of $RUNNER_TEMP/e2e-images before e2e_images.py
+        # removes that workdir; only when download-images succeeded cleanly.
+        if: ${{ steps.download-images.outcome == 'success' && matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
@@ -1947,9 +2189,13 @@ jobs:
       # It reads the registry login (if any) from the private Docker config;
       # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
       # default one. With no login the same empty config builds cold.
+      # Outside pull requests the e2e-images job has built each image once
+      # for the whole run; the leg loads those instead, and bakes only if any
+      # of them is missing or fails its checks (it logs one line saying why).
       - name: Build the stack images from PR code
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -1958,7 +2204,9 @@ jobs:
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
-          docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          fi
 
       - name: Delete the private registry config
         # Right after the bake, pass or fail: the later steps run this
@@ -2007,7 +2255,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
 
@@ -2076,7 +2324,7 @@ jobs:
       # boots on the same futureagi-e2e-standalone Postgres volume). Not the
       # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && steps.db-prefetched.outputs.staged != 'true' }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2207,7 +2455,7 @@ jobs:
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs: [changes, lock-wheels, queue-forks]
+    needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
@@ -2372,6 +2620,35 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        id: download-images
+        # The e2e-images job's artifacts for this stack's backend variant plus
+        # the shared services (and this run's saved DB dump when present, so
+        # legs hit the Artifacts API once instead of twice), with this job's
+        # own artifact access (no extra permission). Skipped where e2e-images
+        # did not run (pull requests). The next build step loads the ones this
+        # leg runs; a missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
+          path: ${{ runner.temp }}/e2e-images
+
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        # Move the DB dump out of $RUNNER_TEMP/e2e-images before e2e_images.py
+        # removes that workdir; only when download-images succeeded cleanly.
+        if: ${{ steps.download-images.outcome == 'success' && matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
@@ -2380,9 +2657,13 @@ jobs:
       # It reads the registry login (if any) from the private Docker config;
       # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
       # default one. With no login the same empty config builds cold.
+      # Outside pull requests the e2e-images job has built each image once
+      # for the whole run; the leg loads those instead, and bakes only if any
+      # of them is missing or fails its checks (it logs one line saying why).
       - name: Build the stack images from PR code
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -2391,7 +2672,9 @@ jobs:
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
-          docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+          fi
 
       - name: Delete the private registry config
         # Right after the bake, pass or fail: the later steps run this
@@ -2440,7 +2723,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
 
@@ -2509,7 +2792,7 @@ jobs:
       # boots on the same futureagi-e2e-standalone Postgres volume). Not the
       # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && steps.db-prefetched.outputs.staged != 'true' }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2717,7 +3000,7 @@ jobs:
   error-feed:
     name: Error Feed E2E (${{ matrix.leg }}/3)
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs: [changes, lock-wheels, queue-forks]
+    needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,
@@ -2788,12 +3071,42 @@ jobs:
         with:
           name: e2e-lock-wheels
           path: futureagi/docker/lock-wheels
+      - name: Download the images built once for this run
+        id: download-images
+        # The e2e-images job's artifacts for the standard backend plus the
+        # shared services (and this run's saved DB dump when present), with
+        # this job's own artifact access (no extra permission). Skipped where
+        # that job did not run (pull requests). The next build step loads the
+        # ones this leg runs; a missing one only makes the leg bake its images
+        # itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: "{e2e-image-backend-standard-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
+          path: ${{ runner.temp }}/e2e-images
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        if: ${{ steps.download-images.outcome == 'success' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build the five profile images from the tested commit
         # Use the standard backend as built: this profile mounts its fixtures.
+        # docker-bake.hcl gives every stack but Standalone the Dockerfile's
+        # default variant (standard), the one the Distributed legs load too.
         # The registry login (if any) is in the private Docker config;
         # BUILDX_CONFIG keeps buildx on the builder setup-buildx made.
+        # The images come from the e2e-images job when it handed them all over
+        # (as in the ordinary legs); otherwise the leg bakes them.
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -2801,7 +3114,9 @@ jobs:
           # VITE_HOST_API comes from e2e/stack/error-feed-e2e.env at container
           # start (docker-entrypoint.sh), so this job shares the default
           # frontend image and :frontend layer cache.
-          docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard default
+          if ! python3 -I .github/scripts/e2e_images.py load default; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl default
+          fi
           docker buildx prune -af
           for var in FUTURE_AGI_VERSION FRONTEND_VERSION FI_COLLECTOR_VERSION E2E_FI_COLLECTOR_VERSION \
               AGENTCC_GATEWAY_VERSION CODE_EXECUTOR_VERSION E2E_GOOGLE_IMAGE_TAG; do
@@ -2814,7 +3129,7 @@ jobs:
         run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
       - name: Check the entitled spec inventory and receipt controls
@@ -2869,7 +3184,7 @@ jobs:
       # with a fresh entitled migrate and gates the run. A restore that fails
       # takes the stack down and the boot migrates from zero.
       - name: Download the saved database dump
-        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && steps.db-prefetched.outputs.staged != 'true' }}
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -2965,7 +3280,7 @@ jobs:
     # runner per such run, about 25 minutes, beside the legs.
     name: Error Feed E2E (db control)
     # queue-forks: the cache login's fork answer, as for the Error Feed legs.
-    needs: [changes, lock-wheels, queue-forks]
+    needs: [changes, lock-wheels, queue-forks, e2e-images]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -3017,17 +3332,45 @@ jobs:
         with:
           name: e2e-lock-wheels
           path: futureagi/docker/lock-wheels
+      - name: Download the images built once for this run
+        id: download-images
+        # The e2e-images job's standard backend artifact (and this run's saved
+        # DB dump), with this job's own artifact access (no extra permission).
+        # Skipped where that job did not run (pull requests). The next build
+        # step loads the backend image; a missing one only makes the leg bake
+        # it itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ${{ needs.changes.outputs.db_artifact != '' && format('{0}e2e-image-backend-standard-*,{1}{2}', '{', needs.changes.outputs.db_artifact, '}') || 'e2e-image-backend-standard-*' }}
+          path: ${{ runner.temp }}/e2e-images
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        if: ${{ steps.download-images.outcome == 'success' && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build the backend image the Error Feed legs run
         # The legs' build, backend only: the migrate needs no other image.
         # The registry login (if any) is in the private Docker config;
         # BUILDX_CONFIG keeps buildx on the builder setup-buildx made.
+        # Loaded from the e2e-images job when it handed it over, as in the legs.
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+          E2E_IMAGES: ${{ needs.e2e-images.result }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard backend
+          if ! python3 -I .github/scripts/e2e_images.py load backend; then
+            docker buildx bake -f e2e/stack/docker-bake.hcl backend
+          fi
           docker buildx prune -af
           echo "FUTURE_AGI_VERSION=$IMAGE_TAG" >> "$GITHUB_ENV"
       - name: Delete the private registry config
@@ -3045,6 +3388,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$private:$private" "futureagi/future-agi:$IMAGE_TAG" \
             -I /src/e2e/scripts/create-error-feed-license.py --output "$private/license.env"
       - name: Download the saved database dump
+        if: steps.db-prefetched.outputs.staged != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.changes.outputs.db_artifact }}
@@ -3116,7 +3460,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' && 'yarn' || '' }}
           cache-dependency-path: e2e/yarn.lock
 

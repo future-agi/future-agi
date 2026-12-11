@@ -750,6 +750,36 @@ def test_agentcc_preflight_readiness_marks_detected_key_missing():
     assert "AGENTCC_API_KEY" in readiness["missing"]
 
 
+def test_readiness_requires_only_the_given_model_key():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": "agent-version-secret:OPENAI_API_KEY"
+                },
+            },
+        },
+        source_api_keys=["AGENTCC_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        nullable_source_api_keys=[
+            "AGENTCC_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+        ],
+    )
+    assert readiness["missing"] == []
+    required_names = {
+        item["environment_name"]
+        for item in readiness["report"]["requirements"]
+        if item["required"]
+    }
+    assert required_names == {"OPENAI_API_KEY"}
+
+
 def test_webrtc_cidrs_apply_only_to_voice_connectors(settings):
     settings.ALK_HOSTED_WEBRTC_EGRESS_CIDRS = [
         "143.223.88.0/21",
@@ -1385,6 +1415,60 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
 
 
 @pytest.mark.django_db
+def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
+    organization, monkeypatch
+):
+    """Manifest and scenarios first, the invariant review later: the snapshot follows it once."""
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="freeze-late-invariants"
+    )
+    attempt = SimpleNamespace(id="attempt-1", job_id=job.id, attempt_number=1)
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
+        "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
+        "/tmp/authoring-rerun.tar.gz": b"early-authoring",
+    }
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
+        process=SimpleNamespace(
+            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime",
+        lambda *args, **kwargs: None,
+    )
+
+    def store(stored_job, body, **kwargs):
+        key = f"harness-authoring/{stored_job.organization_id}/{stored_job.id}.tar.gz"
+        payload = dict(stored_job.payload)
+        payload["metadata"] = {**payload["metadata"], "authoring_object_key": key}
+        type(stored_job).no_workspace_objects.filter(id=stored_job.id).update(
+            payload=payload
+        )
+        frozen.append(body)
+        return key
+
+    frozen: list[bytes] = []
+    with patch(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        side_effect=store,
+    ):
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        assert frozen == [b"early-authoring"]
+
+        files["/work/authoring/source-data-invariants.json"] = b'{"checks":[1]}'
+        files["/tmp/authoring-rerun.tar.gz"] = b"final-authoring"
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+
+    assert frozen == [b"early-authoring", b"final-authoring"]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("supports", "freezes"),
     [({"cases": 2, "asked": 3, "written": 2}, True), (None, False)],
@@ -1681,11 +1765,37 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     ]
     assert detect_source_api_keys(b"not a tarball") == []
     # They are optional instead; comments and docstrings still don't count.
-    assert detect_source_api_key_reads(archive)[1] == [
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    assert required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"]
+    assert optional == [
         "FI_API_KEY",
         "GROQ_API_KEY",
         "TOGETHER_API_KEY",
     ]
+    # JS/TS process.env reads are nullable; Python os.environ[...] stays hard-required.
+    assert nullable_required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY"]
+
+
+def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                "openai_key = os.environ['OPENAI_API_KEY']\n"
+                "anthropic_key = os.environ['ANTHROPIC_API_KEY']\n"
+            ),
+            "web/client.ts": (
+                "const a = process.env.OPENAI_API_KEY;\n"
+                "const g = process.env.GEMINI_API_KEY;\n"
+            ),
+        }
+    )
+
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert required == ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+    assert optional == []
+    assert nullable_required == ["GEMINI_API_KEY"]
 
 
 _LIVEKIT_GOOGLE_AGENT = (
@@ -1731,12 +1841,89 @@ def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):
 def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
     for files in (
         {"agent.py": "import google.auth\ncredentials, _ = google.auth.default()\n"},
+        {"agent.py": 'os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "/sa.json"\n'},
+        {"server.ts": "const p = process.env.GOOGLE_APPLICATION_CREDENTIALS;\n"},
+        {"server.ts": 'const p = process.env["GOOGLE_APPLICATION_CREDENTIALS"];\n'},
+        {"Dockerfile": "ENV GOOGLE_APPLICATION_CREDENTIALS=/app/sa.json\n"},
+        {"Dockerfile": "ENV GOOGLE_APPLICATION_CREDENTIALS /app/sa.json\n"},
+        {"config.yaml": "GOOGLE_APPLICATION_CREDENTIALS: /app/sa.json\n"},
+        {"config.yaml": "GOOGLE_APPLICATION_CREDENTIALS: ~/sa.json\n"},
+        {"config.yaml": "env:\n  - GOOGLE_APPLICATION_CREDENTIALS=/app/sa.json\n"},
+        {"config.json": '{\n  "GOOGLE_APPLICATION_CREDENTIALS": "/app/sa.json"\n}\n'},
         {".env.example": "GOOGLE_APPLICATION_CREDENTIALS=\n"},
+        {".env.example": "export GOOGLE_APPLICATION_CREDENTIALS=\n"},
     ):
         _connectors, required_files, _scanned = detect_source_credentials(
             _source_tarball(files)
         )
         assert required_files == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], files
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"agent.py": 'path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")\n'},
+        {"agent.py": "path = os.getenv('GOOGLE_APPLICATION_CREDENTIALS')\n"},
+        {
+            "openhands/sdk/settings/acp_providers.py": (
+                'ProviderSpec(name="vertex", env_var="GOOGLE_APPLICATION_CREDENTIALS")\n'
+            )
+        },
+        {
+            "agent.py": (
+                'VERTEX_ENV = ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT")\n'
+            )
+        },
+        {"providers.json": '{"env_var": "GOOGLE_APPLICATION_CREDENTIALS"}\n'},
+        {"providers.json": '{\n  "GOOGLE_APPLICATION_CREDENTIALS": null\n}\n'},
+        {
+            "providers.json": (
+                '{\n  "GOOGLE_APPLICATION_CREDENTIALS": '
+                '{"type": "string", "description": "optional"}\n}\n'
+            )
+        },
+        {
+            "providers.json": (
+                '{\n  "GOOGLE_APPLICATION_CREDENTIALS": ["optional"]\n}\n'
+            )
+        },
+        {
+            "catalog.yaml": (
+                "env_vars:\n"
+                "  - GOOGLE_APPLICATION_CREDENTIALS\n"
+                "  - GOOGLE_CLOUD_PROJECT\n"
+            )
+        },
+        {
+            "catalog.yaml": (
+                "GOOGLE_APPLICATION_CREDENTIALS:\n  description: optional\n"
+            )
+        },
+        {"catalog.yaml": "GOOGLE_APPLICATION_CREDENTIALS: null\n"},
+        {"catalog.yaml": "GOOGLE_APPLICATION_CREDENTIALS: ~\n"},
+        {"notes.txt": "GOOGLE_APPLICATION_CREDENTIALS - path to key (optional)\n"},
+    ],
+    ids=[
+        "environ-get",
+        "getenv",
+        "provider-catalog-kwarg",
+        "env-name-tuple",
+        "json-value",
+        "json-null",
+        "json-object-value",
+        "json-array-value",
+        "yaml-name-list",
+        "yaml-mapping-header",
+        "yaml-null",
+        "yaml-tilde-null",
+        "txt-prose",
+    ],
+)
+def test_source_scan_does_not_require_adc_for_nullable_or_catalog_mentions(files):
+    _connectors, required_files, _scanned = detect_source_credentials(
+        _source_tarball(files)
+    )
+    assert required_files == []
 
 
 def test_source_scan_reads_api_keys_only_within_the_agents_reach():
@@ -3216,8 +3403,9 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
 ):
     """A build of a code agent's environment installs the agent's own code to check what it
     builds, so its sandbox reaches PyPI and GitHub: without them the agent's `pip install` fails
-    when the sandbox drops the connection. Remote builds and simulation-only runs do not
-    gain these build-time hosts."""
+    when the sandbox drops the connection. A simulation-only code run installs the agent's
+    packages when it starts, so it reaches the package indexes but not GitHub. Remote runs
+    reach neither."""
     payload = _payload()
     payload["source"] = source
     payload["metadata"] = {
@@ -3246,11 +3434,13 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
     reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
         client.params.allowed_domains
     )
-    assert reached == (
-        {"pypi.org", "files.pythonhosted.org", "github.com"}
-        if reaches and not simulation_only
-        else set()
-    )
+    if not reaches:
+        expected = set()
+    elif simulation_only:
+        expected = {"pypi.org", "files.pythonhosted.org"}
+    else:
+        expected = {"pypi.org", "files.pythonhosted.org", "github.com"}
+    assert reached == expected
 
 
 @pytest.mark.django_db

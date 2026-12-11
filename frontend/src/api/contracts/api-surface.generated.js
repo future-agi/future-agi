@@ -870,6 +870,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
         "post",
       ],
+      "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+        ["delete"],
       "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/":
@@ -932,6 +934,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
       ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+      "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+        "delete",
+      ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -1364,6 +1369,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-image-worlds/": ["get"],
       "/simulate/api/harness-image-worlds/inspect/": ["post"],
       "/simulate/api/harness-image-worlds/{id}/": ["get"],
+      "/simulate/api/harness-image-worlds/{id}/build/": ["post"],
       "/simulate/api/harness-image-worlds/{id}/prove/": ["post"],
       "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
       "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
@@ -1457,7 +1463,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/{id}/duplicate/": ["post"],
       "/simulate/api/rl/v1/evaluations/": ["post"],
       "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
-      "/simulate/api/rl/v1/runs/": ["post"],
+      "/simulate/api/rl/v1/runs/": ["get", "post"],
+      "/simulate/api/rl/v1/runs/{run_id}/cancel/": ["post"],
       "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
       "/simulate/api/run-policy/": ["get", "put"],
       "/simulate/api/run-tests/": ["get"],
@@ -2740,6 +2747,8 @@ export const API_SURFACE_PATHS = Object.freeze({
     "get",
     "post",
   ],
+  "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+    ["delete"],
   "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/": [
@@ -2797,6 +2806,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/{context_id}/versions/{number}/inspection/": ["get"],
   "/model-hub/skills/{context_id}/versions/{number}/inspection/files/": ["get"],
   "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+  "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+    "delete",
+  ],
   "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -3196,6 +3208,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-image-worlds/": ["get"],
   "/simulate/api/harness-image-worlds/inspect/": ["post"],
   "/simulate/api/harness-image-worlds/{id}/": ["get"],
+  "/simulate/api/harness-image-worlds/{id}/build/": ["post"],
   "/simulate/api/harness-image-worlds/{id}/prove/": ["post"],
   "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
   "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
@@ -3285,7 +3298,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/{id}/duplicate/": ["post"],
   "/simulate/api/rl/v1/evaluations/": ["post"],
   "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
-  "/simulate/api/rl/v1/runs/": ["post"],
+  "/simulate/api/rl/v1/runs/": ["get", "post"],
+  "/simulate/api/rl/v1/runs/{run_id}/cancel/": ["post"],
   "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
   "/simulate/api/run-policy/": ["get", "put"],
   "/simulate/api/run-tests/": ["get"],

@@ -1042,7 +1042,17 @@ def _observation_rows(binding: HubSkillContextBinding, now: datetime, since: dat
                         )
                     ),
                 ),
-                default=Exists(later_closes.filter(session_id=OuterRef("session_id"))),
+                # A session-bound row yields to a later close of its own session
+                # and to a later sessionless close of the same instance.
+                default=Exists(
+                    later_closes.filter(
+                        Q(session_id=OuterRef("session_id"))
+                        | Q(
+                            session_id__isnull=True,
+                            instance_id=OuterRef("instance_id"),
+                        )
+                    )
+                ),
             ),
         )
         .order_by("instance_id", "session_id", "stage", "-sequence")

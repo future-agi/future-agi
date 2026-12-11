@@ -54,6 +54,7 @@ LIVEKIT_URL_REFUSED_MESSAGE = "Use the https or wss URL of a public LiveKit serv
 LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
 LIVEKIT_KEYS_REJECTED_MESSAGE = "LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET"
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
+SCOPE_BODY_BYTES = 4096
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
@@ -108,6 +109,9 @@ class ProviderProbe:
     # The URL is on the agent's own server (its host checked as the URL is built):
     # the request goes to the address checked as it connects, with no proxy.
     own_server: bool = False
+    # Lower-case text in a refusal's body that means the key is valid but lacks a
+    # permission or scope this check's endpoint needs, not that the key is wrong.
+    scope_limited_markers: tuple[str, ...] = ()
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -153,6 +157,15 @@ class ProbeResult:
 
 def _is_transient_status(status: int) -> bool:
     return status >= 500 or status in TRANSIENT_HTTP_STATUSES
+
+
+def _scope_limited(response: Any, markers: tuple[str, ...]) -> bool:
+    """Whether a refusal's body says the key lacks a permission the check needs."""
+    content = getattr(response, "content", b"")
+    if not markers or not isinstance(content, bytes):
+        return False
+    text = content[:SCOPE_BODY_BYTES].decode("utf-8", "replace").lower()
+    return any(marker in text for marker in markers)
 
 
 def configured_base(
@@ -434,6 +447,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             },
         ),
         fallback_rejected_statuses=frozenset({401, 403}),
+        # A restricted key without "List models" read access.
+        scope_limited_markers=("missing scopes",),
     ),
     "anthropic": ProviderProbe(
         "Anthropic",
@@ -479,6 +494,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         ),
         # Scoped Deepgram keys (e.g. usage:write) get 403 on /v1/projects; invalid keys answer 401.
         rejected_statuses=frozenset({401}),
+        # A key whose role cannot read projects.
+        scope_limited_markers=("insufficient permissions",),
     ),
     "cartesia": ProviderProbe(
         "Cartesia",
@@ -498,6 +515,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         ),
         # Scoped ElevenLabs keys without user_read get 403 on /v1/user; invalid keys answer 401.
         rejected_statuses=frozenset({401}),
+        # A key limited to some endpoints, without user_read.
+        scope_limited_markers=("missing_permissions",),
     ),
     "agentcc": ProviderProbe(
         "Agent Command Center",
@@ -513,6 +532,14 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         base_aliases=AGENTCC_BASE_ALIASES,
     ),
 }
+
+# Model providers: supplying one detected key satisfies a multi-provider nullable OR
+# choice (e.g. JS/TS ``process.env``) and waives a required Vertex ADC file.
+LLM_API_KEYS: frozenset[str] = frozenset(
+    alias
+    for name in ("openai", "anthropic", "gemini", "agentcc")
+    for alias in PROVIDER_PROBES[name].aliases
+)
 
 
 def _request(
@@ -663,6 +690,18 @@ def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) 
     )
 
 
+def _builds_unset_url(spec: ProviderProbe, values: Mapping[str, str], url: str) -> bool:
+    """Whether ``url``, built under a configured base, is the very URL the probe builds
+    with no base set: the provider's own address."""
+    unset = {
+        name: value for name, value in values.items() if name not in spec.base_aliases
+    }
+    try:
+        return spec.build(unset).url == url
+    except (KeyError, ValueError):
+        return False
+
+
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     """Exercise one provider's credentials. Callers pass only providers that ``applies``."""
     spec = PROVIDER_PROBES[provider]
@@ -699,12 +738,17 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             reason_code=reason_code,
         )
 
+    sent_base = base_name
     try:
         request = spec.build(values)
+        if base_name and _builds_unset_url(spec, values, request.url):
+            # The provider's own address, as an unset base builds it: sent the same
+            # way, so the provider's answer reads the same.
+            sent_base = ""
         response = _request(
             request.method,
             request.url,
-            base_name=base_name,
+            base_name=sent_base,
             own_server=spec.own_server,
             headers=dict(request.headers),
             json={} if request.method == "POST" else None,
@@ -752,7 +796,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     fallback_failed: str | None = None
     first_status = response.status_code
     if (
-        base_name
+        sent_base
         and spec.compatible_fallback is not None
         and response.status_code >= 400
         and not _key_refused(spec, response)
@@ -770,6 +814,22 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
                 error=type(exc).__name__,
             )
             fallback_failed = type(exc).__name__
+    elif response.status_code in {401, 403} and _scope_limited(
+        response, spec.scope_limited_markers
+    ):
+        logger.info(
+            "credential_probe_scope_limited",
+            provider=provider,
+            status=response.status_code,
+        )
+        return ProbeResult(
+            provider,
+            spec.label,
+            spec.aliases,
+            True,
+            f"{spec.label}{at} recognised {named}, but the key lacks permission "
+            f"for this check (HTTP {response.status_code}); treated as valid",
+        )
     if 300 <= response.status_code < 400:
         return failed(
             base_fault,

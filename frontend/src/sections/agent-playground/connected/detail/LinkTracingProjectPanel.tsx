@@ -42,6 +42,12 @@ export interface TracingAgentSummary {
     name: string;
     hasTraces?: boolean | null;
   } | null;
+  tracingSetup?: {
+    entry?: string | null;
+    instrumentorPackages?: string[];
+    githubWriteAccess?: boolean | null;
+    githubAppConfigured?: boolean;
+  } | null;
 }
 
 export interface LinkTracingProjectPanelProps {
@@ -302,6 +308,10 @@ export default function LinkTracingProjectPanel({
               agentKind={agent.agentKind}
               source={agent.source}
               provider={agent.provider}
+              entry={agent.tracingSetup?.entry}
+              instrumentorPackages={agent.tracingSetup?.instrumentorPackages}
+              githubWriteAccess={agent.tracingSetup?.githubWriteAccess}
+              githubAppConfigured={agent.tracingSetup?.githubAppConfigured}
               canEdit={canEdit}
               hasLinkedProject={Boolean(linked)}
             />
@@ -470,6 +480,12 @@ export default function LinkTracingProjectPanel({
                   agentKind={agent.agentKind}
                   source={agent.source}
                   provider={agent.provider}
+                  entry={agent.tracingSetup?.entry}
+                  instrumentorPackages={
+                    agent.tracingSetup?.instrumentorPackages
+                  }
+                  githubWriteAccess={agent.tracingSetup?.githubWriteAccess}
+                  githubAppConfigured={agent.tracingSetup?.githubAppConfigured}
                   canEdit={canEdit}
                   hasLinkedProject={false}
                 />

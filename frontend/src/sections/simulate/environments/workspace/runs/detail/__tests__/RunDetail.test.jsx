@@ -2202,6 +2202,33 @@ describe("RunDetail", () => {
     expect(navArgs().live).toBe(true);
   });
 
+  it("keeps the open tab in the URL, so a reload lands on it", async () => {
+    const user = userEvent.setup();
+    renderDetail({ initialEntries: ["/?foo=1&runTab=logs"] });
+    expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+    expect(locationText()).toContain("runTab=analytics");
+    await user.click(screen.getByRole("tab", { name: /^Test runs/ }));
+    expect(locationText()).not.toContain("runTab");
+    expect(locationText()).toContain("foo=1");
+  });
+
+  it("opens Test runs for a tab this run doesn't offer, or offers only disabled", () => {
+    const { unmount } = renderDetail({ initialEntries: ["/?runTab=trials"] });
+    const testRuns = () => screen.getByRole("tab", { name: /^Test runs/ });
+    expect(testRuns()).toHaveAttribute("aria-selected", "true");
+    unmount();
+
+    useOptimizationRuns.mockReturnValue({ runs: [OPT_RUN], isLoading: false });
+    useSelfImprovementOpen.mockReturnValue(false);
+    renderDetail({ initialEntries: ["/?runTab=trials"] });
+    expect(testRuns()).toHaveAttribute("aria-selected", "true");
+  });
+
   it("lets the calls table feed the header only while it is shown", async () => {
     const user = userEvent.setup();
     renderDetail();
@@ -2515,7 +2542,8 @@ describe("RunDetail ?rowId=", () => {
     await user.click(screen.getByRole("tab", { name: "Analytics" }));
     await user.click(screen.getByRole("button", { name: "open from chart" }));
 
-    expect(locationText()).toBe("?rowId=c9|REPLACE");
+    // The tab it was opened on stays in the URL beside the row.
+    expect(locationText()).toBe("?runTab=analytics&rowId=c9|REPLACE");
   });
 });
 
@@ -2828,6 +2856,27 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("stays offered and opens the brief even while an Epoch runs in the environment", async () => {
+    codingAgentOn.mockReturnValue(true);
+    fixLaunchOptions.mockReturnValue({
+      options: {
+        ...failing(true).options,
+        blocked: {
+          code: "fix_run_active",
+          message:
+            "An epoch is already running in this environment. Open it, or wait for it to finish.",
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderDetail();
+
+    const button = screen.getByRole("button", { name: NAME });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(screen.getByText("coding-agent-brief:ex1")).toBeInTheDocument();
+  });
+
   it("is not offered in Debug failures, which charges for a diagnosis", async () => {
     codingAgentOn.mockReturnValue(true);
     const user = userEvent.setup();
@@ -2858,7 +2907,9 @@ describe("RunDetail header fallback when ordinal is missing", () => {
     });
     renderDetail();
     expect(screen.queryByText(/Run undefined/i)).not.toBeInTheDocument();
-    expect(screen.getByText("Desktop Operations CUA Agent")).toBeInTheDocument();
+    expect(
+      screen.getByText("Desktop Operations CUA Agent"),
+    ).toBeInTheDocument();
   });
 });
 
