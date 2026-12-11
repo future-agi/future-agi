@@ -43,15 +43,15 @@ CALL_RESULT_READ_ATTEMPTS = 1
 
 
 def _is_rate_limited(response: requests.Response) -> bool:
-    """HTTP 429, or a non-2xx body that reports an exceeded limit.
+    """HTTP 429, or a transient non-2xx body that reports an exceeded limit.
 
-    A successful body is the provider's answer, so its text (a call transcript,
-    for example) is never read as a rate-limit signal.
+    A successful body or permanent 3xx/4xx status (other than 408 and 429) is
+    never retried as a rate-limit signal.
     """
     status = response.status_code
     if status == 429:
         return True
-    if 200 <= status < 300:
+    if 200 <= status < 500 and status != 408:
         return False
     return "limit exceeded" in response.text
 

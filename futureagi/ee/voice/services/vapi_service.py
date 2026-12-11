@@ -1896,6 +1896,23 @@ class VapiService(VoiceServiceBlueprint):
     # Private helpers (moved from VoiceServiceManager)
     # =========================================================================
 
+    @staticmethod
+    def _extract_duration_seconds(call_data: dict[str, Any]) -> float:
+        """Read duration from the last artifact message without validating text."""
+        artifact = call_data.get("artifact")
+        if not isinstance(artifact, dict):
+            return 0.0
+        messages = artifact.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return 0.0
+        last_item = messages[-1]
+        if not isinstance(last_item, dict):
+            return 0.0
+        seconds = last_item.get("secondsFromStart")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            return 0.0
+        return float(seconds)
+
     def _normalize_to_fagi_call_data(
         self, call_data: dict[str, Any], call_data_stored: bool
     ) -> FAGICallData:
@@ -1928,10 +1945,22 @@ class VapiService(VoiceServiceBlueprint):
             else:
                 status = CallExecutionStatus.PENDING
 
-            transcript_resp = self.get_call_transcript(
-                call_data=call_data, call_type=call_type
-            )
-            transcript_available = bool(transcript_resp.get("transcripts"))
+            transcript_resp: dict[str, Any]
+            if call_data_stored:
+                transcript_resp = self.get_call_transcript(
+                    call_data=call_data, call_type=call_type
+                )
+                transcript_available = bool(transcript_resp.get("transcripts"))
+                duration_seconds = float(transcript_resp.get("duration") or 0.0)
+            else:
+                duration_seconds = self._extract_duration_seconds(call_data)
+                transcript_resp = {
+                    "call_id": call_data.get("id"),
+                    "duration": duration_seconds,
+                    "transcripts": [],
+                    "status": "not_available",
+                }
+                transcript_available = False
 
             artifact = call_data.get("artifact") or {}
             analysis = call_data.get("analysis") or {}
@@ -1986,7 +2015,7 @@ class VapiService(VoiceServiceBlueprint):
                     )
                 },
                 cost=float(call_data.get("cost") or 0.0),
-                duration_seconds=float(transcript_resp.get("duration") or 0.0),
+                duration_seconds=duration_seconds,
                 raw_log={ProviderChoices.VAPI.value: call_data},
             )
         except Exception as e:
