@@ -65,6 +65,10 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_gateway import load_source_archive
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from simulate.utils.websocket_notifications import (
+    notify_epoch_update,
+    schedule_epoch_update,
+)
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -348,6 +352,7 @@ def add_candidate(
                     attempt=attempt,
                     agent_version=str(candidate.agent_version_id),
                 )
+                schedule_epoch_update(locked, event="stage_changed")
     if candidate.patch_object_key != patch_key and not (
         _has_legacy_key(candidate) and _checked_files(candidate) == files
     ):
@@ -799,12 +804,18 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         # winner. The dispatch runs once the report commits, so the claim comes after it.
         if any(one["queued"] or one["skipped_existing"] for one in counts.values()):
             transaction.on_commit(
-                _graded_once_dispatched(run.id, [str(one.id) for one in configs]),
+                _graded_once_dispatched(
+                    run.id,
+                    [str(one.id) for one in configs],
+                    fix_run_id=fix_run.id,
+                ),
                 robust=True,
             )
 
 
-def _graded_once_dispatched(run_id: Any, config_ids: list[str]) -> Callable[[], None]:
+def _graded_once_dispatched(
+    run_id: Any, config_ids: list[str], *, fix_run_id: Any = None
+) -> Callable[[], None]:
     def mark() -> None:
         """Claim the run once its grading reached a call: the winner's Epoch then pays
         for its evals and keeps its read. Whether a finished call still lacks a verdict
@@ -818,6 +829,22 @@ def _graded_once_dispatched(run_id: Any, config_ids: list[str]) -> Callable[[], 
             return
         HostedHarnessJob.no_workspace_objects.filter(id=run_id).update(
             graded_at=timezone.now()
+        )
+        target_id = fix_run_id or run.graded_for_id or run.fix_run_id
+        if target_id is None:
+            return
+        target = AgentFixRun.no_workspace_objects.filter(id=target_id).first()
+        if target is None:
+            return
+        notify_epoch_update(
+            fix_run_id=target.id,
+            organization_id=target.organization_id,
+            environment_id=target.environment_id,
+            workspace_id=target.workspace_id,
+            event="eval_grading_updated",
+            state=str(target.state),
+            stage=str(target.stage or ""),
+            step=str(target.step or ""),
         )
 
     return mark
@@ -855,6 +882,23 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
     """Record the engine's progress; a report with an ending closes the run."""
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        prev_stage = locked.stage
+        prev_step = locked.step
+        prev_plan = locked.plan
+        prev_diagnosis = locked.diagnosis
+        track_candidates = report.ending is None and bool(
+            report.candidates or report.winner_candidate_id
+        )
+        prev_candidates = (
+            {
+                row["id"]: (row["outcome"], row["verdict"])
+                for row in AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked
+                ).values("id", "outcome", "verdict")
+            }
+            if track_candidates
+            else None
+        )
         locked.stage = report.stage
         locked.heartbeat_at = timezone.now()
         # An engine that does not send them keeps what an earlier report said.
@@ -912,6 +956,24 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             ).exclude(id__in=[one.candidate_id for one in report.candidates]).update(
                 outcome=CandidateOutcome.REJECTED, updated_at=timezone.now()
             )
+        candidates_changed = False
+        if track_candidates:
+            curr_candidates = {
+                row["id"]: (row["outcome"], row["verdict"])
+                for row in AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked
+                ).values("id", "outcome", "verdict")
+            }
+            candidates_changed = curr_candidates != prev_candidates
+        meaningful_change = (
+            locked.stage != prev_stage
+            or locked.step != prev_step
+            or locked.plan != prev_plan
+            or locked.diagnosis != prev_diagnosis
+            or candidates_changed
+        )
+        if report.ending is None and meaningful_change:
+            schedule_epoch_update(locked, event="stage_changed")
     if report.ending is None:
         return locked
     return close_fix_run(

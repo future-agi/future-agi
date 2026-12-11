@@ -22,13 +22,17 @@ from simulate.models import AgentFixRun
 from simulate.pydantic_schemas.agent_fix import EngineCapability, EngineModels
 from simulate.selectors.agent_fix import (
     ENGINE_SLOT_Q,
-    effective_org_max_running,
     fair_share_pick,
     fix_deadline,
     queue_deadline,
     recent_lost_models,
 )
-from simulate.services.agent_fix_runs import close_fix_run, stop_if_budget_exhausted
+from simulate.services.agent_fix_runs import (
+    close_fix_run,
+    schedule_org_queue_changed,
+    stop_if_budget_exhausted,
+)
+from simulate.services.harness_usage import effective_org_max_running
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
     cache_attempt_redaction_values,
@@ -53,6 +57,7 @@ from simulate.services.hosted_sandbox import (
 )
 from simulate.temporal.client import signal_agent_fix_admitted
 from simulate.temporal.types.agent_fix import AgentFixLaunch, Observation
+from simulate.utils.websocket_notifications import schedule_epoch_update
 
 logger = structlog.get_logger(__name__)
 
@@ -630,6 +635,7 @@ def _promote_queued_locked(*, skip_signal_ids: Collection[UUID] = ()) -> list[UU
 
     now = timezone.now()
     promoted: list[UUID] = []
+    promoted_orgs: set[UUID] = set()
     skip_set = set(skip_signal_ids)
     # Lock promoted rows in deterministic ID order after acquiring the advisory lock.
     locked_rows = list(
@@ -658,7 +664,12 @@ def _promote_queued_locked(*, skip_signal_ids: Collection[UUID] = ()) -> list[UU
                 "updated_at",
             ]
         )
+        schedule_epoch_update(row, event="state_changed")
+        promoted_orgs.add(row.organization_id)
         promoted.append(row.id)
+
+    for org_id in promoted_orgs:
+        schedule_org_queue_changed(org_id)
 
     to_signal = tuple(fix_id for fix_id in promoted if fix_id not in skip_set)
     if to_signal:
