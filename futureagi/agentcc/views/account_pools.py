@@ -186,15 +186,15 @@ def _attach_model_metadata(accounts, persisted):
         if not isinstance(acc, dict):
             continue
         p = by_id.get(str(acc.get("id")), {})
-        user_models = list(
-            acc.get("user_models")
-            if isinstance(acc.get("user_models"), list)
-            else p.get("user_models") or []
-        )
-        discovered_models = list(
-            acc.get("discovered_models")
-            if isinstance(acc.get("discovered_models"), list)
-            else p.get("discovered_models") or []
+        raw_user_models = acc.get("user_models")
+        if not isinstance(raw_user_models, list):
+            raw_user_models = p.get("user_models")
+        user_models = list(raw_user_models) if isinstance(raw_user_models, list) else []
+        raw_discovered = acc.get("discovered_models")
+        if not isinstance(raw_discovered, list):
+            raw_discovered = p.get("discovered_models")
+        discovered_models = (
+            list(raw_discovered) if isinstance(raw_discovered, list) else []
         )
         gw_models = list(acc.get("models") or [])
         if not discovered_models and gw_models and not user_models:
