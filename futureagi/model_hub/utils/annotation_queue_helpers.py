@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -2780,6 +2781,18 @@ def _normalize_filter_payload(filters):
     return normalized
 
 
+def duration_from_seconds(seconds):
+    """A timedelta for ``seconds``.
+
+    Raises ``ValueError``, ``TypeError`` or ``OverflowError`` for text that is
+    not a number, inf/nan, or a duration too long for a timedelta.
+    """
+    number = float(seconds)
+    if not math.isfinite(number):
+        raise ValueError("duration must be finite")
+    return timedelta(seconds=number)
+
+
 def _coerce_range_value(value):
     if isinstance(value, (list, tuple)) and len(value) >= 2:
         return value[0], value[1]
@@ -3521,12 +3534,12 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
                     if op in ("between", "not_between"):
                         start, end = _coerce_range_value(value)
                         value = (
-                            timedelta(seconds=float(start)),
-                            timedelta(seconds=float(end)),
+                            duration_from_seconds(start),
+                            duration_from_seconds(end),
                         )
                     else:
-                        value = timedelta(seconds=float(value))
-                except (ValueError, TypeError):
+                        value = duration_from_seconds(value)
+                except (ValueError, TypeError, OverflowError):
                     logger.warning(
                         "evaluate_rule_duration_parse_error",
                         value=value,
