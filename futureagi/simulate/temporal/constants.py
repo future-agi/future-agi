@@ -99,9 +99,11 @@ HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS = 65 * 60
 HOSTED_RUNNER_CHAT_MODE = "chat"
 
 
-# "Fix my agent": the wait between looks at the engine. A look costs about 8 history events and
-# 3 sandbox API calls, and a fix can run for a day, so a shorter wait would near Temporal's limits.
-AGENT_FIX_WATCH_TICK_SECONDS = 120
+# "Fix my agent": the fallback wait between looks at the engine. Terminal transitions wake the
+# workflow immediately via the ``ended`` signal; this timer is the liveness safety net for
+# silent engine deaths, budget exhaustion, deadlines, and sandbox lease renewal
+# (LEASE_SECONDS = 1200s). Worst-case budget/deadline detection moves from 120s to 240s.
+AGENT_FIX_WATCH_TICK_SECONDS = 240
 # A fix's first step on a run with too few failing cases: the builder writes the variations
 # within the first cap, then the base version's run on them ends within that run's own time
 # limit and the grace, for the run to start and report. The step's time is its own, not
