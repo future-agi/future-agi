@@ -119,7 +119,7 @@ describe("adaptSteps", () => {
 });
 
 describe("AdaptProgress", () => {
-  it("says the step under way and how many are done and left", () => {
+  it("fills a bar with the steps done and names the step under way", () => {
     render(
       <AdaptProgress
         agentName="ShopMate"
@@ -139,7 +139,12 @@ describe("AdaptProgress", () => {
     expect(
       within(shown).getByText("map").closest("[data-state]"),
     ).toHaveAttribute("data-state", "running");
-    expect(within(shown).getByText(/11 tools/)).toBeInTheDocument();
+    // Two of five done and a third under way: two and a half fifths of the bar.
+    expect(
+      within(shown).getByRole("progressbar", { name: "2 of 5 steps done" }),
+    ).toHaveAttribute("aria-valuenow", "50");
+    // Only the step under way is named; finished ones are counted, not listed.
+    expect(within(shown).queryByText(/11 tools/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
