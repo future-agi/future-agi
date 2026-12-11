@@ -395,6 +395,21 @@ def retry_failed_build(
     return locked, point
 
 
+def _require_resumable(job: HostedHarnessJob) -> None:
+    if not _stopped(job):
+        raise HostedHarnessError(
+            "build_resume_not_paused",
+            f"Only a paused or stopped build can be resumed; this one is {job.state}.",
+            status_code=409,
+        )
+    if parked_build_attempt_stopping(job):
+        raise HostedHarnessError(
+            "build_still_stopping",
+            "The previous build attempt is still stopping. Try again in a moment.",
+            status_code=409,
+        )
+
+
 def resume_build_with_inputs(
     job: HostedHarnessJob,
     *,
@@ -424,12 +439,7 @@ def resume_build_with_inputs(
             "Only an environment build can be resumed with inputs.",
             status_code=409,
         )
-    if not _stopped(job):
-        raise HostedHarnessError(
-            "build_resume_not_paused",
-            f"Only a paused or stopped build can be resumed; this one is {job.state}.",
-            status_code=409,
-        )
+    _require_resumable(job)
     if _read_for_good(job):
         raise HostedHarnessError(
             "build_retry_not_retryable",
@@ -448,33 +458,24 @@ def resume_build_with_inputs(
             "This build's design was never approved; build again and approve its design.",
             status_code=409,
         )
-    if parked_build_attempt_stopping(job):
-        raise HostedHarnessError(
-            "build_still_stopping",
-            "The previous build attempt is still stopping. Try again in a moment.",
-            status_code=409,
-        )
 
     applied = validate_and_apply_build_inputs(
-        job, inputs=inputs, user=user, validate_live=validate_live
+        job,
+        inputs=inputs,
+        user=user,
+        validate_live=validate_live,
+        guard=_require_resumable,
     )
 
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        if not _stopped(locked):
-            raise HostedHarnessError(
-                "build_resume_not_paused",
-                f"Only a paused or stopped build can be resumed; this one is {locked.state}.",
-                status_code=409,
-            )
-        if parked_build_attempt_stopping(locked):
-            raise HostedHarnessError(
-                "build_still_stopping",
-                "The previous build attempt is still stopping. Try again in a moment.",
-                status_code=409,
-            )
+        _require_resumable(locked)
+        from simulate.services.connected_agent_config import refuse_unready_pin
+
+        refuse_unready_pin(locked)
+        reread = _reading_failed(locked)
         previous = {
             "state": locked.state,
             "current_stage": locked.current_stage,
@@ -485,35 +486,44 @@ def resume_build_with_inputs(
         previous_payload = dict(locked.payload or {})
         previous_failure, previous_end = locked.failure, locked.terminal_at
 
-        point: ResumePoint = "start" if start_over else resume_point(locked)
-        _checked_agent(locked)
-        updated_payload, orphan_key = _prepare_resume_metadata(
-            locked, point=point, start_over=start_over
-        )
-        locked.payload = updated_payload
-        locked.state = HostedHarnessJob.State.QUEUED
-        locked.current_stage = "queued"
-        locked.failure = None
-        locked.terminal_at = None
-        locked.cancel_requested_at = None
-        locked.cancel_reason = None
-        locked.deadline_at = _fresh_deadline(locked)
-        locked.save(
-            update_fields=[
-                "state",
-                "current_stage",
-                "failure",
-                "terminal_at",
-                "cancel_requested_at",
-                "cancel_reason",
-                "deadline_at",
-                "payload",
-                "updated_at",
-            ]
-        )
-        if orphan_key:
-            transaction.on_commit(lambda key=orphan_key: _remove(key))
+        point: ResumePoint = "start" if (reread or start_over) else resume_point(locked)
+        if reread:
+            reopen_reading(locked)
+            _read_sources_again(request, locked)
+        else:
+            _checked_agent(locked)
+            updated_payload, orphan_key = _prepare_resume_metadata(
+                locked, point=point, start_over=start_over
+            )
+            locked.payload = updated_payload
+            locked.state = HostedHarnessJob.State.QUEUED
+            locked.current_stage = "queued"
+            locked.failure = None
+            locked.terminal_at = None
+            locked.cancel_requested_at = None
+            locked.cancel_reason = None
+            locked.deadline_at = _fresh_deadline(locked)
+            locked.save(
+                update_fields=[
+                    "state",
+                    "current_stage",
+                    "failure",
+                    "terminal_at",
+                    "cancel_requested_at",
+                    "cancel_reason",
+                    "deadline_at",
+                    "payload",
+                    "updated_at",
+                ]
+            )
+            if orphan_key:
+                transaction.on_commit(lambda key=orphan_key: _remove(key))
 
+    if reread:
+        reread_job, reread_point = _read_again(
+            locked, previous_failure or {}, user=user
+        )
+        return reread_job, reread_point, applied
     retry = locked.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(

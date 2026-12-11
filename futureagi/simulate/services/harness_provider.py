@@ -978,6 +978,7 @@ def _public_metadata(value):
                 "build_source_selection",
                 "build_source_pin",
                 "source_review_documents",
+                "build_user_inputs",
             }
             and not key.endswith("_object_key")
         }
@@ -995,6 +996,20 @@ def _public_metadata(value):
     if isinstance(value, list):
         return [_public_metadata(item) for item in value]
     return value
+
+
+_PRIVATE_FAILURE_DETAILS = frozenset({"process_logs", "guest_log_tail"})
+
+
+def _public_failure(failure):
+    if not isinstance(failure, dict) or not isinstance(failure.get("details"), dict):
+        return failure
+    details = {
+        key: value
+        for key, value in failure["details"].items()
+        if key not in _PRIVATE_FAILURE_DETAILS
+    }
+    return {**failure, "details": details}
 
 
 def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
@@ -1309,7 +1324,7 @@ def serialize_job(
             ),
             "cancel_confirmed_by": job.cancel_confirmed_by or None,
             "cancel_status": cancel_status(job),
-            "failure": job.failure,
+            "failure": _public_failure(job.failure),
             "failure_summary": diagnose_build_failure(job.failure),
             "input_request": build_input_request_of(job),
             "checkpoint": _public_build_checkpoint(job),

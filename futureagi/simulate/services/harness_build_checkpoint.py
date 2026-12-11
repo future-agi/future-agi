@@ -44,6 +44,9 @@ USER_INPUTS_SANDBOX_PATH = "/run/futureagi/build-user-inputs.json"
 EXIT_NEEDS_INPUT = 79
 MAX_BUILD_INPUT_ROUNDS = 5
 MAX_INPUT_NEEDED_BYTES = 128 * 1024
+_MAX_CHECKPOINT_MEMBERS = 50_000
+_MAX_CHECKPOINT_READ_BYTES = 8 * 1024 * 1024
+_SAFE_VALIDATION_LENGTH_KEYS = ("min_length", "max_length")
 
 _STAGE_ORDER: dict[ResumePoint, int] = {
     "start": 0,
@@ -200,7 +203,9 @@ def inspect_checkpoint_artifacts(
     scenario_files: set[str] = set()
     try:
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
-            for member in tar.getmembers():
+            for index, member in enumerate(tar):
+                if index >= _MAX_CHECKPOINT_MEMBERS:
+                    raise tarfile.TarError("checkpoint has too many members")
                 if not member.isfile():
                     continue
                 path = _normalize_member_path(member.name)
@@ -211,7 +216,10 @@ def inspect_checkpoint_artifacts(
                     or path.startswith("world/")
                 ) and member.size > 0:
                     has_world = True
-                elif path == "scenarios.json" and member.size > 0:
+                elif (
+                    path == "scenarios.json"
+                    and 0 < member.size <= _MAX_CHECKPOINT_READ_BYTES
+                ):
                     extracted = tar.extractfile(member)
                     scenarios_index_bytes = extracted.read() if extracted else None
                 elif (
@@ -351,6 +359,28 @@ def pack_sandbox_checkpoint(sandbox: Any, attempt: HostedHarnessAttempt) -> byte
     return body
 
 
+def _safe_validation(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    safe: dict[str, Any] = {}
+    for name in _SAFE_VALIDATION_LENGTH_KEYS:
+        length = value.get(name)
+        if (
+            isinstance(length, int)
+            and not isinstance(length, bool)
+            and 0 <= length <= 65536
+        ):
+            safe[name] = length
+    accept = value.get("accept")
+    if isinstance(accept, list):
+        safe["accept"] = [
+            item.strip()[:64]
+            for item in accept[:20]
+            if isinstance(item, str) and item.strip()
+        ]
+    return safe
+
+
 def sanitize_input_request(raw: Mapping[str, Any]) -> dict[str, Any] | None:
     """Validate and normalize a raw ``BuildInputRequest`` payload from a sandbox or refusal."""
     if not isinstance(raw, Mapping):
@@ -403,7 +433,7 @@ def sanitize_input_request(raw: Mapping[str, Any]) -> dict[str, Any] | None:
                         else None
                     ),
                     "options": options,
-                    "validation": dict(validation) if isinstance(validation, Mapping) else {},
+                    "validation": _safe_validation(validation),
                 }
             )
     return {
@@ -788,7 +818,6 @@ def input_request_from_refusal(
                         "description": "Destination phone number in E.164 format (e.g. +14155550100).",
                         "required": True,
                         "sensitive": False,
-                        "validation": {"pattern": r"^\+[1-9]\d{1,14}$"},
                     }
                 ],
             }
@@ -880,7 +909,24 @@ _INTERNAL_PATH_RE = re.compile(
 )
 _SOURCE_PREFIX_RE = re.compile(r"/work/source/")
 _SECRET_VALUE_LIKE_RE = re.compile(
-    r"(?:sk-[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._\-]{16,})"
+    r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\s]{0,8192}"
+    r"(?:-----END [A-Z ]{0,40}PRIVATE KEY-----)?"
+    r"|sk-[A-Za-z0-9_\-]{12,}"
+    r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}"
+    r"|AIza[0-9A-Za-z_\-]{20,}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"
+    r"|xox[abposr]-[A-Za-z0-9\-]{10,}"
+    r"|eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*"
+    r"|Bearer\s+[A-Za-z0-9._\-]{16,}"
+)
+_URL_CREDENTIALS_RE = re.compile(
+    r"\b([A-Za-z][A-Za-z0-9+.\-]{0,20}://[^\s/:@'\"]{1,256}):[^\s/@'\"]{1,256}@"
+)
+_SECRET_ASSIGNMENT_RE = re.compile(
+    r"\b([A-Za-z0-9_]*(?i:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)S?\s*=\s*)"
+    r"[\"']?[^\s\"'=,;&][^\s\"',;&]*"
 )
 
 _SECRET_MATERIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -1043,6 +1089,8 @@ def _sanitize_excerpt(text: str) -> str:
     cleaned = _INTERNAL_PATH_RE.sub("[harness]", text)
     cleaned = _SOURCE_PREFIX_RE.sub("", cleaned)
     cleaned = _SECRET_VALUE_LIKE_RE.sub("[redacted]", cleaned)
+    cleaned = _URL_CREDENTIALS_RE.sub(r"\1:[redacted]@", cleaned)
+    cleaned = _SECRET_ASSIGNMENT_RE.sub(r"\1[redacted]", cleaned)
     return cleaned.strip()
 
 

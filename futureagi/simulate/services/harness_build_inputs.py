@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +23,7 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
+from simulate.credential_validation import check_credential_values
 from simulate.models import (
     HarnessAgentVersionRuntime,
     HarnessCredentialFile,
@@ -42,6 +43,7 @@ from simulate.services.harness_credentials import (
     mint_secret_refs,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.utils.api_errors import error_message
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -63,9 +65,13 @@ _RESERVED_EXACT = frozenset(
     }
 )
 _SENSITIVE_KEY_RE = re.compile(
-    r"(?:^|_)(?:KEY|SECRET|TOKEN|PASSWORD|PASS|CREDENTIAL|AUTH|PRIVATE|CERT|DSN|COOKIE)(?:$|_)",
+    r"(?:^|_)(?:(?:API|ACCESS|SECRET|PRIVATE|AUTH|SIGNING|ENCRYPTION|MASTER)?KEYS?"
+    r"|SECRETS?|TOKENS?|PASSWORDS?|PASS|PASSWD|PASSPHRASE|CREDENTIALS?|AUTH|PRIVATE"
+    r"|CERT|DSN|COOKIES?|CONNECTION_?STRING|CONN_?STR)(?:$|_)",
     re.IGNORECASE,
 )
+_SENSITIVE_FIELD_ERROR = "This value is sensitive; submit it as a secret value."
+_AGENT_CONFIG_VALUE_TYPES = (str, int, float, bool)
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,28 @@ def _validate_env_name(name: str) -> str | None:
 
 def _is_sensitive_key(name: str) -> bool:
     return bool(_SENSITIVE_KEY_RE.search(str(name or "")))
+
+
+def _requested_fields(job: HostedHarnessJob) -> dict[str, Mapping[str, Any]]:
+    fields = (build_input_request_of(job) or {}).get("fields")
+    if not isinstance(fields, list):
+        return {}
+    return {
+        str(spec.get("key") or "").strip(): spec
+        for spec in fields
+        if isinstance(spec, Mapping) and str(spec.get("key") or "").strip()
+    }
+
+
+def _agent_admission_error(agent: Mapping[str, Any]) -> str | None:
+    from simulate.serializers.harness_job import HarnessAgentSerializer
+
+    serializer = HarnessAgentSerializer(data=dict(agent))
+    if agent.get("connector") not in serializer.fields["connector"].choices:
+        return None
+    if serializer.is_valid():
+        return None
+    return error_message(serializer.errors)
 
 
 def _resolve_credential_file(
@@ -194,10 +222,10 @@ def _run_live_probes(
     merged_values: Mapping[str, str],
     touched_aliases: set[str],
     touched_config_keys: set[str],
-) -> tuple[dict[str, str], list[dict[str, Any]]]:
+) -> tuple[dict[str, str], list[dict[str, Any]], set[str]]:
     """Execute read-only provider/target probes for any supplied credentials or target IDs.
 
-    Returns ``(field_errors, serialized_probe_results)``. Hard rejections (401/403, bad
+    Returns ``(field_errors, serialized_probe_results, probed_config_keys)``. Hard rejections (401/403, bad
     URL, missing assistant/agent ID, routing mismatch) populate ``field_errors``; transient
     network errors are preserved in ``probes`` without falsely blaming valid keys.
     """
@@ -209,6 +237,7 @@ def _run_live_probes(
     )
 
     results: list[ProbeResult] = []
+    probed_config_keys: set[str] = set()
     if touched_aliases:
         all_results = probe_all(merged_values)
         for res in all_results:
@@ -248,6 +277,7 @@ def _run_live_probes(
         target_res = probe_provider_target(norm_connector, target_id, merged_values)
         if target_res is not None:
             results.append(target_res)
+            probed_config_keys.add(target_field)
 
     if norm_connector == "phone" and (
         "phone_number" in touched_config_keys
@@ -266,6 +296,7 @@ def _run_live_probes(
         )
         if routing_res is not None:
             results.append(routing_res)
+            probed_config_keys.add("phone_number")
 
     field_errors: dict[str, str] = {}
     for res in results:
@@ -284,7 +315,7 @@ def _run_live_probes(
         else:
             field_errors.setdefault(res.provider, res.message)
 
-    return field_errors, [res.as_dict() for res in results]
+    return field_errors, [res.as_dict() for res in results], probed_config_keys
 
 
 def validate_and_apply_build_inputs(
@@ -293,6 +324,7 @@ def validate_and_apply_build_inputs(
     inputs: Mapping[str, Any],
     user: User | None = None,
     validate_live: bool = True,
+    guard: Callable[[HostedHarnessJob], None] | None = None,
 ) -> AppliedBuildInputs:
     """Validate user inputs, run live credential probes, persist (creating a new
     ``AgentVersion`` when agent config/credentials change), and re-pin ``job``."""
@@ -302,6 +334,7 @@ def validate_and_apply_build_inputs(
         Trigger,
         _side_row,
         create_agent_version,
+        queue_check,
     )
     from simulate.services.harness_design_review import move_build_to
 
@@ -335,7 +368,14 @@ def validate_and_apply_build_inputs(
             if not val:
                 field_errors[key] = f"Enter a non-empty value for {key}."
                 continue
+            problems = check_credential_values({key: val})
+            if problems:
+                field_errors[key] = "; ".join(problems)
+                continue
             target_bucket[key] = val
+    problems = check_credential_values({**secret_values, **env_values})
+    if problems:
+        field_errors.setdefault("secret_values", "; ".join(problems))
 
     # 2. Validate credential files.
     resolved_files: list[tuple[str, bytes, dict[str, Any] | None]] = []
@@ -365,6 +405,7 @@ def validate_and_apply_build_inputs(
         field_errors["secret_files"] = "Must be an object mapping file field keys to file references."
 
     # 3. Validate agent_config updates against connector rules.
+    requested_fields = _requested_fields(job)
     agent_block = dict((job.payload or {}).get("agent") or {})
     connector = str(agent_block.get("connector") or "").strip().lower()
     merged_config = dict(agent_block.get("config") or {})
@@ -372,6 +413,18 @@ def validate_and_apply_build_inputs(
         for raw_key, raw_val in raw_config.items():
             key = str(raw_key or "").strip()
             if not key:
+                continue
+            spec = requested_fields.get(key)
+            if spec is None or spec.get("kind") != "agent_config":
+                field_errors[key] = f"{key} was not requested for this build."
+                continue
+            if spec.get("sensitive"):
+                field_errors[key] = _SENSITIVE_FIELD_ERROR
+                continue
+            if not isinstance(raw_val, _AGENT_CONFIG_VALUE_TYPES):
+                field_errors[key] = (
+                    f"{spec.get('label') or key} must be a text, number or true/false value."
+                )
                 continue
             agent_config[key] = raw_val
             merged_config[key] = raw_val
@@ -383,31 +436,39 @@ def validate_and_apply_build_inputs(
             validate_connection(connector, merged_config)
         except ConnectionFieldError as exc:
             field_errors[exc.field] = str(exc)
+    if agent_config:
+        admission_error = _agent_admission_error(
+            {**agent_block, "config": merged_config}
+        )
+        if admission_error:
+            for key in agent_config:
+                field_errors.setdefault(key, admission_error)
 
     # 4. Validate non-secret answers & required fields from active input_request.
     if isinstance(raw_answers, Mapping):
         for raw_key, raw_val in raw_answers.items():
             key = str(raw_key or "").strip()
             val = str(raw_val if raw_val is not None else "").strip()
+            if key and val and (requested_fields.get(key) or {}).get("sensitive"):
+                field_errors[key] = _SENSITIVE_FIELD_ERROR
+                continue
             if key and val and not _is_sensitive_key(key):
                 answers[key] = val[:2000]
     elif raw_answers:
         field_errors["answers"] = "Must be an object mapping field keys to answers."
 
     existing_values = _existing_credential_values(job)
-    input_request = build_input_request_of(job)
-    if input_request and isinstance(input_request.get("fields"), list):
+    if requested_fields:
         file_keys = {alias for alias, _, _ in resolved_files}
-        for spec in input_request["fields"]:
-            if not isinstance(spec, Mapping):
-                continue
-            key = str(spec.get("key") or "").strip()
+        for key, spec in requested_fields.items():
             kind = str(spec.get("kind") or "text")
             required = bool(spec.get("required", True))
-            if not key or key in field_errors:
+            if key in field_errors:
                 continue
             supplied_value: Any = None
-            if kind == "secret":
+            if kind == "secret" or (
+                spec.get("sensitive") and kind not in ("env_var", "file")
+            ):
                 supplied_value = secret_values.get(key) or env_values.get(key) or existing_values.get(key)
             elif kind == "env_var":
                 supplied_value = env_values.get(key) or secret_values.get(key) or existing_values.get(key)
@@ -424,14 +485,6 @@ def validate_and_apply_build_inputs(
 
             if supplied_value is not None and kind in ("env_var", "text", "choice", "agent_config"):
                 val_str = str(supplied_value).strip()
-                validation_rules = spec.get("validation") or {}
-                pattern = validation_rules.get("pattern") if isinstance(validation_rules, Mapping) else None
-                if pattern and val_str:
-                    try:
-                        if not re.fullmatch(str(pattern), val_str):
-                            field_errors[key] = f"{spec.get('label') or key} does not match the required format."
-                    except re.error:
-                        pass
                 options = spec.get("options") or []
                 if kind == "choice" and options and val_str:
                     allowed_values = {
@@ -465,8 +518,9 @@ def validate_and_apply_build_inputs(
     touched_aliases = set(secret_values) | set(env_values) | set(decoded_file_values)
     touched_config_keys = set(agent_config)
     probes: list[dict[str, Any]] = []
+    probed_config_keys: set[str] = set()
     if validate_live and (touched_aliases or touched_config_keys):
-        probe_errors, probes = _run_live_probes(
+        probe_errors, probes, probed_config_keys = _run_live_probes(
             connector=connector,
             merged_config=merged_config,
             merged_values=merged_values,
@@ -486,6 +540,18 @@ def validate_and_apply_build_inputs(
     has_agent_changes = bool(combined_kv or resolved_files or agent_config)
     new_version_id: str | None = None
     new_version_number: int | None = None
+    probed_aliases = {alias for probe in probes for alias in probe.get("aliases") or []}
+    fully_probed = (
+        bool(probes)
+        and all(
+            probe.get("ok")
+            and not probe.get("retryable")
+            and not probe.get("unverified")
+            for probe in probes
+        )
+        and touched_aliases <= probed_aliases
+        and touched_config_keys <= probed_config_keys
+    )
 
     with transaction.atomic():
         locked = (
@@ -493,6 +559,8 @@ def validate_and_apply_build_inputs(
             .select_related("agent_version__agent_definition")
             .get(id=job.id)
         )
+        if guard is not None:
+            guard(locked)
         payload = dict(locked.payload or {})
         agent = dict(payload.get("agent") or {})
         secret_refs = dict(agent.get("secret_refs") or {})
@@ -542,7 +610,7 @@ def validate_and_apply_build_inputs(
                 trigger=trigger,
                 user=user,
                 activate=False,
-                copy_parent_preflight=True,
+                copy_parent_preflight=False,
                 commit_message_override=(
                     "Build resume: updated "
                     + ", ".join(
@@ -558,11 +626,7 @@ def validate_and_apply_build_inputs(
             )
             new_runtime = _side_row(new_version.id)
             if new_runtime is not None:
-                if (
-                    probes
-                    and all(bool(p.get("ok")) for p in probes)
-                    and new_runtime.preflight_status == Status.PENDING
-                ):
+                if fully_probed and new_runtime.preflight_status == Status.PENDING:
                     report = dict(new_runtime.preflight_report or {})
                     report["probes"] = probes
                     HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -573,6 +637,8 @@ def validate_and_apply_build_inputs(
                         updated_at=timezone.now(),
                     )
                     new_runtime.preflight_status = Status.PASSED
+                elif new_runtime.preflight_status == Status.PENDING:
+                    queue_check(new_version)
                 move_build_to(locked, new_runtime)
                 # Refresh payload after move_build_to updated metadata pins.
                 payload = dict(locked.payload or {})

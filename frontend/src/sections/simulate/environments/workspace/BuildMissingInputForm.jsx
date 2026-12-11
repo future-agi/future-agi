@@ -218,7 +218,8 @@ export default function BuildMissingInputForm({
         }
         return;
       }
-      if (field.kind === "secret") secretValues[field.key] = raw;
+      if (field.kind === "secret" || field.sensitive)
+        secretValues[field.key] = raw;
       else if (field.kind === "env_var") envValues[field.key] = raw;
       else if (field.kind === "agent_config") agentConfig[field.key] = raw;
       else answers[field.key] = raw;
