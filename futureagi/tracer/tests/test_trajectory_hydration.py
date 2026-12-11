@@ -2049,19 +2049,21 @@ def test_state_from_facts_never_reads_not_ready_while_items_may_exist(
     flag, schema, total_rows
 ):
     """flag x schema x items: an exact schema is READY unless a false flag
-    meets a known-empty trajectory_items; a schema that is not exactly 040
-    is NOT_READY only while trajectory_items is known to be empty, and
-    refuses otherwise (never NOT_READY over pointer rows); no table at all
-    is NOT_READY."""
+    meets an empty trajectory_items; a schema that is not exactly 040 is
+    NOT_READY only while trajectory_items is empty, and refuses otherwise
+    (never NOT_READY over pointer rows); no table at all is NOT_READY. A
+    false flag reads an unknown count as empty: no collector release writes
+    items while the store ships dormant."""
     table_present = schema != "absent"
     facts = trajectory_hydration.SchemaFacts(
         **_SCHEMA_SHAPES[schema],
         table_present=table_present,
         total_rows=total_rows if table_present else None,
     )
+    empty = total_rows == 0 or (flag is False and total_rows is None)
     if schema == "exact":
-        expected = NOT_READY if flag is False and total_rows == 0 else READY
-    elif schema == "absent" or total_rows == 0:
+        expected = NOT_READY if flag is False and empty else READY
+    elif schema == "absent" or empty:
         expected = NOT_READY
     else:
         expected = None
@@ -2119,13 +2121,20 @@ def test_partial_schema_with_items_refuses_instead_of_reading_not_ready(
     assert trajectory_read_state(drifted.probe) is READY
     assert len(drifted.statements) > probed
 
-    # An unknown row count is not "empty", whatever the flag says.
-    for flag in (True, False):
-        settings.FI_TRAJECTORY_STORE_READ_ENABLED = flag
-        with pytest.raises(TrajectoryHydrationUnavailable):
-            trajectory_read_state(
-                _DriftedDefault(total_rows=None, endpoint=f"drift-null-{flag}").probe
-            )
+    # An unknown row count is not "empty" under a true flag; a false flag
+    # reads it as empty (the store ships dormant), so it stays NOT_READY.
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        trajectory_read_state(
+            _DriftedDefault(total_rows=None, endpoint="drift-null-True").probe
+        )
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    assert (
+        trajectory_read_state(
+            _DriftedDefault(total_rows=None, endpoint="drift-null-False").probe
+        )
+        is NOT_READY
+    )
     # With no items yet it stays NOT_READY, as before.
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
     assert (
@@ -2137,7 +2146,7 @@ def test_partial_schema_with_items_refuses_instead_of_reading_not_ready(
         for c in log.error.call_args_list
         if c.args[0].startswith("trajectory_schema_partial_with_items")
     ]
-    assert len(refused) == 3, "logged once per endpoint"
+    assert len(refused) == 2, "logged once per refusing endpoint"
 
 
 @pytest.mark.unit
@@ -2204,8 +2213,10 @@ def test_zero_pointer_columns_with_items_table_is_not_ready(
     without = [
         m for m in errors if m.startswith("trajectory_items_without_pointer_columns")
     ]
-    # Once per endpoint, and only while the table is not known to be empty.
-    assert len(without) == (0 if total_rows == 0 else 2)
+    # Once per endpoint, and only while the table is not known to be empty
+    # (a false flag reads an unknown count as empty).
+    empty = total_rows == 0 or (flag is False and total_rows is None)
+    assert len(without) == (0 if empty else 2)
 
 
 @pytest.mark.unit
