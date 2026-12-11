@@ -2308,20 +2308,23 @@ CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger
 #   auto        READY once all six 040 spans columns and the table exist;
 #   true        same probe; refused (logged, NOT_READY) while columns are absent;
 #               READY (uncached) when no probe can run at all;
-#   false       NOT_READY only while trajectory_items is known to be empty
-#               (re-probed every second); once items exist it is ignored
-#               (logged). It is not a rollback switch: it never turns a
-#               store with items back into flag-off reads.
+#   false       NOT_READY unless trajectory_items is known to hold rows
+#               (re-probed every second; a count that cannot be read, or no
+#               probe at all, reads as empty: no collector release can write
+#               items while the store ships dormant); once items exist it is
+#               ignored (logged). It is not a rollback switch: it never turns
+#               a store with items back into flag-off reads.
 # Whatever the flag, pointer columns that are not exactly 040 (missing,
 # declared otherwise, or lagging on a replica) while trajectory_items holds
-# rows (or may hold them: a count that cannot be read) make reads answer 503
+# rows (or may hold them: a count that cannot be read, unless the flag is
+# false) make reads answer 503
 # (trajectory_schema_partial_with_items, answered again for 1 s with no new
 # probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
 # lift that 503; fix the schema. On a complete schema, the kill switch stops
 # reading items. When system.columns/system.tables cannot be read, a
 # second-chance probe (hasColumnInTable on spans) decides without latching;
 # there any pointer column means trajectory_items exists, so a partial set
-# answers the same 503.
+# answers the same 503 (with a false flag: NOT_READY).
 FI_TRAJECTORY_STORE_READ_ENABLED = {
     "1": True,
     "true": True,
