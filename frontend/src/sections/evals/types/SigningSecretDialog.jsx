@@ -5,13 +5,12 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 export default function SigningSecretDialog({
   open,
@@ -29,7 +28,7 @@ export default function SigningSecretDialog({
     }
   };
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       // The only time the secret shows: it closes on Done, never on a
       // click outside or Escape.
@@ -88,7 +87,7 @@ export default function SigningSecretDialog({
           Done
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

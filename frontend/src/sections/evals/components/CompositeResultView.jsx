@@ -179,8 +179,7 @@ const CompositeResultView = ({ compositeResult }) => {
                       size="small"
                       label={child.judge_model}
                       variant="outlined"
-                      // eslint-disable-next-line no-restricted-syntax
-                      sx={{ height: 18, fontSize: "10px" }}
+                      sx={{ height: 18, typography: "caption" }}
                     />
                   )}
                   {child.level && (

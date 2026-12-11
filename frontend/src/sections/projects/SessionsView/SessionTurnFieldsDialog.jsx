@@ -4,8 +4,6 @@ import {
   Alert,
   Box,
   Button,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -14,6 +12,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PathInput from "src/sections/common/Values/PathInput";
 import {
   DEFAULT_SESSION_TURN_FIELDS,
@@ -62,7 +61,7 @@ export default function SessionTurnFieldsDialog({
     }
   };
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={saving ? undefined : onClose}
       fullWidth
@@ -231,7 +230,7 @@ export default function SessionTurnFieldsDialog({
           {saving ? "Saving…" : error ? "Retry save" : "Apply & save"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 SessionTurnFieldsDialog.propTypes = {

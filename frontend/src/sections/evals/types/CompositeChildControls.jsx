@@ -88,8 +88,7 @@ export default function CompositeChildControls({
         inputProps={{ "aria-label": "Level" }}
       >
         {LEVEL_OPTIONS.map((o) => (
-          // eslint-disable-next-line no-restricted-syntax
-          <MenuItem key={o.value} value={o.value} sx={{ fontSize: "12px" }}>
+          <MenuItem key={o.value} value={o.value} sx={{ typography: "caption" }}>
             {o.label}
           </MenuItem>
         ))}
@@ -105,8 +104,7 @@ export default function CompositeChildControls({
             inputProps={{ "aria-label": "Step kind" }}
           >
             {STEP_KIND_OPTIONS.map((o) => (
-              // eslint-disable-next-line no-restricted-syntax
-              <MenuItem key={o.value} value={o.value} sx={{ fontSize: "12px" }}>
+              <MenuItem key={o.value} value={o.value} sx={{ typography: "caption" }}>
                 {o.label}
               </MenuItem>
             ))}
@@ -120,8 +118,7 @@ export default function CompositeChildControls({
             inputProps={{ "aria-label": "Steps reduce to" }}
           >
             {REDUCE_OPTIONS.map((o) => (
-              // eslint-disable-next-line no-restricted-syntax
-              <MenuItem key={o.value} value={o.value} sx={{ fontSize: "12px" }}>
+              <MenuItem key={o.value} value={o.value} sx={{ typography: "caption" }}>
                 {o.label}
               </MenuItem>
             ))}
@@ -136,8 +133,7 @@ export default function CompositeChildControls({
         }
         onClick={() => onChildrenChange(addSeat(rows, child))}
         disabled={disabled}
-        // eslint-disable-next-line no-restricted-syntax
-        sx={{ textTransform: "none", fontSize: "12px" }}
+        sx={{ typography: "caption" }}
       >
         Add judge
       </Button>

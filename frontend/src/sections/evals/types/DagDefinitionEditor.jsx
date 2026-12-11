@@ -120,8 +120,7 @@ export default function DagDefinitionEditor({
                 key={kind}
                 size="small"
                 variant="outlined"
-                // eslint-disable-next-line no-restricted-syntax
-                sx={{ textTransform: "none", fontSize: "12px" }}
+                sx={{ typography: "caption" }}
                 startIcon={<Iconify icon="mingcute:add-line" width={14} />}
                 onClick={() =>
                   onChange({

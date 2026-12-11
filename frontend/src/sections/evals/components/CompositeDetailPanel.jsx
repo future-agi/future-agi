@@ -3,8 +3,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
@@ -18,6 +16,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React, { useRef, useState } from "react";
 import Iconify from "src/components/iconify";
@@ -701,7 +700,7 @@ const CompositeDetailPanel = ({
         />
       )}
 
-      <Dialog
+      <ClosableDialog
         open={Boolean(pendingAxis)}
         onClose={() => setPendingAxis(null)}
         maxWidth={false}
@@ -731,7 +730,7 @@ const CompositeDetailPanel = ({
             Clear &amp; switch
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </Box>
   );
 };

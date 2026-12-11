@@ -74,8 +74,7 @@ const SessionCellRenderer = (params) => {
             gap: 0.5,
             typography: "s2",
             fontWeight: 500,
-            // eslint-disable-next-line no-restricted-syntax
-            color: pass ? "green.600" : n <= 0 ? "red.600" : "text.primary",
+            color: pass ? "success.main" : n <= 0 ? "error.main" : "text.primary",
           }}
         >
           <Iconify

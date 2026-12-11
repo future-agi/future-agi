@@ -9,14 +9,13 @@ import {
   Alert,
   Box,
   Button,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { evalDetailQuery } from "../hooks/useEvalDetail";
@@ -167,7 +166,7 @@ export default function RemoteScorerDetail({ templateId }) {
           queryClient.invalidateQueries({ queryKey: ["evals", "list"] });
         }}
       />
-      <Dialog open={rotateAsk} onClose={() => setRotateAsk(false)}>
+      <ClosableDialog open={rotateAsk} onClose={() => setRotateAsk(false)}>
         <DialogTitle sx={{ fontSize: 16 }}>
           Rotate the signing secret?
         </DialogTitle>
@@ -188,7 +187,7 @@ export default function RemoteScorerDetail({ templateId }) {
             Rotate
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
       <SigningSecretDialog
         open={Boolean(secret)}
         secret={secret ?? ""}

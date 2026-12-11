@@ -103,8 +103,6 @@ export default function DagEvalDetail({ templateId, inPanel = false }) {
               variant="contained"
               disabled={saving || reasons.length > 0}
               onClick={saveVersion}
-              // eslint-disable-next-line no-restricted-syntax
-              sx={{ textTransform: "none" }}
               data-testid="dag-save-version"
             >
               {saving ? "Saving..." : "Save version"}

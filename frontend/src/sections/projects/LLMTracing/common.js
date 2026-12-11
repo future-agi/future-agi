@@ -25,6 +25,7 @@ import AnnotationHeaderCellRenderer from "../../agents/CallLogs/AnnotationHeader
 import NewAnnotationCellRenderer from "../../agents/NewAnnotationCellRenderer";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { evalColumnMinWidth } from "./evalCellModel";
+import { getLlmCellText } from "./formatters";
 
 // Normalize config object keys from snake_case to camelCase while preserving
 // id values as snake_case. Shared by the trace and span grids. Dedup by id: the
@@ -542,6 +543,16 @@ const LoadingHeader = () =>
 // GMT+13:45, with padding on both the AG Grid cell and the renderer.
 export const TIMESTAMP_COLUMN_MIN_WIDTH = 272;
 
+// Rows drawn before the real columns arrive keep this value, so it must match.
+const loadingIoColumn = (field) => ({
+  headerComponent: LoadingHeader,
+  field,
+  flex: 2,
+  minWidth: 200,
+  valueGetter: (params) =>
+    getLlmCellText(field, params.data?.[field]) ?? params.data?.[field],
+});
+
 export const TRACE_DEFAULT_COLUMNS = [
   {
     headerComponent: LoadingHeader,
@@ -549,8 +560,8 @@ export const TRACE_DEFAULT_COLUMNS = [
     flex: 2,
     minWidth: 250,
   },
-  { headerComponent: LoadingHeader, field: "input", flex: 2, minWidth: 200 },
-  { headerComponent: LoadingHeader, field: "output", flex: 2, minWidth: 200 },
+  loadingIoColumn("input"),
+  loadingIoColumn("output"),
   {
     headerComponent: LoadingHeader,
     field: "start_time",
@@ -585,8 +596,8 @@ export const SPAN_DEFAULT_COLUMNS = [
     flex: 1,
     minWidth: TIMESTAMP_COLUMN_MIN_WIDTH,
   },
-  { headerComponent: LoadingHeader, field: "input", flex: 2, minWidth: 200 },
-  { headerComponent: LoadingHeader, field: "output", flex: 2, minWidth: 200 },
+  loadingIoColumn("input"),
+  loadingIoColumn("output"),
   { headerComponent: LoadingHeader, field: "duration", flex: 0, minWidth: 120 },
   {
     headerComponent: LoadingHeader,
@@ -603,6 +614,7 @@ const COLUMN_SIZE_MAP = {
   trace_name: { minWidth: 250, flex: 2 },
   name: { minWidth: 250, flex: 2 },
   status: { minWidth: 130, maxWidth: 160, flex: 0 },
+  issues: { minWidth: 112, maxWidth: 140, flex: 0 },
   latency: { minWidth: 100, maxWidth: 140, flex: 0 },
   latency_ms: { minWidth: 100, maxWidth: 140, flex: 0 },
   total_tokens: { minWidth: 240, flex: 1 },
@@ -707,6 +719,8 @@ export const getTraceListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
+              const llmText = getLlmCellText(colId, value);
+              if (llmText) return llmText;
               // Normalize objects to JSON strings for stable comparison
               if (typeof value === "object") {
                 return JSON.stringify(value);

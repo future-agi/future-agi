@@ -145,15 +145,13 @@ export default function DagTestPanel({
       >
         <ToggleButton
           value="row"
-          // eslint-disable-next-line no-restricted-syntax
-          sx={{ textTransform: "none", fontSize: "12px" }}
+          sx={{ typography: "caption" }}
         >
           Dataset row
         </ToggleButton>
         <ToggleButton
           value="values"
-          // eslint-disable-next-line no-restricted-syntax
-          sx={{ textTransform: "none", fontSize: "12px" }}
+          sx={{ typography: "caption" }}
         >
           Type values
         </ToggleButton>
@@ -195,8 +193,7 @@ export default function DagTestPanel({
                 <MenuItem
                   key={r.row_id}
                   value={r.row_id}
-                  // eslint-disable-next-line no-restricted-syntax
-                  sx={{ fontSize: "12px" }}
+                  sx={{ typography: "caption" }}
                 >
                   {`Row ${Number.isFinite(r.order) ? r.order + 1 : i + 1} · ${cellText(r[columns[0]?.id]).slice(0, 40)}`}
                 </MenuItem>
@@ -252,8 +249,6 @@ export default function DagTestPanel({
           variant="contained"
           disabled={busy || reasons.length > 0}
           onClick={run}
-          // eslint-disable-next-line no-restricted-syntax
-          sx={{ textTransform: "none" }}
           title={reasons.join(" · ")}
         >
           {result ? "Test again" : "Test"}

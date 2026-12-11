@@ -1,3 +1,5 @@
+export const EMPTY = "\u2014";
+
 /**
  * Centralized formatting utilities for the gateway dashboard.
  * Single source of truth — do NOT duplicate these in section components.

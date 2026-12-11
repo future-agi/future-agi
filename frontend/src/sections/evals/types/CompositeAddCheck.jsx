@@ -65,10 +65,7 @@ export default function CompositeAddCheck({
         sx={{
           mt: 0.5,
           alignSelf: "flex-start",
-          // eslint-disable-next-line no-restricted-syntax
-          textTransform: "none",
-          // eslint-disable-next-line no-restricted-syntax
-          fontSize: "12px",
+          typography: "caption",
         }}
       >
         Add check

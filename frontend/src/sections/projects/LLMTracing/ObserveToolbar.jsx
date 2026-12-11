@@ -13,8 +13,6 @@ import {
   Badge,
   Box,
   Button,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -30,6 +28,7 @@ import {
   Typography,
   useMediaQuery,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { ThemeProvider, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import DisplayPanel from "./DisplayPanel";
@@ -555,7 +554,7 @@ const ObserveToolbar = ({
     (canAsk && (onInstantEval || (!isSpansView && onInsights))) || onAddEvals,
   );
   const phoneSheet = (
-    <Dialog
+    <ClosableDialog
       open={sheetOpen}
       onClose={closeSheet}
       aria-labelledby={sheetTitleId}
@@ -708,7 +707,7 @@ const ObserveToolbar = ({
           </Box>
         )}
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 
   // The controls wrap onto more lines inside the width the toolbar gets

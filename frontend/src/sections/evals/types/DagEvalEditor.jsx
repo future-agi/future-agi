@@ -73,8 +73,6 @@ export default function DagEvalEditor({ name, onSave, saving = false }) {
             disabled={saving || reasons.length > 0}
             onClick={save}
             startIcon={<Iconify icon="mdi:content-save-outline" width={16} />}
-            // eslint-disable-next-line no-restricted-syntax
-            sx={{ textTransform: "none" }}
             data-testid="dag-save"
           >
             {saving ? "Saving..." : "Save decision tree"}

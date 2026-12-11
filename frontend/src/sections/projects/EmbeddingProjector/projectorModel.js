@@ -1,30 +1,17 @@
 import { OBSERVE_LINK_FILTER_PARAM } from "src/sections/projects/LLMTracing/common";
 import { formatDate } from "src/utils/report-utils";
 import { GRID_LINK_MAX } from "src/sections/projects/LLMTracing/InstantEval/page/askLinks";
+import { palette as buildPalette } from "src/theme/palette";
+
+const LIGHT_PALETTE = buildPalette("light");
 
 // The projector's points: {trace_id, x, y, cluster_id, has_issues,
 // eval_score}, with x and y already scaled to [-1, 1] by the server.
 
 export const POLL_MS = 3000;
 export const MAX_POLLS = 100;
-// eslint-disable-next-line no-restricted-syntax
-export const ISSUE_COLOR = "#D6336C";
-export const CLUSTER_PALETTE = [
-  // eslint-disable-next-line no-restricted-syntax
-  "#7857FC",
-  // eslint-disable-next-line no-restricted-syntax
-  "#E9690C",
-  // eslint-disable-next-line no-restricted-syntax
-  "#348AEF",
-  // eslint-disable-next-line no-restricted-syntax
-  "#00A251",
-  // eslint-disable-next-line no-restricted-syntax
-  "#A0522D",
-  // eslint-disable-next-line no-restricted-syntax
-  "#9C6B00",
-  // eslint-disable-next-line no-restricted-syntax
-  "#0B8A8A",
-];
+export const ISSUE_COLOR = LIGHT_PALETTE.error.main;
+export const CLUSTER_PALETTE = LIGHT_PALETTE.data.slice(0, 7);
 
 /** react-query refetchInterval: poll while a build is pending, or while a
  * stale projection is being rebuilt, up to MAX_POLLS fetches. */

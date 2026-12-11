@@ -14,7 +14,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import useDagInputs from "./useDagInputs";
 
@@ -63,10 +63,12 @@ export default function DagRunPanel({ templateId, dag, dirty = false }) {
     setBusy(true);
     setError(null);
     try {
+      const dagRunsTemplate = "/model-hub/eval-templates/{template_id}/dag/runs/";
+      if (!isContractedApiPath(dagRunsTemplate)) {
+        throw new Error("DAG runs are not available on this server version.");
+      }
       const { data } = await axios.post(
-        apiPath("/model-hub/eval-templates/{template_id}/dag/runs/", {
-          template_id: templateId,
-        }),
+        dagRunsTemplate.replace("{template_id}", encodeURIComponent(String(templateId))),
         body,
       );
       const n = data?.result?.n ?? 0;
@@ -146,8 +148,6 @@ export default function DagRunPanel({ templateId, dag, dirty = false }) {
           variant="contained"
           disabled={busy || blocked.length > 0}
           onClick={run}
-          // eslint-disable-next-line no-restricted-syntax
-          sx={{ textTransform: "none" }}
         >
           {busy ? "Running..." : "Run on dataset"}
         </Button>

@@ -14,6 +14,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useChartTheme } from "src/sections/common/Analysis/workbench/charts/chartKit";
+import { palette as buildPalette } from "src/theme/palette";
 import { GRID_LINK_MAX } from "src/sections/projects/LLMTracing/InstantEval/page/askLinks";
 import { fetchProjection } from "./projectorApi";
 import {
@@ -31,13 +32,11 @@ const W = 640;
 const H = 400;
 const PAD = 16;
 const MAX_LEGEND = 7;
+const LIGHT_PALETTE = buildPalette("light");
 const BAND_COLORS = {
-  // eslint-disable-next-line no-restricted-syntax
-  "Score ≥ 0.7": "#00A251",
-  // eslint-disable-next-line no-restricted-syntax
-  "Score 0.4–0.7": "#E9A23B",
-  // eslint-disable-next-line no-restricted-syntax
-  "Score < 0.4": "#D6336C",
+  "Score ≥ 0.7": LIGHT_PALETTE.success.main,
+  "Score 0.4–0.7": LIGHT_PALETTE.warning.main,
+  "Score < 0.4": LIGHT_PALETTE.error.main,
 };
 const OTHER = "Other clusters";
 

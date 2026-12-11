@@ -1,8 +1,6 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Button,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +10,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import SvgColor from "src/components/svg-color";
@@ -31,7 +30,7 @@ export default function DuplicateAlert({ open, onClose, onAction, isLoading }) {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       PaperProps={{
         sx: {
           p: 2,
@@ -118,7 +117,7 @@ export default function DuplicateAlert({ open, onClose, onAction, isLoading }) {
           Duplicate
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

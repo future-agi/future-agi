@@ -5,7 +5,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 
 export function juryInputKeys(definition) {
@@ -59,10 +59,13 @@ export default function useJuryDatasetInputs(
       queryFn: async () =>
         (
           await axios.get(
-            apiPath(
-              "/model-hub/eval-templates/{template_id}/composite/jury/config/",
-              { template_id: templateId },
-            ),
+            (() => {
+              const tmpl = "/model-hub/eval-templates/{template_id}/composite/jury/config/";
+              if (!isContractedApiPath(tmpl)) {
+                throw new Error("Jury config is not available on this server version.");
+              }
+              return tmpl.replace("{template_id}", encodeURIComponent(String(templateId)));
+            })(),
             {
               params: resolvedVersionId
                 ? { version_id: resolvedVersionId }

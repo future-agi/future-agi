@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { variablesOf } from "src/sections/common/EvalTypes/dagModel";
@@ -19,10 +19,11 @@ export default function useDagInputs(dag) {
       dag,
     ],
     queryFn: async () => {
-      const { data } = await axios.post(
-        apiPath("/model-hub/eval-templates/dag/inputs/"),
-        { dag },
-      );
+      const dagInputsTemplate = "/model-hub/eval-templates/dag/inputs/";
+      if (!isContractedApiPath(dagInputsTemplate)) {
+        throw new Error("DAG input inspection is not available on this server version.");
+      }
+      const { data } = await axios.post(dagInputsTemplate, { dag });
       return data.result.required_keys;
     },
     enabled: Boolean(hasEval),

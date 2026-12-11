@@ -10,8 +10,6 @@ import {
   Alert,
   Button,
   Checkbox,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -22,6 +20,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { scoreRunConfirmText } from "src/sections/common/EvalTypes/remoteModel";
 import { experimentUrl } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
@@ -143,7 +142,7 @@ export default function ScoreRunDialog({
 
   const busy = job && job.status !== "done" && job.status !== "failed";
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={busy ? undefined : () => onClose?.(null)}
       maxWidth="sm"
@@ -271,7 +270,7 @@ export default function ScoreRunDialog({
           Score {run?.label ?? "the run"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

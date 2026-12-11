@@ -1803,9 +1803,6 @@ const EvalDetailPage = () => {
           mb: 1.5,
           flexShrink: 0,
           width: "fit-content",
-          // The same readable label rule as the create page's type tabs.
-          // eslint-disable-next-line no-restricted-syntax
-          "& .MuiTab-root:not(.Mui-selected)": { color: "text.secondary" },
         }}
       >
         {/* W7: a typed eval (a decision tree, a remote scorer) reads no
@@ -1821,7 +1818,14 @@ const EvalDetailPage = () => {
             ground_truth: "Ground Truth",
             agreement: "Agreement",
           };
-          return <Tab key={tab} value={tab} label={labels[tab]} />;
+          return (
+            <Tab
+              key={tab}
+              value={tab}
+              label={labels[tab]}
+              sx={activeTab !== tab ? { color: "text.secondary" } : undefined}
+            />
+          );
         })}
       </SegmentedTabs>
 

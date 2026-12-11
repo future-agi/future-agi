@@ -10,8 +10,6 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
-  // eslint-disable-next-line ds-no-bare-dialog
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -23,6 +21,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
@@ -92,7 +91,7 @@ export default function NewGroupDialog({ open, onClose }) {
   const canSave = name.trim().length > 0 && picked.length > 0;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={() => {
         create.reset();
@@ -228,7 +227,7 @@ export default function NewGroupDialog({ open, onClose }) {
           {create.isPending ? "Creating…" : "Create group"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

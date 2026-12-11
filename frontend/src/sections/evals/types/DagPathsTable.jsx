@@ -72,8 +72,7 @@ export default function DagPathsTable({ templateId }) {
           inputProps={{ "aria-label": "Run" }}
         >
           {data.runs.map((r) => (
-            // eslint-disable-next-line no-restricted-syntax
-            <MenuItem key={r.run_id} value={r.run_id} sx={{ fontSize: "12px" }}>
+            <MenuItem key={r.run_id} value={r.run_id} sx={{ typography: "caption" }}>
               {r.run_label}
             </MenuItem>
           ))}
@@ -113,8 +112,6 @@ export default function DagPathsTable({ templateId }) {
                   <Button
                     size="small"
                     variant="outlined"
-                    // eslint-disable-next-line no-restricted-syntax
-                    sx={{ textTransform: "none" }}
                     onClick={() =>
                       navigate(
                         resultsGridHref({
