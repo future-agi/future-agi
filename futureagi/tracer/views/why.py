@@ -52,6 +52,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiErrorObjectSerializer,
     ApiErrorResponseSerializer,
+    EmptyRequestSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.serializer_fields import JsonValueField
@@ -1980,6 +1981,7 @@ class WhyExplanationExpectedView(InsightsLicenseRequired, APIView):
 
     @why_gated
     @validated_request(
+        request_serializer=EmptyRequestSerializer,
         responses={
             200: WhyExpectedMarkerResponseSerializer,
             201: WhyExpectedMarkerResponseSerializer,
