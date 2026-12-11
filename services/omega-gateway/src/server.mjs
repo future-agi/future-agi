@@ -264,9 +264,29 @@ export function createGateway({
   const lifecycle = createLifecycle(config, { fetchImpl });
   // The channel tokens this gateway saw EE mint, by digest (channel-token/bindings.mjs).
   const channels = createChannelBindings();
-  const bodyBudget = createBodyBufferBudget(
-    config.maxBufferedBytes ?? 134_217_728,
-  );
+  const maxBufferedBytes = config.maxBufferedBytes ?? 268_435_456;
+  const maxBundleBytes = config.maxBundleBytes ?? 67_108_864;
+  const maxBodyBytes = config.maxBodyBytes ?? 1_048_576;
+  const maxWorkspaceBufferedBytes =
+    config.maxWorkspaceBufferedBytes ??
+    Math.min(
+      maxBufferedBytes,
+      Math.max(maxBundleBytes, Math.floor(maxBufferedBytes / 8)),
+    );
+  const bodyBudget = createBodyBufferBudget(maxBufferedBytes, {
+    maxPerKeyBytes: maxWorkspaceBufferedBytes,
+  });
+  const maxJsonBufferedBytes =
+    config.maxJsonBufferedBytes ?? Math.max(maxBodyBytes * 16, 16_777_216);
+  const maxWorkspaceJsonBufferedBytes =
+    config.maxWorkspaceJsonBufferedBytes ??
+    Math.min(
+      maxJsonBufferedBytes,
+      Math.max(maxBodyBytes * 2, Math.floor(maxJsonBufferedBytes / 8)),
+    );
+  const jsonBodyBudget = createBodyBufferBudget(maxJsonBufferedBytes, {
+    maxPerKeyBytes: maxWorkspaceJsonBufferedBytes,
+  });
   const deps = {
     config,
     fetchImpl,
@@ -279,6 +299,7 @@ export function createGateway({
     refusalLog,
     channels,
     bodyBudget,
+    jsonBodyBudget,
   };
 
   function dispatch(listener) {
@@ -372,6 +393,7 @@ async function handle(
     refusalLog,
     channels,
     bodyBudget,
+    jsonBodyBudget,
   },
 ) {
   const isConsole = context.listener === "console";
@@ -676,6 +698,7 @@ async function handle(
       routeProducts,
       sessionOnly,
       bodyBudget,
+      jsonBodyBudget,
       verified,
       refuse,
       limiter,
@@ -718,7 +741,8 @@ async function handle(
       const triggerBodyClass =
         decision.route.body === "none" ? "none" : "trigger";
       body = await readBody(request, triggerBodyClass, config, {
-        budget: bodyBudget,
+        budget: jsonBodyBudget ?? bodyBudget,
+        budgetKey: `trigger:${clientIp(request, config.trustedProxyHops)}`,
         releaseRef,
       });
     } catch (error) {
@@ -803,12 +827,22 @@ async function handle(
       };
     return null;
   };
-  const read = async () => {
+  const read = async (claims) => {
     const releaseRef = { release: () => {} };
+    const bodyClass = decision.route.body;
+    const pool =
+      bodyClass === "json" || bodyClass === "trigger"
+        ? (jsonBodyBudget ?? bodyBudget)
+        : bodyBudget;
+    const budgetKey =
+      claims && (claims.org_id || claims.workspace_id)
+        ? `${claims.org_id ?? ""}:${claims.workspace_id ?? ""}`
+        : null;
     try {
       return {
-        body: await readBody(request, decision.route.body, config, {
-          budget: bodyBudget,
+        body: await readBody(request, bodyClass, config, {
+          budget: pool,
+          budgetKey,
           releaseRef,
         }),
         release: () => releaseRef.release(),
@@ -875,7 +909,7 @@ async function handle(
   if (refusal) return refuse(refusal);
   // Proven, admitted to the product and limited like any request; never read or forwarded.
   if (decision.route.hiddenBy !== undefined) return respondHidden();
-  const got = await read();
+  const got = await read(credential.claims);
   if (got.refusal) return refuse(got.refusal);
   try {
     // A key this gateway exchanged (from a browser token or an API key) that a slow upload has

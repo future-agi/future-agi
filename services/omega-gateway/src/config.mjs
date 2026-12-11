@@ -278,6 +278,50 @@ export function loadConfig(env = process.env) {
     1_000,
     120_000,
   );
+  const maxBodyBytes = boundedNumber(
+    env.OMEGA_MAX_BODY_BYTES,
+    1_048_576,
+    1_024,
+    10_485_760,
+  );
+  const maxBundleBytes = boundedNumber(
+    env.OMEGA_MAX_BUNDLE_BYTES,
+    67_108_864,
+    1_048_576,
+    268_435_456,
+  );
+  const maxBufferedBytes = Math.max(
+    maxBundleBytes,
+    boundedNumber(
+      env.OMEGA_MAX_BUFFERED_BYTES,
+      268_435_456,
+      1_048_576,
+      1_073_741_824,
+    ),
+  );
+  const defaultWorkspaceBufferedBytes = Math.min(
+    maxBufferedBytes,
+    Math.max(maxBundleBytes, Math.floor(maxBufferedBytes / 8)),
+  );
+  const maxWorkspaceBufferedBytes = Math.min(
+    maxBufferedBytes,
+    boundedNumber(
+      env.OMEGA_MAX_WORKSPACE_BUFFERED_BYTES,
+      defaultWorkspaceBufferedBytes,
+      1_048_576,
+      maxBufferedBytes,
+    ),
+  );
+  const maxJsonBufferedBytes = boundedNumber(
+    env.OMEGA_MAX_JSON_BUFFERED_BYTES,
+    Math.max(maxBodyBytes * 16, 16_777_216),
+    maxBodyBytes,
+    268_435_456,
+  );
+  const maxWorkspaceJsonBufferedBytes = Math.min(
+    maxJsonBufferedBytes,
+    Math.max(maxBodyBytes * 2, Math.floor(maxJsonBufferedBytes / 8)),
+  );
   return {
     mode,
     remoteBaseUrl: normalizeRemoteBaseUrl(env.OMEGA_REMOTE_BASE_URL, mode),
@@ -287,12 +331,7 @@ export function loadConfig(env = process.env) {
     // Local mode never listens beyond loopback.
     host: mode === "local" ? "127.0.0.1" : env.HOST?.trim() || "0.0.0.0",
     port: Number(env.PORT ?? 8080),
-    maxBodyBytes: boundedNumber(
-      env.OMEGA_MAX_BODY_BYTES,
-      1_048_576,
-      1_024,
-      10_485_760,
-    ),
+    maxBodyBytes,
     // Unauthenticated trigger-signature routes are capped tightly before EE verifies the signature.
     maxTriggerBytes: boundedNumber(
       env.OMEGA_MAX_TRIGGER_BYTES,
@@ -302,34 +341,34 @@ export function loadConfig(env = process.env) {
     ),
     // Routes whose manifest body class is `bundle` (project bundles and file
     // writes) may exceed the JSON cap.
-    maxBundleBytes: boundedNumber(
-      env.OMEGA_MAX_BUNDLE_BYTES,
-      67_108_864,
-      1_048_576,
-      268_435_456,
-    ),
-    // Process-wide cap on concurrently buffered request bodies so trickled uploads cannot OOM the pod.
+    maxBundleBytes,
+    // Process-wide cap on concurrently buffered bundle/upload request bodies so trickled uploads cannot OOM the pod.
     // Floor at maxBundleBytes so a single legal bundle upload is never rejected by the global cap.
-    maxBufferedBytes: Math.max(
-      boundedNumber(
-        env.OMEGA_MAX_BUNDLE_BYTES,
-        67_108_864,
-        1_048_576,
-        268_435_456,
-      ),
-      boundedNumber(
-        env.OMEGA_MAX_BUFFERED_BYTES,
-        268_435_456,
-        1_048_576,
-        1_073_741_824,
-      ),
-    ),
-    // Per-request deadline for receiving JSON/trigger request bodies (bundles use up to 120s).
+    maxBufferedBytes,
+    // Per-workspace cap on concurrently buffered bundle/upload bytes so one workspace cannot starve others.
+    maxWorkspaceBufferedBytes,
+    // Separate pool for JSON and trigger bodies (<= maxBodyBytes) so ordinary writes never compete with bundles.
+    maxJsonBufferedBytes,
+    maxWorkspaceJsonBufferedBytes,
+    // Per-request deadline for receiving JSON/trigger request bodies (bundles also enforce a minimum upload rate).
     bodyReadTimeoutMs: boundedNumber(
       env.OMEGA_BODY_READ_TIMEOUT_MS,
       30_000,
       1_000,
       120_000,
+    ),
+    // Minimum upload rate for bundle bodies so stalled uploads abort well before the hard ceiling.
+    bodyMinBytesPerSec: boundedNumber(
+      env.OMEGA_BODY_MIN_BYTES_PER_SEC,
+      65_536,
+      1_024,
+      10_485_760,
+    ),
+    bodyRateWindowMs: boundedNumber(
+      env.OMEGA_BODY_RATE_WINDOW_MS,
+      10_000,
+      100,
+      60_000,
     ),
     // Bound session exchange and upstream connection establishment. The timer
     // is cleared as soon as upstream headers arrive, so an accepted SSE stream

@@ -35,14 +35,25 @@ const FORWARDED_RESPONSE_HEADERS = [
 const NONE_BODY_TOLERANCE = 1_024;
 const DEFAULT_MAX_TRIGGER_BYTES = 65_536;
 const DEFAULT_BODY_READ_TIMEOUT_MS = 30_000;
+const DEFAULT_BUNDLE_MIN_BYTES_PER_SEC = 65_536;
+const DEFAULT_BODY_RATE_WINDOW_MS = 10_000;
 
 export class BodyRefused extends Error {}
 export class BodyBudgetExceeded extends Error {}
 export class BodyReadTimeout extends Error {}
 
-/** Process-wide byte budget for concurrently buffered request bodies. */
-export function createBodyBufferBudget(maxBytes) {
+/**
+ * Process-wide and per-workspace byte budget for concurrently buffered request bodies.
+ * When `maxPerKeyBytes` is configured, no single `${org_id}:${workspace_id}` key can
+ * reserve more than its share of the shared pool.
+ */
+export function createBodyBufferBudget(maxBytes, options = {}) {
+  const maxPerKeyBytes =
+    Number.isFinite(options.maxPerKeyBytes) && options.maxPerKeyBytes > 0
+      ? Math.min(maxBytes, options.maxPerKeyBytes)
+      : maxBytes;
   let inFlight = 0;
+  const byKey = new Map();
   return {
     get inFlight() {
       return inFlight;
@@ -50,15 +61,40 @@ export function createBodyBufferBudget(maxBytes) {
     get maxBytes() {
       return maxBytes;
     },
-    tryReserve(bytes) {
+    get maxPerKeyBytes() {
+      return maxPerKeyBytes;
+    },
+    inFlightFor(key) {
+      return key ? (byKey.get(key) ?? 0) : 0;
+    },
+    canReserve(bytes, key = null) {
       if (bytes <= 0) return true;
       if (inFlight + bytes > maxBytes) return false;
+      if (key) {
+        const current = byKey.get(key) ?? 0;
+        if (current + bytes > maxPerKeyBytes) return false;
+      }
+      return true;
+    },
+    tryReserve(bytes, key = null) {
+      if (bytes <= 0) return true;
+      if (inFlight + bytes > maxBytes) return false;
+      if (key) {
+        const current = byKey.get(key) ?? 0;
+        if (current + bytes > maxPerKeyBytes) return false;
+        byKey.set(key, current + bytes);
+      }
       inFlight += bytes;
       return true;
     },
-    release(bytes) {
+    release(bytes, key = null) {
       if (bytes <= 0) return;
       inFlight = Math.max(0, inFlight - bytes);
+      if (key) {
+        const next = (byKey.get(key) ?? 0) - bytes;
+        if (next <= 0) byKey.delete(key);
+        else byKey.set(key, next);
+      }
     },
   };
 }
@@ -79,8 +115,21 @@ export async function readBody(request, bodyClass, config, options = {}) {
   if (Number.isFinite(declared) && declared > limit)
     throw new BodyRefused("request body too large");
   const budget = options.budget ?? null;
-  if (budget && Number.isFinite(declared) && declared > 0) {
-    if (budget.inFlight + declared > budget.maxBytes)
+  const budgetKey =
+    typeof options.budgetKey === "string" && options.budgetKey.length > 0
+      ? options.budgetKey
+      : null;
+  if (
+    budget &&
+    bodyClass !== "none" &&
+    Number.isFinite(declared) &&
+    declared > 0
+  ) {
+    const allowed =
+      typeof budget.canReserve === "function"
+        ? budget.canReserve(declared, budgetKey)
+        : budget.inFlight + declared <= budget.maxBytes;
+    if (!allowed)
       throw new BodyBudgetExceeded("in-flight body buffer budget exceeded");
   }
   const defaultTimeout =
@@ -88,13 +137,23 @@ export async function readBody(request, bodyClass, config, options = {}) {
       ? Math.max(config.bodyReadTimeoutMs ?? DEFAULT_BODY_READ_TIMEOUT_MS, 120_000)
       : (config.bodyReadTimeoutMs ?? DEFAULT_BODY_READ_TIMEOUT_MS);
   const timeoutMs = options.timeoutMs ?? defaultTimeout;
+  const minBytesPerSec =
+    options.minBytesPerSec ??
+    (bodyClass === "bundle"
+      ? (config.bodyMinBytesPerSec ?? DEFAULT_BUNDLE_MIN_BYTES_PER_SEC)
+      : 0);
+  const rateWindowMs =
+    options.rateWindowMs ??
+    config.bodyRateWindowMs ??
+    DEFAULT_BODY_RATE_WINDOW_MS;
   const chunks = [];
   let size = 0;
   let reserved = 0;
+  let bytesInWindow = 0;
   let timedOut = false;
   const releaseNow = () => {
     if (budget && reserved > 0) {
-      budget.release(reserved);
+      budget.release(reserved, budgetKey);
       reserved = 0;
     }
   };
@@ -106,12 +165,36 @@ export async function readBody(request, bodyClass, config, options = {}) {
     }, timeoutMs);
     timer.unref?.();
   }
+  let rateTimer = null;
+  if (
+    Number.isFinite(minBytesPerSec) &&
+    minBytesPerSec > 0 &&
+    Number.isFinite(rateWindowMs) &&
+    rateWindowMs > 0
+  ) {
+    const minBytesForWindow = Math.max(
+      1,
+      Math.floor((minBytesPerSec * rateWindowMs) / 1_000),
+    );
+    rateTimer = setInterval(() => {
+      if (bytesInWindow < minBytesForWindow) {
+        timedOut = true;
+        request.destroy(
+          new BodyReadTimeout("request body upload rate below minimum"),
+        );
+      } else {
+        bytesInWindow = 0;
+      }
+    }, rateWindowMs);
+    rateTimer.unref?.();
+  }
   try {
     for await (const chunk of request) {
       size += chunk.length;
+      bytesInWindow += chunk.length;
       if (size > limit) throw new BodyRefused("request body too large");
       if (budget && bodyClass !== "none") {
-        if (!budget.tryReserve(chunk.length))
+        if (!budget.tryReserve(chunk.length, budgetKey))
           throw new BodyBudgetExceeded("in-flight body buffer budget exceeded");
         reserved += chunk.length;
       }
@@ -123,6 +206,7 @@ export async function readBody(request, bodyClass, config, options = {}) {
     throw error;
   } finally {
     if (timer) clearTimeout(timer);
+    if (rateTimer) clearInterval(rateTimer);
   }
   if (bodyClass === "none" || size === 0) {
     releaseNow();

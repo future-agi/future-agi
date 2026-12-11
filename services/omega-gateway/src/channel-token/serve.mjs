@@ -117,6 +117,7 @@ export async function serveChannelRequest({
   routeProducts,
   sessionOnly,
   bodyBudget,
+  jsonBodyBudget,
   verified,
   refuse,
   limiter,
@@ -185,9 +186,19 @@ export async function serveChannelRequest({
     });
   let body;
   const releaseRef = { release: () => {} };
+  const bodyClass = decision.route.body;
+  const pool =
+    bodyClass === "json" || bodyClass === "trigger"
+      ? (jsonBodyBudget ?? bodyBudget)
+      : bodyBudget;
+  const budgetKey =
+    claims && (claims.org_id || claims.workspace_id)
+      ? `${claims.org_id ?? ""}:${claims.workspace_id ?? ""}`
+      : null;
   try {
-    body = await readBody(request, decision.route.body, config, {
-      budget: bodyBudget,
+    body = await readBody(request, bodyClass, config, {
+      budget: pool,
+      budgetKey,
       releaseRef,
     });
   } catch (error) {
