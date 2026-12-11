@@ -2,8 +2,10 @@
 
 The span, session and users graph views hand the dispatcher an organization
 only together with a workspace; the dispatcher schedules a background refresh
-only for a call that carries an organization. The exact-aggregation worker
-refuses an Observe job that names no workspace.
+only for a call that carries an organization. The session graph reads or
+schedules a snapshot, including the cache-only probe before an inline latency
+read, only for a call that carries both. The exact-aggregation worker refuses
+an Observe job that names no workspace.
 """
 
 from contextlib import contextmanager
@@ -299,14 +301,17 @@ def test_dispatcher_without_organization_schedules_no_refresh(monkeypatch):
     assert result["query_status"] == "complete"
 
 
-def _fetch_session_cost_graph(monkeypatch, *, refresh, organization_id, workspace_id):
+def _fetch_session_system_graph(
+    monkeypatch, *, refresh, organization_id, workspace_id, metric_id="cost"
+):
     from tracer.services.clickhouse import session_graph
 
     snapshot_calls = []
 
     def spy(namespace, identity, **kwargs):
+        # Every snapshot cache call: a cache-only probe or a scheduled refresh.
         snapshot_calls.append({"identity": identity, **kwargs})
-        return _complete_graph("cost")
+        return _complete_graph(metric_id)
 
     monkeypatch.setattr(session_graph, "read_or_schedule_exact_snapshot", spy)
     result = session_graph.fetch_session_graph_ch(
@@ -314,7 +319,7 @@ def _fetch_session_cost_graph(monkeypatch, *, refresh, organization_id, workspac
         project_id=PROJECT_ID,
         filters=[],
         interval="day",
-        req_data_config={"id": "cost", "type": "SYSTEM_METRIC"},
+        req_data_config={"id": metric_id, "type": "SYSTEM_METRIC"},
         refresh=refresh,
         organization_id=organization_id,
         workspace_id=workspace_id,
@@ -322,26 +327,53 @@ def _fetch_session_cost_graph(monkeypatch, *, refresh, organization_id, workspac
     return result, snapshot_calls
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("refresh", [False, True])
-def test_session_system_graph_without_workspace_schedules_nothing(monkeypatch, refresh):
-    result, snapshot_calls = _fetch_session_cost_graph(
-        monkeypatch, refresh=refresh, organization_id=None, workspace_id=None
-    )
-
-    assert snapshot_calls == []
+def _assert_read_cost_gate_envelope(result, metric_id):
+    assert result["metric_name"] == metric_id
     assert result["query_status"] == "degraded"
+    assert result["query_error_code"] == "read_budget_exceeded"
+    assert result["query_provenance"] == "read_cost_gate"
     assert result["data"] == []
 
 
+# A request with an organization but no workspace is answered like one with
+# neither: the session graph reads and schedules no snapshot for either.
+_WITHOUT_WORKSPACE = [
+    pytest.param(None, id="no-organization"),
+    pytest.param(ORG_ID, id="organization-only"),
+]
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("refresh", [False, True])
-def test_session_system_graph_with_workspace_still_schedules(monkeypatch, refresh):
-    result, snapshot_calls = _fetch_session_cost_graph(
+@pytest.mark.parametrize("metric_id", ["cost", "tokens"])
+@pytest.mark.parametrize("organization_id", _WITHOUT_WORKSPACE)
+def test_session_system_graph_without_workspace_schedules_nothing(
+    monkeypatch, organization_id, metric_id, refresh
+):
+    result, snapshot_calls = _fetch_session_system_graph(
+        monkeypatch,
+        refresh=refresh,
+        organization_id=organization_id,
+        workspace_id=None,
+        metric_id=metric_id,
+    )
+
+    assert snapshot_calls == []
+    _assert_read_cost_gate_envelope(result, metric_id)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("metric_id", ["cost", "tokens"])
+def test_session_system_graph_with_workspace_still_schedules(
+    monkeypatch, metric_id, refresh
+):
+    result, snapshot_calls = _fetch_session_system_graph(
         monkeypatch,
         refresh=refresh,
         organization_id=ORG_ID,
         workspace_id=WORKSPACE_ID,
+        metric_id=metric_id,
     )
 
     assert result["query_status"] == "complete"
@@ -349,6 +381,69 @@ def test_session_system_graph_with_workspace_still_schedules(monkeypatch, refres
     assert snapshot_calls[0]["refresh"] is refresh
     assert snapshot_calls[0]["identity"]["organization_id"] == ORG_ID
     assert snapshot_calls[0]["identity"]["workspace_id"] == WORKSPACE_ID
+
+
+def _affordable_inline_latency(monkeypatch, inline_result):
+    """A latency scope that may run inline; the inline read answers
+    ``inline_result``. Returns the recorded inline calls."""
+
+    from tracer.services.clickhouse import session_graph
+
+    inline_calls = []
+
+    def inline(**kwargs):
+        inline_calls.append(kwargs)
+        return inline_result
+
+    monkeypatch.setattr(
+        session_graph, "session_latency_may_inline", lambda **_kwargs: True
+    )
+    monkeypatch.setattr(session_graph, "_inline_session_latency_graph", inline)
+    return inline_calls
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("organization_id", _WITHOUT_WORKSPACE)
+def test_session_latency_without_workspace_never_reads_the_snapshot_cache(
+    monkeypatch, organization_id, refresh
+):
+    inline_calls = _affordable_inline_latency(monkeypatch, None)
+
+    result, snapshot_calls = _fetch_session_system_graph(
+        monkeypatch,
+        refresh=refresh,
+        organization_id=organization_id,
+        workspace_id=None,
+        metric_id="latency",
+    )
+
+    # Neither the cache-only probe before the inline read nor a refresh after.
+    assert snapshot_calls == []
+    assert len(inline_calls) == 1
+    _assert_read_cost_gate_envelope(result, "latency")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("organization_id", _WITHOUT_WORKSPACE)
+def test_session_latency_without_workspace_is_answered_inline(
+    monkeypatch, organization_id, refresh
+):
+    inline_calls = _affordable_inline_latency(monkeypatch, _complete_graph("latency"))
+
+    result, snapshot_calls = _fetch_session_system_graph(
+        monkeypatch,
+        refresh=refresh,
+        organization_id=organization_id,
+        workspace_id=None,
+        metric_id="latency",
+    )
+
+    assert snapshot_calls == []
+    assert len(inline_calls) == 1
+    assert result["query_status"] == "complete"
+    assert result["metric_name"] == "latency"
 
 
 @pytest.mark.unit

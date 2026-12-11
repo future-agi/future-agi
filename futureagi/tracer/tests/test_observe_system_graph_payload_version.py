@@ -34,6 +34,9 @@ pytestmark = pytest.mark.unit
 
 PROJECT = str(uuid4())
 ORG = str(uuid4())
+# The session graph reads and schedules a snapshot only for a request that
+# carries its workspace with its organization, as the view passes them.
+WORKSPACE = str(uuid4())
 
 _MODEL_FILTER = {
     "column_id": "model",
@@ -143,6 +146,7 @@ def test_session_graph_identity_is_versioned(monkeypatch):
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
         organization_id=ORG,
+        workspace_id=WORKSPACE,
     )
     ((namespace, identity),) = calls
     assert namespace == "observe-session-system-graph"
@@ -388,6 +392,7 @@ def _session_graph(monkeypatch, metric_id):
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": metric_id},
         organization_id=ORG,
+        workspace_id=WORKSPACE,
     )
 
 
@@ -636,6 +641,7 @@ def _queued_session_graph(monkeypatch, metric_id, *, refresh=False):
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": metric_id},
         organization_id=ORG,
+        workspace_id=WORKSPACE,
         refresh=refresh,
     )
 
