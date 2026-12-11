@@ -10,6 +10,7 @@ import {
   pollWhileChecking,
   toRun,
   toVersion,
+  toVersionValues,
   useAgentDetail,
   useAgentEnvironments,
   useAgentRuns,
@@ -190,6 +191,25 @@ describe("toVersion", () => {
       environmentsCount: 2,
       source: { kind: "github", repository: "acme/agent" },
     });
+  });
+});
+
+describe("toVersionValues", () => {
+  it("treats a value without the flag as a secret and never keeps a secret's text", () => {
+    const { names } = toVersionValues({
+      names: [
+        { name: "OLD" },
+        { name: "KEY", secret: true, value: "leaked" },
+        { name: "LIVE_MODEL", secret: false, value: "vertex_ai/x" },
+      ],
+    });
+    expect(
+      names.map(({ name, secret, value }) => [name, secret, value]),
+    ).toEqual([
+      ["OLD", true, null],
+      ["KEY", true, null],
+      ["LIVE_MODEL", false, "vertex_ai/x"],
+    ]);
   });
 });
 

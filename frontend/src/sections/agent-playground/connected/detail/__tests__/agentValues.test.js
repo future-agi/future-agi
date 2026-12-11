@@ -3,6 +3,7 @@ import {
   changeBody,
   draftEmpty,
   draftSummary,
+  editValue,
   emptyDraft,
   leftBehindMessage,
   newNameProblem,
@@ -79,6 +80,11 @@ describe("agentValues", () => {
       kind: "credentials",
       secret_values: { BASE_URL: "https://a" },
     });
+    expect(draftEmpty(setLock(locked, visible, false))).toBe(true);
+    const cleared = editValue(emptyDraft(), visible, "");
+    expect(cleared.set).toEqual({ BASE_URL: "" });
+    expect(draftEmpty(cleared)).toBe(true);
+    expect(draftEmpty(editValue(cleared, visible, "https://a"))).toBe(true);
     const secret = { name: "OLD_MODEL", stored: true, secret: true };
     expect(draftEmpty(setLock(emptyDraft(), secret, false))).toBe(true);
   });

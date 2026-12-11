@@ -35,6 +35,7 @@ import {
   draftSummary,
   emptyDraft,
   envValueRows,
+  editValue,
   isLocked,
   leftBehindMessage,
   pasteValues,
@@ -43,7 +44,6 @@ import {
   savedMessage,
   setFile,
   setLock,
-  setValue,
   summaryLines,
   undoName,
   valuesToUpdate,
@@ -211,12 +211,8 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
             rejected={rejected}
             draft={draft}
             editable={editable}
-            onValue={(name, value) =>
-              setDraft((current) =>
-                value
-                  ? setValue(current, name, value)
-                  : undoName(current, name),
-              )
+            onValue={(_name, value) =>
+              setDraft((current) => editValue(current, row, value))
             }
             onLock={(locked) =>
               setDraft((current) => setLock(current, row, locked))

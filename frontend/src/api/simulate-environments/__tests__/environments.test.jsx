@@ -392,12 +392,21 @@ describe("useBuildEnvironment", () => {
       wrapper: Wrapper,
     });
     await result.current.mutateAsync({
-      draft: { kind: "platform", provider: "vapi", agentId: "asst_1" },
-      credentialValues: { VAPI_API_KEY: "sk-x" },
+      draft: {
+        kind: "platform",
+        provider: "vapi",
+        agentId: "asst_1",
+        visibleNames: ["LIVE_MODEL", "DROPPED"],
+      },
+      credentialValues: { VAPI_API_KEY: "sk-x", LIVE_MODEL: "gpt" },
     });
 
     const [body] = createHarnessJob.mock.calls[0];
-    expect(body.credential_values).toEqual({ VAPI_API_KEY: "sk-x" });
+    expect(body.credential_values).toEqual({
+      VAPI_API_KEY: "sk-x",
+      LIVE_MODEL: "gpt",
+    });
+    expect(body.visible_names).toEqual(["LIVE_MODEL"]);
     expect(body.agent.secret_refs).toEqual({});
   });
 

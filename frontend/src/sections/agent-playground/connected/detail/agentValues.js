@@ -15,6 +15,10 @@ export const emptyDraft = () => ({ set: {}, remove: [], files: {}, locks: {} });
 
 const filesOf = (draft) => draft.files ?? {};
 const locksOf = (draft) => draft.locks ?? {};
+// A cleared visible value is held as "" so its old text doesn't snap back; it
+// changes nothing until a new value is typed.
+const typedOf = (draft) =>
+  Object.fromEntries(Object.entries(draft.set).filter(([, v]) => v !== ""));
 
 // Whether a row's value is a secret: the lock the person set, else the stored
 // value's own flag, else what its name suggests.
@@ -23,8 +27,18 @@ export const isLocked = (draft, row) =>
   (row.stored ? row.secret !== false : isSecretName(row.name));
 
 // Flipping the lock of a stored visible value with no new one re-sends its
-// text, so the change is saved; a stored secret only unlocks with a new value.
+// text, so the change is saved; flipping it back drops that re-send. A stored
+// secret only unlocks with a new value.
 export const setLock = (draft, row, locked) => {
+  if (
+    row.stored &&
+    row.value &&
+    locked === (row.secret !== false) &&
+    draft.set[row.name] === row.value
+  ) {
+    const { [row.name]: _flipped, ...locks } = locksOf(draft);
+    return { ...undoName(draft, row.name), locks };
+  }
   const next = { ...draft, locks: { ...locksOf(draft), [row.name]: locked } };
   return row.stored && row.value && !(row.name in draft.set)
     ? setValue(next, row.name, row.value)
@@ -32,9 +46,21 @@ export const setLock = (draft, row, locked) => {
 };
 
 export const draftEmpty = (draft) =>
-  !Object.keys(draft.set).length &&
+  !Object.keys(typedOf(draft)).length &&
   !draft.remove.length &&
   !Object.keys(filesOf(draft)).length;
+
+// What typing in a row does: a value sets it; clearing a shown value holds it
+// empty; clearing anything else, or typing a visible value's own text back
+// with its lock unchanged, undoes the row's change.
+export const editValue = (draft, row, value) => {
+  const shown = row.stored && row.secret === false && row.value;
+  if (shown && value === row.value && !isLocked(draft, row))
+    return undoName(draft, row.name);
+  return value || shown
+    ? setValue(draft, row.name, value)
+    : undoName(draft, row.name);
+};
 
 export const setValue = (draft, name, value) => ({
   ...draft,
@@ -107,12 +133,13 @@ export function newNameProblem(name, rows, madeByEnvironment = []) {
 // unlocked, and names to remove. `rows` gives a stored value's own lock.
 export const changeBody = (draft, rows = []) => {
   const byName = new Map(rows.map((row) => [row.name, row]));
-  const visible = Object.keys(draft.set).filter(
+  const set = typedOf(draft);
+  const visible = Object.keys(set).filter(
     (name) => !isLocked(draft, byName.get(name) ?? { name }),
   );
   return {
     kind: "credentials",
-    ...(Object.keys(draft.set).length ? { secret_values: draft.set } : {}),
+    ...(Object.keys(set).length ? { secret_values: set } : {}),
     ...(visible.length ? { visible_names: visible } : {}),
     ...(Object.keys(filesOf(draft)).length
       ? { files: Object.values(filesOf(draft)).map((file) => file.secret_ref) }
@@ -126,7 +153,10 @@ export const changeBody = (draft, rows = []) => {
 export function draftSummary(draft, rows) {
   const held = new Set(rows.map((row) => row.name));
   const set = [
-    ...new Set([...Object.keys(draft.set), ...Object.keys(filesOf(draft))]),
+    ...new Set([
+      ...Object.keys(typedOf(draft)),
+      ...Object.keys(filesOf(draft)),
+    ]),
   ];
   const added = set.filter((name) => !held.has(name)).sort();
   const changed = set.filter((name) => held.has(name)).sort();
