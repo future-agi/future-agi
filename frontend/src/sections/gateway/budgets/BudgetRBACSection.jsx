@@ -1,9 +1,10 @@
 /* eslint-disable react/prop-types */
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import React, { useState, useMemo, useCallback } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
 import {
   Box,
+  Link,
   Typography,
   Stack,
   Tab,
@@ -30,6 +31,7 @@ import { GATEWAY_ICONS } from "../constants/gatewayIcons";
 import { enqueueSnackbar } from "notistack";
 import { useQuery } from "@tanstack/react-query";
 import axiosInstance, { endpoints } from "src/utils/axios";
+import { paths } from "src/routes/paths";
 import {
   useGatewayConfig,
   useRemoveBudget,
@@ -503,20 +505,31 @@ const RBACTab = ({ roles, config }) => {
 // Audit Log Tab
 // ---------------------------------------------------------------------------
 
-const AuditLogTab = ({ gatewayId }) => {
+// Rows requested and shown in Recent Activity; the full list lives in the
+// request log page.
+const RECENT_ACTIVITY_LIMIT = 25;
+
+export const AuditLogTab = ({ gatewayId }) => {
   const { data: logs, isLoading } = useQuery({
-    queryKey: ["agentcc-audit-logs", gatewayId],
+    queryKey: ["agentcc-audit-logs", gatewayId, RECENT_ACTIVITY_LIMIT],
     queryFn: async () => {
       const { data } = await axiosInstance.get(
-        `${endpoints.gateway.requestLogs}?limit=50`,
+        `${endpoints.gateway.requestLogs}?limit=${RECENT_ACTIVITY_LIMIT}`,
       );
-      return data?.result?.results ?? data?.results ?? data?.result ?? [];
+      // Handle both wrapped {status, result} and paginated {count, results} formats
+      const payload = data?.result ?? data;
+      if (Array.isArray(payload)) {
+        return { results: payload, count: payload.length };
+      }
+      const results = Array.isArray(payload?.results) ? payload.results : [];
+      return { results, count: Number(payload?.count) || results.length };
     },
     enabled: Boolean(gatewayId),
     staleTime: 30000,
   });
 
-  const logList = Array.isArray(logs) ? logs : logs?.results || [];
+  const logList = (logs?.results ?? []).slice(0, RECENT_ACTIVITY_LIMIT);
+  const totalCount = Math.max(logs?.count ?? 0, logList.length);
 
   if (isLoading) {
     return <LoadingScreen variant="orbit" sx={{ minHeight: "50vh" }} />;
@@ -540,7 +553,7 @@ const AuditLogTab = ({ gatewayId }) => {
             </TableRow>
           </TableHead>
           <TableBody>
-            {logList.slice(0, 25).map((log) => {
+            {logList.map((log) => {
               const isError = log.is_error ?? Number(log.status_code) >= 400;
 
               return (
@@ -608,6 +621,26 @@ const AuditLogTab = ({ gatewayId }) => {
           </TableBody>
         </Table>
       </TableContainer>
+      {logList.length > 0 && (
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="center"
+          mt={1.5}
+        >
+          <Typography variant="body2" color="text.secondary">
+            Showing {logList.length.toLocaleString()} of{" "}
+            {totalCount.toLocaleString()} requests
+          </Typography>
+          <Link
+            component={RouterLink}
+            to={paths.dashboard.gateway.logs}
+            variant="body2"
+          >
+            View all in Request Logs
+          </Link>
+        </Stack>
+      )}
     </Section>
   );
 };
