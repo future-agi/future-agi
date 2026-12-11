@@ -144,6 +144,9 @@ func (p *Plugin) reserveOrgHolds(rc *models.RequestContext, pending []orgPending
 	if len(pending) == 0 {
 		return nil
 	}
+	explicitMaxTokens := rc != nil && rc.Request != nil &&
+		((rc.Request.MaxTokens != nil && *rc.Request.MaxTokens > 0) ||
+			(rc.Request.MaxCompletionTokens != nil && *rc.Request.MaxCompletionTokens > 0))
 	res := &orgBudgetReservation{holds: make([]orgHeldLevel, 0, len(pending))}
 	for _, h := range pending {
 		if h.amount <= 0 || h.counter == nil {
@@ -160,20 +163,9 @@ func (p *Plugin) reserveOrgHolds(rc *models.RequestContext, pending []orgPending
 			h.counter.periodStart = start
 		}
 		effTotal := h.counter.totalSpend + h.counter.heldSpend
-		if h.limit > 0 && effTotal+h.amount > h.limit {
-			h.counter.mu.Unlock()
-			res.Release()
-			rc.Metadata["org_budget_blocked"] = "true"
-			return &models.APIError{
-				Status:  http.StatusTooManyRequests,
-				Type:    models.ErrTypeRateLimit,
-				Code:    "org_budget_exceeded",
-				Message: fmt.Sprintf("%s '%s' budget exceeded: spent+held $%.4f + hold $%.4f exceeds $%.4f %s limit", h.level, h.key, effTotal, h.amount, h.limit, h.period),
-			}
-		}
-		if h.model != "" && h.modelLimit > 0 {
-			effModel := h.counter.modelSpend[h.model] + h.counter.modelHeld[h.model]
-			if effModel+h.amount > h.modelLimit {
+		holdAmt := h.amount
+		if h.limit > 0 {
+			if effTotal >= h.limit {
 				h.counter.mu.Unlock()
 				res.Release()
 				rc.Metadata["org_budget_blocked"] = "true"
@@ -181,23 +173,70 @@ func (p *Plugin) reserveOrgHolds(rc *models.RequestContext, pending []orgPending
 					Status:  http.StatusTooManyRequests,
 					Type:    models.ErrTypeRateLimit,
 					Code:    "org_budget_exceeded",
-					Message: fmt.Sprintf("%s '%s' per-model budget exceeded: model '%s' spent+held $%.4f + hold $%.4f exceeds $%.4f %s limit", h.level, h.key, h.model, effModel, h.amount, h.modelLimit, h.period),
+					Message: fmt.Sprintf("%s '%s' budget exceeded: spent+held $%.4f exceeds $%.4f %s limit", h.level, h.key, effTotal, h.limit, h.period),
+				}
+			}
+			if effTotal+holdAmt > h.limit {
+				if h.counter.heldSpend > 0 || explicitMaxTokens {
+					h.counter.mu.Unlock()
+					res.Release()
+					rc.Metadata["org_budget_blocked"] = "true"
+					return &models.APIError{
+						Status:  http.StatusTooManyRequests,
+						Type:    models.ErrTypeRateLimit,
+						Code:    "org_budget_exceeded",
+						Message: fmt.Sprintf("%s '%s' budget exceeded: spent+held $%.4f + hold $%.4f exceeds $%.4f %s limit", h.level, h.key, effTotal, holdAmt, h.limit, h.period),
+					}
+				}
+				// Solo request without an explicit max_tokens ceiling: clamp the
+				// heuristic hold to remaining budget so the request is admitted
+				// while blocking concurrent bursts until it settles.
+				holdAmt = h.limit - effTotal
+			}
+		}
+		if h.model != "" && h.modelLimit > 0 {
+			effModel := h.counter.modelSpend[h.model] + h.counter.modelHeld[h.model]
+			if effModel >= h.modelLimit {
+				h.counter.mu.Unlock()
+				res.Release()
+				rc.Metadata["org_budget_blocked"] = "true"
+				return &models.APIError{
+					Status:  http.StatusTooManyRequests,
+					Type:    models.ErrTypeRateLimit,
+					Code:    "org_budget_exceeded",
+					Message: fmt.Sprintf("%s '%s' per-model budget exceeded: model '%s' spent+held $%.4f exceeds $%.4f %s limit", h.level, h.key, h.model, effModel, h.modelLimit, h.period),
+				}
+			}
+			if effModel+holdAmt > h.modelLimit {
+				if h.counter.modelHeld[h.model] > 0 || explicitMaxTokens {
+					h.counter.mu.Unlock()
+					res.Release()
+					rc.Metadata["org_budget_blocked"] = "true"
+					return &models.APIError{
+						Status:  http.StatusTooManyRequests,
+						Type:    models.ErrTypeRateLimit,
+						Code:    "org_budget_exceeded",
+						Message: fmt.Sprintf("%s '%s' per-model budget exceeded: model '%s' spent+held $%.4f + hold $%.4f exceeds $%.4f %s limit", h.level, h.key, h.model, effModel, holdAmt, h.modelLimit, h.period),
+					}
+				}
+				if rem := h.modelLimit - effModel; rem < holdAmt {
+					holdAmt = rem
 				}
 			}
 		}
-		h.counter.heldSpend += h.amount
+		h.counter.heldSpend += holdAmt
 		if h.model != "" {
 			if h.counter.modelHeld == nil {
 				h.counter.modelHeld = make(map[string]float64)
 			}
-			h.counter.modelHeld[h.model] += h.amount
+			h.counter.modelHeld[h.model] += holdAmt
 		}
 		h.counter.mu.Unlock()
 
 		res.holds = append(res.holds, orgHeldLevel{
 			counter: h.counter,
 			model:   h.model,
-			amount:  h.amount,
+			amount:  holdAmt,
 		})
 	}
 	if len(res.holds) > 0 {
