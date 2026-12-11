@@ -18,7 +18,7 @@ import {
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 import { useCreateSavedView } from "src/api/project/saved-views";
-import useImagineStore from "./useImagineStore";
+import useImagineStore, { mergeWidgetUpdate } from "./useImagineStore";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import WidgetCanvas from "./WidgetCanvas";
 import ImagineChatPanel from "./ImagineChatPanel";
@@ -47,7 +47,7 @@ function applyWidgetEvent(widgets, data, source) {
   if (action === "update") {
     return widgets.map((w) => {
       if (w.id !== incoming.id) return w;
-      const updated = { ...w, ...incoming };
+      const updated = mergeWidgetUpdate(w, incoming);
       return "config" in incoming
         ? stamp(updated)
         : { ...updated, _source: w._source };

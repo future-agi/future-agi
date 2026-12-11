@@ -50,8 +50,10 @@ describe("useFalconSocket event routing", () => {
     vi.clearAllMocks();
   });
 
+  // The socket hands widget updates to the Imagine tab that asked (see the
+  // callback tests below); the tab merges each one with mergeWidgetUpdate.
   it("renames a bound half-width chart without changing its other fields", async () => {
-    const { default: useImagineStore } = await import(
+    const { mergeWidgetUpdate } = await import(
       "src/components/imagine/useImagineStore"
     );
     const chart = {
@@ -62,29 +64,18 @@ describe("useFalconSocket event routing", () => {
       dataBinding: { seriesFromSpans: { valuePath: "latency_ms" } },
       position: { row: 1, col: 6, colSpan: 6, rowSpan: 1 },
     };
-    useImagineStore.getState().reset();
-    useImagineStore.getState().addWidget(chart);
-    renderHook(() => useFalconSocket());
 
-    lastWsInstance.onmessage({
-      data: JSON.stringify({
-        type: "widget_render",
-        data: {
-          action: "update",
-          widget: { id: chart.id, type: chart.type, title: "P95 latency" },
-        },
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        title: "P95 latency",
       }),
-    });
-
-    await vi.waitFor(() => {
-      expect(useImagineStore.getState().widgets).toEqual([
-        { ...chart, title: "P95 latency" },
-      ]);
-    });
+    ).toEqual({ ...chart, title: "P95 latency" });
   });
 
   it("moves a half-width chart without changing its row or spans", async () => {
-    const { default: useImagineStore } = await import(
+    const { mergeWidgetUpdate } = await import(
       "src/components/imagine/useImagineStore"
     );
     const chart = {
@@ -93,29 +84,21 @@ describe("useFalconSocket event routing", () => {
       title: "Latency",
       position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
     };
-    useImagineStore.getState().reset();
-    useImagineStore.getState().addWidget(chart);
-    renderHook(() => useFalconSocket());
 
-    lastWsInstance.onmessage({
-      data: JSON.stringify({
-        type: "widget_render",
-        data: {
-          action: "update",
-          widget: { id: chart.id, type: chart.type, position: { col: 6 } },
-        },
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: { col: 6 },
       }),
-    });
-
-    await vi.waitFor(() => {
-      expect(useImagineStore.getState().widgets).toEqual([
-        { ...chart, position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 } },
-      ]);
+    ).toEqual({
+      ...chart,
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 },
     });
   });
 
   it("moves a chart with no stored position inside the grid with default spans", async () => {
-    const { default: useImagineStore } = await import(
+    const { mergeWidgetUpdate } = await import(
       "src/components/imagine/useImagineStore"
     );
     const chart = {
@@ -124,29 +107,21 @@ describe("useFalconSocket event routing", () => {
       title: "Latency",
       position: null,
     };
-    useImagineStore.getState().reset();
-    useImagineStore.getState().addWidget(chart);
-    renderHook(() => useFalconSocket());
 
-    lastWsInstance.onmessage({
-      data: JSON.stringify({
-        type: "widget_render",
-        data: {
-          action: "update",
-          widget: { id: chart.id, type: chart.type, position: { col: 6 } },
-        },
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: { col: 6 },
       }),
-    });
-
-    await vi.waitFor(() => {
-      expect(useImagineStore.getState().widgets).toEqual([
-        { ...chart, position: { row: 0, col: 6, colSpan: 6, rowSpan: 1 } },
-      ]);
+    ).toEqual({
+      ...chart,
+      position: { row: 0, col: 6, colSpan: 6, rowSpan: 1 },
     });
   });
 
   it("keeps the position when an update omits it and clears it when sent as null", async () => {
-    const { default: useImagineStore } = await import(
+    const { mergeWidgetUpdate } = await import(
       "src/components/imagine/useImagineStore"
     );
     const chart = {
@@ -155,41 +130,21 @@ describe("useFalconSocket event routing", () => {
       title: "Latency",
       position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 },
     };
-    useImagineStore.getState().reset();
-    useImagineStore.getState().addWidget(chart);
-    renderHook(() => useFalconSocket());
 
-    lastWsInstance.onmessage({
-      data: JSON.stringify({
-        type: "widget_render",
-        data: {
-          action: "update",
-          widget: { id: chart.id, type: chart.type, title: "P95 latency" },
-        },
+    const renamed = mergeWidgetUpdate(chart, {
+      id: chart.id,
+      type: chart.type,
+      title: "P95 latency",
+    });
+    expect(renamed).toEqual({ ...chart, title: "P95 latency" });
+
+    expect(
+      mergeWidgetUpdate(renamed, {
+        id: chart.id,
+        type: chart.type,
+        position: null,
       }),
-    });
-
-    await vi.waitFor(() => {
-      expect(useImagineStore.getState().widgets).toEqual([
-        { ...chart, title: "P95 latency" },
-      ]);
-    });
-
-    lastWsInstance.onmessage({
-      data: JSON.stringify({
-        type: "widget_render",
-        data: {
-          action: "update",
-          widget: { id: chart.id, type: chart.type, position: null },
-        },
-      }),
-    });
-
-    await vi.waitFor(() => {
-      expect(useImagineStore.getState().widgets).toEqual([
-        { ...chart, title: "P95 latency", position: null },
-      ]);
-    });
+    ).toEqual({ ...chart, title: "P95 latency", position: null });
   });
 
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
