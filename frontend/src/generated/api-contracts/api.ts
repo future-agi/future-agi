@@ -666,6 +666,7 @@ import type {
   GetTraceAnnotationValuesResponseApi,
   GitHubInstallCompleteApi,
   GitHubInstallCompleteResponseApi,
+  GitHubInstallRequestResponseApi,
   GitHubInstallResponseApi,
   GraphCreateApi,
   GraphDetailApi,
@@ -22796,6 +22797,104 @@ export const integrationsGithubInstallCompleteCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gitHubInstallCompleteApi),
+    },
+  );
+};
+
+export type integrationsGithubInstallRequestListResponse200 = {
+  data: GitHubInstallRequestResponseApi;
+  status: 200;
+};
+
+export type integrationsGithubInstallRequestListResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type integrationsGithubInstallRequestListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type integrationsGithubInstallRequestListResponseSuccess =
+  integrationsGithubInstallRequestListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type integrationsGithubInstallRequestListResponseError = (
+  | integrationsGithubInstallRequestListResponse400
+  | integrationsGithubInstallRequestListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type integrationsGithubInstallRequestListResponse =
+  | integrationsGithubInstallRequestListResponseSuccess
+  | integrationsGithubInstallRequestListResponseError;
+
+export const getIntegrationsGithubInstallRequestListUrl = () => {
+  return `/integrations/github/install/request/`;
+};
+
+export const integrationsGithubInstallRequestList = async (
+  options?: RequestInit,
+): Promise<integrationsGithubInstallRequestListResponse> => {
+  return apiMutator<integrationsGithubInstallRequestListResponse>(
+    getIntegrationsGithubInstallRequestListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type integrationsGithubInstallRequestDeleteResponse200 = {
+  data: GitHubInstallRequestResponseApi;
+  status: 200;
+};
+
+export type integrationsGithubInstallRequestDeleteResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type integrationsGithubInstallRequestDeleteResponse403 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 403;
+};
+
+export type integrationsGithubInstallRequestDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403>;
+};
+
+export type integrationsGithubInstallRequestDeleteResponseSuccess =
+  integrationsGithubInstallRequestDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type integrationsGithubInstallRequestDeleteResponseError = (
+  | integrationsGithubInstallRequestDeleteResponse400
+  | integrationsGithubInstallRequestDeleteResponse403
+  | integrationsGithubInstallRequestDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type integrationsGithubInstallRequestDeleteResponse =
+  | integrationsGithubInstallRequestDeleteResponseSuccess
+  | integrationsGithubInstallRequestDeleteResponseError;
+
+export const getIntegrationsGithubInstallRequestDeleteUrl = () => {
+  return `/integrations/github/install/request/`;
+};
+
+export const integrationsGithubInstallRequestDelete = async (
+  options?: RequestInit,
+): Promise<integrationsGithubInstallRequestDeleteResponse> => {
+  return apiMutator<integrationsGithubInstallRequestDeleteResponse>(
+    getIntegrationsGithubInstallRequestDeleteUrl(),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

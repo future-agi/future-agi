@@ -6637,6 +6637,16 @@ export interface GitHubInstallCompleteResponseApi {
   result: GitHubInstallCompleteResultApi;
 }
 
+export interface GitHubInstallRequestResultApi {
+  requested: boolean;
+  requested_at: string;
+}
+
+export interface GitHubInstallRequestResponseApi {
+  status: boolean;
+  result: GitHubInstallRequestResultApi;
+}
+
 export interface SlackInstallApi {
   connection_id?: string;
 }

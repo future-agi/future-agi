@@ -10096,6 +10096,47 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/integrations/github/install/request/": {
+      get: {
+        operationId: "integrations_github_install_request_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GitHubInstallRequestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "integrations_github_install_request_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GitHubInstallRequestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/integrations/slack/install/": {
       post: {
         operationId: "integrations_slack_install_create",
@@ -87479,6 +87520,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GitHubInstallRequestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GitHubInstallRequestResult",
+        },
+      },
+    },
     GitHubInstallResponse: {
       required: ["status", "result"],
       type: "object",
@@ -142487,6 +142541,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Outcome",
           type: "string",
           enum: ["connected", "requested", "already_connected"],
+        },
+      },
+    },
+    GitHubInstallRequestResult: {
+      required: ["requested", "requested_at"],
+      type: "object",
+      properties: {
+        requested: {
+          title: "Requested",
+          type: "boolean",
+        },
+        requested_at: {
+          title: "Requested at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },

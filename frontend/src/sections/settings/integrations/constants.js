@@ -53,13 +53,16 @@ export const GITHUB_INSTALL_OUTCOMES = {
   connected: { severity: "success", text: INSTALL_FLOWS.github.connected },
   requested: {
     severity: "info",
-    text: "An owner of the GitHub organization has to approve the install. Connect again once they approve it.",
+    text: "An owner of the GitHub organization has to approve the install. Once they approve it, GitHub connects here on its own. Refresh to see it.",
   },
   already_connected: {
     severity: "warning",
     text: "This organization is already connected to another GitHub account. Disconnect it first.",
   },
-  error: { severity: "error", text: "Could not connect GitHub. Please try again." },
+  error: {
+    severity: "error",
+    text: "Could not connect GitHub. Please try again.",
+  },
 };
 
 export const DATADOG_SITES = [
