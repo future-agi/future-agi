@@ -252,6 +252,13 @@ func TestScheduledHTTP_RunsOnceAfterOwnerReplicaRestarts(t *testing.T) {
 	client, prefix := newScheduledRedisClient(t)
 	var upstreamCalls atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Each replica's registry runs a background connectivity check that
+		// GETs /v1/models on a local provider; only chat completions are
+		// executions of the scheduled job.
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
 		upstreamCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"model":"gpt-4o","choices":[{"message":{"role":"assistant","content":"from-survivor"}}]}`)
