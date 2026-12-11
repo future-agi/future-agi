@@ -1463,6 +1463,8 @@ class AgentFixLaunchLimitsSerializer(serializers.Serializer):
     # The failing cases a fix needs; with fewer it first writes variations of each.
     cases_min = serializers.IntegerField()
     variations_per_case = serializers.IntegerField()
+    # Upper bound per failing case when few cases must clear a larger shortfall.
+    variations_per_case_max = serializers.IntegerField(required=False)
     # Fewer failing cases than this can only end with limited validation.
     verified_cases_min = serializers.IntegerField()
     scenarios_max = serializers.IntegerField()

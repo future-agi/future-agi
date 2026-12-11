@@ -22,8 +22,13 @@ from simulate.constants.url_gym import (
     UrlGymTrack,
 )
 from simulate.credential_validation import (
+    MAX_AGENT_ENV_NAMES,
+    MAX_CHOICE_NAMES,
+    MAX_ENV_CHOICES,
     check_credential_values,
     check_variable_values,
+    filter_user_environment_names,
+    usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
@@ -895,6 +900,39 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             " agent version, never echoed."
         ),
     )
+    required_env_names = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        write_only=True,
+        max_length=MAX_AGENT_ENV_NAMES,
+        help_text=(
+            "Names the build form marked required; kept on the environment's first"
+            " agent version with the ones its check finds."
+        ),
+    )
+    required_env_choices = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.CharField(max_length=255), max_length=MAX_CHOICE_NAMES
+        ),
+        required=False,
+        write_only=True,
+        max_length=MAX_ENV_CHOICES,
+        help_text=(
+            "Groups of names the build form needs one of; kept on the environment's"
+            " first agent version."
+        ),
+    )
+
+    def validate_required_env_names(self, value):
+        usable = [
+            name
+            for name in filter_user_environment_names(value)
+            if not check_credential_values({name: ""})
+        ]
+        return list(dict.fromkeys(usable))
+
+    def validate_required_env_choices(self, value):
+        return usable_env_choices(value)
 
     def to_internal_value(self, data):
         # Names are checked, then seeded as names-only refs, before the fields

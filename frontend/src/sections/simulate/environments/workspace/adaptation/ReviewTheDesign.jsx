@@ -564,6 +564,9 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
                   ? "Adaptation cancelled, so chat is closed."
                   : chat.frozenReason
               }
+              unavailable={Boolean(
+                chat.unavailable || (chat.frozen && cancelledDesign(design)),
+              )}
               answerWithOptions={chat.answerWithOptions}
               onCollapse={collapse}
               collapseRef={collapseRef}

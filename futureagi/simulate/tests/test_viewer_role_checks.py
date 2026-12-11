@@ -167,6 +167,7 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}found-check/", "confirm what a reading found"),
     ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
+    ("post", f"/simulate/agents/scan/{ID}/stop/", "stop a scan"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
     (
         "post",

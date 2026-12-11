@@ -2793,7 +2793,12 @@ def mount_credential_files(sandbox, secret_values: dict[str, str]) -> list[str]:
 
 
 class PlatformSecretResolver:
-    def resolve(self, job: HostedHarnessJob) -> dict[str, str]:
+    def resolve(
+        self,
+        job: HostedHarnessJob,
+        *,
+        agent_version_id: Any = None,
+    ) -> dict[str, str]:
         from simulate.services.harness_agent_versions import (
             environment_credential_values,
             pinned_credential_values,
@@ -2803,7 +2808,9 @@ class PlatformSecretResolver:
         # A job pinned to an agent version with its own credential set reads it; a
         # legacy or unpinned one reads the stored secrets its refs name.
         # Locals holding values are named for the error tracker's scrubber.
-        pinned_secrets = pinned_credential_values(job)
+        pinned_secrets = pinned_credential_values(
+            job, agent_version_id=agent_version_id
+        )
         secret_refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
         environment_secrets = None
         if pinned_secrets is None and any(
@@ -2811,7 +2818,10 @@ class PlatformSecretResolver:
         ):
             # Names-only refs no pin answers (an unpinned run, or versioning off):
             # the environment's default version holds their values.
-            environment_secrets = environment_credential_values(job) or {}
+            environment_secrets = (
+                environment_credential_values(job, agent_version_id=agent_version_id)
+                or {}
+            )
         resolved_secrets: dict[str, str] = {}
         for alias, reference in secret_refs.items():
             if pinned_secrets is not None:

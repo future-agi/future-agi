@@ -418,3 +418,54 @@ def test_scan_body_sanitizes_required_env_names_and_merges_into_env_names(monkey
     agent = body["agents"][0]
     assert agent["required_env_names"] == ["OPENAI_API_KEY", "DATABASE_URL"]
     assert agent["env_names"] == ["OPENAI_API_KEY", "DATABASE_URL", "LOG_LEVEL"]
+
+
+def test_collect_scan_keeps_the_choices_of_usable_names_outside_the_required():
+    payload = _agent(
+        env_names=["AGENTCC_API_KEY", "OPENAI_API_KEY", "DB_URL"],
+        required_env_names=["DB_URL"],
+        required_env_choices=[
+            ["OPENAI_API_KEY", "AGENTCC_API_KEY"],
+            ["DB_URL", "OPENAI_API_KEY"],
+            ["FI_API_KEY", "OPENAI_API_KEY"],
+        ],
+    )
+
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+
+    agent = result.scan["agents"][0]
+    assert agent["required_env_choices"] == [["AGENTCC_API_KEY", "OPENAI_API_KEY"]]
+
+
+def test_a_scan_without_choices_reads_as_none():
+    result = collect_scan(_sandbox({AGENTS_FILE: _agent(env_names=["DB_URL"])}))
+
+    assert result.scan["agents"][0]["required_env_choices"] == []
+
+
+def test_scan_body_answers_the_stored_choices(monkeypatch):
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+    scan = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000003",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "github", "repository": "acme/agent", "ref": "main"},
+        report=_agent(
+            env_names=["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+            required_env_choices=[["OPENAI_API_KEY", "AGENTCC_API_KEY"]],
+        ),
+        failure=None,
+    )
+
+    body = views._scan_body(scan)
+
+    assert body["agents"][0]["required_env_choices"] == [
+        ["AGENTCC_API_KEY", "OPENAI_API_KEY"]
+    ]

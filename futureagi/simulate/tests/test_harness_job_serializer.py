@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from simulate.credential_validation import MAX_AGENT_ENV_NAMES, MAX_ENV_CHOICES
 from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessJobInfoSerializer,
@@ -312,3 +313,73 @@ def test_build_resume_and_status_schemas_are_typed_in_generated_contract():
 
     counts = definitions["HarnessEnvironmentStatusCounts"]
     assert "needs_input" in counts["required"]
+
+
+def _with_required_names(names):
+    data = _create_data(parallelism=1)
+    if names is not None:
+        data["required_env_names"] = names
+    return HarnessJobCreateSerializer(data=data)
+
+
+def test_required_env_names_drop_reserved_and_invalid_names_and_repeats():
+    serializer = _with_required_names(
+        ["B_KEY", "SIMULATOR_TOKEN", "1BAD", "A_KEY", "ALK_RUN_ID", "a-b", "B_KEY"]
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["required_env_names"] == ["B_KEY", "A_KEY"]
+
+
+def test_required_env_names_are_optional():
+    serializer = _with_required_names(None)
+
+    assert serializer.is_valid(), serializer.errors
+    assert "required_env_names" not in serializer.validated_data
+
+
+def test_required_env_names_are_never_echoed():
+    serializer = _with_required_names(["A_KEY"])
+
+    assert serializer.is_valid(), serializer.errors
+    assert "required_env_names" not in serializer.data
+
+
+def test_too_many_required_env_names_are_refused():
+    serializer = _with_required_names(
+        [f"KEY_{index}" for index in range(MAX_AGENT_ENV_NAMES + 1)]
+    )
+
+    assert not serializer.is_valid()
+    assert "required_env_names" in serializer.errors
+
+
+def _with_required_choices(choices):
+    data = _create_data(parallelism=1)
+    data["required_env_choices"] = choices
+    return HarnessJobCreateSerializer(data=data)
+
+
+def test_required_env_choices_keep_groups_of_two_or_more_usable_names():
+    serializer = _with_required_choices(
+        [
+            ["OPENAI_API_KEY", "AGENTCC_API_KEY", "1BAD"],
+            ["SIMULATOR_TOKEN", "A_KEY"],
+            ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+        ]
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["required_env_choices"] == [
+        ["AGENTCC_API_KEY", "OPENAI_API_KEY"]
+    ]
+    assert "required_env_choices" not in serializer.data
+
+
+def test_too_many_required_env_choices_are_refused():
+    serializer = _with_required_choices(
+        [[f"A_{index}", f"B_{index}"] for index in range(MAX_ENV_CHOICES + 1)]
+    )
+
+    assert not serializer.is_valid()
+    assert "required_env_choices" in serializer.errors

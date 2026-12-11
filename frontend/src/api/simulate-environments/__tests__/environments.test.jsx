@@ -452,6 +452,97 @@ describe("useBuildEnvironment", () => {
     expect(body.agent.secret_refs).toEqual(secretRefs);
   });
 
+  it("sends the names the form marked required as required_env_names", async () => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        requiredEnvNames: ["OPENAI_API_KEY", "SEARCH_TOKEN"],
+      },
+      credentialValues: { OPENAI_API_KEY: "sk-x" },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect(body.source).toEqual({
+      kind: "archive",
+      archive_artifact_id: "src-1",
+    });
+    expect(body.required_env_names).toEqual(["OPENAI_API_KEY", "SEARCH_TOKEN"]);
+    expect("requiredEnvNames" in body).toBe(false);
+  });
+
+  it.each([
+    ["an empty list", []],
+    ["no list", undefined],
+  ])("sends no required_env_names for %s", async (_label, names) => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        ...(names ? { requiredEnvNames: names } : {}),
+      },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect("required_env_names" in body).toBe(false);
+  });
+
+  it("sends the groups the form needs one of as required_env_choices", async () => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        requiredEnvChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+      },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect(body.required_env_choices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect("requiredEnvChoices" in body).toBe(false);
+  });
+
+  it.each([
+    ["an empty list", []],
+    ["no list", undefined],
+  ])("sends no required_env_choices for %s", async (_label, choices) => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        ...(choices ? { requiredEnvChoices: choices } : {}),
+      },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect("required_env_choices" in body).toBe(false);
+  });
+
   it("keeps the client-minted id and skips create for a non-buildable draft", async () => {
     const { Wrapper } = makeWrapper();
     const { result } = renderHook(() => useBuildEnvironment(), {
