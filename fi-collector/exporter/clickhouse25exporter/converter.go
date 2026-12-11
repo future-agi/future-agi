@@ -1059,6 +1059,16 @@ func flattenAttrs(m pcommon.Map) map[string]any {
 		if adapter.IsFileReadKey(k) {
 			return true
 		}
+		// A container that holds file-read evidence nested inside it is
+		// stored without it; an unchanged value is stored as below.
+		if adapter.IsFileReadContainer(k) {
+			if text, keep, changed := adapter.FileReadContainerText(k, v); changed {
+				if keep {
+					out[k] = text
+				}
+				return true
+			}
+		}
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
 			out[k] = v.Str()
@@ -1255,9 +1265,20 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
 		attrs := ev.Attributes().AsRaw()
-		for key := range attrs {
+		for key, value := range attrs {
 			if adapter.IsFileReadKey(key) {
 				delete(attrs, key)
+				continue
+			}
+			// A container is stored without the evidence nested inside it.
+			if adapter.IsFileReadContainer(key) {
+				if cleaned, keep, changed := adapter.CheckFileReadContainerValue(key, value); changed {
+					if keep {
+						attrs[key] = cleaned
+					} else {
+						delete(attrs, key)
+					}
+				}
 			}
 		}
 		values = append(values, map[string]any{

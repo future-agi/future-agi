@@ -173,6 +173,10 @@ def _tool_arguments(value: dict[str, Any]) -> Any:
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
             return None
+        if reserved(entry["key"]):
+            # File-read evidence belongs on the span itself. Nested here it is
+            # dropped, as ``_convert_attributes`` drops it below the span.
+            continue
         child = entry.get("value", {})
         if not isinstance(child, dict):
             return None
