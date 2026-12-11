@@ -267,6 +267,7 @@ def bulk_update_or_create_cells(
     new_values,
     user_eval_metric_id=None,
     skip_completed=False,
+    preserve_existing_value=False,
 ):
     """
     Bulk update or create cells matching the filter criteria
@@ -324,7 +325,31 @@ def bulk_update_or_create_cells(
             cell = existing_dict[key]
             if skip_completed and cell.status == CellStatus.PASS.value:
                 continue
+            preserved = None
+            if preserve_existing_value:
+                from model_hub.utils.eval_cell_status import (
+                    merge_error_value_infos,
+                    prior_score_value,
+                )
+
+                preserved = prior_score_value(cell)
             for field, value in new_values.items():
+                if field == "value" and preserved is not None:
+                    cell.value = preserved
+                    continue
+                if field == "value_infos" and preserved is not None:
+                    info_dict = (
+                        dict(value)
+                        if isinstance(value, dict)
+                        else json.loads(value)
+                        if isinstance(value, str) and value.strip()
+                        else {}
+                    )
+                    value = merge_error_value_infos(
+                        cell.value_infos,
+                        info_dict,
+                        preserved_value=preserved,
+                    )
                 setattr(cell, field, value)
             cells_to_update.append(cell)
         else:
@@ -1964,6 +1989,25 @@ class EvaluationRunner:
             ).first()
             if cell:
                 try:
+                    if status == CellStatus.ERROR.value:
+                        from model_hub.utils.eval_cell_status import (
+                            merge_error_value_infos,
+                            prior_score_value,
+                        )
+
+                        preserved = prior_score_value(cell)
+                        if preserved is not None:
+                            cell_data["value"] = preserved
+                            info_dict = (
+                                dict(response)
+                                if isinstance(response, dict)
+                                else {"reason": str(response)}
+                            )
+                            cell_data["value_infos"] = merge_error_value_infos(
+                                cell.value_infos,
+                                info_dict,
+                                preserved_value=preserved,
+                            )
                     for key, val in cell_data.items():
                         setattr(cell, key, val)
                     cell.status = status
@@ -1973,6 +2017,33 @@ class EvaluationRunner:
                     logger.error(f"{e}")
 
         try:
+            existing_cell = None
+            if status == CellStatus.ERROR.value:
+                existing_cell = Cell.objects.filter(
+                    dataset=dataset,
+                    column=column,
+                    row=row,
+                    deleted=False,
+                ).first()
+                if existing_cell is not None:
+                    from model_hub.utils.eval_cell_status import (
+                        merge_error_value_infos,
+                        prior_score_value,
+                    )
+
+                    preserved = prior_score_value(existing_cell)
+                    if preserved is not None:
+                        cell_data["value"] = preserved
+                        info_dict = (
+                            dict(response)
+                            if isinstance(response, dict)
+                            else {"reason": str(response)}
+                        )
+                        cell_data["value_infos"] = merge_error_value_infos(
+                            existing_cell.value_infos,
+                            info_dict,
+                            preserved_value=preserved,
+                        )
             # Create or update cell
             Cell.objects.update_or_create(
                 dataset=dataset,

@@ -8274,6 +8274,13 @@ class EvalPlayGroundAPIView(APIView):
                 # template rather than the exception text.
                 return self._gm.bad_request(exc.user_message)
             except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+                if isinstance(exc, ProviderKeyMissingError):
+                    return self._gm.bad_request(
+                        f"No API key configured for provider '{exc.provider}'. "
+                        "Add a key in Settings > AI Providers or AI Gateway > Providers."
+                    )
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",

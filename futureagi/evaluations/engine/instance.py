@@ -392,7 +392,11 @@ def prepare_eval_config(
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
-        config["provider"] = eval_template.config.get("provider")
+        template_model_cfg = eval_template.config.get("model")
+        model_switched = bool(model and model != template_model_cfg)
+        config["provider"] = (
+            None if model_switched else eval_template.config.get("provider")
+        )
         config["fractional_score"] = eval_template.config.get("fractional_score", False)
         config["rule_prompt"] = (
             config["rule_prompt"]
@@ -450,6 +454,8 @@ def prepare_eval_config(
                 if getattr(eval_template, "workspace", None)
                 else None
             )
+            config["organization_id"] = str(org_id) if org_id is not None else None
+            config["workspace_id"] = str(ws_id) if ws_id is not None else None
             config["api_key"], credential_provider = _get_credentials(
                 raw_model, org_id, ws_id
             )
@@ -770,6 +776,8 @@ def create_eval_instance(
     )
     if jev_selection:
         model = effective_model
+    elif binding_model:
+        model = binding_model
     elif model is _DEFAULT_MODEL:
         model = "turing_large"
 
@@ -844,9 +852,11 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if config and eval_type_id != "AgentEvaluator":
+    if config and eval_type_id not in ("AgentEvaluator", "CustomPromptEvaluator"):
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
+        config.pop("user_id", None)
+    elif config and eval_type_id == "CustomPromptEvaluator":
         config.pop("user_id", None)
 
     # Pass template_format only to evaluators that support it (via **kwargs)

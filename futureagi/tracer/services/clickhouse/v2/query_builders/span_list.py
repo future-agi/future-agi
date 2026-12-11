@@ -829,7 +829,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         UNKNOWN_IDENTIFIER before it reads a byte. The trace lane's root replay
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
-        packed = self._latest_state_packed_columns(consumer_sql)
+        packed = tuple(self._latest_state_packed_columns(consumer_sql) or ())
         if logical_span_key:
             # Closed span samples follow a logical span even when a correction
             # changes its physical hour, service or type. Return those fields
@@ -839,6 +839,13 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         else:
             keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
             group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
+        if not packed:
+            return f"""(
+            SELECT {keys_sql}
+            FROM {self.TABLE}
+            PREWHERE {scope_sql}
+            GROUP BY {group_by_sql}
+        ) AS {alias}"""
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)
