@@ -33,10 +33,10 @@ from tracer.utils.skill_attributes import (
     drop_skill_read_markers,
 )
 from tracer.utils.skill_files_read import (
+    events_as_sent,
     file_attributes_as_sent,
     nonspan_attributes,
     sanitize_skill_files_read,
-    stored_events,
 )
 
 logger = structlog.get_logger(__name__)
@@ -1133,7 +1133,9 @@ def convert_otel_span_to_observation_span(
                 attributes.get(SpanAttributes.TAG_TAGS, [])
             ),
             "metadata": decoder.parse_json_string(metadata) if metadata else None,
-            "span_events": stored_events(
+            # Events are stored as they reach the writer, less any file
+            # evidence in their attributes.
+            "span_events": events_as_sent(
                 decoder.parse_json_string(otel_span.get("events", []))
             ),
             "status": otel_span.get("status", "UNSET"),
@@ -1829,7 +1831,9 @@ def _convert_single_span(
             if otel_span.get("metadata")
             else None
         ),
-        "span_events": stored_events(
+        # Events are stored as they reach the writer, less any file evidence
+        # in their attributes.
+        "span_events": events_as_sent(
             DECODER.parse_json_string(otel_span.get("events", []))
         ),
         "status": otel_span.get("status", "UNSET"),
