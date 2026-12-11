@@ -235,6 +235,9 @@ class TestAccountCheckConnections:
             return True
 
         monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
+        monkeypatch.setattr(
+            oauth_provider, "_workspace_and_connection_is_active", lambda *args: True
+        )
 
         async_to_sync(provider.exchange_refresh_token)(
             CLIENT, _synthetic_refresh(), ["evaluations"]
@@ -275,6 +278,16 @@ class TestAccountCheckConnections:
 
 
 class TestClientOwner:
+    @pytest.fixture(autouse=True)
+    def _synthetic_grant_connection(self, monkeypatch):
+        # These tests use synthetic user/org ids with no database to pin
+        # cache-level client-ownership atomicity.
+        monkeypatch.setattr(
+            oauth_provider,
+            "_grant_connection",
+            lambda *args, **kwargs: "connection-1",
+        )
+
     def test_first_account_is_recorded_and_others_are_logged(self):
         _record_client_owner("client-9", "user-a", "org-a")
         with capture_logs() as logs:

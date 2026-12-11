@@ -17,12 +17,14 @@ from rest_framework.views import APIView
 
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from mcp_server.constants import TOOL_GROUPS
+from mcp_server.models.connection import MCPConnection
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
     CODE_PREFIX,
     CODE_TTL,
     FutureAGIAuthorizationCode,
 )
+from mcp_server.oauth_revocation import resolve_accessible_workspace
 from mcp_server.oauth_utils import is_allowed_redirect_uri
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -194,7 +196,27 @@ class MCPOAuthApproveView(APIView):
                 }
             )
 
-        # Approved - generate authorization code
+        # Approved - resolve accessible workspace and generate authorization code
+        resolved_workspace, workspace_ok = resolve_accessible_workspace(
+            user,
+            organization,
+            workspace.id if workspace else None,
+        )
+        if not workspace_ok or resolved_workspace is None:
+            return Response(
+                build_error_envelope(
+                    "Access denied to this workspace",
+                    status_code=403,
+                ),
+                status=403,
+            )
+
+        existing_connection = MCPConnection.no_workspace_objects.filter(
+            user=user,
+            workspace=resolved_workspace,
+            deleted=False,
+        ).first()
+
         code_value = secrets.token_urlsafe(32)
         scopes = selected_groups if selected_groups else data.get("scopes", [])
 
@@ -213,7 +235,11 @@ class MCPOAuthApproveView(APIView):
             resource=data.get("resource"),
             user_id=str(user.id),
             organization_id=str(organization.id),
-            workspace_id=str(workspace.id) if workspace else None,
+            workspace_id=str(resolved_workspace.id),
+            connection_id=(
+                str(existing_connection.id) if existing_connection is not None else None
+            ),
+            issued_at=time.time(),
         )
 
         cache.set(

@@ -14,7 +14,7 @@ from mcp.shared.auth import OAuthClientInformationFull
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from mcp_server import oauth_provider
 from mcp_server.oauth_provider import (
     ACCESS_TTL,
@@ -97,7 +97,7 @@ class TestOAuthBearerTenantClaims:
 
     def test_token_for_invited_org_authenticates(self, user, workspace):
         other = Organization.objects.create(name="Invited Organization")
-        OrganizationMembership.no_workspace_objects.create(
+        org_membership = OrganizationMembership.no_workspace_objects.create(
             user=user, organization=other, is_active=True
         )
         other_workspace = Workspace.objects.create(
@@ -106,6 +106,12 @@ class TestOAuthBearerTenantClaims:
             is_default=True,
             is_active=True,
             created_by=user,
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=other_workspace,
+            user=user,
+            organization_membership=org_membership,
+            is_active=True,
         )
 
         ctx = _authenticate(_token(user, other, other_workspace))
