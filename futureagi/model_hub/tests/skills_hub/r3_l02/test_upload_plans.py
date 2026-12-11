@@ -532,8 +532,7 @@ def test_revise_rename_rewrites_only_the_name_line(principal):
         ),
     }
     requested = [
-        {"item_key": rows[root]["key"], "name": case[1]}
-        for root, case in cases.items()
+        {"item_key": rows[root]["key"], "name": case[1]} for root, case in cases.items()
     ]
     child = revise(principal, parent, requested)
     retained = {
