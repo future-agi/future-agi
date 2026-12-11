@@ -66,6 +66,7 @@ def _create_graph_execution(
         lock_reference_graphs,
         version_links_usable,
     )
+    from tfc.routers import force_primary
 
     versions = GraphVersion.no_workspace_objects.using("default")
     with transaction.atomic():
@@ -95,9 +96,13 @@ def _create_graph_execution(
         # Recheck the live version after any wait for graph/version deletion.
         version = versions.get(pk=graph_version_id)
         # A top-level run is created only while every link of its version may
-        # be used; the run checks its links again when it starts.
-        if parent_node_execution is None and not version_links_usable(version.pk):
-            raise ValueError(REFERENCE_NOT_FOUND_MESSAGE)
+        # be used, read from the primary; the run checks its links again when
+        # it starts.
+        if parent_node_execution is None:
+            with force_primary():
+                usable = version_links_usable(version.pk)
+            if not usable:
+                raise ValueError(REFERENCE_NOT_FOUND_MESSAGE)
         graph_execution = GraphExecution.no_workspace_objects.create(
             graph_version=version,
             status=GraphExecutionStatus.PENDING,

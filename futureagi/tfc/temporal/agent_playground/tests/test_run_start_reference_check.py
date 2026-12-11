@@ -26,7 +26,9 @@ from agent_playground.models.choices import (
     GraphExecutionStatus,
     NodeExecutionStatus,
 )
+from agent_playground.utils import graph_validation, reference_locks
 from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+from tfc import routers
 from tfc.temporal.agent_playground import activities, client
 from tfc.temporal.agent_playground.activities import (
     _analyze_graph_sync,
@@ -334,3 +336,171 @@ def test_refused_run_is_not_started_by_a_retry(chain):
 
     assert retry == first
     _assert_refused_before_start(retry, run)
+
+
+def _stored(run):
+    """What a run has stored: its node runs and values, each with its last
+    change."""
+    node_runs = NodeExecution.all_objects.filter(graph_execution=run)
+    values = ExecutionData.all_objects.filter(node_execution__graph_execution=run)
+    return (
+        sorted(node_runs.values_list("id", "status", "updated_at")),
+        sorted(values.values_list("id", "payload", "updated_at")),
+    )
+
+
+def test_run_refused_after_a_started_attempt_stays_refused(chain):
+    """An attempt passes the check and starts the run; the next attempt is
+    refused once the link may not be used. A later attempt, after the link
+    can be used again, is refused too: nothing new is stored, no node runs
+    and the start time is the first attempt's."""
+    child = chain["child"]
+    run, topology_data = _start(chain["middle"])
+    assert _inject(run, topology_data)["status"] == "SUCCESS"
+    run.refresh_from_db()
+    started_at = run.started_at
+    assert started_at is not None
+    stored = _stored(run)
+    GraphVersion.no_workspace_objects.filter(id=child.id).update(deleted=True)
+    refused = _inject(run, topology_data)
+    GraphVersion.all_objects.filter(id=child.id).update(deleted=False)
+
+    again = _inject(run, topology_data)
+
+    assert refused == again
+    assert again["status"] == "FAILED"
+    assert again["error"] == REFERENCE_NOT_FOUND_MESSAGE
+    run.refresh_from_db()
+    assert run.status == GraphExecutionStatus.FAILED
+    assert run.error_message == REFERENCE_NOT_FOUND_MESSAGE
+    assert run.started_at == started_at
+    assert _stored(run) == stored
+    node_runs = NodeExecution.all_objects.filter(graph_execution=run)
+    statuses = set(node_runs.values_list("status", flat=True))
+    assert statuses <= {NodeExecutionStatus.PENDING}
+    assert not GraphExecution.all_objects.filter(graph_version=child).exists()
+
+
+def test_run_started_with_another_version_is_refused(chain):
+    """An input step naming a version other than the run's own refuses the
+    run."""
+    run, topology_data = _start(chain["middle"])
+    other_version = str(chain["child"].id)
+
+    result = _inject_inputs_sync(
+        str(run.id), other_version, run.input_payload, topology_data
+    )
+
+    _assert_refused_before_start(result, run)
+
+
+@pytest.mark.parametrize("gone", ["module-node-run", "parent-run"])
+def test_inner_run_whose_parent_rows_are_gone_is_refused(chain, gone):
+    """An inner run whose module node run, or whose parent run, is gone by
+    the time it starts is refused before start."""
+    run, topology_data = _start(chain["middle"])
+    assert _inject(run, topology_data)["status"] == "SUCCESS"
+    setup, node = _setup(run, topology_data)
+    assert setup["status"] == "SUCCESS"
+    inner = GraphExecution.no_workspace_objects.get(
+        id=setup["child_graph_execution_id"]
+    )
+    analysis = _analyze_graph_sync(str(chain["child"].id))
+    if gone == "module-node-run":
+        module_run_id = _module_run(run, node).id
+        NodeExecution.no_workspace_objects.filter(id=module_run_id).update(deleted=True)
+    else:
+        GraphExecution.no_workspace_objects.filter(id=run.id).update(deleted=True)
+
+    result = _inject(inner, analysis["topology_data"])
+
+    _assert_refused_before_start(result, inner)
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["parent-run-gone", "version-argument", "module-node"]
+)
+def test_module_setup_refuses_a_parent_that_does_not_match(chain, mismatch):
+    """A module setup step is refused when its parent run is gone, when the
+    version it names is not the parent run's, or when the module node is not
+    in the parent run's version. No inner run is created."""
+    run, topology_data = _start(chain["top"])
+    assert _inject(run, topology_data)["status"] == "SUCCESS"
+    version_id = str(run.graph_version_id)
+    node = Node.no_workspace_objects.get(graph_version=chain["top"], name="M")
+    if mismatch == "parent-run-gone":
+        GraphExecution.no_workspace_objects.filter(id=run.id).update(deleted=True)
+    elif mismatch == "version-argument":
+        version_id = str(chain["middle"].id)
+    else:
+        node = Node.no_workspace_objects.get(graph_version=chain["middle"], name="M")
+        analysis = _analyze_graph_sync(str(chain["middle"].id))
+        topology_data = analysis["topology_data"]
+
+    result = _setup_module_execution_sync(
+        str(run.id), version_id, str(node.id), topology_data
+    )
+
+    assert result == {
+        "child_graph_execution_id": "",
+        "child_graph_version_id": "",
+        "module_node_id": str(node.id),
+        "status": "FAILED",
+        "error": REFERENCE_NOT_FOUND_MESSAGE,
+    }
+    module_run = NodeExecution.all_objects.get(graph_execution=run, node=node)
+    assert module_run.status == NodeExecutionStatus.FAILED
+    assert module_run.error_message == REFERENCE_NOT_FOUND_MESSAGE
+    inner_versions = [chain["middle"], chain["child"]]
+    inner = GraphExecution.all_objects.filter(graph_version__in=inner_versions)
+    assert not inner.exists()
+
+
+@pytest.mark.parametrize(
+    "error", [Graph.DoesNotExist, GraphVersion.DoesNotExist], ids=["graph", "version"]
+)
+def test_inner_run_creation_finding_nothing_is_refused(chain, monkeypatch, error):
+    """When creating the inner run finds its graph or version gone, the
+    module node run gets the same refusal."""
+    run, topology_data = _start(chain["top"])
+    assert _inject(run, topology_data)["status"] == "SUCCESS"
+
+    def _create(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(client, "_create_graph_execution", _create)
+
+    result, node = _setup(run, topology_data)
+
+    _assert_module_refused(result, run, node, chain)
+
+
+def test_link_checks_read_from_the_primary(chain, monkeypatch):
+    """The link checks made when a run is created, when it starts and when a
+    module node sets up its inner run all read from the primary."""
+    seen = []
+
+    def _watch(module, name):
+        original = getattr(module, name)
+
+        def _call(*args, **kwargs):
+            seen.append((name, routers._is_force_primary()))
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, _call)
+
+    _watch(reference_locks, "version_links_usable")
+    _watch(graph_validation, "can_reference_graph_version")
+    top = chain["top"]
+    run_id = client._create_graph_execution(top.id, {"input1": "hello"})
+    run = GraphExecution.no_workspace_objects.get(id=run_id)
+    topology_data = _analyze_graph_sync(str(top.id))["topology_data"]
+
+    injected = _inject(run, topology_data)
+    setup, _ = _setup(run, topology_data)
+
+    assert injected["status"] == setup["status"] == "SUCCESS"
+    names = [name for name, _ in seen]
+    assert names.count("version_links_usable") == 2
+    assert "can_reference_graph_version" in names
+    assert all(pinned for _, pinned in seen)

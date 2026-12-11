@@ -198,15 +198,16 @@ def _inject_inputs_sync(
     """Synchronous implementation of inject_inputs.
 
     Before any input is stored, the run's subgraph links are checked again
-    (see ``_run_links_allowed``); a run they refuse fails with the fixed
-    message. A run refused that way is never started later, by a retry or a
-    new attempt, even when its links can be used again by then. A run whose
-    row cannot be read gets the same refusal, and nothing is written.
+    on the primary (see ``_run_links_allowed``); a run they refuse fails
+    with the fixed message. A run refused that way is never started later,
+    by a retry or a new attempt, even when its links can be used again by
+    then. A run whose row cannot be read gets the same refusal, and nothing
+    is written.
 
     This covers runs refused when they start. When a linked version is
-    deleted while a run is already in flight, this check is not reached: the
-    inner run fails at its analysis step, or is cancelled by the delete, and
-    its module node run does not record the fixed message.
+    deleted after its module node set up the inner run, this check is not
+    reached: the inner run fails at its analysis step, or is cancelled by
+    the delete, and its module node run does not record the fixed message.
     """
     close_old_connections()
 
@@ -215,6 +216,7 @@ def _inject_inputs_sync(
         from agent_playground.models.choices import GraphExecutionStatus
         from agent_playground.services.engine import GraphTopology, inject_graph_inputs
         from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+        from tfc.routers import force_primary
 
         run = _load_run(graph_execution_id)
         if run is None:
@@ -224,15 +226,18 @@ def _inject_inputs_sync(
 
             cancel_graph_execution(graph_execution_id)
             return _run_refusal(graph_execution_id)
+        # Only _refuse_run writes the fixed message onto a run, so a run that
+        # carries it stays refused, also after an attempt that had started it.
         refused = (
             run.status == GraphExecutionStatus.FAILED
-            and run.started_at is None
             and run.error_message == REFERENCE_NOT_FOUND_MESSAGE
         )
         if refused:
             return _run_refusal(graph_execution_id)
         same_version = run.graph_version_id == UUID(graph_version_id)
-        if not same_version or not _run_links_allowed(run):
+        with force_primary():
+            allowed = same_version and _run_links_allowed(run)
+        if not allowed:
             return _refuse_run(run)
 
         # Child workflows are started by Temporal, not by the client starter.
@@ -787,23 +792,29 @@ def _module_link_allowed(
     The parent run must still exist and run the version holding
     ``module_node``, and its graph must be allowed to run the linked version
     and every link nested inside it (see ``can_reference_graph_version``). A
-    missing or deleted linked version is never allowed.
+    missing or deleted linked version is never allowed. Everything is read
+    from the primary.
     """
     from agent_playground.models import GraphExecution
     from agent_playground.utils.graph_validation import can_reference_graph_version
+    from tfc.routers import force_primary
 
-    parent = (
-        GraphExecution.no_workspace_objects.using("default")
-        .select_related("graph_version__graph")
-        .filter(id=UUID(parent_graph_execution_id))
-        .first()
-    )
-    if parent is None or parent.graph_version_id != UUID(parent_graph_version_id):
-        return False
-    if module_node.graph_version_id != parent.graph_version_id:
-        return False
-    owner_graph = parent.graph_version.graph
-    return can_reference_graph_version(owner_graph, module_node.ref_graph_version)
+    with force_primary():
+        parent = (
+            GraphExecution.no_workspace_objects.using("default")
+            .select_related("graph_version__graph")
+            .filter(id=UUID(parent_graph_execution_id))
+            .first()
+        )
+        if parent is None:
+            return False
+        if parent.graph_version_id != UUID(parent_graph_version_id):
+            return False
+        if module_node.graph_version_id != parent.graph_version_id:
+            return False
+        owner_graph = parent.graph_version.graph
+        ref_version = module_node.ref_graph_version
+        return can_reference_graph_version(owner_graph, ref_version)
 
 
 def _module_refusal(module_node_id: str) -> dict:
@@ -868,6 +879,7 @@ def _setup_module_execution_sync(
             store_node_inputs,
         )
         from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+        from tfc.routers import force_primary
         from tfc.temporal.agent_playground.client import _create_graph_execution
 
         refused = NodeExecution.no_workspace_objects.using("default").filter(
@@ -879,8 +891,10 @@ def _setup_module_execution_sync(
         if refused.exists():
             return _module_refusal(module_node_id)
 
-        # Get parent topology and module node
-        parent_topology = GraphTopology.from_dict(topology_data)
+        # Get parent topology and module node; the module node's link is read
+        # from the primary, as it is checked below.
+        with force_primary():
+            parent_topology = GraphTopology.from_dict(topology_data)
         module_node = parent_topology.get_node(UUID(module_node_id))
 
         # Get child graph version ID

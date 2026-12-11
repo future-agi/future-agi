@@ -686,13 +686,14 @@ class TestDatasetExecute:
         """No run starts while the active version holds a link that may not
         be used, at any depth. The answer is the fixed message only, and the
         same whether the linked version belongs to another organization or
-        is gone."""
+        it or its graph is gone."""
         url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
         start_path = "tfc.temporal.agent_playground.client.start_workflow_sync"
+        cases = ("other-org", "nested-other-org", "deleted-version", "deleted-graph")
         bodies = {}
 
         with patch(start_path) as start:
-            for case in ("other-org", "nested-other-org", "deleted-version"):
+            for case in cases:
                 links = Node.no_workspace_objects.filter(
                     graph_version=active_graph_version
                 )

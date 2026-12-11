@@ -46,7 +46,9 @@ def test_start_graph_execution_marks_failed_when_temporal_start_raises(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("case", ["other-org", "deleted-version", "nested-other-org"])
+@pytest.mark.parametrize(
+    "case", ["other-org", "deleted-version", "deleted-graph", "nested-other-org"]
+)
 def test_start_refuses_a_version_whose_link_may_not_be_used(
     active_graph_version, hold_unusable_link, case
 ):
