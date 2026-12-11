@@ -6,9 +6,10 @@ import requests as http_requests
 import structlog
 from django.utils import timezone
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.serializers.webhook import (
     AgentccWebhookEventSerializer,
@@ -32,6 +33,13 @@ class AgentccWebhookViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     serializer_class = AgentccWebhookSerializer
     queryset = AgentccWebhook.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def list(self, request, *args, **kwargs):
         try:
@@ -195,6 +203,13 @@ class AgentccWebhookEventViewSet(
     serializer_class = AgentccWebhookEventSerializer
     queryset = AgentccWebhookEvent.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def get_queryset(self):
         qs = super().get_queryset()

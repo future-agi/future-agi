@@ -18,6 +18,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
@@ -521,6 +522,21 @@ class AgentccGatewayViewSet(ViewSet):
     # further, split by gateway surface instead of hiding contracts in factories.
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+    _SUPPORT_REFUSED_ACTIONS = frozenset(
+        {
+            "update_config",
+            "update_provider",
+            "remove_provider",
+            "update_mcp_server",
+            "remove_mcp_server",
+        }
+    )
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        if self.action in self._SUPPORT_REFUSED_ACTIONS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def _current_org(self, request):
         return getattr(request, "organization", None)

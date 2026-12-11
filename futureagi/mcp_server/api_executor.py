@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
+from accounts.permissions import RefusesSupportSession
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
@@ -214,6 +215,8 @@ class MCPRequestContext:
     Django request resolves the tenant exactly as the REST API would for it.
     ``oauth_scopes`` is the set of tool groups an OAuth access token was granted;
     ``None`` means the caller did not authenticate with an OAuth token.
+    ``support_session`` is ``True`` when the caller is acting through a session
+    started by support rather than the user's own sign-in.
     """
 
     user: Any
@@ -221,6 +224,7 @@ class MCPRequestContext:
     workspace: Any
     api_key: Any = None
     oauth_scopes: frozenset[str] | None = None
+    support_session: bool = False
 
 
 class DjangoAPIExecutor:
@@ -258,6 +262,15 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
+        if context.support_session and not tool.annotations.get("readOnlyHint"):
+            raise APIExecutionError(
+                RefusesSupportSession.message,
+                status_code=403,
+                data={
+                    "code": "support_session",
+                    "detail": RefusesSupportSession.message,
+                },
+            )
         try:
             tool.validator.validate(arguments)
         except ValidationError as exc:

@@ -9,11 +9,12 @@ from django.utils.html import escape
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.workspace import WorkspaceMembership
+from accounts.permissions import RefusesSupportSession
 from agentcc.services.credential_manager import encrypt_token
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged, MCPConnector
@@ -168,6 +169,13 @@ class MCPConnectorListView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
+
     @swagger_auto_schema(
         responses={
             200: MCPConnectorListResponseSerializer,
@@ -248,6 +256,13 @@ class MCPConnectorDetailView(APIView):
     """Get, update, or delete an MCP connector."""
 
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def _get_connector(self, request, connector_id):
         return _get_connector_for_request(request, connector_id)
@@ -373,7 +388,7 @@ class MCPConnectorDetailView(APIView):
 class MCPConnectorDiscoverView(APIView):
     """Discover tools from an external MCP server."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=FalconEmptyRequestSerializer,
@@ -416,7 +431,7 @@ class MCPConnectorDiscoverView(APIView):
 class MCPConnectorTestView(APIView):
     """Test connection to an external MCP server."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=FalconEmptyRequestSerializer,
@@ -455,7 +470,7 @@ class MCPConnectorAuthenticateView(APIView):
     For API key connectors, tests the connection and returns status.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=FalconEmptyRequestSerializer,
@@ -580,7 +595,7 @@ class MCPConnectorAuthenticateView(APIView):
 class MCPConnectorToolsView(APIView):
     """Enable or disable specific tools on a connector."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=MCPConnectorToolsSerializer,
