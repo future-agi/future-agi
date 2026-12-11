@@ -638,10 +638,6 @@ class CallExecution(BaseModel):
                 fields=["test_execution", "status"],
                 name="idx_callexec_testexec_status",
             ),
-            models.Index(
-                fields=["test_execution", "-updated_at"],
-                name="idx_callexec_testexec_upd",
-            ),
         ]
 
     def __str__(self):
