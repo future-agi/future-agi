@@ -2949,23 +2949,24 @@ class HostedHarnessProvider:
     def create_adaptation(self, request) -> Response:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
-        from simulate.services.harness_code_agents import (
-            code_agent_connection,
-            is_code_agent,
-        )
-        from simulate.services.harness_fit import agent_of, resolved_pairing
+        from simulate.services.harness_fit import resolved_pairing
         from simulate.services.harness_releases import (
+            _run_measurable,
             adaptation_payload,
-            check_agent_connection,
+            composition_of,
             connect_target,
-            connected_agent_connection,
+            is_public_benchmark_suite,
             organization_agent_version,
             refuse_pending_connect,
+            resolve_adaptation_agent,
             visible_suite,
         )
         from simulate.services.hosted_harness import (
             HostedHarnessError,
             find_replayed_job,
+        )
+        from simulate.services.public_benchmarks import (
+            create_public_benchmark_adaptation,
         )
 
         organization = request_organization(request)
@@ -2993,6 +2994,19 @@ class HostedHarnessProvider:
                 request_digest=request_digest,
             )
             if replayed is not None:
+                if (
+                    replayed.state == HostedHarnessJob.State.COMPLETED
+                    and composition_of(replayed) is not None
+                ):
+                    if data.get("mode") == "run":
+                        result = (replayed.payload.get("metadata") or {}).get(
+                            "adaptation_result"
+                        ) or {}
+                        if not ({"run", "run_failure"} & set(result)):
+                            replayed = _run_measurable(replayed, str(replayed.id))
+                    return Response(
+                        serialize_job(replayed), status=status.HTTP_202_ACCEPTED
+                    )
                 return self._dispatch(request, replayed)
             agent_version = organization_agent_version(
                 organization, workspace, data["agent_version_id"], for_adaptation=True
@@ -3004,55 +3018,52 @@ class HostedHarnessProvider:
                 refuse_pending_connect(target)
             else:
                 suite = visible_suite(organization, data["suite_id"])
-            secret_values: dict[str, str] = dict(data.get("credential_values") or {})
-            source: dict[str, Any] | None = None
-            code_agent: dict[str, Any] | None = None
-            if is_code_agent(agent_version):
-                # A code agent is reached through its own code, never a given connection.
-                if agent:
-                    raise HostedHarnessError(
-                        "agent_connection_mismatch",
-                        "a code agent runs from its own code; leave the connection out",
-                        status_code=409,
-                    )
-                agent, secret_values, source, code_agent = code_agent_connection(
-                    organization, agent_version
+            if is_public_benchmark_suite(suite):
+                composition = create_public_benchmark_adaptation(
+                    organization,
+                    workspace,
+                    suite=suite,
+                    agent_version=agent_version,
+                    name=data["name"],
+                    idempotency_key=data["idempotency_key"],
+                    request_digest=request_digest,
+                    agent=agent,
+                    credential_values=data.get("credential_values"),
+                    parallelism=data.get("parallelism"),
+                    mode=data.get("mode", "review"),
+                    user=request.user,
                 )
-            elif agent:
-                # A given connection must reach the selected version's own provider agent:
-                # the adaptation inspects what it reaches, and results are the version's.
-                check_agent_connection(agent_version, agent)
-            else:
-                # Without one, the connected agent's own connection is used.
-                agent, secret_values = connected_agent_connection(
-                    organization, agent_version
+                return Response(
+                    serialize_job(composition), status=status.HTTP_202_ACCEPTED
                 )
-            read = agent_of(agent_version)
-            if not read["tools"]:
-                # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
-                raise HostedHarnessError(
-                    "agent_has_no_tools",
-                    "this agent has no tools of its own to pair with the world's",
-                    status_code=409,
-                )
+            resolved_secrets = resolve_adaptation_agent(
+                organization,
+                agent_version,
+                agent=agent,
+                credential_values=data.get("credential_values"),
+            )
+            secret_values = resolved_secrets.secret_values
             payload = adaptation_payload(
                 organization,
                 suite=suite,
                 # Re-validated as a hosted job agent; the request serializer only shapes it.
-                agent=agent,
+                agent=resolved_secrets.agent,
                 agent_version=agent_version,
                 name=data["name"],
                 parallelism=data.get("parallelism"),
                 # Checked and completed here, so the design the person reviewed, the one the
                 # job stores and the one the binding is held to are the same map.
                 pairing=resolved_pairing(
-                    suite, agent_version, data.get("pairing"), agent=read
+                    suite,
+                    agent_version,
+                    data.get("pairing"),
+                    agent=resolved_secrets.read,
                 ),
                 mode=data.get("mode", "review"),
                 secret_values=secret_values,
                 target=target,
-                source=source,
-                code_agent=code_agent,
+                source=resolved_secrets.source,
+                code_agent=resolved_secrets.code_agent,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)

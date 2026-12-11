@@ -263,7 +263,13 @@ export default function ChatCallDrawer({
     callDetail?.durationS != null
       ? callDetail.durationS * 1000
       : task.durationMs;
-  const turnCount = stats.turnCount ?? task.turns;
+  const rawTurnCount = stats.turnCount ?? task.turns;
+  const turnCount =
+    rawTurnCount > 0
+      ? rawTurnCount
+      : rawTurnCount === 0 && turns.length > 0
+        ? turns.length
+        : null;
   const tokens = callDetail?.tokens ?? task.tokens;
   const talkRatio =
     stats.aiPct != null && stats.userPct != null
