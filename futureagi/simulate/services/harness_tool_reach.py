@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
 import structlog
 
 from simulate.models import HostedHarnessJob
+from simulate.models.harness_versioning import HashKind
 from simulate.selectors.environment_documents import version_contract
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_actor_rules import (
@@ -178,9 +179,14 @@ class PinnedEnvironment(Protocol):
 def _version_documents(
     environment: HostedHarnessJob, pins: PinnedEnvironment | None
 ) -> dict[str, Any]:
-    """The documents of the suite version the run is pinned to, where its scenarios are; else the default's."""
+    """The documents of the suite version the run is pinned to, where its scenarios are; else the default's.
+
+    A release-backed version's are not read: its run plays the sealed release, so its scenarios are the
+    environment's own, as they were before the version kept the ones History shows."""
     version = pins.suite_version if pins is not None else environment.suite_version
-    return (version.documents if version is not None else None) or {}
+    if version is None or getattr(version, "hash_kind", None) == HashKind.RELEASE:
+        return {}
+    return version.documents or {}
 
 
 def _version_scenarios(

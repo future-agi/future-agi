@@ -1,6 +1,7 @@
 """An environment started from a prebuilt one, indexed as release-backed versions: its lock,
 its split runs, and the invariant that it never has default version pointers."""
 
+import io
 import json
 import uuid
 from types import SimpleNamespace
@@ -13,6 +14,9 @@ from django.db.migrations.executor import MigrationExecutor
 from simulate.models import (
     HarnessEnvironmentVersion,
     HarnessLockedVersion,
+    HarnessNamedSuite,
+    HarnessNamedSuiteMember,
+    HarnessScenarioQualityReview,
     HarnessSuiteMember,
     HarnessSuiteRelease,
     HarnessSuiteVersion,
@@ -20,14 +24,17 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
+    QualityReviewStatus,
 )
 from simulate.models.harness_versioning import ArchiveLayout, HashKind, VersionOrigin
+from simulate.selectors.harness_named_suites import latest_scenario_digests
 from simulate.services import harness_composition_edits, hosted_harness_gateway
 from simulate.services import harness_releases as releases
 from simulate.services.harness_composition_edits import promote_composition_checkpoint
 from simulate.services.harness_versioning.drafts import drafts_apply
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_versioning.release_versions import (
+    SEALED_UNREAD,
     backfill_release_versions,
     land_release_pair,
 )
@@ -48,6 +55,16 @@ KEYS = [f"s{index}" for index in range(20)]
 ENVIRONMENT = compositions._sha("e")
 SUITE = compositions._sha("a")
 NOT_READY = "This environment's versions aren't ready to lock yet."
+# What a sealed scenario holds that its row has no column for.
+SEALED = {
+    "pre_run": [{"actors": ["caller"], "where": "chat", "about": "a late order"}],
+    "history": [{"role": "user", "content": "Where is my order?"}],
+    "starts_with": {"role": "user", "content": "It's me again."},
+    "limits": {"caller": {"max_turns": 4}},
+    "sources": [{"kind": "policy", "id": "late_orders"}],
+    "negative_controls": [{"name": "refunds_without_an_order"}],
+    "must_pass": True,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -70,11 +87,74 @@ def copy(organization, workspace, archives):
     return compositions._hosted(organization, workspace, suite)
 
 
+def _sealed_archive(keys):
+    """A suite release's archive whose scenarios hold more than their rows' columns."""
+    return compositions._targz(
+        {
+            f"scenarios/{key}/scenario.json": json.dumps(
+                {"name": key, "tests": f"tests {key}", **SEALED}
+            ).encode()
+            for key in keys
+        }
+    )
+
+
+@pytest.fixture
+def sealed(organization, workspace, archives):
+    """A copy whose sealed scenarios hold what their rows have no column for."""
+    suite = compositions._suite(archives, compositions._environment(organization), KEYS)
+    archives[suite.object_key] = _sealed_archive(KEYS)
+    return compositions._hosted(organization, workspace, suite)
+
+
 def _versions(job):
     return (
         list(HarnessEnvironmentVersion.no_workspace_objects.filter(job=job)),
         list(HarnessSuiteVersion.no_workspace_objects.filter(job=job)),
     )
+
+
+def _digest(job, key):
+    """The digest of a scenario's latest content, as a review and a pin record it."""
+    return latest_scenario_digests(environment=job, scenario_keys=[key])[key]
+
+
+def _review_and_pin(job, key, digest):
+    """A quality review of a scenario and a named suite's pin of it, both taken at the
+    content with this digest."""
+    review = HarnessScenarioQualityReview.no_workspace_objects.create(
+        organization_id=job.organization_id,
+        workspace_id=job.workspace_id,
+        environment=job,
+        scenario_key=key,
+        status=QualityReviewStatus.LOOKS_GOOD,
+        reviewed_digest=digest,
+    )
+    named = HarnessNamedSuite.no_workspace_objects.create(
+        organization_id=job.organization_id,
+        workspace_id=job.workspace_id,
+        environment=job,
+        name=f"Pinned {key}",
+    )
+    pin = HarnessNamedSuiteMember.no_workspace_objects.create(
+        named_suite=named, scenario_key=key, pinned_digest=digest
+    )
+    return review, pin
+
+
+def _land_child(job, archives, keys, *, held):
+    """A child suite release of ``keys``, landed as a publish lands it: from the rows
+    alone, as an older build did, or with its sealed scenarios when ``held``."""
+    release = HarnessSuiteRelease.no_workspace_objects.get(digest=SUITE)
+    changed = compositions._suite(
+        archives, release.environment, keys, letter="c", parent=release
+    )
+    archives[changed.object_key] = _sealed_archive(keys)
+    job.payload["metadata"]["release_composition"]["suite"]["digest"] = changed.digest
+    job.save(update_fields=["payload"])
+    documents = releases.release_scenario_documents(changed) if held else None
+    land_release_pair(job, parent_suite_digest=SUITE, documents=documents)
+    return HarnessSuiteVersion.no_workspace_objects.get(job=job, hash=changed.digest)
 
 
 def _no_pointers(job):
@@ -227,6 +307,40 @@ class TestRelease:
         assert _no_pointers(copy)
         assert not is_versioned(copy)
         assert not drafts_apply(copy)
+
+    def test_members_carry_what_only_the_sealed_scenarios_hold(self, sealed):
+        [_], [suite] = _versions(sealed)
+
+        members = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite)
+
+        assert sorted(member.scenario_key for member in members) == sorted(KEYS)
+        for member in members:
+            # The row's columns, and the fields only the sealed document holds.
+            assert member.content["name"] == member.scenario_key
+            assert {field: member.content.get(field) for field in SEALED} == SEALED
+        assert [one["scenario_key"] for one in suite.documents["scenarios"]] == KEYS
+        assert suite.documents["scenarios"][0]["history"] == SEALED["history"]
+
+    def test_two_release_versions_diff_by_their_sealed_scenarios(
+        self, auth_client, copy, archives, tmp_path, monkeypatch
+    ):
+        [_], [parent] = _versions(copy)
+        digest = _publish(copy, archives, tmp_path, monkeypatch, KEYS[:15])
+        child = HarnessSuiteVersion.no_workspace_objects.get(job=copy, hash=digest)
+        path = f"{BASE}/{copy.id}/versions/suite/{child.id}/diff/"
+
+        compared = auth_client.get(path, {"against": str(parent.id)})
+        # The change the child recorded, which History shows by default.
+        saved = auth_client.get(path)
+
+        for response in (compared, saved):
+            assert response.status_code == 200, response.content
+            diff = response.json()["diff"]
+            assert diff["added"] == []
+            assert [one["key"] for one in diff["removed"]] == KEYS[15:]
+            # The change sealed each scenario it kept without its tests.
+            assert diff["changed"] == {key: ["tests"] for key in KEYS[:15]}
+        assert saved.json()["summary"] == "5 scenarios removed, 15 scenarios changed"
 
     def test_a_published_change_lands_a_child_suite_version(
         self, copy, archives, tmp_path, monkeypatch
@@ -521,6 +635,47 @@ class TestSplitRuns:
         assert {key: after[key] for key in before} == before
         assert len(after) == 30
 
+    def test_the_sealed_scenarios_a_version_keeps_never_hold_back_a_copys_run(
+        self, sealed, monkeypatch, settings
+    ):
+        from simulate.services import harness_tool_reach
+
+        settings.HARNESS_ACTORS_ENABLED = True
+        [environment], [suite] = _versions(sealed)
+        # A tool only production reaches, which every scenario's solution calls.
+        monkeypatch.setattr(
+            harness_tool_reach,
+            "version_contract",
+            lambda *_args, **_kwargs: {
+                "dependencies": [
+                    {
+                        "name": "payments",
+                        "engine": "https",
+                        "reached": {"host": "payments.example.com"},
+                        "used_by": ["issue_refund"],
+                    }
+                ]
+            },
+        )
+        HarnessSuiteVersion.no_workspace_objects.filter(id=suite.id).update(
+            documents={
+                "scenarios": [
+                    {**one, "solution": [{"tool": "issue_refund"}]}
+                    for one in suite.documents["scenarios"]
+                ]
+            }
+        )
+        suite.refresh_from_db()
+        pins = SimpleNamespace(environment_version=environment, suite_version=suite)
+
+        harness_tool_reach.refuse_production_only(sealed, pins, KEYS)
+
+        # Its run plays the sealed release: the scenarios History shows are not what
+        # the run reads, as before its versions kept them.
+        assert harness_tool_reach.blocked_tools(sealed, pins) == [
+            {"tool": "issue_refund", "scenarios": []}
+        ]
+
 
 class TestNotIndexed:
     @pytest.fixture
@@ -530,6 +685,18 @@ class TestNotIndexed:
         HarnessSuiteVersion.no_workspace_objects.filter(job=copy).delete()
         HarnessEnvironmentVersion.no_workspace_objects.filter(job=copy).delete()
         return copy
+
+    @pytest.fixture
+    def rows_only(self, sealed):
+        """A copy whose sealed scenarios hold what their rows have no column for, its
+        versions landed from the rows alone, as the migration landed each."""
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version__job=sealed
+        ).delete()
+        HarnessSuiteVersion.no_workspace_objects.filter(job=sealed).delete()
+        HarnessEnvironmentVersion.no_workspace_objects.filter(job=sealed).delete()
+        land_release_pair(sealed)
+        return sealed
 
     def test_it_is_refused_and_locks_after_the_backfill_runs(self, auth_client, bare):
         preview = _preview(auth_client, bare)
@@ -560,6 +727,135 @@ class TestNotIndexed:
         assert [one.outcome for one in first] == ["landed"]
         assert [one.outcome for one in again] == ["present"]
         assert [len(one) for one in _versions(bare)] == [1, 1]
+
+    def test_the_backfill_fills_a_version_landed_without_its_sealed_scenarios(
+        self, rows_only
+    ):
+        first = list(backfill_release_versions([rows_only.id]))
+        again = list(backfill_release_versions([rows_only.id]))
+
+        assert [one.outcome for one in first] == ["filled"]
+        assert [one.outcome for one in again] == ["present"]
+        [_], [suite] = _versions(rows_only)
+        members = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite)
+        assert len(members) == len(KEYS)
+        for member in members:
+            assert member.content["name"] == member.scenario_key
+            assert {field: member.content.get(field) for field in SEALED} == SEALED
+        assert len(suite.documents["scenarios"]) == len(KEYS)
+
+    def test_the_backfill_fills_every_release_version_so_two_of_them_diff(
+        self, auth_client, rows_only, archives
+    ):
+        [_], [parent] = _versions(rows_only)
+        # A change an older build published: its child landed from the rows alone too.
+        child = _land_child(rows_only, archives, KEYS[:15], held=False)
+        review, pin = _review_and_pin(rows_only, KEYS[0], _digest(rows_only, KEYS[0]))
+
+        results = list(backfill_release_versions([rows_only.id]))
+        response = auth_client.get(
+            f"{BASE}/{rows_only.id}/versions/suite/{child.id}/diff/",
+            {"against": str(parent.id)},
+        )
+
+        assert [one.outcome for one in results] == ["filled"]
+        for version in _versions(rows_only)[1]:
+            assert "scenarios" in version.documents
+            for member in HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=version
+            ):
+                assert {field: member.content.get(field) for field in SEALED} == SEALED
+        assert response.status_code == 200, response.content
+        diff = response.json()["diff"]
+        assert diff["added"] == []
+        assert [one["key"] for one in diff["removed"]] == KEYS[15:]
+        assert diff["changed"] == {}
+        # The scenario did not change: its review and its pin still read current.
+        review.refresh_from_db()
+        pin.refresh_from_db()
+        latest = _digest(rows_only, KEYS[0])
+        assert (review.reviewed_digest, pin.pinned_digest) == (latest, latest)
+
+    def test_a_review_and_a_pin_move_with_the_content_the_backfill_fills(
+        self, rows_only
+    ):
+        current, behind = KEYS[:2]
+        taken = _digest(rows_only, current)
+        review, pin = _review_and_pin(rows_only, current, taken)
+        stale = compositions._sha("0")
+        stale_review, stale_pin = _review_and_pin(rows_only, behind, stale)
+
+        list(backfill_release_versions([rows_only.id]))
+
+        for one in (review, pin, stale_review, stale_pin):
+            one.refresh_from_db()
+        latest = _digest(rows_only, current)
+        assert latest != taken
+        assert (review.reviewed_digest, pin.pinned_digest) == (latest, latest)
+        # One already behind its scenario's content stays behind.
+        assert {stale_review.reviewed_digest, stale_pin.pinned_digest} == {stale}
+
+    def test_a_review_taken_before_a_full_child_reads_current_once_the_parent_fills(
+        self, rows_only, archives
+    ):
+        key = KEYS[0]
+        review, pin = _review_and_pin(rows_only, key, _digest(rows_only, key))
+        # A change published since: its child holds its sealed scenarios already.
+        _land_child(rows_only, archives, KEYS[:15], held=True)
+
+        results = list(backfill_release_versions([rows_only.id]))
+
+        review.refresh_from_db()
+        pin.refresh_from_db()
+        latest = _digest(rows_only, key)
+        assert [one.outcome for one in results] == ["filled"]
+        # The scenario did not change, so neither reads as behind it.
+        assert (review.reviewed_digest, pin.pinned_digest) == (latest, latest)
+
+    def test_an_unreadable_archive_lands_the_rows_and_says_so(self, bare, monkeypatch):
+        def unreadable(key):
+            raise KeyError(key)
+
+        monkeypatch.setattr(releases, "_download", unreadable)
+
+        results = list(backfill_release_versions([bare.id]))
+        out = io.StringIO()
+        call_command("harness_versions_backfill", "--releases", stdout=out)
+
+        assert [(one.outcome, one.note) for one in results] == [
+            ("landed", SEALED_UNREAD)
+        ]
+        [_], [suite] = _versions(bare)
+        assert suite.documents == {}
+        members = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite)
+        assert members.count() == len(KEYS)
+        # Run again, it reads the archive again and says so.
+        assert f"present: {SEALED_UNREAD}" in out.getvalue()
+
+    def test_a_copy_with_default_pointers_keeps_the_content_of_its_rows(
+        self, rows_only, archives, monkeypatch
+    ):
+        [environment], [suite] = _versions(rows_only)
+        # As a locked public benchmark points at the pair it landed.
+        HostedHarnessJob.no_workspace_objects.filter(id=rows_only.id).update(
+            environment_version=environment, suite_version=suite
+        )
+        read = []
+
+        def download(key):
+            read.append(key)
+            return archives[key]
+
+        monkeypatch.setattr(releases, "_download", download)
+
+        results = list(backfill_release_versions([rows_only.id]))
+
+        assert [(one.outcome, one.note) for one in results] == [("present", "")]
+        assert read == []
+        suite.refresh_from_db()
+        assert suite.documents == {}
+        members = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite)
+        assert all(set(SEALED).isdisjoint(member.content) for member in members)
 
     def test_a_named_id_that_is_no_live_copy_is_reported_and_fails_the_command(
         self, bare
