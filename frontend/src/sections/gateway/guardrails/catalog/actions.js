@@ -28,11 +28,10 @@ export const ACTION_HELP = {
   },
 };
 
-// Said under the Action of a check whose stored action it cannot take (mask
-// on a check that cannot rewrite the request, which an older console offered
-// for every check): the gateway runs it as log.
+// Said under the Action of a check whose stored action it cannot take (such as
+// mask on a gateway that treats mask as log-only and does not redact content).
 export const RUNS_AS_LOG =
-  "This check cannot take this action; the gateway runs it as Log.";
+  "This check cannot take this action; the gateway runs it as Log and does not redact content.";
 
 // What each action does once guardrails are turned on in the gateway
 // config, said while they are off (no check runs, so nothing is refused).
@@ -40,7 +39,7 @@ const WHEN_ON = "When guardrails are on in the gateway config, ";
 export const ACTION_HELP_WHEN_OFF = {
   block: `${WHEN_ON}refuse the request with a guardrail error.`,
   warn: `${WHEN_ON}let it through and record a warning on the request.`,
-  mask: `${WHEN_ON}mask the match before the request is sent.`,
+  mask: MASK_ACTION_HELP,
   log: `${WHEN_ON}let it through and record the match.`,
 };
 

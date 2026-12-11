@@ -3,7 +3,7 @@ import {
   useGuardrailRules,
   useGuardrailTrends,
 } from "./useGuardrailAnalytics";
-import { EMPTY } from "../../utils/formatters";
+import { EMPTY, formatLatency } from "../../utils/formatters";
 
 // A query still showing the previous window's answer (placeholder data while
 // the new window loads) is not read: the cells must never mix two windows.
@@ -46,7 +46,22 @@ export function guardrailTotals({ overview, rules, trends }) {
     matched != null && total > 0 && Number(matched) <= total
       ? (Number(matched) / total) * 100
       : null;
-  return { requests, matched, matchedShare, ruleBlocks, ruleWarnings };
+  const rawLatency = o.avg_guardrail_latency_ms;
+  const avgLatencyMs =
+    rawLatency !== undefined &&
+    rawLatency !== null &&
+    rawLatency !== "" &&
+    Number.isFinite(Number(rawLatency))
+      ? Number(rawLatency)
+      : null;
+  return {
+    requests,
+    matched,
+    matchedShare,
+    ruleBlocks,
+    ruleWarnings,
+    avgLatencyMs,
+  };
 }
 
 const count = (value) =>
@@ -71,7 +86,7 @@ export function guardrailTotalItems(
     value: count(value),
     detail: value != null ? detail : missing,
   });
-  return [
+  const items = [
     item("Requests", totals.requests),
     item(
       "Matched",
@@ -81,6 +96,14 @@ export function guardrailTotalItems(
     item("Rule blocks", totals.ruleBlocks),
     item("Rule warnings", totals.ruleWarnings),
   ];
+  if (totals.avgLatencyMs !== null && totals.avgLatencyMs !== undefined) {
+    items.push({
+      label: "Avg latency",
+      value: formatLatency(totals.avgLatencyMs),
+      detail: null,
+    });
+  }
+  return items;
 }
 
 /**

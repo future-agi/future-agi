@@ -34,6 +34,7 @@ const optionFor = (value) => OPTIONS.find((option) => option.value === value);
 const FeedbackWidget = ({ requestLogId, checkName }) => {
   const saved = useMyGuardrailFeedback(requestLogId, checkName);
   const existing = saved.answer || null;
+  const otherReviews = saved.otherReviews || [];
 
   const create = useCreateGuardrailFeedback();
   const update = useUpdateGuardrailFeedback();
@@ -105,23 +106,51 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
     );
   }
 
-  if (existing && !editing) {
-    const option = optionFor(existing.feedback);
-    return (
+  const teamReviewBanner =
+    otherReviews.length > 0 ? (
       <Box
+        data-testid="team-guardrail-reviews"
         sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
       >
         <Typography typography="s2" color="text.secondary">
-          Your review
+          {otherReviews.length === 1
+            ? "Team review (read-only)"
+            : `Team reviews (${otherReviews.length}, read-only)`}
         </Typography>
-        <GatewayStatusChip
-          tone={option?.tone || "neutral"}
-          label={option?.label || existing.feedback}
-          showIcon={false}
-        />
-        <Button onClick={() => setEditing(true)}>
-          Edit
-        </Button>
+        {otherReviews.slice(0, 3).map((review, index) => {
+          const opt = optionFor(review.feedback);
+          return (
+            <GatewayStatusChip
+              key={review.id || index}
+              tone={opt?.tone || "neutral"}
+              label={opt?.label || review.feedback}
+              showIcon={false}
+            />
+          );
+        })}
+      </Box>
+    ) : null;
+
+  if (existing && !editing) {
+    const option = optionFor(existing.feedback);
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        <Box
+          sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+        >
+          <Typography typography="s2" color="text.secondary">
+            Your review
+          </Typography>
+          <GatewayStatusChip
+            tone={option?.tone || "neutral"}
+            label={option?.label || existing.feedback}
+            showIcon={false}
+          />
+          <Button onClick={() => setEditing(true)}>
+            Edit
+          </Button>
+        </Box>
+        {teamReviewBanner}
       </Box>
     );
   }
@@ -129,6 +158,7 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
   const open = editing || Boolean(verdict);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      {teamReviewBanner}
       <Box
         sx={{
           display: "flex",

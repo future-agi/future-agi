@@ -153,6 +153,14 @@ export function ruleColumns({
       field: "triggers",
       headerName: "Matches",
       headerTooltip: "Requests this rule matched in the last 7 days",
+      valueFormatter: ({ value, data }) =>
+        data?.statsState === "error"
+          ? "Not available"
+          : data?.statsState === "loading"
+            ? "Loading…"
+            : value === null || value === undefined
+              ? EMPTY
+              : value,
       ...fixed(115),
       type: "rightAligned",
     },
@@ -160,6 +168,14 @@ export function ruleColumns({
       field: "blocked",
       headerName: "Blocked",
       headerTooltip: "Requests this rule blocked in the last 7 days",
+      valueFormatter: ({ value, data }) =>
+        data?.statsState === "error"
+          ? "Not available"
+          : data?.statsState === "loading"
+            ? "Loading…"
+            : value === null || value === undefined
+              ? EMPTY
+              : value,
       ...fixed(111),
       type: "rightAligned",
     },
@@ -167,8 +183,14 @@ export function ruleColumns({
       field: "accuracy",
       headerName: "Accuracy",
       headerTooltip: "Reviews marked correct in Feedback, out of all reviews",
-      valueFormatter: ({ value }) =>
-        value === null || value === undefined ? EMPTY : `${Math.round(value)}%`,
+      valueFormatter: ({ value, data }) =>
+        data?.feedbackState === "error"
+          ? "Not available"
+          : data?.feedbackState === "loading"
+            ? "Loading…"
+            : value === null || value === undefined
+              ? EMPTY
+              : `${Math.round(value)}%`,
       ...fixed(122),
       type: "rightAligned",
     },

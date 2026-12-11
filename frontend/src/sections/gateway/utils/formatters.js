@@ -89,7 +89,7 @@ export function isUnpriced(log) {
     log?.cost_source,
     log?.metadata?.cost_source,
     log?.billing?.cost_source,
-  ].includes("unpriced");
+  ].includes(UNPRICED_COST_SOURCE);
   if (!taggedUnpriced) return false;
   // A recorded nonzero cost always wins over a contradictory unpriced tag.
   if (log.cost == null || log.cost === "") return true;
@@ -223,6 +223,17 @@ export function formatDate(dateStr) {
     month: "short",
     day: "numeric",
     year: "numeric",
+  });
+}
+
+export function formatDateTime(dateStr) {
+  if (!dateStr) return EMPTY;
+  return new Date(dateStr).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 

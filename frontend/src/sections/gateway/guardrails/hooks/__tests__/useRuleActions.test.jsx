@@ -53,9 +53,10 @@ function wrapper({ children }) {
 }
 wrapper.propTypes = { children: PropTypes.node };
 
-const setup = (saved) =>
-  renderHook(() => useRuleActions({ gatewayId: "gw-1", saved }), { wrapper })
-    .result;
+const setup = (saved, orgConfig = null) =>
+  renderHook(() => useRuleActions({ gatewayId: "gw-1", saved, orgConfig }), {
+    wrapper,
+  }).result;
 
 const lastToast = () => snack.mock.calls.at(-1);
 
@@ -287,9 +288,9 @@ describe("useRuleActions", () => {
     ]);
   });
 
-  // Removing a policy-sync check keeps the list and every other entry's
-  // exact stored fields, including its encrypted credential policy.
-  it("removes only the selected check from a stored checks list", async () => {
+  // Array-shaped policy-synced checks cannot be removed via DELETE update-guardrail
+  // (dev only accepts POST on update-guardrail); removal must happen on Policies.
+  it("refuses DELETE update-guardrail for array-shaped policy checks and exposes canRemoveRule=false", async () => {
     const saved = {
       enabled: true,
       checks: [
@@ -312,50 +313,70 @@ describe("useRuleActions", () => {
       ],
     };
     const actions = setup(saved);
+    expect(actions.current.canRemoveRule).toBe(false);
     await act(() =>
-      actions.current.removeRule({
-        id: "pii-detection",
-        ruleName: "pii-detector",
-        label: "PII detection",
+      expect(
+        actions.current.removeRule({
+          id: "pii-detection",
+          ruleName: "pii-detector",
+          label: "PII detection",
+        }),
+      ).rejects.toThrow("Policies tab"),
+    );
+    expect(remove).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("never sends a new partner API key in plaintext to update-guardrail (routes via org-configs when available)", async () => {
+    const orgConfig = { guardrails: RULES, routing: { strategy: "default" } };
+    const actions = setup(RULES, orgConfig);
+    await act(() =>
+      actions.current.saveRule({
+        catalogName: "lakera-guard",
+        meta: catalogEntry("lakera-guard"),
+        check: null,
+        form: {
+          enabled: true,
+          action: "block",
+          threshold: 0.8,
+          fields: {
+            api_key: "dummy-partner-credential-for-test",
+            endpoint: "",
+            categories: [],
+          },
+        },
       }),
     );
-    // Address only this stored check. The server, not a stale projection,
-    // preserves the sibling and removes the selected check from its policies.
-    expect(remove.mock.calls).toEqual([[
-      "/agentcc/gateways/gw-1/update-guardrail/",
-      { data: { name: "pii-detector" }, timeout: 30000 },
-    ]]);
-    expect(post).not.toHaveBeenCalled();
-    expect(saved.checks).toHaveLength(2);
-    expect(saved.checks[1]._policy).toBe("policy-mod");
-    expect(lastToast()).toEqual(["PII detection removed", { variant: "success" }]);
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, body] = post.mock.calls[0];
+    expect(url).toBe("/agentcc/org-configs/");
+    expect(url).not.toContain("update-guardrail");
+    expect(body.routing).toEqual({ strategy: "default" });
+    expect(body.guardrails).toBeDefined();
   });
 
-  it("does not claim a policy-backed removal applied when the push failed", async () => {
-    remove.mockResolvedValue({ data: { result: {
-      gateway_synced: false,
-      gateway_warning: "Config saved but gateway sync failed.",
-    } } });
-    const actions = setup({ checks: [{ name: "topic-restriction", _policy: "policy-1" }] });
-    await act(() => expect(actions.current.removeRule({
-      id: "topic-restriction", ruleName: "topic-restriction", label: "Topic restriction",
-    })).rejects.toThrow("Saved, but the gateway did not apply it"));
-    expect(snack.mock.calls).toEqual([[
-      "Saved, but the gateway did not apply it: Config saved but gateway sync failed.",
-      { variant: "warning" },
-    ]]);
+  it("rejects saving a new partner API key via update-guardrail when orgConfig is unavailable", async () => {
+    const actions = setup(RULES);
+    await act(() =>
+      expect(
+        actions.current.saveRule({
+          catalogName: "lakera-guard",
+          meta: catalogEntry("lakera-guard"),
+          check: null,
+          form: {
+            enabled: true,
+            action: "block",
+            threshold: 0.8,
+            fields: {
+              api_key: "dummy-partner-credential-for-test",
+              endpoint: "",
+              categories: [],
+            },
+          },
+        }),
+      ).rejects.toThrow(/unencrypted/i),
+    );
     expect(post).not.toHaveBeenCalled();
-  });
-
-  it("reports a rejected policy removal without a success toast or projection write", async () => {
-    remove.mockRejectedValue({ message: "Permission denied", statusCode: 403 });
-    const actions = setup({ checks: [{ name: "topic-restriction", _policy: "policy-1" }] });
-    await act(() => expect(actions.current.removeRule({
-      id: "topic-restriction", ruleName: "topic-restriction", label: "Topic restriction",
-    })).rejects.toBeTruthy());
-    expect(post).not.toHaveBeenCalled();
-    expect(snack).toHaveBeenCalledTimes(1);
-    expect(lastToast()[1]).toEqual({ variant: "error" });
   });
 
   it("saves the check timeout on its own", async () => {

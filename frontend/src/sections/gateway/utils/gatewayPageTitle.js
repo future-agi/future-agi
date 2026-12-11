@@ -2,9 +2,7 @@ import { paths } from "src/routes/paths";
 
 const PAGE_TITLES = [
   [`${paths.dashboard.gateway.root}/monitoring/rules`, "Alerts"],
-  [paths.dashboard.gateway.models, "Models"],
   [paths.dashboard.gateway.providers, "Providers"],
-  [paths.dashboard.gateway.accounts, "Connected accounts"],
   [paths.dashboard.gateway.keys, "Gateway keys"],
   [paths.dashboard.gateway.logs, "Logs"],
   [paths.dashboard.gateway.guardrails.root || paths.dashboard.gateway.guardrails, "Guardrails"],

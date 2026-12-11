@@ -1,6 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Skeleton from "@mui/material/Skeleton";
+import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -9,7 +12,13 @@ import { paths } from "src/routes/paths";
 
 import { GatewayPageFrame } from "../components/frame";
 import { useGatewayContext } from "../context/useGatewayContext";
+import {
+  useCreateOrgConfig,
+  useOrgConfig,
+} from "../providers/hooks/useOrgConfig";
+import GuardrailConfigTab from "../settings/GuardrailConfigTab";
 import { GUARDRAILS_OFF_BANNER } from "../utils/guardrailPipeline";
+import { writableOrgConfig } from "../utils/orgConfig";
 import FeedbackSummaryCard from "./FeedbackSummaryCard";
 import GuardrailAnalyticsTab from "./GuardrailAnalyticsTab";
 import TriggeredRequestsTab from "./logs/TriggeredRequestsTab";
@@ -20,15 +29,117 @@ import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
 
 const gr = paths.dashboard.gateway.guardrails;
 
-// Six views of the org's guardrails: Rules, key-scoped Policies (PR #4083),
-// Analytics, Feedback, Test, and Logs.
+const CATALOG_TO_RULE = {
+  "pii-detection": "pii-detector",
+  "secret-detection": "secrets-detector",
+  "prompt-injection": "injection-detector",
+};
+
+function checksToRules(guardrailObj) {
+  if (!guardrailObj || !guardrailObj.checks) return guardrailObj;
+  const { checks } = guardrailObj;
+  if (typeof checks !== "object" || Array.isArray(checks)) return guardrailObj;
+  const rules = Object.entries(checks).map(([catalogName, cfg]) => ({
+    name: cfg._originalName || CATALOG_TO_RULE[catalogName] || catalogName,
+    stage: cfg.stage || cfg.phase || "pre",
+    mode: cfg.mode || "sync",
+    action: cfg.action || "block",
+    threshold: cfg.confidence_threshold ?? cfg.confidenceThreshold ?? 0.8,
+    enabled: cfg.enabled !== false,
+    config: cfg.config || {},
+  }));
+  const { checks: _unused, ...rest } = guardrailObj;
+  return { ...rest, rules };
+}
+
+// Editable Guardrails Configuration view (preserves Fail Open, Save & Activate,
+// and live E2E flow GW-E2E-004 on /dashboard/gateway/guardrails/configuration).
+const GuardrailConfigurationTab = () => {
+  const { data: orgConfig, isLoading } = useOrgConfig();
+  const createOrgConfig = useCreateOrgConfig();
+  const [localGuardrails, setLocalGuardrails] = useState(null);
+  const [dirty, setDirty] = useState(false);
+
+  const guardrailData = localGuardrails ?? orgConfig?.guardrails ?? {};
+
+  const handleChange = (updated) => {
+    setLocalGuardrails(updated);
+    setDirty(true);
+  };
+
+  const handleSave = () => {
+    const toSave = checksToRules(localGuardrails) || localGuardrails;
+    createOrgConfig.mutate(
+      { ...writableOrgConfig(orgConfig), guardrails: toSave },
+      {
+        onSuccess: () => {
+          setDirty(false);
+        },
+      },
+    );
+  };
+
+  const handleReset = () => {
+    setLocalGuardrails(null);
+    setDirty(false);
+  };
+
+  if (isLoading) {
+    return (
+      <Stack spacing={2}>
+        <Skeleton variant="rounded" height={60} />
+        <Skeleton variant="rounded" height={50} />
+        <Skeleton variant="rounded" height={50} />
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack spacing={2}>
+      {dirty && (
+        <Alert
+          severity="info"
+          action={
+            <Stack direction="row" spacing={1}>
+              <Button size="small" color="inherit" onClick={handleReset}>
+                Reset
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                onClick={handleSave}
+                disabled={createOrgConfig.isPending}
+              >
+                {createOrgConfig.isPending ? "Saving..." : "Save & Activate"}
+              </Button>
+            </Stack>
+          }
+        >
+          You have unsaved changes. Save to push guardrail config to the
+          gateway.
+        </Alert>
+      )}
+      <GuardrailConfigTab guardrails={guardrailData} onChange={handleChange} />
+    </Stack>
+  );
+};
+
+// Views of the org's guardrails: Rules, Configuration (editable fail-open and
+// Save & Activate), key-scoped Policies, Analytics, Feedback, Test, and Logs.
 const TABS = [
   {
     id: "rules",
     label: "Rules",
     path: gr.root,
-    slugs: [undefined, "overview", "configuration"],
+    slugs: [undefined, "overview"],
     Content: RulesView,
+  },
+  {
+    id: "configuration",
+    label: "Configuration",
+    path: gr.configuration,
+    slugs: ["configuration"],
+    Content: GuardrailConfigurationTab,
   },
   {
     id: "policies",

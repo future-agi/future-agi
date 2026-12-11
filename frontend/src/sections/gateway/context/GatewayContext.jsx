@@ -39,7 +39,7 @@ export const GatewayProvider = ({ children }) => {
   const {
     data: gatewaysResponse,
     isLoading,
-    isFetching: isRefreshing,
+    isFetching,
     error,
   } = useQuery({
     queryKey: ["agentcc-gateways"],
@@ -85,6 +85,8 @@ export const GatewayProvider = ({ children }) => {
     () => queryClient.invalidateQueries({ queryKey: ["agentcc-gateways"] }),
     [queryClient],
   );
+
+  const isRefreshing = isFetching && !isLoading;
 
   const value = useMemo(
     () => ({

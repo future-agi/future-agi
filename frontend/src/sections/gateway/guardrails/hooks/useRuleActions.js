@@ -21,10 +21,12 @@ import {
   isSavedButNotApplied,
 } from "../../providers/hooks/useGatewayConfig";
 import {
+  draftCheck,
   mapEditForSave,
   normalizeGuardrails,
   ruleBodyForSave,
 } from "../catalog/rule-model";
+import { writableOrgConfig } from "../../utils/orgConfig";
 
 const REQUEST_CONFIG = { timeout: 30000 };
 
@@ -59,15 +61,16 @@ const postGateway = (url, body, action) =>
 
 /**
  * The writes the Guardrails page makes. A rule is switched with
- * toggle-guardrail and edited with update-guardrail, whatever shape the
- * section is stored in: both edit a `rules` list as rules, a checks map in
- * the map and a checks list in the policy that wrote it, and update-guardrail
- * encrypts a new credential in each. A check of a checks map is sent only the
- * keys the form changed, so nothing else it does changes. Checks-list removal
- * uses DELETE update-guardrail to remove the policy sources, not just their
- * projection. Rules/map removal and the timeout still use update-config.
+ * toggle-guardrail and non-secret edits go through update-guardrail. Because
+ * dev's update-guardrail does NOT encrypt partner credentials, any save that
+ * carries a new plaintext credential is NEVER sent to update-guardrail: when
+ * the full orgConfig is available it routes through POST /agentcc/org-configs/
+ * (which encrypts credentials into AgentccGuardrailPolicy), and otherwise it
+ * refuses to save unencrypted. Array-shaped policy-synced checks cannot be
+ * deleted via DELETE update-guardrail (dev accepts POST only), so removal is
+ * disabled for those checks and must be done on the Policies tab.
  */
-export function useRuleActions({ gatewayId, saved }) {
+export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   const queryClient = useQueryClient();
   const write = useMutation({
     mutationFn: (fn) => {
@@ -139,19 +142,51 @@ export function useRuleActions({ gatewayId, saved }) {
       const body = isStoredChecksMap(saved)
         ? mapEditForSave({ check, meta, catalogName, form })
         : ruleBodyForSave({ saved, check, meta, catalogName, form });
-      const fn = () =>
-        body === null
-          ? null
-          : postGateway(
-              endpoints.gateway.updateGuardrail(gatewayId),
-              body,
-              `Saving ${name}`,
+      const exposed = body
+        ? guardrailsWithPlaintextSecrets(
+            { rules: [{ name: body.name, ...(body.config || {}) }] },
+            saved,
+          )
+        : [];
+      const fn = () => {
+        if (body === null) return null;
+        if (exposed.length) {
+          if (!orgConfig) {
+            throw new Error(
+              `New credentials for ${exposed.join(", ")} can't be saved via update-guardrail: they would be stored unencrypted. Nothing was saved.`,
+              { cause: "guardrail_secret_unencrypted" },
             );
+          }
+          const normalized = normalizeGuardrails(saved || {});
+          const edited = {
+            ...normalized,
+            checks: {
+              ...normalized.checks,
+              [catalogName]: draftCheck(meta, form, check || {}),
+            },
+          };
+          const toSave = guardrailsForSave(edited, saved || {});
+          return postGateway(
+            endpoints.gateway.orgConfig.create,
+            {
+              ...writableOrgConfig(orgConfig),
+              guardrails: toSave,
+              change_description: `Update ${name} guardrail credentials`,
+            },
+            `Saving ${name}`,
+          );
+        }
+        return postGateway(
+          endpoints.gateway.updateGuardrail(gatewayId),
+          body,
+          `Saving ${name}`,
+        );
+      };
       return run(fn, `${name} saved`, `Could not save ${name}`, {
         rejectUnapplied: true,
       });
     },
-    [gatewayId, run, saved],
+    [gatewayId, orgConfig, run, saved],
   );
 
   const toggleRule = useCallback(
@@ -175,30 +210,34 @@ export function useRuleActions({ gatewayId, saved }) {
     [gatewayId, run],
   );
 
+  // Only a non-empty checks array represents policy-synced checks; an empty
+  // `checks: []` carrier alongside `rules: [...]` stores ordinary rules that
+  // can be removed via update-config (matching guardrailsForSave).
+  const isPolicyChecksList =
+    Array.isArray(saved?.checks) && saved.checks.length > 0;
+  const canRemoveRule = !isPolicyChecksList;
+
   const removeRule = useCallback(
     (row) =>
       run(
-        () =>
-          Array.isArray(saved?.checks)
-            ? axios
-                .delete(endpoints.gateway.updateGuardrail(gatewayId), {
-                  ...REQUEST_CONFIG,
-                  data: { name: row.ruleName },
-                })
-                .then(({ data }) => data?.result)
-                .catch((err) => {
-                  throw asRequestError(err, `Removing ${row.label}`);
-                })
-            : saveSection((checks) => {
-                const next = { ...checks };
-                delete next[row.id];
-                return next;
-              }, `Removing ${row.label}`),
+        () => {
+          if (isPolicyChecksList) {
+            throw new Error(
+              "Policy-managed checks cannot be removed here. Remove this check from the Policies tab.",
+              { cause: "policy_managed_check_removal" },
+            );
+          }
+          return saveSection((checks) => {
+            const next = { ...checks };
+            delete next[row.id];
+            return next;
+          }, `Removing ${row.label}`);
+        },
         `${row.label} removed`,
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [gatewayId, run, saved, saveSection],
+    [isPolicyChecksList, run, saveSection],
   );
 
   const saveTimeout = useCallback(
@@ -220,6 +259,7 @@ export function useRuleActions({ gatewayId, saved }) {
     saveRule,
     toggleRule,
     removeRule,
+    canRemoveRule,
     saveTimeout,
     isSaving: write.isPending,
   };

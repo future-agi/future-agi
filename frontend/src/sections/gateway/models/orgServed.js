@@ -16,14 +16,25 @@ import { ACCESS } from "./catalogRows";
 const listOf = (value) => (Array.isArray(value) ? value : []);
 const providerLabel = (p) => p?.display_name || p?.name || p?.id || "";
 
+export function listedModelId(entry) {
+  if (typeof entry === "string") return entry.trim();
+  if (entry && typeof entry === "object") {
+    const raw = entry.id ?? entry.name ?? entry.model;
+    return typeof raw === "string" ? raw.trim() : "";
+  }
+  return "";
+}
+
 // Whether a provider of id `providerId` that lists `listed` serves `id`.
 function serves(providerId, listed, id) {
-  if (listed === id) return true;
+  const modelId = listedModelId(listed);
+  if (!modelId) return false;
+  if (modelId === id) return true;
   const at = id.indexOf("/");
   return (
     at > 0 &&
     id.slice(0, at).toLowerCase() === providerId.toLowerCase() &&
-    listed === id.slice(at + 1)
+    modelId === id.slice(at + 1)
   );
 }
 
@@ -37,8 +48,9 @@ export function orgServedRoutes(providers, id) {
   return listOf(providers).flatMap((p) => {
     const providerId = String(p?.id || p?.name || "");
     if (!providerId) return [];
-    const listed = listOf(p.models).find((m) => serves(providerId, m, id));
-    if (listed == null) return [];
+    const matched = listOf(p.models).find((m) => serves(providerId, m, id));
+    const listed = listedModelId(matched);
+    if (!listed) return [];
     return [
       {
         providerId,
@@ -59,8 +71,9 @@ export function orgServedRoutes(providers, id) {
  * page with a route and Try it.
  */
 export function orgModelPageId(providers, providerId, model) {
-  if (!providerId || typeof model !== "string" || !model) return null;
-  const id = `${providerId}/${model}`;
+  const modelId = listedModelId(model);
+  if (!providerId || !modelId) return null;
+  const id = `${providerId}/${modelId}`;
   return orgServedRoutes(providers, id).length ? id : null;
 }
 

@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("R3-CONTROLS-05 review lookup failures", () => {
+describe("Guardrail feedback review lookup failures", () => {
   it("blocks a cold failed lookup instead of exposing a new upsert form", async () => {
     saved = { isLoading: false, isError: true };
     const view = render(<FeedbackWidget requestLogId="log-1" checkName="pii" />);
