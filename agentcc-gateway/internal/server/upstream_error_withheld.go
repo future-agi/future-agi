@@ -32,10 +32,9 @@ func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byt
 // withheldProviderError is the error a handler writes for err, an error from
 // a provider that reports an upstream error status as an error whose message
 // is the upstream's text rather than handing the body to the handler: the
-// Anthropic and Gemini providers when a stream does not open, and the OpenAI
-// provider on every Assistants and Vector Stores call. statusCode is the
-// upstream status the provider returned with err, and 0 when err is not the
-// provider's; below 400 there is no upstream error to withhold.
+// OpenAI provider on every Assistants and Vector Stores call. statusCode is
+// the upstream status the provider returned with err, and 0 when err is not
+// the provider's; below 400 there is no upstream error to withhold.
 //
 // It is err itself unless err is a *models.APIError whose message quotes a
 // credential (see withholdUpstreamError). Then it is a copy of that error with
