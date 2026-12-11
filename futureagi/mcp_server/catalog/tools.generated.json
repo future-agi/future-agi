@@ -22977,7 +22977,7 @@
     },
     {
       "name": "publish_skill",
-      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything.",
+      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything. A file may be sent as {path, sha256} instead of content when it is unchanged from an earlier version of this skill; SKILL.md must always be sent as content. An unresolvable hash returns 422 file_refs_unresolved listing the paths to resend with content.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -23001,7 +23001,7 @@
           "files": {
             "type": "array",
             "items": {
-              "$ref": "#/definitions/SkillsHubFileInput"
+              "$ref": "#/definitions/SkillsHubPushFileInput"
             }
           },
           "note": {
@@ -23070,10 +23070,9 @@
           "files"
         ],
         "definitions": {
-          "SkillsHubFileInput": {
+          "SkillsHubPushFileInput": {
             "required": [
-              "path",
-              "content"
+              "path"
             ],
             "type": "object",
             "properties": {
@@ -23083,6 +23082,11 @@
               },
               "content": {
                 "title": "Content",
+                "type": "string"
+              },
+              "sha256": {
+                "title": "Sha256",
+                "description": "Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it.",
                 "type": "string"
               }
             }

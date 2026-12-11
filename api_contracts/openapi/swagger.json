@@ -59158,7 +59158,7 @@
         "/model-hub/skills/publish/": {
             "post": {
                 "operationId": "model-hub_skills_publish_create",
-                "description": "Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.",
+                "description": "Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.",
                 "parameters": [
                     {
                         "name": "data",
@@ -67610,6 +67610,123 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SkillsFileChunkResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "skill_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "number",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/skills/{skill_id}/versions/{number}/files/by-hash/": {
+            "get": {
+                "operationId": "model-hub_skills_versions_files_by-hash_list",
+                "description": "Fetch several files of one published version by content hash in one request. Send up to 25 comma-separated hashes, as listed in the manifest. Each present hash returns its content once with every path of this version that holds it; a hash that this version does not hold is listed in missing, and no other version or skill is searched. A quarantined version is refused as a file read is.",
+                "parameters": [
+                    {
+                        "name": "hashes",
+                        "in": "query",
+                        "description": "Comma-separated SHA-256 hashes of files in this version: 1 to 25, each 64 lowercase hex characters, as a manifest lists them. Repeated hashes count once.",
+                        "required": true,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "skill_id",
+                        "in": "path",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "number",
+                        "in": "path",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsFilesByHashResultResponse"
                         }
                     },
                     "default": {
@@ -179196,6 +179313,27 @@
                 }
             }
         },
+        "SkillsHubPushFileInput": {
+            "required": [
+                "path"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string"
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                },
+                "sha256": {
+                    "title": "Sha256",
+                    "description": "Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it.",
+                    "type": "string"
+                }
+            }
+        },
         "SkillsHubPushRequest": {
             "required": [
                 "files"
@@ -179221,7 +179359,7 @@
                 "files": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/SkillsHubFileInput"
+                        "$ref": "#/definitions/SkillsHubPushFileInput"
                     }
                 },
                 "note": {
@@ -179274,6 +179412,24 @@
                 }
             }
         },
+        "SkillsHubMissingFileRef": {
+            "required": [
+                "path",
+                "sha256"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string"
+                },
+                "sha256": {
+                    "title": "Sha256",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "SkillsHubUnprocessableDetail": {
             "type": "object",
             "properties": {
@@ -179293,12 +179449,33 @@
                     "title": "Frontmatter",
                     "type": "object",
                     "x-nullable": true
+                },
+                "missing": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubMissingFileRef"
+                    }
                 }
             },
             "additionalProperties": false,
             "x-anyOf": [
                 {
                     "$ref": "#/definitions/SkillsHubChecksResult"
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "missing"
+                    ],
+                    "properties": {
+                        "missing": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/SkillsHubMissingFileRef"
+                            }
+                        }
+                    }
                 },
                 {
                     "type": "object",
@@ -186292,6 +186469,94 @@
                 },
                 "result": {
                     "$ref": "#/definitions/SkillsHubFileChunk"
+                }
+            }
+        },
+        "SkillsHubFileByHash": {
+            "required": [
+                "sha256",
+                "size_bytes",
+                "paths",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "sha256": {
+                    "title": "Sha256",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "size_bytes": {
+                    "title": "Size bytes",
+                    "type": "integer"
+                },
+                "paths": {
+                    "description": "Every path in this version that holds these bytes.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            }
+        },
+        "SkillsHubFilesByHashResult": {
+            "required": [
+                "skill_id",
+                "version",
+                "digest",
+                "files",
+                "missing"
+            ],
+            "type": "object",
+            "properties": {
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubFileByHash"
+                    }
+                },
+                "missing": {
+                    "description": "Requested hashes that no file of this version holds.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "SkillsFilesByHashResultResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsHubFilesByHashResult"
                 }
             }
         },

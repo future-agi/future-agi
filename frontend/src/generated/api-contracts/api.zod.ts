@@ -45187,7 +45187,7 @@ export const ModelHubSkillsNativeAttemptsObservationsCreateResponse =
   });
 
 /**
- * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+ * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
  */
 
 export const modelHubSkillsPublishCreateBodyExpectedDigestRegExp = new RegExp(
@@ -45229,7 +45229,13 @@ export const ModelHubSkillsPublishCreateBody = zod.object({
   files: zod.array(
     zod.object({
       path: zod.string(),
-      content: zod.string(),
+      content: zod.string().optional(),
+      sha256: zod
+        .string()
+        .optional()
+        .describe(
+          "Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it.",
+        ),
     }),
   ),
   note: zod
@@ -53906,6 +53912,46 @@ export const ModelHubSkillsVersionsFilesListResponse = zod.object({
     next_offset: zod.number().nullable(),
     eof: zod.boolean(),
     text: zod.string(),
+  }),
+});
+
+/**
+ * Fetch several files of one published version by content hash in one request. Send up to 25 comma-separated hashes, as listed in the manifest. Each present hash returns its content once with every path of this version that holds it; a hash that this version does not hold is listed in missing, and no other version or skill is searched. A quarantined version is refused as a file read is.
+ */
+
+export const ModelHubSkillsVersionsFilesByHashListParams = zod.object({
+  skill_id: zod.string().uuid(),
+  number: zod.number().min(1),
+});
+
+export const ModelHubSkillsVersionsFilesByHashListQueryParams = zod.object({
+  hashes: zod
+    .string()
+    .min(1)
+    .describe(
+      "Comma-separated SHA-256 hashes of files in this version: 1 to 25, each 64 lowercase hex characters, as a manifest lists them. Repeated hashes count once.",
+    ),
+});
+
+export const ModelHubSkillsVersionsFilesByHashListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    skill_id: zod.string().uuid(),
+    version: zod.number(),
+    digest: zod.string().min(1),
+    files: zod.array(
+      zod.object({
+        sha256: zod.string().min(1),
+        size_bytes: zod.number(),
+        paths: zod
+          .array(zod.string().min(1))
+          .describe("Every path in this version that holds these bytes."),
+        content: zod.string(),
+      }),
+    ),
+    missing: zod
+      .array(zod.string().min(1))
+      .describe("Requested hashes that no file of this version holds."),
   }),
 });
 
