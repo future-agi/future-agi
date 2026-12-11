@@ -7632,6 +7632,7 @@ class HostedHarnessGateway:
             ingest_manifest,
             ingest_result_receipt,
         )
+        from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
         members: dict[str, tarfile.TarInfo] = {}
         expanded = 0
@@ -7725,6 +7726,18 @@ class HostedHarnessGateway:
             if window_ended(name):
                 return False
             receipt = json_file(name)
+            try:
+                # The HTTP path refuses these bodies; replay skips only this one
+                # so the receipts after it, and the manifest, are still ingested.
+                validate_jsonb_strings(receipt, field="receipt")
+            except HostedHarnessError as exc:
+                logger.warning(
+                    "hosted offline replay skipped a receipt attempt=%s entry=%s code=%s",
+                    attempt.id,
+                    name,
+                    exc.code,
+                )
+                continue
             ingest_result_receipt(
                 attempt,
                 receipt,
