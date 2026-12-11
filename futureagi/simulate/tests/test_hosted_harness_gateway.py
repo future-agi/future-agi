@@ -1430,10 +1430,8 @@ def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
         "/tmp/authoring-rerun.tar.gz": b"early-authoring",
     }
     sandbox = SimpleNamespace(
-        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        fs=SimpleNamespace(download_file_stream=lambda path, timeout: (files[path],)),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
     monkeypatch.setattr(
         "simulate.services.harness_usage.record_sandbox_runtime",

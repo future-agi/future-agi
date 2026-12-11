@@ -20,6 +20,7 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     authoring_stage_outputs_from_archive,
 )
+from simulate.tests.sandbox_reads import reading_exec
 
 
 class _FakeSandboxFS:
@@ -33,7 +34,11 @@ class _FakeSandboxFS:
 
 
 def _make_sandbox(files: dict[str, bytes]) -> SimpleNamespace:
-    return SimpleNamespace(fs=_FakeSandboxFS(files))
+    # Progress documents are read through bounded execs, not downloads.
+    return SimpleNamespace(
+        fs=_FakeSandboxFS(files),
+        process=SimpleNamespace(exec=reading_exec(files)),
+    )
 
 
 @pytest.mark.django_db

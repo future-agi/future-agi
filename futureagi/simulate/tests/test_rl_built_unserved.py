@@ -251,6 +251,7 @@ def test_lock_persists_unserved_from_certify_report(
         fs=SimpleNamespace(
             upload_file=lambda *_a, **_kw: None,
             download_file=lambda *_a, **_kw: b"tar",
+            download_file_stream=lambda *_a, **_kw: iter([b"tar"]),
         ),
     )
     built.environment.assembled_bundle = bundle

@@ -18,6 +18,7 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     _solvability_step,
 )
+from simulate.tests.sandbox_reads import reading_exec
 
 
 class _FakeSandboxFS:
@@ -116,14 +117,15 @@ def test_sync_stores_coverage_archives_impossible_once_per_digest_and_chunks(
         "excluded": impossible_keys,
         "rl_excluded": [*impossible_keys, "trivial-1"],
     }
+    files = {
+        "/work/authoring/generic-harness/procedural-coverage.json": json.dumps(
+            proc_doc
+        ).encode("utf-8")
+    }
+    # Progress documents are read through bounded execs, not downloads.
     sandbox = SimpleNamespace(
-        fs=_FakeSandboxFS(
-            {
-                "/work/authoring/generic-harness/procedural-coverage.json": json.dumps(
-                    proc_doc
-                ).encode("utf-8")
-            }
-        )
+        fs=_FakeSandboxFS(files),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
     archive_calls: list[tuple[list[str], str, object]] = []
