@@ -147,6 +147,70 @@ describe("useFalconSocket event routing", () => {
     ).toEqual({ ...chart, title: "P95 latency", position: null });
   });
 
+  it("resizes a half-width chart without changing its row or column", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+    };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: { colSpan: 12 },
+      }),
+    ).toEqual({
+      ...chart,
+      position: { row: 1, col: 0, colSpan: 12, rowSpan: 2 },
+    });
+  });
+
+  it("places a chart at every key of a full new position", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+    };
+    const placed = { row: 3, col: 4, colSpan: 8, rowSpan: 1 };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: placed,
+      }),
+    ).toEqual({ ...chart, position: placed });
+  });
+
+  it("keeps a chart with no stored position unplaced when it is renamed", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-all",
+      type: "table",
+      title: "All spans",
+      position: null,
+    };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        title: "Every span",
+      }),
+    ).toEqual({ ...chart, title: "Every span" });
+  });
+
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
     const convId = "conv-123";
     const placeholderId = "assistant-temp-456";
