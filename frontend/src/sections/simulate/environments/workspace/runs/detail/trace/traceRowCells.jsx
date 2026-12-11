@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { useState } from "react";
 import { Box, Stack, TableCell, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -40,6 +41,7 @@ import {
   resolveSubGoalVerdict,
 } from "./subGoalTooltip.constants";
 import TraceCheckLines from "./TraceCheckLines";
+import TrialChips from "./TrialChips";
 
 // One call's cells, shared by the run's calls table and the run compare table
 // so a call reads the same on both.
@@ -170,8 +172,9 @@ const isRowNotStarted = (t) =>
   (!t.scenarioResult || t.scenarioResult === "not_scored");
 
 // A scenario row's result across its trials, its dots and how many passed;
-// a call row's own outcome otherwise.
-function OutcomeLine({ task: t }) {
+// a call row's own outcome otherwise. Trial chips, when given, stand in for
+// the dots: same dots, and each picks its trial's sub-goals.
+function OutcomeLine({ task: t, chips = null }) {
   if (!t.scenarioResult || isRowNotStarted(t)) {
     const outcome = callRowOutcome(t);
     return (
@@ -187,7 +190,7 @@ function OutcomeLine({ task: t }) {
     <>
       <ScenarioResult result={t.scenarioResult} domain={t.failureDomain} />
       {/* A scenario row stands for every trial, so none is "this call". */}
-      <TrialDots trials={t.trials} />
+      {chips ?? <TrialDots trials={t.trials} />}
       {t.trialsRun > 1 && (
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
           {`${t.trialsPassed ?? 0} of ${t.trialsRun} trials passed`}
@@ -196,13 +199,24 @@ function OutcomeLine({ task: t }) {
     </>
   );
 }
-OutcomeLine.propTypes = { task: PropTypes.object.isRequired };
+OutcomeLine.propTypes = {
+  task: PropTypes.object.isRequired,
+  chips: PropTypes.node,
+};
 
 // 360px cell minus pl: 5 (40px), pr (12px) and the 1px left divider.
 const CALL_DETAILS_INNER_WIDTH = CALL_DETAILS_COL_WIDTH - 53;
 
 function CallDetailsBody({ task: t, durationAdornment }) {
   const notStarted = isRowNotStarted(t);
+  // A scenario row with 2+ trials and sub-goals: chips switch the sub-goals
+  // between all trials and one trial's own.
+  const [pickedTrial, setPickedTrial] = useState(null);
+  const pickable =
+    Boolean(t.scenarioResult) &&
+    !notStarted &&
+    t.trials?.length > 1 &&
+    t.subGoalResults?.length > 0;
   // A scenario row's cause stands where a call shows its outcome reason.
   const reasonLine = notStarted
     ? "Not charged"
@@ -255,7 +269,18 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         columnGap={0.75}
         rowGap={0.25}
       >
-        <OutcomeLine task={t} />
+        <OutcomeLine
+          task={t}
+          chips={
+            pickable ? (
+              <TrialChips
+                trials={t.trials}
+                picked={pickedTrial}
+                onPick={setPickedTrial}
+              />
+            ) : null
+          }
+        />
         {!notStarted && t.durationMs != null && (
           <>
             <Box
@@ -320,6 +345,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         finished={!isCallLive(t) && t.scenarioResult !== "running"}
         subGoals={t.subGoalResults}
         trials={t.trials}
+        pickedTrialIndex={pickable ? pickedTrial : null}
         requiredEvals={(t.evalResults || []).filter(
           (result) => result.required,
         )}

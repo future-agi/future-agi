@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TraceCheckLines from "../TraceCheckLines";
@@ -298,53 +298,41 @@ describe("StatusFilterChips", () => {
       expect(screen.queryByTestId("trace-trial-chips")).toBeNull();
     });
 
-    it("switches the sub-goals to one trial's own and back to all", () => {
-      const onRow = vi.fn();
-      render(
-        <div onClick={onRow}>
-          <TraceCheckLines
-            subGoals={[tallied("closing", 2, 1, [1])]}
-            trials={[
-              {
-                trialIndex: 1,
-                outcome: "failed",
-                subGoalResults: [{ name: "closing", passed: false }],
-              },
-              {
-                trialIndex: 2,
-                outcome: "passed",
-                subGoalResults: [{ name: "closing", passed: true }],
-              },
-            ]}
-          />
-        </div>,
+    it("shows the picked trial's own sub-goals", () => {
+      const trials = [
+        {
+          trialIndex: 1,
+          outcome: "failed",
+          subGoalResults: [{ name: "closing", passed: false }],
+        },
+        {
+          trialIndex: 2,
+          outcome: "passed",
+          subGoalResults: [{ name: "closing", passed: true }],
+        },
+      ];
+      const pooled = [tallied("closing", 2, 1, [1])];
+      const { rerender } = render(
+        <TraceCheckLines subGoals={pooled} trials={trials} />,
       );
-      const group = screen.getByTestId("trace-check-group-subGoals");
-      expect(group).toHaveTextContent("1 flaky of 1");
-      fireEvent.click(screen.getByRole("button", { name: "Trial 1, Failed" }));
-      expect(group).toHaveTextContent("Sub-goals · 1 of 1 failed");
-      fireEvent.click(screen.getByRole("button", { name: "Trial 2, Passed" }));
-      expect(group).toHaveTextContent("Sub-goals · all 1 met");
-      fireEvent.click(screen.getByRole("button", { name: "All trials" }));
-      expect(group).toHaveTextContent("1 flaky of 1");
-      expect(onRow).not.toHaveBeenCalled();
-    });
-
-    it("keeps the chips on a trial without sub-goals", () => {
-      render(
+      const group = () => screen.getByTestId("trace-check-group-subGoals");
+      expect(group()).toHaveTextContent("1 flaky of 1");
+      rerender(
         <TraceCheckLines
-          subGoals={[tallied("closing", 2, 1, [1])]}
-          trials={[
-            { trialIndex: 1, outcome: "error", subGoalResults: [] },
-            { trialIndex: 2, outcome: "passed", subGoalResults: [] },
-          ]}
+          subGoals={pooled}
+          trials={trials}
+          pickedTrialIndex={1}
         />,
       );
-      fireEvent.click(screen.getByRole("button", { name: /^Trial 1,/ }));
-      fireEvent.click(screen.getByRole("button", { name: "All trials" }));
-      expect(
-        screen.getByTestId("trace-check-group-subGoals"),
-      ).toHaveTextContent("1 flaky of 1");
+      expect(group()).toHaveTextContent("Sub-goals · 1 of 1 failed");
+      rerender(
+        <TraceCheckLines
+          subGoals={pooled}
+          trials={trials}
+          pickedTrialIndex={2}
+        />,
+      );
+      expect(group()).toHaveTextContent("Sub-goals · all 1 met");
     });
   });
 });
