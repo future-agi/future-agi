@@ -446,7 +446,7 @@ def _ingest_org_logs(org, logs):
                 cache_hit=bool(entry.get("cache_hit", False)),
                 fallback_used=bool(entry.get("fallback_used", False)),
                 guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
-                api_key_id=entry.get("auth_key_id") or entry.get("api_key_id") or "",
+                api_key_id=_entry_key_id(entry),
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
@@ -540,15 +540,18 @@ def _ingest_org_logs(org, logs):
         logger.exception("ensure_sessions_failed", org_id=str(org.id))
 
     api_key_ids = {
-        entry.get("api_key_id") or entry.get("auth_key_id")
+        key_id
         for entry in entries
         if isinstance(entry, dict)
-        and (entry.get("api_key_id") or entry.get("auth_key_id"))
+        and not _has_malformed_key_id(entry)
+        and (key_id := _entry_key_id(entry))
     }
     if api_key_ids:
         now = datetime.now(timezone.utc)
         AgentccAPIKey.no_workspace_objects.filter(
+            organization=org,
             gateway_key_id__in=api_key_ids,
+            status=AgentccAPIKey.ACTIVE,
         ).update(last_used_at=now)
 
     return len(objects)
@@ -595,31 +598,58 @@ def _ensure_sessions_exist(org, logs):
     )
 
 
+def _valid_key_id(value: object) -> bool:
+    """Return True when ``value`` is an absent or NUL-free string key id."""
+    if value is None or value == "":
+        return True
+    return isinstance(value, str) and "\x00" not in value
+
+
+def _has_malformed_key_id(entry: dict) -> bool:
+    """Return True when either key id field carries a NUL byte or non-string."""
+    auth_key_id = entry.get("auth_key_id")
+    api_key_id = entry.get("api_key_id")
+    return not _valid_key_id(auth_key_id) or not _valid_key_id(api_key_id)
+
+
+def _entry_key_id(entry: dict) -> str:
+    """Return the entry's gateway key id (``auth_key_id`` takes precedence)."""
+    value = entry.get("auth_key_id") or entry.get("api_key_id")
+    return value if isinstance(value, str) else ""
+
+
 def _group_by_org(logs):
     """
     Split a batch into (org, entries) groups in first-seen order. An entry's
-    org is its API key's org, else the org the gateway stamped in its
-    metadata. Returns the groups and the number of entries with no org.
+    org is its active API key's org, else the org the gateway stamped in its
+    metadata. Entries with malformed key ids (such as NUL bytes or non-string
+    values) are dropped individually. Returns the groups and the number of
+    entries with no org.
     """
     from accounts.models import Organization
 
-    entries = [entry for entry in logs if isinstance(entry, dict)]
-    key_ids = {
-        entry.get("auth_key_id") or entry.get("api_key_id") for entry in entries
-    } - {None, ""}
-    key_orgs = {}
+    entries = [
+        entry
+        for entry in logs
+        if isinstance(entry, dict) and not _has_malformed_key_id(entry)
+    ]
+    key_ids = {key_id for entry in entries if (key_id := _entry_key_id(entry))}
+    key_orgs: dict[str, Organization] = {}
     # Default ordering (newest first), so a reissued key id resolves to the
-    # same key that .first() picked.
-    for api_key in AgentccAPIKey.no_workspace_objects.filter(
-        gateway_key_id__in=key_ids
-    ).select_related("organization"):
-        if api_key.organization and api_key.gateway_key_id not in key_orgs:
-            key_orgs[api_key.gateway_key_id] = api_key.organization
+    # same key that .first() picked. Only active (non-revoked, non-expired,
+    # non-deleted) keys attribute logs and update last_used_at.
+    if key_ids:
+        for api_key in AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=key_ids,
+            status=AgentccAPIKey.ACTIVE,
+        ).select_related("organization"):
+            if api_key.organization and api_key.gateway_key_id not in key_orgs:
+                key_orgs[api_key.gateway_key_id] = api_key.organization
 
     metadata_org_ids = {
         _metadata_org_id(entry)
         for entry in entries
-        if not key_orgs.get(entry.get("auth_key_id") or entry.get("api_key_id"))
+        if not key_orgs.get(_entry_key_id(entry))
     } - {""}
     metadata_orgs = {}
     if metadata_org_ids:
@@ -636,7 +666,7 @@ def _group_by_org(logs):
     groups = {}
     unresolved = len(logs) - len(entries)
     for entry in entries:
-        org = key_orgs.get(entry.get("auth_key_id") or entry.get("api_key_id"))
+        org = key_orgs.get(_entry_key_id(entry))
         if org is None:
             org = metadata_orgs.get(_metadata_org_id(entry))
         if org is None:
