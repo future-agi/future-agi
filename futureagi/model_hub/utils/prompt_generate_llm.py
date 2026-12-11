@@ -27,8 +27,21 @@ from types import SimpleNamespace
 from typing import Any
 
 import structlog
+from cryptography.fernet import InvalidToken
+from django.db import DatabaseError
 
 logger = structlog.get_logger(__name__)
+
+_CREDENTIAL_LOOKUP_ERRORS = (
+    DatabaseError,
+    ImportError,
+    InvalidToken,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
 
 # Deterministic fallback order for standalone / org-BYOK prompt generation.
 FALLBACK_PROVIDER_SPECS: tuple[tuple[str, str, str, int], ...] = (
@@ -49,7 +62,7 @@ _PLATFORM_SENTINEL_KEYS = frozenset({"platform", "managed", "default", "none", "
 
 
 class PromptGenerateCredentialsError(ValueError):
-    """Actionable error raised when no model/provider is configured for prompt generation."""
+    """Raised when no model or provider is configured for prompt generation."""
 
 
 @dataclass(frozen=True)
@@ -89,7 +102,7 @@ def _lookup_org_byok_key(
     organization_id: Any = None,
     workspace_id: Any = None,
 ) -> str | None:
-    """Fetch a decrypted org/workspace BYOK key (Model Hub or AI Gateway) for ``provider``."""
+    """Fetch a decrypted org/workspace BYOK key for ``provider``."""
     if not organization_id:
         return None
 
@@ -120,11 +133,16 @@ def _lookup_org_byok_key(
         for row in candidates:
             try:
                 key_val = _clean_credential_value(row.actual_key)
-            except Exception:
+            except _CREDENTIAL_LOOKUP_ERRORS as exc:
+                logger.warning(
+                    "prompt_generate_model_hub_key_decrypt_failed",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
                 continue
             if key_val:
                 return key_val
-    except Exception as exc:
+    except _CREDENTIAL_LOOKUP_ERRORS as exc:
         logger.warning(
             "prompt_generate_model_hub_key_lookup_failed",
             provider=provider,
@@ -170,11 +188,16 @@ def _lookup_org_byok_key(
                 else:
                     plain_key = decrypted
                 key_val = _clean_credential_value(plain_key)
-            except Exception:
+            except _CREDENTIAL_LOOKUP_ERRORS as exc:
+                logger.warning(
+                    "prompt_generate_gateway_key_decrypt_failed",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
                 continue
             if key_val:
                 return key_val
-    except Exception as exc:
+    except _CREDENTIAL_LOOKUP_ERRORS as exc:
         logger.warning(
             "prompt_generate_gateway_key_lookup_failed",
             provider=provider,
