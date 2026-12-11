@@ -11,9 +11,15 @@ const QUERY_KEY = "agentcc-budget-cap-editor";
 // organizations, and bind each HTTP request to the organization shown in the editor.
 export function useBudgetCapEditor({ link, orgId, gatewayId }) {
   const workspace = link.mode === "workspace";
-  const available = Boolean(orgId && (workspace || gatewayId));
+  const workspaceSupported =
+    typeof endpoints.gateway?.workspaceAgentKeyPolicy === "function";
+  const available = Boolean(
+    orgId && (workspace ? workspaceSupported && link.id : gatewayId),
+  );
   const url = workspace
-    ? `/agentcc/mcp/service/workspaces/${encodeURIComponent(link.id)}/agent-key-policy/`
+    ? available
+      ? endpoints.gateway.workspaceAgentKeyPolicy(link.id)
+      : null
     : available
       ? endpoints.gateway.config(gatewayId)
       : null;

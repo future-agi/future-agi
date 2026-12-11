@@ -18,15 +18,6 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-vi.mock("../hooks/useManagedCatalog", () => ({
-  useManagedCatalog: () => ({ data: null, isLoading: false }),
-}));
-
-vi.mock("../hooks/useProviderCredentials", () => ({
-  useCreateProviderCredential: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useUpdateProviderCredential: () => ({ mutateAsync: vi.fn(), isPending: false }),
-}));
-
 vi.mock("../hooks/useGatewayConfig", async (importOriginal) => {
   const actual = await importOriginal();
   return {

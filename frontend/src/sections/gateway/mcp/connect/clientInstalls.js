@@ -128,7 +128,7 @@ export function clientInstalls(baseUrl, slug) {
           },
         },
       }),
-      note: "Add to omega.json (or pass this endpoint to `omega mcp add`) and export FUTUREAGI_KEY in your shell. Credentials stay sealed in the vault.",
+      note: `Add to omega.json or run \`omega mcp add futureagi --transport http ${endpoint} --auth-token-env FUTUREAGI_KEY && omega mcp test futureagi\` after exporting FUTUREAGI_KEY. Credentials stay sealed in the vault.`,
       docs: null,
     },
     {

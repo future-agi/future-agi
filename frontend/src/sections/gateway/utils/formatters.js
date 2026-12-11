@@ -64,13 +64,36 @@ export function balanceTooltip() {
 /** What a request's cost reads when the gateway found no price for it. */
 export const NO_PRICE = "No price found";
 
+export const UNPRICED_COST_SOURCE = "unpriced";
+
+export const UNPRICED_LABEL = "Unpriced";
+
+export const UNPRICED_TOOLTIP =
+  "No price is set for this model, so this request was recorded without a cost. Add a model price to track request costs. Budgets use their own pricing and may still count this request.";
+
+export function formatDateTime(dateStr) {
+  if (!dateStr) return "\u2014";
+  return new Date(dateStr).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 /** Whether the gateway found no price for a request (its cost is unknown, not 0). */
 export function isUnpriced(log) {
-  return [
+  if (!log) return false;
+  const taggedUnpriced = [
     log?.cost_source,
     log?.metadata?.cost_source,
     log?.billing?.cost_source,
   ].includes("unpriced");
+  if (!taggedUnpriced) return false;
+  // A recorded nonzero cost always wins over a contradictory unpriced tag.
+  if (log.cost == null || log.cost === "") return true;
+  return Number(log.cost) === 0;
 }
 
 // A floor: the priced part of a total some of whose requests had no price.

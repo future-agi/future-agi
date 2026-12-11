@@ -44,6 +44,9 @@ describe("guardrail attribution", () => {
     expect(screen.queryByText(/Request was blocked/i)).toBeNull();
     expect(screen.getByText("secret-detection")).toBeInTheDocument();
     expect(screen.getByText("pii-detection")).toBeInTheDocument();
-    expect(screen.getAllByText("log")).toHaveLength(2);
+    expect(screen.getAllByText("Monitor")).toHaveLength(2);
+    expect(screen.getByText("Would block")).toBeInTheDocument();
+    expect(screen.getByText("Would redact")).toBeInTheDocument();
+    expect(screen.getAllByText(/Staging rollout · key/)).toHaveLength(2);
   });
 });

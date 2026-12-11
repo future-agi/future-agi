@@ -330,6 +330,9 @@ function useSubmitAdd(gatewayId, onResult, setPending) {
   const refresh = useRefreshInventories({ awaitMCP: true });
   return useCallback(
     async (appId, body) => {
+      if (typeof endpoints.gateway?.connectorAdd !== "function") {
+        throw new Error("Connector catalog routes are not available on this deployment.");
+      }
       try {
         const { data } = await axios.post(
           endpoints.gateway.connectorAdd(appId),
@@ -603,6 +606,9 @@ export function useUpdateConnectionScope() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ appId, connectionScope }) => {
+      if (typeof endpoints.gateway?.connectorConnection !== "function") {
+        throw new Error("Connector connection routes are not available on this deployment.");
+      }
       const { data } = await axios.patch(
         endpoints.gateway.connectorConnection(appId),
         { connection_scope: connectionScope },

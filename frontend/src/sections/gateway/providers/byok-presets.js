@@ -1,4 +1,4 @@
-import { SYSTEMONE_API_FORMAT } from "./utils";
+import { DEEPGRAM_API_FORMAT, SYSTEMONE_API_FORMAT } from "./utils";
 
 // Only non-secret saved metadata or a standard Bedrock runtime hostname can
 // identify a region. An unknown legacy endpoint must never imply us-east-1.
@@ -350,6 +350,32 @@ export const PROVIDER_PRESETS = Object.freeze({
     baseUrlHelp: "Required — the gateway posts to this URL plus /v1/systemone",
     models: [],
   },
+  deepgram: {
+    label: "Deepgram",
+    baseUrl: "https://api.deepgram.com",
+    apiFormat: DEEPGRAM_API_FORMAT,
+    keyPlaceholder: "Enter your Deepgram API key",
+    supportedFormats: [DEEPGRAM_API_FORMAT],
+    models: [],
+  },
+  "api-route": {
+    label: "API Route",
+    baseUrl: "https://global.api-route.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your API Route API key",
+    supportedFormats: ["openai"],
+    models: [],
+  },
+  telnyx: {
+    label: "Telnyx",
+    baseUrl: "https://api.telnyx.com/v2/ai/openai",
+    pathPrefix: "/openai",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Telnyx API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+    models: [],
+  },
   custom: CUSTOM_PRESET,
 });
 
@@ -357,7 +383,15 @@ export const PROVIDER_PRESETS = Object.freeze({
 export const PROVIDER_GROUPS = Object.freeze([
   {
     label: "Model providers",
-    ids: ["openai", "anthropic", "google", "vertex", "bedrock", "azure"],
+    ids: [
+      "openai",
+      "anthropic",
+      "google",
+      "vertex",
+      "bedrock",
+      "azure",
+      "deepgram",
+    ],
   },
   {
     label: "Inference hosts",
@@ -369,11 +403,15 @@ export const PROVIDER_GROUPS = Object.freeze([
       "groq",
       "huggingface",
       "mistral",
+      "telnyx",
       "together",
       "xai",
     ],
   },
-  { label: "Routers and gateways", ids: ["openrouter", "vercel-ai-gateway"] },
+  {
+    label: "Routers and gateways",
+    ids: ["openrouter", "vercel-ai-gateway", "api-route"],
+  },
   {
     label: "Decision-model providers",
     ids: ["typesafe", "perplexity-decider", "custom-systemone"],

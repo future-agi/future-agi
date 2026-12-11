@@ -128,7 +128,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
           redirect_uri: "http://localhost:1455/auth/callback",
           needs_manual_callback: true,
           authorization_url:
-            "https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&state=codex-state-123",
+            "https://auth.openai.com/oauth/authorize?client_id=test-oauth-client-id&state=codex-state-123",
           code_challenge_method: "S256",
         },
       })

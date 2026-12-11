@@ -734,24 +734,64 @@ const HELD_APPS = {
   "microsoft-entra-id": { job: "manage users and groups", instead: [] },
 };
 
+const REST_RUNTIME_FALLBACK_APPS = new Set([
+  "okta",
+  "jira",
+  "confluence",
+]);
+
+function isRestRuntimeUnconfigured(app) {
+  if (!app) return false;
+  const reasons = [
+    app?.unavailable_reason,
+    app?.reason,
+    ...(app?.providers || []).flatMap((provider) => [
+      provider?.connect?.reason,
+      provider?.unavailable_reason,
+      provider?.reason,
+    ]),
+    ...(app?.servers || []).flatMap((server) => [
+      server?.start?.reason,
+      server?.unavailable_reason,
+      server?.reason,
+    ]),
+  ];
+  if (reasons.includes("rest_runtime_not_configured")) return true;
+  if (app?.rest_runtime_required === true) return true;
+  if (app?.runtime === "rest" || app?.connect_kind === "rest") return true;
+  const id = String(app?.id || "").toLowerCase();
+  return app?.auth_kind === null && REST_RUNTIME_FALLBACK_APPS.has(id);
+}
+
 export function heldReason(app) {
   const codes = [
     app?.unavailable_reason,
-    ...(app?.providers || []).map((provider) => provider?.connect?.reason),
-    ...(app?.servers || []).map((server) => server?.start?.reason),
+    app?.reason,
+    ...(app?.providers || []).flatMap((provider) => [
+      provider?.connect?.reason,
+      provider?.unavailable_reason,
+      provider?.reason,
+    ]),
+    ...(app?.servers || []).flatMap((server) => [
+      server?.start?.reason,
+      server?.unavailable_reason,
+      server?.reason,
+    ]),
   ];
   const code = codes.find((value) => HELD_REASONS[value]);
   // A Microsoft or Google app is held by that provider's sign-in gate,
   // whether or not the catalog's card carries the gate's own code.
   const gated = HELD_GATES[app?.group]?.code || null;
   if (code || gated) return HELD_REASONS[code || gated];
+  if (isRestRuntimeUnconfigured(app)) {
+    return HELD_REASONS.rest_runtime_not_configured;
+  }
   return ownHeldReason(app) || HELD_REASON_GENERAL;
 }
 
 // Why any other held app is held, from how its default provider connects
-// (the API's auth_kind, null for a shape the page has no word for: in the
-// bundled catalogue, a local setup only), in words that name the app. An
-// app the API says nothing about reads the general line.
+// (the API's auth_kind), in words that name the app. An app the API says
+// nothing about reads the general line.
 function ownHeldReason(app) {
   const name = app?.name;
   if (!name || !app || !("auth_kind" in app)) return null;
@@ -764,7 +804,10 @@ function ownHeldReason(app) {
     case "none":
       return `${name} cannot be connected from this deployment yet.`;
     case null:
-      return `${name} runs only as a local setup on your own machine, which this deployment cannot connect.`;
+      if (app?.local_only === true || app?.transport === "stdio") {
+        return `${name} runs only as a local setup on your own machine, which this deployment cannot connect.`;
+      }
+      return `${name} requires a connector runtime or provider to be configured on this deployment.`;
     default:
       return null;
   }
@@ -790,7 +833,7 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
     )
     .map((item) => ({ id: item.id, name: item.name }));
   const opener =
-    app?.unavailable_reason === "rest_runtime_not_configured"
+    isRestRuntimeUnconfigured(app)
       ? "ask your deployment operator to configure the connectors runtime (AGENTCC_CONNECTORS_RUNTIME_URL)"
       : gate
         ? `ask whoever runs this deployment to open ${gate.account} sign-in`

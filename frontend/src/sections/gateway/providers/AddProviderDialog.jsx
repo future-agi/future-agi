@@ -41,6 +41,7 @@ import {
 } from "./hooks/useGatewayConfig";
 import {
   DEFAULT_API_PATH_PREFIX,
+  DEEPGRAM_API_FORMAT,
   SYSTEMONE_API_FORMAT,
   apiFormatDisplayName,
   getApiPathPrefix,
@@ -158,6 +159,7 @@ const API_FORMATS = [
   "gemini",
   "azure",
   "bedrock",
+  DEEPGRAM_API_FORMAT,
   SYSTEMONE_API_FORMAT,
 ];
 

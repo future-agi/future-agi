@@ -396,5 +396,24 @@ describe("RequestTable on the gateway grid", () => {
     expect(setFilter).toHaveBeenCalledWith("page", "2");
     mockState.data = saved;
   });
+
+  it("shows a recorded nonzero cost even when cost_source is tagged unpriced", () => {
+    const saved = mockState.data;
+    const row = {
+      ...ROWS[0],
+      id: "nonzero-unpriced-row",
+      cost: 0.5,
+      metadata: { cost_source: "unpriced" },
+    };
+    mockState.data = { results: [row], count: 1 };
+    try {
+      render(<RequestTable {...baseProps} />);
+      const [renderedRow] = rows();
+      const at = headerLabels().indexOf("Cost");
+      expect(renderedRow.querySelectorAll("td")[at]).toHaveTextContent("$0.50");
+    } finally {
+      mockState.data = saved;
+    }
+  });
 });
 
