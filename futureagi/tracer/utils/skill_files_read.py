@@ -31,8 +31,8 @@ def reserved(key: Any) -> bool:
     if not isinstance(key, str):
         return False
     # COPY drops NUL characters from jsonb keys: match a key as it is stored.
-    key = key.replace("\x00", "")
-    return key == "fi.skill.files_read" or key.startswith(PREFIX)
+    stored = key.replace("\x00", "")
+    return stored == "fi.skill.files_read" or stored.startswith(PREFIX)
 
 
 # The exact keys that hold the evidence namespace as a nested value: a stored
