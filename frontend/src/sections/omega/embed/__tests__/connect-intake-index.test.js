@@ -2,11 +2,13 @@
 // redaction) and OME-1853 (jsdom native Storage preserved without MemoryStorage).
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ONE_TIME_SECRET_PARAMS } from "src/utils/analytics-url";
 
+const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML_PATH = path.resolve(
-  __dirname,
+  CURRENT_DIR,
   "../../../../../index.html",
 );
 
