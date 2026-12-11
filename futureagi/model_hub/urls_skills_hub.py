@@ -42,6 +42,11 @@ urlpatterns = [
         name="skills-file",
     ),
     path(
+        "<uuid:skill_id>/versions/<int:number>/files/by-hash/",
+        views.SkillFilesByHashView.as_view(),
+        name="skills-files-by-hash",
+    ),
+    path(
         "<uuid:skill_id>/versions/<int:number>/download/",
         views.SkillVersionDownloadView.as_view(),
         name="skills-version-download",

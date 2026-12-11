@@ -36177,6 +36177,58 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/skills/{skill_id}/versions/{number}/files/by-hash/": {
+      get: {
+        operationId: "model-hub_skills_versions_files_by-hash_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          hashes: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsFilesByHashResultResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/skills/{skill_id}/versions/{number}/restore/": {
       post: {
         operationId: "model-hub_skills_versions_restore_create",
@@ -116263,6 +116315,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsFilesByHashResultResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsHubFilesByHashResult",
+        },
+      },
+    },
     SkillsGitHubPreviewOutResponse: {
       required: ["status", "result"],
       type: "object",
@@ -116568,7 +116633,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         files: {
           type: "array",
           items: {
-            $ref: "#/definitions/SkillsHubFileInput",
+            $ref: "#/definitions/SkillsHubPushFileInput",
           },
         },
         note: {
@@ -167506,6 +167571,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubFilesByHashResult: {
+      required: ["skill_id", "version", "digest", "files", "missing"],
+      type: "object",
+      properties: {
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          format: "uuid",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        files: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubFileByHash",
+          },
+        },
+        missing: {
+          description: "Requested hashes that no file of this version holds.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     SkillsHubV11GitHubPreviewOut: {
       required: [
         "id",
@@ -167834,6 +167933,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/SkillsHubLabelEvent",
           },
+        },
+      },
+    },
+    SkillsHubPushFileInput: {
+      required: ["path"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+        },
+        content: {
+          title: "Content",
+          type: "string",
+        },
+        sha256: {
+          title: "Sha256",
+          description:
+            "Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it.",
+          type: "string",
         },
       },
     },
@@ -171543,11 +171662,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        missing: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubMissingFileRef",
+          },
+        },
       },
       additionalProperties: false,
       "x-anyOf": [
         {
           $ref: "#/definitions/SkillsHubChecksResult",
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["missing"],
+          properties: {
+            missing: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/SkillsHubMissingFileRef",
+              },
+            },
+          },
         },
         {
           type: "object",
@@ -196112,6 +196250,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubFileByHash: {
+      required: ["sha256", "size_bytes", "paths", "content"],
+      type: "object",
+      properties: {
+        sha256: {
+          title: "Sha256",
+          type: "string",
+          minLength: 1,
+        },
+        size_bytes: {
+          title: "Size bytes",
+          type: "integer",
+        },
+        paths: {
+          description: "Every path in this version that holds these bytes.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        content: {
+          title: "Content",
+          type: "string",
+        },
+      },
+    },
     SkillsHubV11ConsumedPreview: {
       required: ["skill_id", "draft_revision"],
       type: "object",
@@ -198476,6 +198641,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         more: {
           title: "More",
           type: "integer",
+        },
+      },
+    },
+    SkillsHubMissingFileRef: {
+      required: ["path", "sha256"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+        },
+        sha256: {
+          title: "Sha256",
+          type: "string",
+          minLength: 1,
         },
       },
     },

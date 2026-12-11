@@ -1188,6 +1188,7 @@ import type {
   ModelHubSkillsTestRunsListParams,
   ModelHubSkillsTestRunsResultsListParams,
   ModelHubSkillsUsageListParams,
+  ModelHubSkillsVersionsFilesByHashListParams,
   ModelHubSkillsVersionsFilesListParams,
   ModelHubSkillsVersionsInspectionFilesListParams,
   ModelHubSkillsVersionsInspectionListParams,
@@ -1737,6 +1738,7 @@ import type {
   SkillsEvidenceRefResponseApi,
   SkillsExecutionReceiptResponseApi,
   SkillsFileChunkResponseApi,
+  SkillsFilesByHashResultResponseApi,
   SkillsGitHubPreviewOutResponseApi,
   SkillsGitHubSourceOutResponseApi,
   SkillsGuestAcceptedResponseApi,
@@ -67196,7 +67198,7 @@ export const getModelHubSkillsPublishCreateUrl = () => {
 };
 
 /**
- * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+ * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
  */
 export const modelHubSkillsPublishCreate = async (
   skillsHubPushRequestApi: SkillsHubPushRequestApi,
@@ -75492,6 +75494,129 @@ export const modelHubSkillsVersionsFilesList = async (
 ): Promise<modelHubSkillsVersionsFilesListResponse> => {
   return apiMutator<modelHubSkillsVersionsFilesListResponse>(
     getModelHubSkillsVersionsFilesListUrl(skillId, number, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse200 = {
+  data: SkillsFilesByHashResultResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponseSuccess =
+  modelHubSkillsVersionsFilesByHashListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsVersionsFilesByHashListResponseError = (
+  | modelHubSkillsVersionsFilesByHashListResponse400
+  | modelHubSkillsVersionsFilesByHashListResponse401
+  | modelHubSkillsVersionsFilesByHashListResponse403
+  | modelHubSkillsVersionsFilesByHashListResponse404
+  | modelHubSkillsVersionsFilesByHashListResponse409
+  | modelHubSkillsVersionsFilesByHashListResponse410
+  | modelHubSkillsVersionsFilesByHashListResponse413
+  | modelHubSkillsVersionsFilesByHashListResponse422
+  | modelHubSkillsVersionsFilesByHashListResponse428
+  | modelHubSkillsVersionsFilesByHashListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsVersionsFilesByHashListResponse =
+  | modelHubSkillsVersionsFilesByHashListResponseSuccess
+  | modelHubSkillsVersionsFilesByHashListResponseError;
+
+export const getModelHubSkillsVersionsFilesByHashListUrl = (
+  skillId: string,
+  number: string,
+  params: ModelHubSkillsVersionsFilesByHashListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/${skillId}/versions/${number}/files/by-hash/?${stringifiedParams}`
+    : `/model-hub/skills/${skillId}/versions/${number}/files/by-hash/`;
+};
+
+/**
+ * Fetch several files of one published version by content hash in one request. Send up to 25 comma-separated hashes, as listed in the manifest. Each present hash returns its content once with every path of this version that holds it; a hash that this version does not hold is listed in missing, and no other version or skill is searched. A quarantined version is refused as a file read is.
+ */
+export const modelHubSkillsVersionsFilesByHashList = async (
+  skillId: string,
+  number: string,
+  params: ModelHubSkillsVersionsFilesByHashListParams,
+  options?: RequestInit,
+): Promise<modelHubSkillsVersionsFilesByHashListResponse> => {
+  return apiMutator<modelHubSkillsVersionsFilesByHashListResponse>(
+    getModelHubSkillsVersionsFilesByHashListUrl(skillId, number, params),
     {
       ...options,
       method: "GET",
