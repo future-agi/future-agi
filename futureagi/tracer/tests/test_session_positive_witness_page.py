@@ -310,6 +310,9 @@ def engine(tmp_path, record_property):
         " ADD COLUMN prompt_tokens Int32 DEFAULT 0,"
         " ADD COLUMN completion_tokens Int32 DEFAULT 0,"
         " ADD COLUMN attributes_extra String DEFAULT '{}',"
+        # The page hydration tests the resource paths for its mark flag, as in
+        # schema/002_spans_v2.sql.
+        " ADD COLUMN resource_attrs JSON(max_dynamic_paths=512),"
         # Materialized as in schema/002_spans_v2.sql; the session page's member
         # pass reads it instead of the content.
         " ADD COLUMN input_length UInt32 MATERIALIZED lengthUTF8(input)"
