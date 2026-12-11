@@ -2746,7 +2746,7 @@ def _environment_agent_maker(
                 [*(check.required_variable_choices or []), *form_required_choices],
                 required,
             )
-            or check.required_variable_choices,
+            or None,
         )
 
     if (payload.get("metadata") or {}).get("adaptation"):

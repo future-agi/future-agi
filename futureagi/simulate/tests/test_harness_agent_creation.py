@@ -1392,6 +1392,29 @@ class TestFormRequiredNames:
             )
         ]
 
+    def test_a_form_required_name_drops_the_only_choice_it_covers(
+        self, made, user, workspace, monkeypatch
+    ):
+        monkeypatch.setattr(
+            service,
+            "check_creation_credentials",
+            lambda *_a, **_k: CreationCheck(
+                report={"checked": True},
+                required_variable_names=["DB_URL"],
+                required_variable_choices=[["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+            ),
+        )
+
+        self._make(user, workspace, ["OPENAI_API_KEY"])
+
+        assert made == [
+            CreationCheck(
+                report={"checked": True},
+                required_variable_names=["DB_URL", "OPENAI_API_KEY"],
+                required_variable_choices=None,
+            )
+        ]
+
     def test_no_form_names_leave_the_check_as_it_was(self, made, user, workspace):
         self._make(user, workspace, [])
 

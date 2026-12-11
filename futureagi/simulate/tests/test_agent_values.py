@@ -1081,3 +1081,20 @@ def test_a_new_version_keeps_its_parents_choices(auth_client, agent, production)
     assert HarnessAgentVersionRuntime.objects.get(
         agent_version_id=second["version"]["id"]
     ).required_variable_choices == [CHOICE]
+
+
+def test_a_choice_a_required_name_covers_is_neither_listed_nor_missing(
+    auth_client, agent, production
+):
+    body = _set(auth_client, agent, secret_values={"DB_URL": "pg://x"})
+    HarnessAgentVersionRuntime.objects.filter(
+        agent_version_id=body["version"]["id"]
+    ).update(required_variable_names=["BETA_TOKEN"], required_variable_choices=[CHOICE])
+
+    response = auth_client.get(
+        f"{AGENTS}{agent.id}/versions/{body['version']['id']}/values/"
+    )
+
+    assert response.json()["required_choices"] == []
+    assert response.json()["missing_required_choices"] == []
+    assert response.json()["missing_required_names"] == ["BETA_TOKEN"]

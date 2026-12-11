@@ -17,7 +17,6 @@ from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
-from simulate.credential_validation import user_env_choices
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -48,6 +47,7 @@ from simulate.services.harness_agent_versions import (
     rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    stored_choices,
     stored_version_values,
     uploaded_fingerprint,
     values_made_by_environment,
@@ -1376,7 +1376,7 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
             for name in names
         ],
         "missing_required_names": missing_required_names(runtime),
-        "required_choices": user_env_choices(runtime.required_variable_choices or ()),
+        "required_choices": stored_choices(runtime),
         "missing_required_choices": missing_required_choices(runtime),
         "made_by_environment": sorted(generated),
     }

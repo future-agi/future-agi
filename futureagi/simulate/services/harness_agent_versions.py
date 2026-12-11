@@ -253,11 +253,14 @@ def missing_required_choices(
     if runtime is None or not runtime.required_variable_choices:
         return []
     held = set(version_credential_names(runtime))
-    return [
-        names
-        for names in user_env_choices(runtime.required_variable_choices)
-        if not held & set(names)
-    ]
+    return [names for names in stored_choices(runtime) if not held & set(names)]
+
+
+def stored_choices(runtime: HarnessAgentVersionRuntime) -> list[list[str]]:
+    return user_env_choices(
+        runtime.required_variable_choices or (),
+        runtime.required_variable_names or (),
+    )
 
 
 def values_gate(
@@ -525,9 +528,13 @@ def merge_required_names(
 
 
 def merged_choices(
-    runtime: HarnessAgentVersionRuntime, choices: Iterable[Iterable[str]]
+    runtime: HarnessAgentVersionRuntime,
+    choices: Iterable[Iterable[str]],
+    required: Iterable[str] | None,
 ) -> list[list[str]]:
-    return user_env_choices([*(runtime.required_variable_choices or []), *choices])
+    return user_env_choices(
+        [*(runtime.required_variable_choices or []), *choices], required or ()
+    )
 
 
 _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first")
@@ -5256,7 +5263,9 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
             finished["agent_payload"] = own_payload
     if check.required_variable_choices:
         finished["required_variable_choices"] = merged_choices(
-            runtime, check.required_variable_choices
+            runtime,
+            check.required_variable_choices,
+            finished.get("required_variable_names", runtime.required_variable_names),
         )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
@@ -5600,7 +5609,7 @@ def ensure_environment_agent(
             finished["agent_payload"] = stored
         if check.required_variable_choices:
             finished["required_variable_choices"] = merged_choices(
-                runtime, check.required_variable_choices
+                runtime, check.required_variable_choices, required
             )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
