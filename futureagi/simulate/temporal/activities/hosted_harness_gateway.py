@@ -375,9 +375,6 @@ async def record_hosted_harness_launch_failure(
         release_certify_claim_best_effort,
     )
     from simulate.services.hosted_harness import project_terminal_job_onto_run
-    from simulate.services.hosted_harness_gateway import (
-        _release_remote_browser_semaphore_best_effort,
-    )
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
         job.state = HostedHarnessJob.State.FAILED
