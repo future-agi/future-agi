@@ -2319,6 +2319,8 @@ export const endpoints = {
     mcpStatus: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
+    mcpServedTools: (id) =>
+      `/agentcc/gateways/${encodeURIComponent(id)}/mcp-served-tools/`,
     updateMcpServer: (id) =>
       apiPath("/agentcc/gateways/{id}/update-mcp-server/", { id: id }),
     removeMcpServer: (id) =>
@@ -2331,6 +2333,48 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
+    mcpApprovals: "/agentcc/mcp/approvals/",
+    mcpApprovalDetail: (approvalId) =>
+      `/agentcc/mcp/approvals/${encodeURIComponent(approvalId)}/`,
+    mcpApprovalDecision: (approvalId) =>
+      `/agentcc/mcp/approvals/${encodeURIComponent(approvalId)}/decision/`,
+    mcpToolCalls: "/agentcc/mcp/tool-calls/",
+    mcpToolCallsExport: "/agentcc/mcp/tool-calls/export/",
+    siemDestinations: "/agentcc/siem/destinations/",
+    siemTestConnection: "/agentcc/siem/destinations/test-connection/",
+    siemDestination: (id) =>
+      `/agentcc/siem/destinations/${encodeURIComponent(id)}/`,
+    siemDeliveries: "/agentcc/siem/deliveries/",
+    siemRetryDelivery: (id) =>
+      `/agentcc/siem/deliveries/${encodeURIComponent(id)}/retry/`,
+    siemDiscardDelivery: (id) =>
+      `/agentcc/siem/deliveries/${encodeURIComponent(id)}/discard/`,
+    mcpToolCall: (pk) =>
+      `/agentcc/mcp/tool-calls/${encodeURIComponent(pk)}/`,
+    mcpConnections: "/agentcc/mcp/connect/",
+    mcpConnectionTools: (serverId) =>
+      `/agentcc/mcp/connect/${encodeURIComponent(serverId)}/tools/`,
+    mcpCredentials: "/agentcc/mcp/credentials/",
+    mcpCredential: (credentialId) =>
+      `/agentcc/mcp/credentials/${encodeURIComponent(credentialId)}/`,
+    mcpRotateCredential: (credentialId) =>
+      `/agentcc/mcp/credentials/${encodeURIComponent(credentialId)}/rotate/`,
+    mcpProbe: "/agentcc/mcp/probe/",
+    mcpRegistry: "/agentcc/mcp-registry/",
+    mcpRegistryEntry: (entryId) =>
+      `/agentcc/mcp-registry/${encodeURIComponent(entryId)}/`,
+    connectorCatalog: "/agentcc/connectors/catalog/",
+    connectorOAuthClients: "/agentcc/connectors/oauth-clients/",
+    connectorOAuthClient: (credentialId) =>
+      `/agentcc/connectors/oauth-clients/${encodeURIComponent(credentialId)}/`,
+    connectorAddApp: (appId) =>
+      `/agentcc/connectors/apps/${encodeURIComponent(appId)}/add/`,
+    connectorAppConnection: (appId) =>
+      `/agentcc/connectors/apps/${encodeURIComponent(appId)}/connection/`,
+    mcpAnalytics: (gatewayId) =>
+      `/agentcc/gateways/${encodeURIComponent(gatewayId)}/mcp-analytics/`,
+    mcpAnalyticsOrg: "/agentcc/mcp/analytics/",
+    accountPoolsAnalytics: "/agentcc/account-pools/analytics",
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),
@@ -2354,6 +2398,7 @@ export const endpoints = {
         session_id: sessionId,
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
+    requestLogVolume: "/agentcc/request-logs/volume/",
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),

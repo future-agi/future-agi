@@ -66,14 +66,11 @@ export const NO_PRICE = "No price found";
 
 /** Whether the gateway found no price for a request (its cost is unknown, not 0). */
 export function isUnpriced(log) {
-  const tagged = [
+  return [
     log?.cost_source,
     log?.metadata?.cost_source,
     log?.billing?.cost_source,
   ].includes("unpriced");
-  if (!tagged) return false;
-  if (log.cost == null || log.cost === "") return true;
-  return Number(log.cost) === 0;
 }
 
 // A floor: the priced part of a total some of whose requests had no price.
