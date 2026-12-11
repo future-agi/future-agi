@@ -3864,6 +3864,18 @@
             "type": "string",
             "format": "uuid",
             "description": "Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read."
+          },
+          "cluster_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "description": "Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3887,7 +3899,8 @@
           "query": [
             "test_execution_id",
             "call_execution_id",
-            "project_id"
+            "project_id",
+            "cluster_id"
           ],
           "body": []
         }
@@ -6301,7 +6314,7 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "format": "uuid"
+            "description": "Optional project UUID or comma-separated list of project UUIDs."
           },
           "search": {
             "type": "string"
@@ -9280,13 +9293,71 @@
               "maxLength": 65536,
               "minLength": 1
             }
+          },
+          "files": {
+            "description": "Credential files staged through secret-files/, by their refs.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/SecretReference"
+            },
+            "maxItems": 10
           }
         },
         "additionalProperties": false,
         "required": [
           "kind",
           "name"
-        ]
+        ],
+        "definitions": {
+          "SecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
+              }
+            }
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -9316,7 +9387,8 @@
             "commit_sha",
             "subfolder",
             "entry",
-            "env_values"
+            "env_values",
+            "files"
           ]
         }
       },
@@ -9608,7 +9680,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -10942,7 +11016,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11052,6 +11127,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11147,10 +11225,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11629,7 +11804,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11739,6 +11915,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11834,10 +12013,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

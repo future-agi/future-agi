@@ -120,11 +120,12 @@ def not_built() -> HostedHarnessError:
 
 
 def cua_rl_refusal(job: Any) -> HostedHarnessError | None:
-    """Refuse RL serving when ``job`` targets live websites or failed CUA certification.
+    """Refuse RL serving when ``job`` targets live websites or lacks passing CUA certification.
 
     Applies to every RL lock (both release-backed and built-from-agent); eval runs never call this.
     """
     from simulate.services.browser_surface import (
+        detect_surface_kind,
         has_live_sites,
         is_cua_certification_passed,
     )
@@ -133,18 +134,26 @@ def cua_rl_refusal(job: Any) -> HostedHarnessError | None:
         stage_output_data,
     )
 
+    payload = getattr(job, "payload", None)
     contract = authored_contract_data(job)
-    if has_live_sites(getattr(job, "payload", None), contract, is_payload=True):
+    if has_live_sites(payload, contract, is_payload=True):
         return HostedHarnessError(
             "environment_live_site",
             "This environment targets live websites; it can run evals but cannot be served for RL.",
             status_code=409,
         )
     cert = stage_output_data(job, "cua_certification")
-    if isinstance(cert, Mapping) and not is_cua_certification_passed(cert):
+    if isinstance(cert, Mapping):
+        if not is_cua_certification_passed(cert):
+            return HostedHarnessError(
+                "environment_cua_uncertified",
+                "This environment failed CUA certification; it can run evals but cannot be served for RL.",
+                status_code=409,
+            )
+    elif detect_surface_kind(payload, contract, is_payload=True) is not None:
         return HostedHarnessError(
             "environment_cua_uncertified",
-            "This environment failed CUA certification; it can run evals but cannot be served for RL.",
+            "This environment has no CUA certification; it can run evals but cannot be served for RL.",
             status_code=409,
         )
     return None
