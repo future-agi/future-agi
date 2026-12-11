@@ -1053,7 +1053,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		if readErr != nil {
 			return nil, resp.StatusCode, nil, models.ErrUpstreamProvider(resp.StatusCode,
-				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %s", resp.StatusCode, common.NativeRelayFailure(readErr)))
+				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %s", resp.StatusCode, common.RelayReadFailure(readErr)))
 		}
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}

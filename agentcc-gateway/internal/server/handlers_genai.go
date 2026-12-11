@@ -476,7 +476,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			// chunk, it would hide that chunk from the client's parser. The log
 			// and the chunk name the kind of failure only: a read error's own
 			// text names the connection's addresses.
-			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", common.NativeRelayFailure(readErr))
+			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", common.RelayReadFailure(readErr))
 			reportError(common.RelayReadError(readErr, 0, "genai stream"))
 			break
 		}

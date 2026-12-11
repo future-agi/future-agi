@@ -115,7 +115,7 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 			// event, it would hide that event from the client's parser. The
 			// log and the event name the kind of failure only: a read error's
 			// own text names the connection's addresses.
-			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", common.NativeRelayFailure(readErr))
+			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", common.RelayReadFailure(readErr))
 			fail(common.RelayReadError(readErr, 0, "assistants stream"))
 			return
 		}

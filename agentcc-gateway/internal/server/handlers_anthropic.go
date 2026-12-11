@@ -579,7 +579,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			// event, it would hide that event from the client's parser. The
 			// log and the event name the kind of failure only: a read error's
 			// own text names the connection's addresses.
-			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", common.NativeRelayFailure(readErr))
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", common.RelayReadFailure(readErr))
 			reportError(common.RelayReadError(readErr, 0, "anthropic stream"))
 			break
 		}

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,9 +15,12 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
-// relayFailures is the fixed set of texts NativeRelayFailure reports.
+// relayFailures is the fixed set of texts NativeRelayFailure and
+// RelayReadFailure report.
 var relayFailures = []string{
 	RelayTimedOut,
 	RelayConnectionRefused,
@@ -26,7 +30,13 @@ var relayFailures = []string{
 	RelayTLSHandshakeFailed,
 	RelayInvalidAddress,
 	RelayRequestNotSent,
+	RelayEventTooLarge,
+	RelayResponseIncomplete,
 }
+
+// readOnlyFailures are the texts in relayFailures that only RelayReadFailure
+// reports: they describe an answer, which a call that got none does not have.
+var readOnlyFailures = []string{RelayEventTooLarge, RelayResponseIncomplete}
 
 // relayPathKey is shaped like an Anthropic key, for a base URL's path.
 var relayPathKey = "sk-ant-" + strings.Repeat("Ab3", 13) + "Z"
@@ -93,7 +103,8 @@ func assertFixedFailure(t *testing.T, got, want string, err error) {
 // each kind as its own constant, from a fixed set, and none of the error's own
 // text. So neither the URL a *url.Error quotes nor the host, port, IP or
 // pieces of userinfo its cause names reach the caller, however the error is
-// wrapped. Every text in the set is reported for some kind of failure.
+// wrapped. Every text in the set but readOnlyFailures is reported for some
+// kind of failure.
 func TestNativeRelayFailureReportsTheKindOfFailureOnly(t *testing.T) {
 	called := "http://" + relayUser + ":" + relayPassword + "/" + relayPathKey + "@127.0.0.1:1/v1/messages?key=" + relayPathKey
 	sent := func(cause error) error { return &url.Error{Op: "Post", URL: called, Err: cause} }
@@ -130,17 +141,28 @@ func TestNativeRelayFailureReportsTheKindOfFailureOnly(t *testing.T) {
 		})
 	}
 	for _, text := range relayFailures {
-		if !reported[text] {
+		if !reported[text] && !slices.Contains(readOnlyFailures, text) {
 			t.Errorf("no failure above is reported as %q", text)
 		}
 	}
+}
+
+// h2StreamReset stands for the error an HTTP/2 stream reset by the upstream
+// gives a body read; net/http does not export its own type for it.
+type h2StreamReset struct{}
+
+func (h2StreamReset) Error() string {
+	return "stream error: stream ID 3; INTERNAL_ERROR; received from peer"
 }
 
 // A failed read of what a relayed upstream sent after its status has the
 // status, type and code ReadError gives the same failure, says what could not
 // be read, and names the kind of failure only: exactly one of the fixed
 // texts, and none of the read error's own text, such as the connection's
-// addresses. A read that ran out of time keeps ReadError's message too.
+// addresses. A stream event over the size cap has its own text. Any other
+// failure of no kind told apart, a body cut short among them, says the
+// response ended early, not that the request could not be sent. A read that
+// ran out of time keeps ReadError's message too.
 func TestRelayReadErrorNamesTheKindOnly(t *testing.T) {
 	reset := &net.OpError{
 		Op:     "read",
@@ -149,26 +171,45 @@ func TestRelayReadErrorNamesTheKindOnly(t *testing.T) {
 		Addr:   &net.TCPAddr{IP: net.IPv4(10, 0, 0, 9), Port: 4242},
 		Err:    &os.SyscallError{Syscall: "read", Err: syscall.ECONNRESET},
 	}
+	const what = "assistants response"
+	// kind is the fixed text a row's message ends with, or "" for a read that
+	// ran out of time, whose message is timeoutMessage.
 	for _, tc := range []struct {
-		name        string
-		err         error
-		wantMessage string
+		name           string
+		err            error
+		kind           string
+		timeoutMessage string
 	}{
-		{"a reset connection", reset, "assistants response could not be read: " + RelayConnectionReset},
-		{"a read deadline", &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, "reading assistants response timed out"},
+		{"a reset connection", reset, RelayConnectionReset, ""},
+		{"a body cut short", io.ErrUnexpectedEOF, RelayResponseIncomplete, ""},
+		{"a body cut short, wrapped", fmt.Errorf("reading: %w", io.ErrUnexpectedEOF), RelayResponseIncomplete, ""},
+		{"an end of the body before its length", io.EOF, RelayResponseIncomplete, ""},
+		{"an HTTP/2 stream reset", h2StreamReset{}, RelayResponseIncomplete, ""},
+		{"a stream event over the size cap", streaming.ErrEventTooLarge, RelayEventTooLarge, ""},
+		{"a read deadline", &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, "", "reading " + what + " timed out"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := RelayReadError(tc.err, 200, "assistants response")
-			shared := ReadError(tc.err, 200, "reading assistants response")
+			got := RelayReadError(tc.err, 200, what)
+			shared := ReadError(tc.err, 200, "reading "+what)
 
 			if got.Status != shared.Status || got.Type != shared.Type || got.Code != shared.Code {
 				t.Errorf("error = %d %q %q, want ReadError's %d %q %q",
 					got.Status, got.Type, got.Code, shared.Status, shared.Type, shared.Code)
 			}
-			if got.Message != tc.wantMessage {
-				t.Errorf("message = %q, want %q", got.Message, tc.wantMessage)
+			want := tc.timeoutMessage
+			if tc.kind != "" {
+				if !slices.Contains(relayFailures, tc.kind) {
+					t.Fatalf("kind %q is not one of the fixed texts", tc.kind)
+				}
+				want = what + " could not be read: " + tc.kind
+				if failure := RelayReadFailure(tc.err); failure != tc.kind {
+					t.Errorf("RelayReadFailure = %q, want %q", failure, tc.kind)
+				}
 			}
-			for _, piece := range append(rawTexts(tc.err), "192.0.2.7", "5555", "10.0.0.9", "4242", "read tcp") {
+			if got.Message != want {
+				t.Errorf("message = %q, want %q", got.Message, want)
+			}
+			for _, piece := range append(rawTexts(tc.err), "192.0.2.7", "5555", "10.0.0.9", "4242", "read tcp", "stream ID", "32 MiB") {
 				if strings.Contains(got.Message, piece) {
 					t.Errorf("message = %q, holds %q from the read error", got.Message, piece)
 				}
