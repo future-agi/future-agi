@@ -180,9 +180,8 @@ async def test_executor_returns_api_not_found_as_tool_error(user, workspace):
             registry.get("get_prompt_template"), {"id": str(uuid.uuid4())}, context
         )
 
-    # Preserve the endpoint's existing status contract rather than translating
-    # errors in the MCP layer.
-    assert exc_info.value.status_code == 400
+    # The endpoint's status is forwarded as-is; a missing template is a 404.
+    assert exc_info.value.status_code == 404
 
 
 @pytest.mark.django_db
