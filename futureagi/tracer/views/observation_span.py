@@ -251,7 +251,10 @@ from tracer.utils.otel import (
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.skill_files_read import (
+    events_as_sent,
+    file_attributes_as_sent,
     nonspan_attributes,
+    nonspan_attributes_as_sent,
     stored_events,
     stored_file_attributes,
 )
@@ -1937,11 +1940,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 if relation_error:
                     return self._gm.bad_request(relation_error)
 
+                # A field without file evidence is kept as sent, and text that
+                # loses evidence stays text, so redaction below reads each field
+                # in the form it was sent.
                 for field, sanitize in (
-                    ("span_attributes", stored_file_attributes),
-                    ("eval_attributes", stored_file_attributes),
-                    ("resource_attributes", nonspan_attributes),
-                    ("span_events", stored_events),
+                    ("span_attributes", file_attributes_as_sent),
+                    ("eval_attributes", file_attributes_as_sent),
+                    ("resource_attributes", nonspan_attributes_as_sent),
+                    ("span_events", events_as_sent),
                 ):
                     if observation_span.get(field) is not None:
                         observation_span[field] = sanitize(observation_span[field])

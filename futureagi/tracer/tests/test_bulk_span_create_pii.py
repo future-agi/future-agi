@@ -1642,6 +1642,168 @@ def test_malformed_events_and_extra_event_keys_are_redacted(
     assert _stored("bulk-pii-malformed").span_events == stored
 
 
+# File-read evidence the bulk path takes out before redaction.
+FILE_PATH = "/home/synthetic/private/notes.md"
+FILE_EVIDENCE = {"fi.skill.files_read.path": FILE_PATH}
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("evidence", [False, True])
+def test_text_attribute_fields_are_redacted_whole_without_file_evidence(
+    auth_client, project, trace, redaction, evidence
+):
+    """Attribute and event fields sent as JSON text are scrubbed whole, as any
+    text field is, so a value under a key that is not a content key is redacted
+    too. File evidence is taken out first, and the field stays text."""
+    _redaction(project, redaction)
+    extra = FILE_EVIDENCE if evidence else {}
+    attributes = {"app.note": f"to {EMAIL}", **extra}
+    events = [{"name": "read", "attributes": {"app.note": f"to {EMAIL}", **extra}}]
+    sent = {
+        **_span(project, trace, "bulk-pii-text"),
+        "span_attributes": json.dumps(attributes),
+        "eval_attributes": json.dumps(attributes),
+        "resource_attributes": json.dumps(attributes),
+        "span_events": json.dumps(events),
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-text")
+    note = {"app.note": f"to {EMAIL_TOKEN if redaction else EMAIL}"}
+    expected = json.dumps(note)
+    assert span.span_attributes == expected
+    assert span.eval_attributes == expected
+    assert span.resource_attributes == expected
+    assert span.span_events == json.dumps([{"name": "read", "attributes": note}])
+    stored = _stored_text(span) + json.dumps(span.eval_attributes)
+    assert FILE_PATH not in stored
+    if redaction:
+        assert EMAIL not in stored
+
+
+def test_text_event_attributes_are_redacted_whole_without_file_evidence(
+    auth_client, project, trace
+):
+    """An event whose attributes are JSON text holding file evidence keeps them
+    as text without it, and is redacted as an event with text attributes is."""
+    _redaction(project, True)
+    attributes = json.dumps({"note": CARD, **FILE_EVIDENCE})
+    sent = {
+        **_span(project, trace, "bulk-pii-event-text"),
+        "span_events": [{"name": "x", "attributes": attributes}],
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    assert _stored("bulk-pii-event-text").span_events == [
+        {"name": "x", "attributes": json.dumps({"note": CARD_TOKEN})}
+    ]
+
+
+# JSON text cut short: it reads as no container, and it names the namespace.
+CUT_SHORT_ATTRIBUTES = '{"fi.skill.files_read.path": "' + FILE_PATH
+CUT_SHORT_EVENTS = '[{"name": "read", "attributes": ' + CUT_SHORT_ATTRIBUTES
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize(
+    "events,kept",
+    [
+        (CUT_SHORT_EVENTS, []),
+        (
+            [{"name": "read", "attributes": CUT_SHORT_ATTRIBUTES}],
+            [{"name": "read", "attributes": {}}],
+        ),
+    ],
+)
+def test_unreadable_text_naming_file_evidence_is_stored_empty(
+    auth_client, project, trace, redaction, events, kept
+):
+    """Text that does not read as its field's container is kept as sent unless
+    it names the file-read namespace; then it is stored empty, as the readers
+    read it."""
+    _redaction(project, redaction)
+    sent = {
+        **_span(project, trace, "bulk-pii-cut-short"),
+        "span_attributes": CUT_SHORT_ATTRIBUTES,
+        "eval_attributes": CUT_SHORT_ATTRIBUTES,
+        "resource_attributes": CUT_SHORT_ATTRIBUTES,
+        "span_events": events,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-cut-short")
+    assert span.span_attributes == span.eval_attributes == {}
+    assert span.resource_attributes == {}
+    assert span.span_events == kept
+
+
+def _keyed_events(value, extra):
+    """One event with *value* as a key of the event and of its attributes."""
+    return [{"name": "read", value: "key", "attributes": {value: "key", **extra}}]
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("evidence", [False, True])
+def test_rest_span_text_events_are_redacted_whole(
+    trace_write_client, project, trace, redaction, evidence
+):
+    """Create and update keep events sent as JSON text as text, without any
+    file evidence, so redaction scrubs them whole: keys as well as values."""
+    _redaction(project, redaction)
+    extra = FILE_EVIDENCE if evidence else {}
+    url = "/tracer/observation-span/"
+    sent = {
+        "id": "rest-text-events",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": json.dumps(_keyed_events(EMAIL, extra)),
+    }
+
+    response = trace_write_client.post(url, sent, format="json")
+
+    assert response.status_code == 201, response.content
+    span = _stored("rest-text-events")
+    value = EMAIL_TOKEN if redaction else EMAIL
+    assert span.span_events == json.dumps(_keyed_events(value, {}))
+
+    changes = {"span_events": json.dumps(_keyed_events(EMAIL_2, extra))}
+    response = trace_write_client.patch(f"{url}{span.pk}/", changes, format="json")
+
+    assert response.status_code == 200, response.content
+    span.refresh_from_db()
+    value = EMAIL_TOKEN if redaction else EMAIL_2
+    assert span.span_events == json.dumps(_keyed_events(value, {}))
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_rest_span_unreadable_events_naming_file_evidence_are_stored_empty(
+    trace_write_client, project, trace, redaction
+):
+    _redaction(project, redaction)
+    url = "/tracer/observation-span/"
+    sent = {
+        "id": "rest-cut-short-events",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": CUT_SHORT_EVENTS,
+    }
+
+    response = trace_write_client.post(url, sent, format="json")
+
+    assert response.status_code == 201, response.content
+    assert _stored("rest-cut-short-events").span_events == []
+
+
 # A content key nested in an attribute's value, with this many dicts on the way;
 # the last is past the walk's bound, where the whole value is scrubbed.
 NESTED_DEPTHS = [(1, False), (3, False), (12, True)]
