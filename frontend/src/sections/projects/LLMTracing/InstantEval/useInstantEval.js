@@ -428,6 +428,10 @@ const LIVE_TASK_MAX_PAGES = 20;
 const liveRowType = (unit) =>
   unit === "spans" || unit === "sessions" ? unit : "traces";
 
+/** Why a live task over another member's "My annotations" isn't saved. */
+export const OTHERS_ANNOTATIONS =
+  "This view filters on another person's annotations, so it can't be answered live for you.";
+
 // A view's filters for a live task, without its window. "My annotations" is
 // bound on the server to whoever saves the task, so a run read back from the
 // server is sent without its binding; one bound to someone else is refused
@@ -442,9 +446,7 @@ function liveViewFilters(scopeFilters, userId) {
     if (!isPlainObject(item.filter_config)) return item;
     const { user_id: boundTo, ...config } = item.filter_config;
     if (boundTo != null && String(boundTo) !== String(userId))
-      throw new LiveTaskUnchecked(
-        "This view filters on another person's annotations, so it can't be answered live for you.",
-      );
+      throw new LiveTaskUnchecked(OTHERS_ANNOTATIONS);
     return { ...item, filter_config: config };
   });
 }
@@ -681,7 +683,8 @@ export async function findContinuousTask({
 }) {
   // A saved run's filters were bound by the server to whoever started it, and
   // are matched as they are; "My annotations" that doesn't say whose can't be
-  // matched. A view's own filters are this user's (liveViewFilters).
+  // matched. A view's own filters are matched as `userId`'s: the user whose
+  // annotations "My annotations" means there (liveViewFilters).
   let filters;
   if (bound) {
     ({ filters } = splitScopeFilters(scopeFilters || []));

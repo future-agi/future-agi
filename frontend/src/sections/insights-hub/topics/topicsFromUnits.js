@@ -1,6 +1,6 @@
 import { isMutedCategory } from "src/sections/projects/Insights/insightsDistribution";
 import { measureFor, measureHeader } from "./measures";
-import { sampleOf } from "./topicsFromInsights";
+import { reportDays, sampleOf } from "./topicsFromInsights";
 
 // The Topics overview rebuilt from a report run's analysed sessions, so a
 // subset of them (sessions matching a filter) gets every number again. Each
@@ -171,8 +171,16 @@ function groupBy(units, keyOf) {
   return groups;
 }
 
+// A topic's sessions on each of the report's days, a quiet day as 0, as
+// topicsOverview draws them. A topic with no sessions keeps an empty series.
+function sparklineOf(daily, days) {
+  if (!daily.length) return [];
+  const sessions = new Map(daily.map((d) => [d.date, d.sessions]));
+  return days.map((date) => ({ date, value: sessions.get(date) ?? 0 }));
+}
+
 function toTopic(category, members, context) {
-  const { total, measure, fresh, ...options } = context;
+  const { total, measure, fresh, days, ...options } = context;
   const facts = unitFacts(members, options);
   return {
     id: category.id,
@@ -191,7 +199,7 @@ function toTopic(category, members, context) {
       delta: null,
       q: null,
     },
-    sparkline: facts.daily.map((d) => ({ date: d.date, value: d.sessions })),
+    sparkline: sparklineOf(facts.daily, days),
     chips: fresh.has(category.id) ? ["new"] : [],
     has_children: Boolean(category.has_children),
     facts,
@@ -219,6 +227,8 @@ export function topicsFromUnits(
   const picked = wanted
     ? units.filter((u) => wanted.has(String(u.unit_id)))
     : units;
+  const categories = run.result?.categories ?? [];
+  const shown = categories.filter((c) => c.level === 1 && !isMutedCategory(c));
   const context = {
     total: picked.length,
     measure,
@@ -227,15 +237,20 @@ export function topicsFromUnits(
     // share only.
     withOutcomes: units.some((u) => u.facets?.outcome),
     attributes: run.settings?.attributes ?? [],
+    // The report's own days, so trends match its overview under any filter.
+    days: reportDays(
+      run.result?.totals ?? {},
+      shown,
+      run.scope,
+      run.created_at,
+    ),
   };
-  const categories = run.result?.categories ?? [];
   const parentOf = new Map(categories.map((c) => [c.id, c.parent_id]));
   const topOf = (u) => u.category_id ?? parentOf.get(u.sub_category_id) ?? null;
   const tops = groupBy(picked, topOf);
   const subs = groupBy(picked, (u) => u.sub_category_id ?? null);
   const kept = (topic) => !wanted || topic.sessions > 0;
 
-  const shown = categories.filter((c) => c.level === 1 && !isMutedCategory(c));
   const shownIds = new Set(shown.map((c) => c.id));
   const topics = shown
     .map((category) => ({

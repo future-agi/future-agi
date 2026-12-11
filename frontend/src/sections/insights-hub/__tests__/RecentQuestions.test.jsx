@@ -380,6 +380,9 @@ describe("RecentQuestions", () => {
     await wait(1);
     await flush();
     expect(recentReads()).toHaveLength(2);
+    // React Query hands the read to React with setTimeout(0), and on the fake
+    // clock a 0 ms timer set during an advance falls due 1 ms later.
+    await wait(1);
     expect(within(firstRow()).getByText("62% Yes · 1,204")).toBeInTheDocument();
     expect(within(firstRow()).queryByText("Running")).toBeNull();
 
@@ -414,6 +417,8 @@ describe("RecentQuestions", () => {
 
     onPlan = false;
     await wait(5000);
+    // The refused read reaches React 1 ms later, as above.
+    await wait(1);
     await flush();
     expect(sentRecent()).toHaveLength(2);
     // The live row read before is gone, not shown or polled for.

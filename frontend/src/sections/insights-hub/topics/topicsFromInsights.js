@@ -160,7 +160,7 @@ const lastShownDay = (first, last, drawnAt) => {
 // days up to the day it drew its sample, so a topic that went quiet still runs
 // to the report's last day, and a session dated before the window (by an
 // earlier first turn) stays out. Without a window, the days with counts.
-const reportDays = (totals, categories, scope, drawnAt) => {
+export const reportDays = (totals, categories, scope, drawnAt) => {
   const observed = [totals, ...categories.map((c) => c.stats)].flatMap(
     (stats) => Object.keys(stats?.daily ?? {}),
   );

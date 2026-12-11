@@ -1941,6 +1941,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.run_session_evals": {
+        "run_session_evals_query": filed(
+            BY_ID_ALONE,
+            why=(
+                "eval results of a report run: reads the spans and eval rows of the "
+                "session ids the run kept, pinned to the run's project and window, "
+                "for an eval config checked to belong to that project; a run is only "
+                "created for a project its view took from a project manager"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.session_detail": {
         "_LIVE_SESSION_SPANS_TEMPLATE": filed(
             BY_ID_ALONE, why="session detail by session id"

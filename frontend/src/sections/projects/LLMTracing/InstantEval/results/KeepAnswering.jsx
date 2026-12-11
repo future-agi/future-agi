@@ -8,6 +8,7 @@ import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
 import {
   LiveTaskUnchecked,
+  OTHERS_ANNOTATIONS,
   createContinuousTask,
   findContinuousTask,
   resumeLiveTask,
@@ -39,9 +40,20 @@ export default function KeepAnswering({
   disabled = false,
   onSaved,
   resumeStopped = false,
+  startedBy,
 }) {
   const noun = unitMeta(unit);
   const { user } = useSafeAuthContext();
+  // "My annotations" in the run's filters means the annotations of whoever
+  // started the run, so its live task is looked up as theirs. The server
+  // binds a new task's "My annotations" to whoever saves it, so another
+  // member can find or resume the starter's task but not save a new one.
+  const annotationsOf = startedBy ?? user?.id;
+  const othersAnnotations =
+    String(annotationsOf ?? "") !== String(user?.id ?? "") &&
+    (run.scopeFilters || []).some(
+      (item) => item?.column_id === "my_annotations",
+    );
   const [state, setState] = useState({ step: "idle" });
   const paused = (status) => unit === "sessions" && status === PAUSED;
   const subject =
@@ -78,10 +90,14 @@ export default function KeepAnswering({
         items: run.items,
         scopeFilters: run.scopeFilters || [],
         unit,
-        userId: user?.id,
+        userId: annotationsOf,
         // A task already answering wins over a stopped one, on any page.
         preferActive: true,
       });
+      // With no task to point to, Start would save one, bound by the server
+      // to this user rather than to the run's starter.
+      if (!existing && othersAnnotations)
+        throw new LiveTaskUnchecked(OTHERS_ANNOTATIONS);
       const stopped =
         resumeStopped && existing?.status === PAUSED ? existing : null;
       const reconfirm = confirming
@@ -134,7 +150,7 @@ export default function KeepAnswering({
         items: run.items,
         scopeFilters: run.scopeFilters || [],
         unit,
-        userId: user?.id,
+        userId: annotationsOf,
       });
       const taskId = created?.id;
       if (typeof taskId !== "string" || !isUUID(taskId)) {
@@ -308,4 +324,7 @@ KeepAnswering.propTypes = {
   onSaved: PropTypes.func,
   // Resume a stopped matching task instead of only pointing to it.
   resumeStopped: PropTypes.bool,
+  // The id of the member who started the run, whose annotations "My
+  // annotations" in its filters means. Without it, the signed-in user's.
+  startedBy: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
 };

@@ -716,6 +716,94 @@ describe("Keep answering", () => {
     );
   });
 
+  describe("a My annotations run another member started", () => {
+    const MINE = {
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: true,
+      },
+    };
+    // As the server keeps the filter: bound to one user.
+    const boundTo = (userId) => ({
+      ...MINE,
+      filter_config: { ...MINE.filter_config, user_id: userId },
+    });
+    // A live task over the run's view, as list_eval_tasks returns it, over
+    // one user's annotations.
+    const taskOver = (userId, extra = {}) => ({
+      ...LIVE_ROW,
+      filters_applied: { project_id: PROJECT, filters: [boundTo(userId)] },
+      ...extra,
+    });
+    // u1 started the run; u2 opens it.
+    const OTHER_MEMBER = { user: { id: "u2" }, startedBy: "u1" };
+
+    it("finds the starter's live task, not the viewer's, and saves none", async () => {
+      // The viewer's own task over their annotations is listed first.
+      serve({
+        tasks: [taskOver("u2", { id: OTHER_ID }), taskOver("u1")],
+      });
+      const navigate = vi.fn();
+      await start({
+        ...OTHER_MEMBER,
+        navigate,
+        scopeFilters: [boundTo("u1")],
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "A matching task is already saved. Check its status on the task page.",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "View task" }));
+      expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${EXISTING_ID}`);
+      expect(postsTo(CREATE_URL)).toHaveLength(0);
+    });
+
+    it("resumes the starter's stopped task where resuming is on", async () => {
+      serve({ tasks: [taskOver("u1", { status: "paused" })] });
+      const confirm = await start({
+        ...OTHER_MEMBER,
+        resumeStopped: true,
+        scopeFilters: [boundTo("u1")],
+      });
+      expect(confirm).toMatch(/^Resume the stopped task/);
+      expect(postsTo(resumeUrl(EXISTING_ID))).toEqual([
+        [resumeUrl(EXISTING_ID), {}],
+      ]);
+      expect(postsTo(CREATE_URL)).toHaveLength(0);
+    });
+
+    it.each([
+      ["bound to the starter", boundTo("u1")],
+      ["that names no one", MINE],
+    ])(
+      "saves no task over a filter %s when the starter has none, as the server would bind it to the viewer",
+      async (_how, filter) => {
+        serve();
+        await start({ ...OTHER_MEMBER, scopeFilters: [filter] });
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "This view filters on another person's annotations, so it can't be answered live for you.",
+        );
+        expect(postsTo(CREATE_URL)).toHaveLength(0);
+      },
+    );
+
+    it("saves the task as before when the starter opens their own run", async () => {
+      serve();
+      await start({
+        user: { id: "u1" },
+        startedBy: "u1",
+        scopeFilters: [boundTo("u1")],
+      });
+      expect(postsTo(CREATE_URL)).toHaveLength(1);
+      // The stored user is left for the server to bind.
+      expect(postsTo(CREATE_URL)[0][1].filters).toEqual({ filters: [MINE] });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Task saved. Check its status on the task page.",
+      );
+    });
+  });
+
   it("says nothing of billing where answers aren't billed", async () => {
     serve({ tasks: [LIVE_ROW] });
     const confirm = await start({ billed: false });
