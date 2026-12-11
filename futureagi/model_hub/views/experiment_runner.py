@@ -1590,8 +1590,8 @@ def _resolve_row_trace_id(value_info, fallback_trace_id: str) -> str:
         span_ctx = otel_trace.get_current_span().get_span_context()
         if span_ctx and span_ctx.is_valid and span_ctx.trace_id:
             return str(uuid.UUID(int=span_ctx.trace_id))
-    except Exception:
-        pass
+    except (ImportError, AttributeError, ValueError, TypeError) as exc:
+        logger.debug("experiment_row_otel_trace_id_unavailable", error=str(exc))
     return fallback_trace_id
 
 

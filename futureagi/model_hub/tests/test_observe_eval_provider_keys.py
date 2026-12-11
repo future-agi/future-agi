@@ -141,7 +141,10 @@ def test_trace_detail_tolerates_legacy_detail_read_without_unserved_attr():
             ),
             "_read_trace_scores",
         )
-        else patch("tracer.models.observation_span.ObservationSpan.objects.filter", return_value=empty_qs),
+        else patch(
+            "tracer.models.observation_span.ObservationSpan.objects.filter",
+            return_value=empty_qs,
+        ),
     ):
         result = retrieve_trace_detail_ch(
             fake_view,

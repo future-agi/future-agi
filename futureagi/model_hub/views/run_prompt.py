@@ -403,6 +403,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         """Return a masked representation of a gateway BYOK credential without
         exposing plaintext secrets."""
         try:
+            from cryptography.fernet import InvalidToken
             from integrations.services.credentials import CredentialManager
 
             decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
@@ -412,8 +413,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     return mask_key(api_key.strip())
                 if decrypted:
                     return mask_key(decrypted)
-        except Exception:
-            pass
+        except (ImportError, InvalidToken, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning(
+                "gateway_provider_credential_mask_fallback",
+                credential_id=str(getattr(cred, "id", "")),
+                error_type=type(exc).__name__,
+            )
         return "****"
 
     def _gateway_byok_entries(self, existing_providers):
