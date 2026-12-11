@@ -7777,6 +7777,12 @@ class EvalPlayGroundAPIView(APIView):
             if not input_data_types and isinstance(runtime_config, dict):
                 input_data_types = runtime_config.get("input_data_types", {})
 
+            # Checked once at the top of the request, before any context read.
+            try:
+                eval_template = _get_accessible_eval_template(template_id, org)
+            except EvalTemplate.DoesNotExist:
+                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
             # Auto-context payloads. Caller may supply the dicts
             # directly, or IDs that we resolve server-side.
             row_context = validated_data.get("row_context")
@@ -8020,11 +8026,6 @@ class EvalPlayGroundAPIView(APIView):
                     ),
                 },
             )
-            # Checked before the session mapping, which reads the template.
-            try:
-                eval_template = _get_accessible_eval_template(template_id, org)
-            except EvalTemplate.DoesNotExist:
-                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
                 from tracer.models.project import Project
