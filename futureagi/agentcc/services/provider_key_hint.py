@@ -51,7 +51,7 @@ def added_by_role(user, organization):
         return None
     try:
         level = user.get_membership_level(organization)
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         return None
     if level is None:
         return None

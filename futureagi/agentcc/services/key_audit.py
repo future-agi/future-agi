@@ -48,7 +48,7 @@ def record_key_event(api_key, actor, action, *, previous_key=None):
         )
         if entry is None or entry._state.adding or entry._state.db != using:
             raise KeyAuditUnavailable("Required key audit unavailable")
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail-closed audit boundary rolls back enclosing tx
         # Propagate a value-free failure; the enclosing key transaction rolls back.
         raise KeyAuditUnavailable("Required key audit unavailable") from None
     return entry

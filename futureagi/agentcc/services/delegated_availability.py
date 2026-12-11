@@ -72,7 +72,7 @@ def _cached_report():
     """(hit, report) from the cache; a cache failure is a miss."""
     try:
         cached = cache.get(REPORT_CACHE_KEY)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - cache backend failure treated as miss
         logger.warning(
             "gateway_delegated_report_cache_read_failed",
             error_type=type(exc).__name__,
@@ -104,7 +104,7 @@ def gateway_delegated_report(client=None):
         report = _delegated_block(
             reported.get("delegated") if isinstance(reported, dict) else None
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - external gateway status boundary fails closed
         # GatewayClientError, ValueError, transport/TLS errors alike. Only the
         # type is logged: upstream text stays out of the logs.
         report = None
@@ -115,7 +115,7 @@ def gateway_delegated_report(client=None):
             _NO_REPORT if report is None else report,
             timeout=REPORT_CACHE_SECONDS,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - cache write is best-effort
         logger.warning(
             "gateway_delegated_report_cache_write_failed",
             error_type=type(exc).__name__,

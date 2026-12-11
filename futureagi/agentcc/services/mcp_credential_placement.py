@@ -377,7 +377,7 @@ def _url_problem(url, parts):
     in_path = VAR.findall(path)
     if len(RAW_VAR.findall(unquote(path))) != len(in_path):
         return "url", "spells a {variable} with escapes inside its name"
-    variables: dict[str, object] = {}
+    variables: dict[str, Any] = {}
     for part in parts:
         if part.where == "url_variable":
             variables.setdefault(part.name, part)

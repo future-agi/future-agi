@@ -99,7 +99,7 @@ def _closed(function):
             return function(*args, **kwargs)
         except _Refusal as failure:
             code = failure.code
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail-closed crypto boundary hides raw exception details
             code = ErrorCode.CRYPTO_FAILURE
         # Raise OUTSIDE the handler: not just suppressed display of a raw cause.
         raise WebhookCredentialStorageError(code) from None

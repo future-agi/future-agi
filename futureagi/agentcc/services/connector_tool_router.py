@@ -67,7 +67,7 @@ def _load_catalog_honesty_stats(
         }
     try:
         raw = json.loads(bundle_path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return {
             "bundle_loaded": False,
             "app_count": 0,
@@ -578,16 +578,15 @@ class ConnectorToolRouter:
 
 
 _ROUTER_LOCK = threading.Lock()
-_ROUTER_SINGLETON: ConnectorToolRouter | None = None
+_ROUTER_HOLDER: list[ConnectorToolRouter | None] = [None]
 
 
 def get_connector_tool_router() -> ConnectorToolRouter:
-    global _ROUTER_SINGLETON
-    if _ROUTER_SINGLETON is not None:
-        return _ROUTER_SINGLETON
+    if _ROUTER_HOLDER[0] is not None:
+        return _ROUTER_HOLDER[0]
     with _ROUTER_LOCK:
-        if _ROUTER_SINGLETON is None:
+        if _ROUTER_HOLDER[0] is None:
             with gzip.open(INDEX_PATH, "rb") as gz:
                 payload = json.loads(gz.read().decode("utf-8"))
-            _ROUTER_SINGLETON = ConnectorToolRouter(payload)
-        return _ROUTER_SINGLETON
+            _ROUTER_HOLDER[0] = ConnectorToolRouter(payload)
+        return _ROUTER_HOLDER[0]

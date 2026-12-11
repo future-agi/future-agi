@@ -53,8 +53,8 @@ def remember_ledger_status(org_id, gateway_url, status):
         return
     try:
         cache.set(_cache_key(org_id, gateway_url), status, timeout=LEDGER_READ_TTL)
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - read-side cache write is best-effort
+        return
 
 
 def get_ledger_status(org_id, *, fresh=False, require_autocommit=False):
@@ -65,18 +65,18 @@ def get_ledger_status(org_id, *, fresh=False, require_autocommit=False):
         return "unknown"
     try:
         client = get_gateway_client()
-    except Exception:
+    except Exception:  # noqa: BLE001 - gateway client boundary fails closed to unknown
         return "unknown"
     if not fresh:
         try:
             cached = cache.get(_cache_key(org_id, client.base_url))
             if cached in LEDGER_STATUSES:
                 return cached
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - read-side cache miss falls through
+            cached = None
     try:
         status = client.admission_cap_ledger_status()
-    except Exception:
+    except Exception:  # noqa: BLE001 - external gateway status boundary fails closed
         status = "unknown"
     remember_ledger_status(org_id, client.base_url, status)
     return status

@@ -91,7 +91,7 @@ class Exchange:
             )
         except asyncio.CancelledError:
             pass
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - thread boundary forwards exception to caller queue
             # Do not block teardown on a full queue; the reader also checks the
             # deadline, and any queued chunks are consumed before this error.
             await self.put(("error", exc))

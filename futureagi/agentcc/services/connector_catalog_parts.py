@@ -171,21 +171,23 @@ def parse(raw):
 
 
 _cache_lock = threading.Lock()
-_cache: tuple[tuple[str, int, int, int], CatalogParts | None] | None = None
+_cache_holder: list[tuple[tuple[str, int, int, int], CatalogParts | None] | None] = [
+    None
+]
 
 
 def load(path):
     """The CatalogParts of the bundle at ``path``, read once per file change
     (keyed as connector_catalog.load_bundle keys its cache), or None when it
     is missing or is not a bundle."""
-    global _cache
     path = Path(path)
     try:
         stat = path.stat()
         key = (str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino)
         with _cache_lock:
-            if _cache is not None and _cache[0] == key:
-                return _cache[1]
+            cached = _cache_holder[0]
+            if cached is not None and cached[0] == key:
+                return cached[1]
         parts = parse(json.loads(path.read_bytes()))
     except (OSError, ValueError) as exc:
         logger.warning(
@@ -201,5 +203,5 @@ def load(path):
             error_type="not_a_bundle",
         )
     with _cache_lock:
-        _cache = (key, parts)
+        _cache_holder[0] = (key, parts)
     return parts
