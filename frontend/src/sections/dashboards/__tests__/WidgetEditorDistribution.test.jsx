@@ -272,7 +272,16 @@ describe("WidgetEditor eval score distribution", () => {
       ),
     ).toBeInTheDocument();
 
-    await duplicateFromMoreMenu();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close" }).previousElementSibling,
+    );
+    const duplicate = await screen.findByRole("menuitem", {
+      name: "Duplicate",
+    });
+    // The blocked query disables Duplicate, as it blocks Save.
+    expect(duplicate).toHaveAttribute("aria-disabled", "true");
+    // The handler still refuses if the item is reached anyway.
+    fireEvent.click(duplicate);
 
     expect(h.enqueueSnackbar).toHaveBeenCalledWith(
       "A score distribution needs exactly one eval metric.",
