@@ -277,4 +277,29 @@ describe("RunAgentPanel node output list", () => {
       "exec-child/ne-search",
     );
   });
+
+  it("shows the error in place of the step list while the run read is refused", () => {
+    detailProps.mockClear();
+    render(
+      <RunAgentPanel
+        panelHeight={300}
+        onResize={() => {}}
+        executionId="exec-root"
+        executionData={subAgentRun}
+        runRefused
+      />,
+    );
+
+    // The same run lists these steps when its read is not refused (the test
+    // above). A refused read keeps that data, but the step pane shows the
+    // error instead of the list and the detail (RunAgentPanel.jsx:101-102).
+    expect(
+      screen.getByText("Failed to load execution details"),
+    ).toBeInTheDocument();
+    const names = ["Planner", "Research agent", "Searcher", "Summariser"];
+    for (const name of names) {
+      expect(screen.queryByText(name)).not.toBeInTheDocument();
+    }
+    expect(detailProps).not.toHaveBeenCalled();
+  });
 });

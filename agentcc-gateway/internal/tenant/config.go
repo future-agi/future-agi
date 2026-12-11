@@ -26,7 +26,19 @@ type OrgConfig struct {
 	A2A            *A2AOrgConfig              `json:"a2a,omitempty"`
 	ModelDatabase  *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
 	ModelMap       map[string]string          `json:"model_map,omitempty"`
+
+	// unbuilt is set only by the store's sync (see Unbuilt). It is never read
+	// from or written to JSON.
+	unbuilt bool
 }
+
+// Unbuilt reports whether cfg is what the store keeps of an org whose config
+// the control plane could not build at the last sync: the org's other
+// settings, without its providers. No provider serves such an org's requests,
+// neither its own nor the gateway's configured ones in their place, until a
+// config that could be built arrives. It is false for a nil config and for
+// any config the control plane or an admin write supplied.
+func (cfg *OrgConfig) Unbuilt() bool { return cfg != nil && cfg.unbuilt }
 
 // ProviderConfig holds per-org provider settings.
 type ProviderConfig struct {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { analyticsUrl, pageViewPath } from "../analytics-url";
+import {
+  analyticsUrl,
+  ONE_TIME_PARAMS,
+  ONE_TIME_SECRET_PARAMS,
+  pageViewPath,
+} from "../analytics-url";
 
 const USER = "synthetic-user-3a90";
 const CODE = "SYNTHETIC-LINK-CODE-c57e";
@@ -236,5 +241,14 @@ describe("pageViewPath", () => {
       "/auth/jwt/verify/:uuid/:token",
     );
     expect(pageViewPath("/dashboard/develop")).toBe("/dashboard/develop");
+  });
+});
+
+describe("ONE_TIME_SECRET_PARAMS", () => {
+  it("names only parameters that are also removed from page addresses", () => {
+    expect(ONE_TIME_SECRET_PARAMS.size).toBeGreaterThan(0);
+    expect(
+      [...ONE_TIME_SECRET_PARAMS].filter((name) => !ONE_TIME_PARAMS.has(name)),
+    ).toEqual([]);
   });
 });

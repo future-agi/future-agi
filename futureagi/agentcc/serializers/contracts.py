@@ -482,6 +482,8 @@ class GatewayMCPServerRemoveRequestSerializer(serializers.Serializer):
 
 
 class GatewayMCPGuardrailsUpdateRequestSerializer(serializers.Serializer):
+    """MCP guardrail settings. NUL and non-UTF-8 text is refused."""
+
     config = serializers.DictField(child=JsonValueField())
 
 

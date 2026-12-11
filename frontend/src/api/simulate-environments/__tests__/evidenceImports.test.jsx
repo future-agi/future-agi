@@ -18,6 +18,7 @@ vi.mock("src/api/harness/harness", async (importOriginal) => ({
 
 const { default: axios } = await import("src/utils/axios");
 const {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
   evidenceImportKey,
   evidenceImportsKey,
   expectedDraftsOf,
@@ -128,7 +129,10 @@ describe("useCreateEvidenceImport", () => {
     );
 
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
-    expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${EARLIER}/review/`);
+    expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${EARLIER}/review/`, {
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+    });
   });
 });
 
@@ -161,7 +165,10 @@ describe("review writes that move another import's cases", () => {
         body,
       );
       await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
-      expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${OTHER}/review/`);
+      expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${OTHER}/review/`, {
+        signal: expect.any(AbortSignal),
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+      });
       expect(client.getQueryData(evidenceReviewKey(ENV, IMPORT))).toEqual(
         written,
       );

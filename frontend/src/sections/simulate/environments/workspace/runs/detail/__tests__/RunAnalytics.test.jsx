@@ -430,7 +430,7 @@ describe("RunAnalytics", () => {
   it("shows which scenarios flip when detailed metrics are opened", () => {
     render(<RunAnalytics executionId="execution-1" />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     const panel = screen.getByRole("region", {
       name: "Reliability across trials",
@@ -538,7 +538,7 @@ describe("RunAnalytics", () => {
     useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
     render(<RunAnalytics executionId="execution-1" />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     const donut = screen.getByRole("region", {
       name: "Goal outcome breakdown",
@@ -554,7 +554,7 @@ describe("RunAnalytics", () => {
 
     render(<RunAnalytics executionId="execution-1" />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
 
     expect(screen.getByText(/0 scenarios × 0 trials/)).toBeInTheDocument();
@@ -592,7 +592,7 @@ describe("RunAnalytics", () => {
 
     render(<RunAnalytics executionId="execution-1" />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     const panel = screen.getByRole("region", {
       name: "Reliability across trials",
@@ -648,7 +648,7 @@ describe("RunAnalytics", () => {
   it("renders the updated histograms without the retired turn-count charts", () => {
     render(<RunAnalytics executionId="execution-1" />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     expect(
       screen.getByRole("region", { name: "CSAT distribution (0–10)" }),
@@ -681,7 +681,7 @@ describe("RunAnalytics", () => {
     const open = vi.fn();
     render(<RunAnalytics executionId="execution-1" onOpenCalls={open} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Show Failed calls" }));
     expect(open).toHaveBeenCalledWith({ goal_outcome: ["failed"] });
@@ -710,7 +710,7 @@ describe("RunAnalytics", () => {
     const open = vi.fn();
     render(<RunAnalytics executionId="execution-1" onOpenCalls={open} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: `Show ${label} calls` }),
@@ -722,7 +722,7 @@ describe("RunAnalytics", () => {
     const open = vi.fn();
     render(<RunAnalytics executionId="execution-1" onOpenCall={open} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     fireEvent.click(
       within(screen.getByRole("region", { name: "Slowest calls" })).getByRole(
@@ -758,7 +758,7 @@ describe("RunAnalytics", () => {
     expect(reliability()).not.toBeInTheDocument();
     expectAlwaysShown();
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     expect(reliability()).toBeInTheDocument();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
@@ -769,14 +769,14 @@ describe("RunAnalytics", () => {
     // The section closes itself from where the reader is, and the top button follows.
     fireEvent.click(screen.getByRole("button", { name: "Hide" }));
     expect(
-      await screen.findByRole("button", { name: "Show detailed analytics" }),
+      await screen.findByRole("checkbox", { name: "Detailed analytics" }),
     ).toBeInTheDocument();
     await waitFor(() => expect(reliability()).not.toBeInTheDocument());
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Hide detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     await waitFor(() => expect(reliability()).not.toBeInTheDocument());
     expectAlwaysShown();
@@ -793,7 +793,7 @@ describe("RunAnalytics", () => {
     });
     const view = render(<RunAnalytics executionId="execution-1" />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show detailed analytics" }),
+      screen.getByRole("checkbox", { name: "Detailed analytics" }),
     );
     return view;
   };

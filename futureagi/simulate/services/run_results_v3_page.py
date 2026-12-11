@@ -85,7 +85,7 @@ CALL_VALUE_FIELDS = (
     "result_actors",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v8"
+ROWS_SHAPE = "calls:v9"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -451,7 +451,7 @@ def run_outcome_summaries(
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                shape="run-summary:v4",
+                shape="run-summary:v5",
             )
             for execution in completed
         }
@@ -533,7 +533,7 @@ def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
             }
             for run_id, one in scan_run_verdicts(missed).items()
         },
-        shape="graded-pass:v1",
+        shape="graded-pass:v2",
     )
 
 
