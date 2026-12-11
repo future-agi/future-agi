@@ -249,6 +249,42 @@ describe("Replay after the committed frame", () => {
     });
   });
 
+  it("drops custom events on the webhook settings route and keeps them after leaving it", () => {
+    // Only custom (type 5) events reach this hook; the page's DOM is covered
+    // by its data-sentry-block elements, not by this filter.
+    const filterReplayRecordingEvent = recordingHook() as unknown as (
+      event: unknown,
+    ) => unknown;
+    const breadcrumb = {
+      type: 5,
+      timestamp: 0,
+      data: {
+        tag: "breadcrumb",
+        payload: { timestamp: 0, type: "default", category: "ui.click" },
+      },
+    };
+    try {
+      window.history.pushState(null, "", "/dashboard/skills");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+      // SPA navigation into the page, with and without a trailing slash.
+      for (const path of [
+        "/dashboard/skills/webhooks",
+        "/dashboard/skills/webhooks/",
+      ]) {
+        window.history.pushState(null, "", path);
+        expect(filterReplayRecordingEvent(breadcrumb)).toBeNull();
+      }
+      // Leaving the page keeps custom events again.
+      window.history.pushState(null, "", "/dashboard/skills");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+      // A performance-only PostHog pause is not a Sentry privacy rule.
+      window.history.pushState(null, "", "/dashboard/observe");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it.each([
     ["/auth/jwt/login", "/dashboard"],
     ["/dashboard", "https://app.invalid/auth/jwt/invitation/accept/id/example"],

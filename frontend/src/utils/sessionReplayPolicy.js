@@ -12,6 +12,10 @@ const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/insights",
 ];
 
+// Routes that show one-time secrets or credential-bearing URLs. Always blocked:
+// a runtime or build-time list can add routes but never remove these.
+const SENSITIVE_REPLAY_PATH_PREFIXES = ["/dashboard/skills/webhooks"];
+
 const runtimeBlockedPrefixes =
   typeof window === "undefined"
     ? undefined
@@ -36,12 +40,30 @@ const normalizePathname = (pathname) => {
   return pathname.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
 };
 
+const matchesPrefix = (prefixes, pathname) => {
+  const normalizedPathname = normalizePathname(pathname);
+
+  return prefixes.some((prefix) => {
+    const normalizedPrefix = normalizePathname(prefix);
+    return (
+      normalizedPathname === normalizedPrefix ||
+      normalizedPathname.startsWith(`${normalizedPrefix}/`)
+    );
+  });
+};
+
 export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
   ...new Set([
     ...optionalPrefixes.map(normalizePathname),
     ...MANDATORY_BLOCKED_PATH_PREFIXES,
+    ...SENSITIVE_REPLAY_PATH_PREFIXES,
   ]),
 ];
+
+// Only the sensitive routes: the rest of the blocklist is a PostHog
+// performance pause, not a privacy rule, and other recorders keep it.
+export const isSensitiveReplayPath = (pathname) =>
+  matchesPrefix(SENSITIVE_REPLAY_PATH_PREFIXES, pathname);
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

@@ -88,10 +88,13 @@ export function idempotencyHeaders(idempotencyKey) {
   return { 'Idempotency-Key': idempotencyKey };
 }
 
-export function useSkillV11Mutation({ send, invalidate = () => [], invalidateLegacy = () => [], writeLegacy = () => [], refreshOnError = () => [] }) {
+// `gcTime: 0` lets a caller whose input or result is a credential drop it from
+// the mutation cache as soon as it calls reset() or unmounts.
+export function useSkillV11Mutation({ send, invalidate = () => [], invalidateLegacy = () => [], writeLegacy = () => [], refreshOnError = () => [], gcTime }) {
   const access = useSkillV11Scope();
   const client = useQueryClient();
   return useMutation({
+    ...(gcTime === undefined ? {} : { gcTime }),
     mutationFn: async (input) => {
       if (!access.enabled || access.current.current !== access.identity) throw new Error('Select an authenticated workspace to continue.');
       const value = await send(input, { headers: access.headers });

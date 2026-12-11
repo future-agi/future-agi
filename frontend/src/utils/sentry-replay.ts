@@ -5,6 +5,7 @@ import {
   scrubInsightsRecordingEvent,
 } from "./insights-telemetry";
 import { dropOnExcludedPage } from "./sentry-replay-routes";
+import { isSensitiveReplayPath } from "./sessionReplayPolicy";
 
 // Keep Replay behind its own import boundary, separate from startup monitoring.
 export function createSentryReplay() {
@@ -20,6 +21,16 @@ export function createSentryReplay() {
     // (insights-telemetry.js and saml-telemetry-urls.js event processors);
     // this drops the Custom events made there before Replay stops.
     beforeAddRecordingEvent: (event) => {
+      // Custom events passed to this hook while a sensitive route (one that
+      // shows a signing secret) is open are dropped, and kept again after SPA
+      // navigation away from it. That page's DOM is covered by its
+      // data-sentry-block elements, not by this hook.
+      if (
+        typeof window !== "undefined" &&
+        isSensitiveReplayPath(window.location.pathname)
+      ) {
+        return null;
+      }
       if (dropOnExcludedPage(event) === null) return null;
       const kept = filterReplayRecordingEvent(event);
       return kept === null ? null : scrubInsightsRecordingEvent(kept);
