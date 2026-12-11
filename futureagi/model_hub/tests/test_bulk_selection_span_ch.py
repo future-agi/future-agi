@@ -431,6 +431,63 @@ def test_span_time_only_filter_uses_bounded_internal_scan(monkeypatch):
     assert "limit" not in capture
 
 
+class _StopAfterBoundedRead(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "continuation", "lane"),
+    [
+        ({}, False, False),
+        ({"resumable": True}, True, False),
+        ({"resumable": True, "client_resumable": True}, True, True),
+        ({"client_resumable": True}, False, False),
+    ],
+    ids=[
+        "automation-rule-default",
+        "dataset-select-all",
+        "client-cursor-selection",
+        "client-flag-without-resumable",
+    ],
+)
+def test_span_builder_takes_the_status_lane_only_for_client_cursors(
+    monkeypatch, kwargs, continuation, lane
+):
+    """Only a client-cursor selection may take resumable-only acquisition.
+
+    Automation rules resolve with the defaults; the dataset select-all loop
+    passes ``resumable=True`` but chains its pages inside one capped request.
+    Neither can resume a walk that stops short, so their span builder must not
+    take the TH-8459 status seed - a status-only selection would fail closed
+    where it completed. Only the explicit ``client_resumable`` flag (with
+    ``resumable``) switches it on; ``resumable`` alone still continues.
+    """
+
+    capture: dict = {}
+    _install_fake_builder(monkeypatch, rows=[], capture=capture)
+
+    def _stop_after_bounded_read(**read_kwargs):
+        capture["bounded_read"] = read_kwargs
+        raise _StopAfterBoundedRead
+
+    monkeypatch.setattr(
+        "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+        _stop_after_bounded_read,
+    )
+    with pytest.raises(_StopAfterBoundedRead):
+        _resolve_span_ids_clickhouse(
+            project_id="p1",
+            filters=[],
+            exclude_ids=set(),
+            cap=10,
+            annotation_label_ids=[],
+            **kwargs,
+        )
+
+    assert capture["kwargs"]["bounded_resumable_read"] is lane
+    assert capture["bounded_read"]["bounded_continuation"] is continuation
+
+
 def test_span_unsupported_bounded_shape_fails_closed_without_legacy_build(monkeypatch):
     capture: dict = {}
     _install_fake_builder(
@@ -552,6 +609,38 @@ class TestDispatch:
             project_id=observe_project.id, filters=[], organization=organization
         )
         assert res.ids == ["ch-1", "ch-2"]
+
+    @pytest.mark.parametrize(
+        ("kwargs", "expected"),
+        [
+            ({}, (False, False)),
+            ({"resumable": True}, (True, False)),
+            ({"resumable": True, "client_resumable": True}, (True, True)),
+        ],
+        ids=["automation-rule-default", "dataset-select-all", "client-cursor"],
+    )
+    def test_resumable_flags_reach_the_ch_resolver_unchanged(
+        self, monkeypatch, observe_project, organization, kwargs, expected
+    ):
+        # The defaults are what automation rules resolve with: neither flag,
+        # so the span builder keeps the complete pre-TH-8459 status schedule.
+        seen: dict = {}
+
+        def _capture(**resolver_kwargs):
+            seen.update(resolver_kwargs)
+            return ResolveResult(ids=[], total_matching=0, truncated=False)
+
+        monkeypatch.setattr(
+            "model_hub.services.bulk_selection._resolve_span_ids_clickhouse",
+            _capture,
+        )
+        resolve_filtered_span_ids(
+            project_id=observe_project.id,
+            filters=[],
+            organization=organization,
+            **kwargs,
+        )
+        assert (seen["resumable"], seen["client_resumable"]) == expected
 
     def test_ch_empty_returns_empty_no_pg_fallback(
         self, monkeypatch, observe_project, organization

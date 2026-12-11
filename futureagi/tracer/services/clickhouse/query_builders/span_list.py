@@ -199,6 +199,17 @@ class SpanListQueryBuilder(BaseQueryBuilder):
 
         return plan.raw_witness_predicate or plan.seed_predicate
 
+    def _filter_post_collapse_seed_plans(
+        self, plans: list[Any], *, ordinary_seed: bool
+    ) -> list[Any]:
+        """Unindexed plans an ordinary seed may compare after its collapse.
+
+        The legacy seed reads raw rows with no latest-state collapse, so it
+        admits none: an unindexed native leaf keeps seeding as ``1 = 1`` there.
+        """
+
+        return []
+
     def _filter_population_plan_predicate(
         self, plan: Any, *, ordinary_seed: bool
     ) -> str | None:
@@ -334,6 +345,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         bounded_anchor_probe: bool = False,
         bounded_sampling_salt: str | None = None,
         bounded_sampling_rate: float | None = None,
+        bounded_resumable_read: bool = False,
         eval_count_mode: bool = False,
         **kwargs: Any,
     ) -> None:
@@ -373,6 +385,17 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             raise ValueError("bounded_sampling_rate must be between 0 and 100")
         self._bounded_sampling_salt = bounded_sampling_salt
         self._bounded_sampling_rate = bounded_sampling_rate
+        # Set ONLY by a caller whose CLIENT gets a signed cursor/keyset
+        # checkpoint back and can resume from it: the Observe span-list cursor
+        # page and the annotation-queue add-items span selection. Off, every
+        # acquisition optimisation that trades whole-window coverage for a
+        # resumable walk stays off (TH-8459, see the CH25 builder's
+        # ``_filter_post_collapse_seed_plans``). Explicit, never inferred, and
+        # not implied by ``bounded_continuation``: a numbered page, a
+        # navigation read, an automation-rule selection, a bounded export and
+        # the dataset select-all loop (bounded pages inside one request) have
+        # no checkpoint to come back to and must keep their complete schedule.
+        self._bounded_resumable_read = bool(bounded_resumable_read)
         # The default range is derived from ``utcnow``. Pin it once so the
         # bounded selector and every seed/classifier query use identical
         # half-open boundaries instead of drifting forward by microseconds.
@@ -1268,6 +1291,23 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 if indexed_seed_plans and not self._bounded_anchor_probe
                 else indexed_seed_plans
             )
+            # A builder whose ordinary seed collapses to latest state before
+            # its outer WHERE may also compare compiler-admitted unindexed
+            # leaves there (TH-8459: native status equality/IN). They never
+            # join ``indexed_seed_plans``, so they cannot switch on the raw
+            # witness conjunction above. Non-ordinary seeds, reads built
+            # without ``bounded_resumable_read`` and the legacy raw seed admit
+            # none and keep their existing statement.
+            seed_plans = [
+                *seed_plans,
+                *(
+                    plan
+                    for plan in self._filter_post_collapse_seed_plans(
+                        plans, ordinary_seed=ordinary_seed
+                    )
+                    if not any(plan is seeded for seeded in seed_plans)
+                ),
+            ]
             seed_predicates = [
                 self._filter_seed_plan_predicate(
                     plan,
