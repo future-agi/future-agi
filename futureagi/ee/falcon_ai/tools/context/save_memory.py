@@ -1,5 +1,6 @@
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
+from rest_framework.exceptions import ValidationError
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
@@ -41,14 +42,19 @@ class SaveMemoryTool(BaseTool):
         if not can_change_shared_memory(context.user, workspace):
             return ToolResult.permission_denied(SHARED_MEMORY_WRITE_DENIED)
 
-        _, created = FalconMemory.save_value(
-            organization=context.organization,
-            workspace=workspace,
-            key=params.key,
-            value=params.value,
-            source="agent",
-            user=context.user,
-        )
+        try:
+            _, created = FalconMemory.save_value(
+                organization=context.organization,
+                workspace=workspace,
+                key=params.key,
+                value=params.value,
+                source="agent",
+                user=context.user,
+            )
+        except ValidationError:
+            return ToolResult.validation_error(
+                "This memory key cannot be saved in this workspace."
+            )
         action = "Saved" if created else "Updated"
         return ToolResult(
             content=f"{action} memory: **{params.key}** = {params.value}",

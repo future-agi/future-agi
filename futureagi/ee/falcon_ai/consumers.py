@@ -1038,6 +1038,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     Q(organization=self.organization)
                     | Q(organization__isnull=True, is_builtin=True),
                     id=skill_id,
+                    is_active=True,
                 )
                 # Same workspace scope as the skills REST endpoints.
                 if self.workspace:
