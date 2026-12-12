@@ -26,6 +26,7 @@ from accounts.models.workspace import WorkspaceMembership
 from ai_tools.base import ToolContext
 from ee.falcon_ai import mcp_proxy, outbound
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.credentials import encrypt_falcon_token
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.mcp_tools import MCPToolWrapper, load_mcp_tools
 from ee.falcon_ai.models import MCPConnector
@@ -195,7 +196,8 @@ def _connector(organization, workspace, creator):
         name="Repo",
         server_url=SERVER_URL,
         auth_type="bearer",
-        auth_header_value="synthetic-member-token",
+        # A dummy value, stored encrypted as every connector credential is.
+        auth_header_value=encrypt_falcon_token("synthetic-member-token"),
         created_by=creator,
         is_active=True,
         is_verified=True,
