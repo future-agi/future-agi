@@ -113,3 +113,69 @@ it("focuses the Other text box when its row is clicked", async () => {
   await user.click(screen.getByRole("radio", { name: "Other" }));
   expect(screen.getByRole("textbox", { name: "Other answer" })).toHaveFocus();
 });
+
+it("routes blockingInput with source=build cleanly to BuildQuestionCard", async () => {
+  const user = userEvent.setup();
+  const onAnswer = vi.fn().mockResolvedValue(undefined);
+  const onAnswerSecret = vi.fn().mockResolvedValue(undefined);
+  const onStop = vi.fn();
+
+  render(
+    <AskUserQuestionCard
+      blockingInput={{
+        schema_version: 2,
+        source: "build",
+        message_id: "m-build-1",
+        kind: "build_question",
+        question_id: "q_abcdef0123456789",
+        type: "choose_entrypoint",
+        subject: "entrypoint",
+        secret: false,
+        multi: false,
+        options: ["agent/main.py", "agent/server.py"],
+        options_only: true,
+        evidence: [],
+        warm_until: "2026-12-11T10:10:00Z",
+        parked: false,
+        expires_at: null,
+      }}
+      onAnswer={onAnswer}
+      onAnswerSecret={onAnswerSecret}
+      onStop={onStop}
+    />,
+  );
+
+  expect(screen.getByTestId("build-question-card")).toBeVisible();
+  expect(screen.queryByRole("radio", { name: "Other" })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  await user.click(screen.getByRole("radio", { name: "agent/main.py" }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(onAnswer).toHaveBeenCalledWith("agent/main.py");
+});
+
+it("does not route untrusted payloads without schema_version=2 and kind=build_question to BuildQuestionCard", () => {
+  render(
+    <AskUserQuestionCard
+      question={{
+        step: 1,
+        total: 1,
+        prompt: "Pick a mode",
+        source: "build",
+        type: "supply_missing_env_var",
+        subject: "OPENAI_API_KEY",
+        secret: false,
+        options: [{ label: "Standard" }],
+      }}
+      blockingInput={{
+        source: "build",
+        kind: "question_requested",
+        type: "supply_missing_env_var",
+        subject: "OPENAI_API_KEY",
+        secret: false,
+      }}
+    />,
+  );
+
+  expect(screen.queryByTestId("build-question-card")).toBeNull();
+  expect(screen.getByText("Pick a mode")).toBeVisible();
+});

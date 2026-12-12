@@ -1,7 +1,7 @@
 import gc
 import json
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import structlog
 
@@ -17,7 +17,6 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.model_config import ModelConfig, ModelConfigs
 from agentic_eval.core_evals.fi_evals.eval_type import FutureAgiEvalTypeId
-from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.fi_model import Model
 
 logger = structlog.get_logger(__name__)
@@ -25,6 +24,8 @@ logger = structlog.get_logger(__name__)
 
 class DeterministicEvaluator(LLM):
     """Evaluate mapped inputs against a deterministic rule prompt."""
+
+    paid_call_started = False
 
     _PROTECT_MODES = {"protect", "protect_flash"}
     _INPUT_KEYS = (
@@ -57,10 +58,10 @@ class DeterministicEvaluator(LLM):
         model: str = ModelConfigs.TURING_LARGE.model_name,
         api_key: str = "api_key",
         multi_choice: bool = False,
-        choices: Optional[List[str]] = None,
+        choices: list[str] | None = None,
         rule_prompt: str = "",
-        input: Optional[List[str]] = None,
-        input_type: Optional[List[str]] = None,
+        input: list[str] | None = None,
+        input_type: list[str] | None = None,
         **kwargs,
     ) -> None:
         requested_provider = kwargs.get("provider")
@@ -139,7 +140,7 @@ class DeterministicEvaluator(LLM):
             detected = detect_input_type(input_item)
             self.input_type.extend(detected.values())
 
-    def _format_chat_history(self) -> Dict[str, Any]:
+    def _format_chat_history(self) -> dict[str, Any]:
         """Build evaluator payload consumed by deterministic agents and protect paths."""
         self._ensure_input_types()
 
@@ -181,9 +182,9 @@ class DeterministicEvaluator(LLM):
     def _validate_param_modalities(
         self,
         *,
-        required_keys: List[str],
-        param_modalities: Dict[str, List[Any]],
-        param_values: Optional[Dict[str, Any]] = None,
+        required_keys: list[str],
+        param_modalities: dict[str, list[Any]],
+        param_values: dict[str, Any] | None = None,
     ) -> None:
         # Enforce backend mapping contracts before expensive model calls.
         if not param_modalities or not required_keys:
@@ -307,7 +308,7 @@ class DeterministicEvaluator(LLM):
                 + ", ".join(sorted(unsupported_types))
             )
 
-    def _resolve_protect_metric(self, eval_name: Optional[str], call_type: str) -> str:
+    def _resolve_protect_metric(self, eval_name: str | None, call_type: str) -> str:
         if call_type == "protect_flash":
             # Use model_name directly as endpoint model for protect_flash.
             return self.model_name
@@ -339,7 +340,7 @@ class DeterministicEvaluator(LLM):
         return metric
 
     def _run_protect_mode(
-        self, chat_history: dict, eval_name: Optional[str], call_type: str
+        self, chat_history: dict, eval_name: str | None, call_type: str
     ):
         # Apply the same modality checks for protect and protect_flash.
         self._validate_protect_input_types()
@@ -358,7 +359,7 @@ class DeterministicEvaluator(LLM):
         # Raise provider-processing error when protect response is not structured.
         raise ValueError("FAILED_TO_PROCESS_PROTECT_EVALUATION")
 
-    def _hydrate_inputs_from_kwargs(self, kwargs: Dict[str, Any]) -> None:
+    def _hydrate_inputs_from_kwargs(self, kwargs: dict[str, Any]) -> None:
         # Trust required_keys contract for custom eval payloads.
         if self.custom_eval:
             required_keys = kwargs.get("required_keys")
@@ -478,7 +479,7 @@ class DeterministicEvaluator(LLM):
         }
         return {k: v for k, v in llm_eval_result.items() if v is not None}
 
-    def _evaluate(self, **kwargs) -> Dict[str, Any]:
+    def _evaluate(self, **kwargs) -> dict[str, Any]:
         """Run deterministic, protect, or protect-flash evaluation for one row."""
         # Normalize dynamic inputs before validation and routing.
         self._hydrate_inputs_from_kwargs(kwargs)
@@ -566,7 +567,7 @@ class DeterministicEvaluator(LLM):
             llm=self.llm if self._is_protect_mode(call_type) else None,
         )
 
-        llm_eval_result: Dict = {
+        llm_eval_result: dict = {
             "name": self.name,
             "display_name": self.display_name,
             "data": score_results.get("choices", ""),

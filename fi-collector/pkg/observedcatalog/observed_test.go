@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 func testSpan() ScopedSpan {
@@ -239,23 +240,47 @@ func TestSpoolBoundsCorruptionAndFsyncFailure(t *testing.T) {
 }
 
 type sourceStub struct {
-	records   []*kgo.Record
-	commits   int
-	allowed   int
-	commitErr error
+	records    []*kgo.Record
+	limit      int
+	commits    int
+	attempted  map[int32]kgo.EpochOffset
+	allowed    int
+	onRelease  func()
+	commitErr  error
+	commitCode map[int32]int16
 }
 
 func (s *sourceStub) PollRecords(_ context.Context, limit int) kgo.Fetches {
-	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: DefaultTopic, Partitions: []kgo.FetchPartition{{Partition: 0, Records: s.records[:min(limit, len(s.records))]}}}}}}
-}
-func (s *sourceStub) CommitRecords(ctx context.Context, _ ...*kgo.Record) error {
-	s.commits++
-	if err := ctx.Err(); err != nil {
-		return err
+	s.limit = limit
+	var partitions []kgo.FetchPartition
+	for _, record := range s.records[:min(limit, len(s.records))] {
+		if len(partitions) == 0 || partitions[len(partitions)-1].Partition != record.Partition {
+			partitions = append(partitions, kgo.FetchPartition{Partition: record.Partition})
+		}
+		p := &partitions[len(partitions)-1]
+		p.Records = append(p.Records, record)
 	}
-	return s.commitErr
+	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: DefaultTopic, Partitions: partitions}}}}
 }
-func (s *sourceStub) AllowRebalance()         { s.allowed++ }
+func (s *sourceStub) CommitOffsetsSync(ctx context.Context, offsets map[string]map[int32]kgo.EpochOffset, done func(*kgo.Client, *kmsg.OffsetCommitRequest, *kmsg.OffsetCommitResponse, error)) {
+	s.commits++
+	s.attempted = offsets[DefaultTopic]
+	if err := ctx.Err(); err != nil {
+		done(nil, nil, nil, err)
+		return
+	}
+	topic := kmsg.OffsetCommitResponseTopic{Topic: DefaultTopic}
+	for id := range s.attempted {
+		topic.Partitions = append(topic.Partitions, kmsg.OffsetCommitResponseTopicPartition{Partition: id, ErrorCode: s.commitCode[id]})
+	}
+	done(nil, nil, &kmsg.OffsetCommitResponse{Topics: []kmsg.OffsetCommitResponseTopic{topic}}, s.commitErr)
+}
+func (s *sourceStub) AllowRebalance() {
+	s.allowed++
+	if s.onRelease != nil {
+		s.onRelease()
+	}
+}
 func (s *sourceStub) CloseAllowingRebalance() {}
 
 type sinkFunc func(context.Context, Batch) error

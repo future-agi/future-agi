@@ -21,9 +21,9 @@ import pytest
 from ee.agenthub.trace_scanner.scanner import (
     TraceScanner,
     _completion_claim_holds,
-    _trace_has_captured_content,
     _evidence_is_quotable,
     _norm_for_match,
+    _trace_has_captured_content,
 )
 
 TRACE = _norm_for_match(

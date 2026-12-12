@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -219,7 +218,6 @@ class TestCalculateFid:
     def test_fid_compute_exception(self):
         """Returns error dict when fid.compute() raises."""
         _, calculate_fid, _ = _import_functions()
-        import torch
 
         mock_fid = MagicMock()
         mock_fid.compute.side_effect = RuntimeError("covariance singular")
