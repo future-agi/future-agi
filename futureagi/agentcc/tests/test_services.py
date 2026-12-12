@@ -726,6 +726,147 @@ class TestAuthBridgeKeyIdsAndSync:
         assert plain.expires_at is None
 
 
+def _gateway_answer(status_code, body):
+    """An httpx client whose request returns ``status_code`` with ``body``."""
+    instance = MagicMock()
+    instance.__enter__ = MagicMock(return_value=instance)
+    instance.__exit__ = MagicMock(return_value=False)
+    instance.request.return_value = httpx.Response(
+        status_code, content=body, request=httpx.Request("DELETE", "http://gw/")
+    )
+    return instance
+
+
+class TestGatewayErrorCode:
+    """The client keeps the gateway's structured error code, and nothing else."""
+
+    @pytest.mark.parametrize(
+        "body, code",
+        [
+            (
+                b'{"error":{"type":"server_error","code":"key_not_held_id_broadcast",'
+                b'"message":"key not held here"}}',
+                "key_not_held_id_broadcast",
+            ),
+            (b'{"error":{"code":"Not A Code!"}}', "gateway_error"),
+            (b"upstream unavailable", "gateway_error"),
+            (b'{"error":"flat"}', "gateway_error"),
+        ],
+    )
+    @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_the_error_code_is_read_from_the_gateway_body(
+        self, mock_client_cls, body, code
+    ):
+        mock_client_cls.return_value = _gateway_answer(503, body)
+
+        with pytest.raises(GatewayClientError) as raised:
+            GatewayClient("http://gw", "token").revoke_key("key_1")
+
+        assert raised.value.status_code == 503
+        assert raised.value.error_code == code
+
+
+@pytest.mark.integration
+class TestRetireKeyNotHeldByTheReplica:
+    """A delete completes when the receiving gateway replica did not hold the key
+    and sent its revocation by id; every other refusal keeps the key."""
+
+    @staticmethod
+    def _key(organization, workspace, key_id):
+        return AgentccAPIKey.objects.create(
+            gateway_key_id=key_id,
+            name=key_id,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_retire_key_completes_and_is_audited_as_unconfirmed(
+        self, mock_get_client, organization, workspace
+    ):
+        from accounts.models.audit_log import AuditAction, AuditLog
+
+        key = self._key(organization, workspace, "key_not_held")
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = GatewayClientError(
+            "Gateway returned 503: key not held here",
+            status_code=503,
+            error_code=auth_bridge.KEY_NOT_HELD_ID_BROADCAST,
+        )
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.retire_key(key)
+
+        stored = AgentccAPIKey._base_manager.get(id=key.id)
+        assert stored.status == AgentccAPIKey.REVOKED
+        assert stored.deleted is True
+        (entry,) = AuditLog.no_workspace_objects.filter(
+            target_id=key.id, action=AuditAction.GATEWAY_KEY_REVOKED
+        )
+        assert entry.metadata == {
+            "gateway_key_id": "key_not_held",
+            "gateway_unconfirmed": True,
+            "gateway_error_class": "GatewayClientError",
+            "gateway_error_code": auth_bridge.KEY_NOT_HELD_ID_BROADCAST,
+        }
+
+    @pytest.mark.parametrize(
+        "status_code, error_code",
+        [
+            (503, "revocation_not_broadcast"),
+            (503, "key_not_held_not_broadcast"),
+            (503, None),
+            (502, "key_not_held_id_broadcast"),
+            (None, None),
+        ],
+        ids=[
+            "not-broadcast",
+            "not-held-not-sent",
+            "no-code",
+            "other-status",
+            "transport",
+        ],
+    )
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_retire_key_keeps_the_key_on_any_other_refusal(
+        self, mock_get_client, organization, workspace, status_code, error_code
+    ):
+        from accounts.models.audit_log import AuditLog
+
+        key = self._key(organization, workspace, "key_refused")
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = GatewayClientError(
+            "refused", status_code=status_code, error_code=error_code
+        )
+        mock_get_client.return_value = mock_client
+
+        with pytest.raises(GatewayClientError):
+            auth_bridge.retire_key(key)
+
+        key.refresh_from_db()
+        assert key.status == AgentccAPIKey.ACTIVE
+        assert key.deleted is False
+        assert not AuditLog.no_workspace_objects.filter(target_id=key.id).exists()
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_a_404_still_completes_without_an_unconfirmed_mark(
+        self, mock_get_client, organization, workspace
+    ):
+        from accounts.models.audit_log import AuditLog
+
+        key = self._key(organization, workspace, "key_absent")
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = GatewayClientError(
+            "Gateway returned 404", status_code=404, error_code="key_not_found"
+        )
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.retire_key(key)
+
+        assert AgentccAPIKey._base_manager.get(id=key.id).deleted is True
+        assert not AuditLog.no_workspace_objects.filter(target_id=key.id).exists()
+
+
 @pytest.mark.integration
 class TestLogIngestion:
     """Tests for log_ingestion service."""
