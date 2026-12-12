@@ -245,7 +245,16 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
     monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
     monkeypatch.setattr(
+        "ee.usage.services.balance_cache.admission_refusal",
+        lambda org_id, event_type: None,
+    )
+    monkeypatch.setattr(
         metering, "get_redis", lambda: SimpleNamespace(get=lambda k: None)
+    )
+    monkeypatch.setattr(
+        metering,
+        "_eval_check_quota",
+        lambda key, limit, amount: -1 if (limit >= 0 and amount > limit) else 0,
     )
 
     # With no wallet balance, 0 free allowance MUST block (never unlimited)
@@ -311,12 +320,20 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
             test_execution_id=None,
         ),
     )
-    harness_usage.emit_harness_usage(attempt, {})
+    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+    harness_usage._emit_sandbox_runtime_delta(
+        attempt,
+        delta_seconds=1800.0,
+        billed_end_seconds=1800.0,
+        vcpus=Decimal("2"),
+        ram_gib=Decimal("4"),
+        now=now,
+    )
     by_type = {ev.event_type: ev for ev in emitted}
-    assert "sandbox_vcpu_hours" in by_type
-    assert "sandbox_ram_gib_hours" in by_type
-    assert by_type["sandbox_vcpu_hours"].amount == pytest.approx(1.0)
-    assert by_type["sandbox_ram_gib_hours"].amount == pytest.approx(2.0)
+    assert "sandbox_vcpu_seconds" in by_type
+    assert "sandbox_ram_gib_seconds" in by_type
+    assert by_type["sandbox_vcpu_seconds"].amount == pytest.approx(3600.0)
+    assert by_type["sandbox_ram_gib_seconds"].amount == pytest.approx(7200.0)
 
 
 def test_log_ingestion_zdr_fail_closed_and_semantic_only_cache_hits(monkeypatch):
@@ -416,18 +433,22 @@ def test_check_usage_routes_developer_orgs_through_entitlements_v2(monkeypatch):
     )
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
     monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(
+        "ee.usage.services.balance_cache.admission_refusal",
+        lambda org_id, event_type: None,
+    )
 
     denied = metering.check_usage("org-dev-empty", "turing_large_evaluator")
     assert denied.allowed is False
     assert denied.error_code == "DEVELOPER_CREDITS_EXHAUSTED"
-    assert denied.dimension == "eval_judge_runs"
+    assert denied.dimension == "ai_credits"
     assert denied.upgrade_cta is not None and denied.upgrade_cta.plan == "team"
 
     allowed = metering.check_usage("org-dev-funded", "turing_large_evaluator")
     assert allowed.allowed is True
-    assert allowed.dimension == "eval_judge_runs"
+    assert allowed.dimension == "ai_credits"
     assert len(calls) == 2
-    assert calls[0][0] == "org-dev-empty" and calls[0][1] == "eval_judge_runs"
+    assert calls[0][0] == "org-dev-empty" and calls[0][1] == "ai_credits"
 
 
 def test_get_free_allowance_distinguishes_zero_from_unset_and_lua_enforces_zero():
@@ -444,10 +465,9 @@ def test_get_free_allowance_distinguishes_zero_from_unset_and_lua_enforces_zero(
         },
     )
 
-    assert cfg.get_configured_free_allowance("ai_credits", "free") == Decimal("0")
-    assert cfg.get_configured_free_allowance("custom_dim", "free") is None
-    assert cfg.get_free_allowance("ai_credits", "free", default=None) == Decimal("0")
-    assert cfg.get_free_allowance("custom_dim", "free", default=None) is None
+    assert cfg.get_free_allowance_or_none("ai_credits", "free") == Decimal("0")
+    assert cfg.get_free_allowance_or_none("custom_dim", "free") is None
+    assert cfg.get_free_allowance("ai_credits", "free") == Decimal("0")
     assert cfg.get_free_allowance("custom_dim", "free") == Decimal("0")
 
     lua_path = REPO_ROOT / "futureagi" / "ee" / "usage" / "lua" / "check_quota.lua"
