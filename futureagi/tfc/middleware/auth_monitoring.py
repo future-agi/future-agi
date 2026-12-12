@@ -1,6 +1,8 @@
 import structlog
 from django.core.cache import cache
+from django.urls import Resolver404, resolve
 
+from tfc.logging.share_paths import redact_share_path
 from tfc.utils import client_ip
 
 logger = structlog.get_logger(__name__)
@@ -15,20 +17,43 @@ class AuthMonitoringMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        # Monitor failed auth attempts
-        if hasattr(request, "user") and not request.user.is_authenticated:
+        # Invitation previews/refusals must not change auth cache, including
+        # this anonymous-session counter (DRF bearer auth runs after middleware).
+        # Skip only the counter, never downstream auth/rate limits or logging.
+        if (
+            hasattr(request, "user")
+            and not request.user.is_authenticated
+            and not self._is_invitation_request(request)
+        ):
             self.count_attempt(self.get_client_ip(request))
 
         response = self.get_response(request)
 
         if response.status_code in [401, 403]:
+            # Restricted share links answer 401/403: never log their bearer.
             logger.warning(
-                f"Auth failure: {request.path} - "
+                f"Auth failure: {redact_share_path(request.path)} - "
                 f"User: {getattr(request.user, 'username', 'anonymous')} - "
                 f"IP: {self.get_client_ip(request)}"
             )
 
         return response
+
+    @staticmethod
+    def _is_invitation_request(request):
+        if request.method not in ("GET", "POST"):
+            return False
+        # Match the actual view, not a user-controlled path prefix or URL name.
+        # Django has not populated request.resolver_match at this boundary yet.
+        try:
+            match = resolve(
+                request.path_info, urlconf=getattr(request, "urlconf", None)
+            )
+        except Resolver404:
+            return False
+        from accounts.views.signup import accept_invitation_mail
+
+        return match.func is accept_invitation_mail
 
     def count_attempt(self, client_ip):
         """Fails open: this runs on every anonymous request, /health/ and the

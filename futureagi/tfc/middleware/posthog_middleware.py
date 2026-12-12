@@ -251,10 +251,14 @@ class PostHogMiddleware:
                 self._capture_rejected_event(request, response, duration_ms)
             return
 
-        # Build properties
+        # Build properties. A checkout session or trace share bearer in the
+        # path is redacted with the logging rules; other paths are unchanged.
+        from tfc.logging.checkout import scrub_checkout_payload
+        from tfc.logging.share_paths import redact_share_path
+
         properties = {
             "method": request.method,
-            "path": request.path,
+            "path": scrub_checkout_payload(redact_share_path(request.path)),
             "status_code": response.status_code,
             "duration_ms": duration_ms,
             "content_type": response.get("Content-Type", ""),

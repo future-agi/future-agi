@@ -9,6 +9,12 @@ class AuditAction:
     """Known audit actions. CharField is not DB-enforced, so new actions can be
     added without a migration — but always define them here first."""
 
+    DATASET_SHARE_LINK_CREATED = "dataset.share_link_created"
+    DATASET_SHARE_LINK_REVOKED = "dataset.share_link_revoked"
+    DATASET_ACCESS_CHANGED = "dataset.access_changed"
+    DATASET_ACCESS_REQUESTED = "dataset.access_requested"
+    WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
+
     MEMBER_INVITED = "member.invited"
     MEMBER_REMOVED = "member.removed"
     MEMBER_ROLE_UPDATED = "member.role_updated"
@@ -65,6 +71,86 @@ class AuditAction:
             ROLLOUT_REQUEST_DECLINED,
         }
     )
+
+    # Omega product rollout changes (omega_rollout/audit.py, READINESS 3.13), written under the
+    # operator's org and the target org. Not in CHOICES: adding them there changes the field's
+    # choices and needs an accounts migration, which three lanes would otherwise number 0026 at once.
+    # `action` is a CharField with no database constraint, so these values store as they are.
+    # Scheduled export changes (tracer/views/export_schedule.py). Not in CHOICES, so no
+    # migration: `action` is a CharField with no database constraint. The metadata never
+    # holds a destination or credential value.
+    EXPORT_SCHEDULE_CHANGED = "tracer.export_schedule_changed"
+    # A bulk trace export started through the public API. Not in CHOICES, so no
+    # migration. The metadata holds ids, the window and the format only.
+    EXPORT_REQUESTED = "tracer.export_requested"
+
+    ROLLOUT_STAGE_CHANGED = "omega_rollout.stage_changed"
+    ROLLOUT_PERCENTAGE_CHANGED = "omega_rollout.percentage_changed"
+    ROLLOUT_KILLED = "omega_rollout.killed"
+    ROLLOUT_RESTORED = "omega_rollout.restored"
+    ROLLOUT_ALLOW_SET = "omega_rollout.allow_set"
+    ROLLOUT_DENY_SET = "omega_rollout.deny_set"
+    ROLLOUT_ACCESS_REMOVED = "omega_rollout.access_removed"
+    ROLLOUT_ACCESS_REQUESTED = "omega_rollout.access_requested"
+    ROLLOUT_INVITED = "omega_rollout.invited"
+    ROLLOUT_REQUEST_DECLINED = "omega_rollout.request_declined"
+    ROLLOUT_ACTIONS = frozenset(
+        {
+            ROLLOUT_STAGE_CHANGED,
+            ROLLOUT_PERCENTAGE_CHANGED,
+            ROLLOUT_KILLED,
+            ROLLOUT_RESTORED,
+            ROLLOUT_ALLOW_SET,
+            ROLLOUT_DENY_SET,
+            ROLLOUT_ACCESS_REMOVED,
+            ROLLOUT_ACCESS_REQUESTED,
+            ROLLOUT_INVITED,
+            ROLLOUT_REQUEST_DECLINED,
+        }
+    )
+
+    # Like rollout actions, these do not change field choices or storage.
+    GATEWAY_KEY_CREATED = "gateway_key.created"
+    GATEWAY_KEY_REVOKED = "gateway_key.revoked"
+    GATEWAY_KEY_ROTATED = "gateway_key.rotated"
+
+    # Dataset events use the same append-only storage, without changing choices.
+    DATASET_VERSION_SAVED = "dataset.version_saved"
+    DATASET_LABEL_MOVED = "dataset.label_moved"
+    DATASET_ROWS_DELETED = "dataset.rows_deleted"
+    EXPERIMENT_RUN_STARTED = "experiment.run_started"
+    # Public API rows added from a project's traces or spans; ids only, no content.
+    DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
+
+    # Public API trace erasure; records trace ids only, never trace content.
+    TRACES_DELETED = "tracer.traces_deleted"
+    # A trace delete that could not be completed (the traces stay live); records
+    # the failed trace ids and count only, so a retry can be traced.
+    TRACES_DELETE_FAILED = "tracer.traces_delete_failed"
+    # Public API trace tagging; records the changed trace ids, their count and
+    # the tag strings added and removed, never trace content.
+    TRACES_TAGGED = "tracer.traces_tagged"
+    # A project's OTLP forwarding destination changed or was removed; records
+    # the change kind and flags only, never the destination URL or header values.
+    OTLP_FORWARDING_CHANGED = "tracer.otlp_forwarding_changed"
+    # A comment added to a trace, span or session through the public API;
+    # records ids only (comment, project, target, mentioned users), never the
+    # comment text.
+    OBSERVE_COMMENT_CREATED = "observe.comment_created"
+
+    # A connector's host selector (the customer's own host, such as a Weaviate
+    # cluster URL) was changed and its stored key detached
+    # (agentcc/services/connector_catalog.py). Not in CHOICES, so no migration;
+    # the metadata names the server and the part, never a value.
+    MCP_HOST_SELECTOR_CHANGED = "agentcc.mcp_host_selector_changed"
+
+    # A person re-proved their credential in a session (accounts/services/step_up.py). Stored as
+    # given, like the actions above: `action` has no database constraint.
+    STEP_UP_VERIFIED = "step_up.verified"
+
+    # Permanent cascading deletion of an AnnotationQueue (model_hub/views/annotation_queues.py).
+    # Not in CHOICES, so no migration: `action` has no database constraint.
+    ANNOTATION_QUEUE_HARD_DELETE = "annotation_queue.hard_delete"
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),

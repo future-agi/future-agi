@@ -78,7 +78,7 @@ class LLMPromptRunner(BaseNodeRunner):
             raise ValueError(
                 f"No PromptTemplateNode found for node {node_id}. "
                 "Link a prompt version to this node before execution."
-            )
+            ) from None
 
         prompt_config = ptn.prompt_version.prompt_config_snapshot
         if not prompt_config:
@@ -118,6 +118,12 @@ class LLMPromptRunner(BaseNodeRunner):
                             tool.get("name"), tool.get("description"), tool_config
                         )
                     )
+
+        # Optional private native recorder callback. Capture the exact list
+        # this execution passes to RunPrompt, never reconstruct it from Cells.
+        record_prompt = execution_context.get("_native_prompt_evidence")
+        if record_prompt is not None:
+            record_prompt(rendered_messages)
 
         rp = RunPrompt(
             model=model,
@@ -222,8 +228,8 @@ class LLMPromptRunner(BaseNodeRunner):
         if template_format in ("jinja", "jinja2"):
             # Resolve all input variables, then render through Jinja2
             from model_hub.views.run_prompt import (
-                render_template,
                 TEMPLATE_FORMAT_JINJA2,
+                render_template,
             )
 
             # Build context by resolving each input variable.
@@ -258,7 +264,7 @@ class LLMPromptRunner(BaseNodeRunner):
                 raise ValueError(
                     f"Failed to resolve variable '{{{{{variable_str}}}}}'. "
                     f"Available inputs: {list(inputs.keys())}"
-                )
+                ) from None
 
         return _PLACEHOLDER_PATTERN.sub(replacer, text)
 

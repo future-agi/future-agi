@@ -20,18 +20,23 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Coalesce, Greatest
-from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.invite_tokens import invite_token_generator
+from accounts.authentication import allows_no_workspace
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    OrganizationRoles,
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
@@ -65,6 +70,10 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.auth_cache import revoke_cached_access_token
+from accounts.services.hard_erase_issuance_entry import request_issuance_entry
+from accounts.services.identity_issuance import create_person, issue_membership
+from accounts.services.invitation_links import make_invitation_token, pending_invitation
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _enforce_not_last_owner,
@@ -72,7 +81,23 @@ from accounts.services.member_role_service import (
     _invite_workspace_access,
     _merge_invite_workspace_access,
     lock_owner_accounts,
+    write_org_level,
 )
+from accounts.services.offboarding import (
+    actor_outranks,
+    actor_outranks_in_workspace,
+    holds_workspace_admin_seat,
+    offboard_organization_member,
+    organization_level,
+    workspace_rank,
+)
+from accounts.services.selection_preferences import save_switch_preferences
+from accounts.services.team_members import (
+    active_owner_count,
+    readmit_retained_member,
+    team_members_for_organization,
+)
+from accounts.services.workspace_landing import resolve_user_workspace
 from accounts.services.workspace_membership import (
     create_workspace_membership,
     resolve_org_membership,
@@ -81,7 +106,6 @@ from accounts.utils import (
     generate_password,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
-    removed_membership_refusal,
     resolve_org,
     resolve_org_role,
     workspace_invite_has_deactivated_account,
@@ -93,28 +117,25 @@ from analytics.utils import (
     mixpanel_tracker,
     track_mixpanel_event,
 )
+from common.utils.page_limits import enforce_page_size, page_bounds
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
-    _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.settings.settings import ssl
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.email import email_helper
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
-from tracer.services.derived_metrics.pg_response_hooks import (
-    cooperative_pg_response_writer,
-)
+from tfc.utils.tenant_scope import counts_as_member
 
 try:
     from ee.usage.models.usage import (
@@ -143,9 +164,8 @@ def clear_user_redis_cache(user_id):
 
         # Clear access token cache entries
         for token in user_tokens.filter(auth_type=AuthTokenType.ACCESS.value):
-            cache_key = f"access_token_{str(token.id)}"
-            cache.delete(cache_key)
-            logger.info(f"Cleared access token cache: {cache_key}")
+            revoke_cached_access_token(str(token.id), cache_backend=cache)
+            logger.info("Cleared access token cache", token_id=str(token.id))
 
         # Clear refresh token cache entries
         for token in user_tokens.filter(auth_type=AuthTokenType.REFRESH.value):
@@ -264,12 +284,6 @@ class WorkspaceListAPIView(APIView):
                     id__in=user_workspace_ids, organization=organization, is_active=True
                 )
 
-            # A bound key lists only its own workspace.
-            if _is_workspace_bound_key(request):
-                if bound_key_names_other_workspace(request, None):
-                    return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
-                workspaces = workspaces.filter(id=request.org_api_key.workspace_id)
-
             # Apply search filter
             if search_query:
                 workspaces = workspaces.filter(
@@ -354,30 +368,11 @@ class WorkspaceListAPIView(APIView):
 
             return paginator.get_paginated_response(data)
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error while fetching workspace list: {str(e)}")
             return self._gm.bad_request("Error while fetching workspace list")
-
-
-def _restore_invited_workspace_membership(workspace, member, role, inviter):
-    seat = (
-        WorkspaceMembership._base_manager.select_for_update()
-        .filter(workspace=workspace, user=member, deleted=True)
-        .first()
-    )
-    if seat is None:
-        return False
-    seat.deleted = False
-    seat.deleted_at = None
-    seat.is_active = True
-    seat.role = role
-    seat.level = Level.from_string(role)
-    seat.invited_by = inviter
-    seat.organization_membership = resolve_org_membership(
-        member, workspace.organization
-    )
-    seat.save()
-    return True
 
 
 class WorkspaceInviteAPIView(APIView):
@@ -392,6 +387,7 @@ class WorkspaceInviteAPIView(APIView):
         reject_unknown_fields=True,
     )
     @transaction.atomic
+    @request_issuance_entry
     def post(self, request):
         """Invite users to workspaces"""
         try:
@@ -458,20 +454,14 @@ class WorkspaceInviteAPIView(APIView):
                 OrganizationRoles.ADMIN,
             ]
 
-            has_workspace_permission = False
-            if not has_org_permission:
-                # Check if user is workspace admin for ALL target workspaces
-                workspace_ids_list = list(workspaces.values_list("id", flat=True))
-                user_workspace_admins = WorkspaceMembership.no_workspace_objects.filter(
-                    workspace_id__in=workspace_ids_list,
-                    user=user,
-                    role=OrganizationRoles.WORKSPACE_ADMIN,
-                    is_active=True,
-                ).values_list("workspace_id", flat=True)
-
-                # User must be admin for all workspaces they're trying to invite to
-                if len(user_workspace_admins) == len(workspace_ids_list):
-                    has_workspace_permission = True
+            # The actor's standing in each target workspace: an organization
+            # Admin or Owner by that role, anyone else by its own seat there,
+            # at the lower of the seat's stored level and its role text. Below
+            # organization Admin, the actor must administer every target.
+            seat_ranks = [workspace_rank(org_role, user, ws) for ws in workspaces]
+            has_workspace_permission = not has_org_permission and all(
+                holds_workspace_admin_seat(user, ws) for ws in workspaces
+            )
 
             if not (has_org_permission or has_workspace_permission):
                 return self._gm.forbidden_response(
@@ -526,6 +516,26 @@ class WorkspaceInviteAPIView(APIView):
                 # Role is already a workspace-level role
                 workspace_role = role
 
+            # No seat is granted above the actor's own standing in its workspace.
+            granted_level = Level.STRING_TO_LEVEL[workspace_role]
+            if not all(can_invite_at_level(rank, granted_level) for rank in seat_ranks):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+
+            # Before any write: re-inviting someone already here may restore
+            # their membership or change a seat only when the actor outranks them.
+            for email in emails:
+                existing = User.objects.filter(
+                    email=email.lower(), organization=organization
+                ).first()
+                if existing is not None and not self._may_reinvite(
+                    user, org_role, existing, organization, workspaces, workspace_role
+                ):
+                    return self._gm.forbidden_response(
+                        get_error_message("UNAUTHORIZED_ACCESS")
+                    )
+
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
@@ -541,32 +551,11 @@ class WorkspaceInviteAPIView(APIView):
                         email=email, organization=organization
                     )
 
-                    # A membership that was removed or deactivated in this
-                    # organization comes back only through Reactivate or an
-                    # organization Admin's invite, which check who may restore
-                    # it and at what level. Only a membership still waiting
-                    # on a pending invite is handled here.
-                    refusal_code = removed_membership_refusal(
-                        target_user, organization, email
-                    )
-                    if refusal_code is not None:
-                        logger.info(
-                            "workspace_invite_refused_removed_membership",
-                            user_id=str(target_user.id),
-                            invite_expired=refusal_code == "INVITE_PENDING_EXPIRED",
-                        )
-                        errors.append(
-                            {
-                                "email": email,
-                                "error": get_error_message(refusal_code),
-                            }
-                        )
-                        continue
-
-                    # Activate the org membership of a pending invitee.
+                    # Reactivate org membership if it was deactivated
+                    # (e.g. user was deactivated then re-invited).
                     # Without this, login returns requires_org_setup=True.
                     org_mem = OrganizationMembership.all_objects.filter(
-                        user=target_user, organization=organization, deleted=False
+                        user=target_user, organization=organization
                     ).first()
                     if org_mem and not org_mem.is_active:
                         org_mem.is_active = True
@@ -580,32 +569,51 @@ class WorkspaceInviteAPIView(APIView):
 
                     # Add user to workspaces
                     for workspace in workspaces:
-                        if _restore_invited_workspace_membership(
-                            workspace, target_user, workspace_role, user
-                        ):
+                        # Check if there's a soft-deleted membership that we should reactivate
+                        existing_deleted_membership = (
+                            WorkspaceMembership.all_objects.filter(
+                                workspace=workspace,
+                                user=target_user,
+                                deleted=True,
+                            ).first()
+                        )
+
+                        if existing_deleted_membership:
+                            # Reactivate the soft-deleted membership
+                            existing_deleted_membership.deleted = False
+                            existing_deleted_membership.is_active = True
+                            existing_deleted_membership.role = workspace_role
+                            existing_deleted_membership.level = Level.STRING_TO_LEVEL[
+                                workspace_role
+                            ]
+                            existing_deleted_membership.invited_by = user
+                            existing_deleted_membership.save()
                             created = False
+                            membership = existing_deleted_membership
                         else:
                             # No soft-deleted membership exists, create or get existing active one
-                            membership, created = (
-                                WorkspaceMembership.no_workspace_objects.get_or_create(
-                                    workspace=workspace,
-                                    user=target_user,
-                                    defaults={
-                                        "role": workspace_role,
-                                        "invited_by": user,
-                                        "is_active": True,
-                                        "organization_membership": (
-                                            resolve_org_membership(
-                                                target_user, workspace.organization
-                                            )
-                                        ),
-                                    },
-                                )
+                            membership, created = issue_membership(
+                                WorkspaceMembership.no_workspace_objects,
+                                "get_or_create",
+                                workspace=workspace,
+                                user=target_user,
+                                defaults={
+                                    "role": workspace_role,
+                                    "invited_by": user,
+                                    "is_active": True,
+                                    "organization_membership": (
+                                        resolve_org_membership(
+                                            target_user, workspace.organization
+                                        )
+                                    ),
+                                },
                             )
 
                             if not created:
-                                # Update existing membership
+                                # Update existing membership; the stored level
+                                # follows the role.
                                 membership.role = workspace_role
+                                membership.level = Level.STRING_TO_LEVEL[workspace_role]
                                 membership.save()
 
                     results.append(
@@ -640,20 +648,8 @@ class WorkspaceInviteAPIView(APIView):
                             name = re.sub(r"[0-9._-]+", " ", username)
                             name = " ".join(word.capitalize() for word in name.split())
 
-                            # Temporary password for the new user, mailed in
-                            # the invite email below
+                            # Generate password for new user
                             password = generate_password()
-
-                            # Use first workspace as default workspace for user config
-                            first_workspace = workspaces.first()
-                            if not first_workspace:
-                                errors.append(
-                                    {
-                                        "email": email,
-                                        "error": "No valid workspace found for invitation",
-                                    }
-                                )
-                                continue
 
                             # Determine organization role
                             if role in organization_level_roles:
@@ -665,14 +661,14 @@ class WorkspaceInviteAPIView(APIView):
                                 org_role = None
 
                             # Create new user
-                            new_member = User.objects.create(
+                            new_member = create_person(
                                 email=email,
                                 name=name,
                                 organization=organization,
                                 organization_role=org_role,
                                 is_active=False,  # User needs to activate account
                                 invited_by=user,
-                                config={"defaultWorkspaceId": str(first_workspace.id)},
+                                config={},
                             )
 
                             # Set password
@@ -681,15 +677,42 @@ class WorkspaceInviteAPIView(APIView):
 
                             # Add user to ALL selected workspaces
                             for workspace in workspaces:
-                                if not _restore_invited_workspace_membership(
-                                    workspace, new_member, workspace_role, user
-                                ):
+                                # Check if there's a soft-deleted membership first (unlikely for new user, but handle it)
+                                existing_deleted_membership = (
+                                    WorkspaceMembership.all_objects.filter(
+                                        workspace=workspace,
+                                        user=new_member,
+                                        deleted=True,
+                                    ).first()
+                                )
+
+                                if existing_deleted_membership:
+                                    # Reactivate the soft-deleted membership
+                                    existing_deleted_membership.deleted = False
+                                    existing_deleted_membership.is_active = True
+                                    existing_deleted_membership.role = workspace_role
+                                    existing_deleted_membership.level = (
+                                        Level.STRING_TO_LEVEL[workspace_role]
+                                    )
+                                    existing_deleted_membership.invited_by = user
+                                    existing_deleted_membership.save()
+                                else:
                                     create_workspace_membership(
                                         workspace=workspace,
                                         user=new_member,
                                         role=workspace_role,
                                         invited_by=user,
                                     )
+
+                            landing_workspace = resolve_user_workspace(
+                                new_member, organization
+                            )
+                            if landing_workspace is None:
+                                raise ValueError("No active workspace for invitation")
+                            new_member.config["defaultWorkspaceId"] = str(
+                                landing_workspace.id
+                            )
+                            new_member.save(update_fields=["config"])
 
                             persist_pending_org_invite(
                                 organization=organization,
@@ -700,18 +723,19 @@ class WorkspaceInviteAPIView(APIView):
                                 invited_by=user,
                             )
 
-                            # Send invitation email: member_invite.html shows the
-                            # temporary password and the accept-invite link
+                            # Send invitation email with credentials
                             # ssl_context = ssl.create_default_context()
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            token = invite_token_generator.make_token(new_member)
+                            token = make_invitation_token(
+                                new_member, pending_invitation(new_member, organization)
+                            )
                             email_helper(
                                 f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
                                 "member_invite.html",
                                 {
                                     "org_name": organization.display_name
                                     or organization.name,
-                                    "workspace_name": first_workspace.name,
+                                    "workspace_name": landing_workspace.name,
                                     "invited_by": user.name,
                                     "email": email,
                                     "password": password,
@@ -761,6 +785,33 @@ class WorkspaceInviteAPIView(APIView):
             logger.exception(f"Error in inviting users to workspace: {str(e)}")
             return self._gm.bad_request("Error in inviting users to workspace")
 
+    @staticmethod
+    def _may_reinvite(actor, actor_role, target, organization, workspaces, ws_role):
+        """MemberReactivateAPIView's rule for a removed or deactivated member,
+        and the workspace rank rule for a seat that would be restored or whose
+        role or level would change."""
+        membership = OrganizationMembership.all_objects.filter(
+            user=target, organization=organization
+        ).first()
+        if (
+            membership is not None
+            and not membership.is_active
+            and not actor_outranks(actor_role, target, organization)
+        ):
+            return False
+        ws_level = Level.STRING_TO_LEVEL[ws_role]
+        for seat in WorkspaceMembership._base_manager.filter(
+            workspace__in=workspaces, user=target
+        ).select_related("workspace__organization"):
+            changes = (
+                seat.deleted or seat.role != ws_role or seat.level_or_legacy != ws_level
+            )
+            if changes and not actor_outranks_in_workspace(
+                actor_role, actor, target, seat.workspace
+            ):
+                return False
+        return True
+
 
 class UserListAPIView(APIView):
     """API for getting paginated list of users with filtering at workspace level"""
@@ -795,10 +846,8 @@ class UserListAPIView(APIView):
                     get_error_message("USER_ORGANIZATION_CONNECTION_ERROR")
                 )
 
-            # Resolve workspace context: prefer explicit query param, else request-global, else org default
+            # Prefer explicit query param, then request-global, then user landing.
             workspace_id = query.get("workspace_id")
-            if bound_key_names_other_workspace(request, workspace_id):
-                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             current_workspace = None
             if workspace_id:
                 try:
@@ -811,15 +860,10 @@ class UserListAPIView(APIView):
                     )
             else:
                 current_workspace = get_current_workspace()
-                # A request authentication marked (no seat in any workspace)
-                # is never placed in the default workspace.
-                if not current_workspace and not has_no_workspace_access(request):
-                    try:
-                        current_workspace = Workspace.objects.get(
-                            organization=organization, is_default=True, is_active=True
-                        )
-                    except Workspace.DoesNotExist:
-                        return self._gm.bad_request("No workspace context available")
+                if not current_workspace:
+                    current_workspace = resolve_user_workspace(user, organization)
+                if not current_workspace:
+                    return self._gm.bad_request("No workspace context available")
 
             # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
             org_role = resolve_org_role(user, organization)
@@ -835,8 +879,8 @@ class UserListAPIView(APIView):
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
                         workspace=current_workspace, user=user, is_active=True
                     )
-                    has_workspace_permission = (
-                        workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                    has_workspace_permission = seat_admits_workspace_admin(
+                        workspace_membership
                     )
                 except WorkspaceMembership.DoesNotExist:
                     pass
@@ -1090,6 +1134,8 @@ class UserListAPIView(APIView):
 
             return paginator.get_paginated_response(response_data)
 
+        except APIException:
+            raise
         except Exception as e:
             traceback.print_exc()
             logger.exception(f"Error in getting users list: {str(e)}")
@@ -1107,6 +1153,7 @@ class UserRoleUpdateAPIView(APIView):
         responses={200: UserRoleUpdateResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
+    @request_issuance_entry
     def post(self, request):
         """Update user role at organization or workspace level"""
         try:
@@ -1128,6 +1175,9 @@ class UserRoleUpdateAPIView(APIView):
                     id=target_user_id, organization=organization
                 )
             except User.DoesNotExist:
+                return self._gm.not_found("User not found in organization")
+            # Someone removed from the organization is not managed here.
+            if not counts_as_member(target_user, organization):
                 return self._gm.not_found("User not found in organization")
 
             # Prevent changing own role
@@ -1160,13 +1210,9 @@ class UserRoleUpdateAPIView(APIView):
             else:
                 current_workspace = get_current_workspace()
                 if not current_workspace:
-                    try:
-                        current_workspace = Workspace.objects.get(
-                            organization=organization, is_default=True, is_active=True
-                        )
-                    except Workspace.DoesNotExist:
-                        # No workspace context - will update organization role
-                        pass
+                    current_workspace = resolve_user_workspace(user, organization)
+                # None is valid for an organization-role update; workspace-role
+                # updates below require an accessible workspace context.
 
             # Define organization-level and workspace-level roles
             organization_level_roles = [
@@ -1197,9 +1243,8 @@ class UserRoleUpdateAPIView(APIView):
                             workspace=current_workspace, user=user, is_active=True
                         )
                     )
-                    has_workspace_permission = (
-                        user_workspace_membership.role
-                        == OrganizationRoles.WORKSPACE_ADMIN
+                    has_workspace_permission = seat_admits_workspace_admin(
+                        user_workspace_membership
                     )
                 except WorkspaceMembership.DoesNotExist:
                     pass
@@ -1238,7 +1283,7 @@ class UserRoleUpdateAPIView(APIView):
             # Access checks read the numeric level, so every write below sets
             # the level together with the role name.
             workspace_level = Level.from_string(workspace_role)
-            actor_level = user.get_membership_level(organization) or 0
+            user.get_membership_level(organization) or 0
 
             # The target's organization level, including an inactive row.
             target_membership = OrganizationMembership.all_objects.filter(
@@ -1292,48 +1337,98 @@ class UserRoleUpdateAPIView(APIView):
                         get_error_message("UNAUTHORIZED_ACCESS")
                     )
 
-                new_level = Level.from_string(new_role)
-
-                # Assign only at or below your own level, and change only
-                # members below you (owners may change owners).
-                if not can_invite_at_level(actor_level, new_level) or (
-                    actor_level < Level.OWNER and target_level >= actor_level
+                # Member removal's rank rule, and no role above the actor's own.
+                if not actor_outranks(
+                    org_role, target_user, organization
+                ) or not can_invite_at_level(
+                    Level.STRING_TO_LEVEL.get(org_role, 0),
+                    Level.STRING_TO_LEVEL[new_role],
                 ):
                     return self._gm.forbidden_response(
-                        get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                        get_error_message("UNAUTHORIZED_ACCESS")
                     )
 
-                with transaction.atomic(), cooperative_pg_response_writer():
-                    # Prevent demoting the last owner. Only active owners are
-                    # counted, so the check applies only to an active target;
-                    # lowering a pending Owner invitee leaves the count as is.
-                    # Whether the target is an active Owner is read under the
-                    # locks, not from the level read before them.
-                    if new_level < Level.OWNER and is_last_active_owner(
-                        target_user, organization
-                    ):
-                        return self._gm.bad_request("Cannot demote the last owner")
+                new_level = Level.STRING_TO_LEVEL[new_role]
+                with transaction.atomic():
+                    # Prevent demoting the last owner, by the account field and
+                    # by the live membership.
+                    if new_role != OrganizationRoles.OWNER:
+                        if target_user.organization_role == OrganizationRoles.OWNER:
+                            owner_count = (
+                                User.objects.select_for_update()
+                                .filter(
+                                    organization=organization,
+                                    organization_role=OrganizationRoles.OWNER,
+                                    is_active=True,
+                                )
+                                .count()
+                            )
+                            if owner_count <= 1:
+                                return self._gm.bad_request(
+                                    "Cannot demote the last owner"
+                                )
+                        if (
+                            organization_level(target_user, organization) >= Level.OWNER
+                            and active_owner_count(organization) <= 1
+                        ):
+                            return self._gm.bad_request("Cannot demote the last owner")
 
-                    target_user.organization_role = new_role
-                    target_user.save()
-                    if target_membership:
-                        target_membership.role = new_role
-                        target_membership.level = new_level
-                        target_membership.save(update_fields=["role", "level"])
-                    else:
-                        # An account with no membership row gets one at the
-                        # new level, so the workspace write below does not
-                        # add a Viewer row in its place.
-                        target_membership = (
-                            OrganizationMembership.no_workspace_objects.create(
+                    # The live membership carries the rank; the account field
+                    # mirrors it. The current workspace's seat is set below.
+                    write_org_level(
+                        organization=organization,
+                        target_user=target_user,
+                        new_level=new_level,
+                        skip_workspace_id=(
+                            current_workspace.id if current_workspace else None
+                        ),
+                    )
+
+                # If workspace context exists, also update workspace membership
+                if current_workspace:
+                    try:
+                        workspace_membership = (
+                            WorkspaceMembership.no_workspace_objects.get(
+                                workspace=current_workspace,
                                 user=target_user,
-                                organization=organization,
-                                role=new_role,
-                                level=new_level,
-                                invited_by=user,
                                 is_active=True,
                             )
                         )
+                        # Update existing membership with mapped workspace role
+                        workspace_membership.role = workspace_role
+                        workspace_membership.level = Level.STRING_TO_LEVEL[
+                            workspace_role
+                        ]
+                        workspace_membership.save()
+                    except WorkspaceMembership.DoesNotExist:
+                        # Check if there's a soft-deleted membership that we should reactivate
+                        existing_deleted_membership = (
+                            WorkspaceMembership.all_objects.filter(
+                                workspace=current_workspace,
+                                user=target_user,
+                                deleted=True,
+                            ).first()
+                        )
+
+                        if existing_deleted_membership:
+                            # Reactivate the soft-deleted membership
+                            existing_deleted_membership.deleted = False
+                            existing_deleted_membership.is_active = True
+                            existing_deleted_membership.role = workspace_role
+                            existing_deleted_membership.level = Level.STRING_TO_LEVEL[
+                                workspace_role
+                            ]
+                            existing_deleted_membership.invited_by = user
+                            existing_deleted_membership.save()
+                        else:
+                            # Create workspace membership if it doesn't exist
+                            create_workspace_membership(
+                                workspace=current_workspace,
+                                user=target_user,
+                                role=workspace_role,
+                                is_active=True,
+                                invited_by=user,
+                            )
                     # Admin/Owner hold workspace admin in every workspace.
                     # Leaving Admin/Owner lowers each of the target's workspace
                     # rows in this organization to at most the new role's
@@ -1482,49 +1577,22 @@ class UserRoleUpdateAPIView(APIView):
                         "Workspace context is required for workspace-level roles"
                     )
 
-                # The caller's own level in this workspace
-                actor_ws_membership = WorkspaceMembership.no_workspace_objects.filter(
+                # Below org Admin, only an admin of this workspace may set its
+                # roles, and only for people ranked below the actor.
+                is_org_admin = org_role in [
+                    OrganizationRoles.OWNER,
+                    OrganizationRoles.ADMIN,
+                ]
+                actor_row = WorkspaceMembership.no_workspace_objects.filter(
                     workspace=current_workspace, user=user, is_active=True
                 ).first()
-                actor_ws_level = (
-                    actor_ws_membership.level_or_legacy if actor_ws_membership else 0
-                )
-                # Below org Admin, only an admin of this workspace may change
-                # its roles, as on the members endpoint, and only to a role
-                # below workspace admin.
-                if actor_level < Level.ADMIN and actor_ws_level < Level.WORKSPACE_ADMIN:
-                    return self._gm.forbidden_response(
-                        get_error_message("WS_ADMIN_REQUIRED")
-                    )
-                if (
-                    actor_level < Level.ADMIN
-                    and workspace_level >= Level.WORKSPACE_ADMIN
+                administers = is_org_admin or seat_admits_workspace_admin(actor_row)
+                if not administers or not actor_outranks_in_workspace(
+                    org_role, user, target_user, current_workspace
                 ):
                     return self._gm.forbidden_response(
-                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                        get_error_message("UNAUTHORIZED_ACCESS")
                     )
-                actor_effective_level = max(actor_level, actor_ws_level)
-
-                # Change only members below you in this workspace, counting
-                # the higher of their organization and workspace level, and
-                # including a row that is not active yet (a pending invite).
-                # Org Owners/Admins may change any workspace role.
-                if actor_level < Level.ADMIN:
-                    target_ws_membership = (
-                        WorkspaceMembership.no_workspace_objects.filter(
-                            workspace=current_workspace,
-                            user=target_user,
-                        ).first()
-                    )
-                    target_ws_level = (
-                        target_ws_membership.level_or_legacy
-                        if target_ws_membership
-                        else 0
-                    )
-                    if max(target_level, target_ws_level) >= actor_effective_level:
-                        return self._gm.forbidden_response(
-                            get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
-                        )
 
                 # Additional check: workspace admins cannot change other workspace admins (only org owners/admins can)
                 try:
@@ -1534,14 +1602,14 @@ class UserRoleUpdateAPIView(APIView):
                     if (
                         workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
                         and new_role != OrganizationRoles.WORKSPACE_ADMIN
-                        and not has_org_permission
+                        and not is_org_admin
                     ):
                         return self._gm.forbidden_response(
                             "Only organization owners/admins can change workspace admin roles"
                         )
-                    # Update existing membership
+                    # Update existing membership; the stored level follows it.
                     workspace_membership.role = new_role
-                    workspace_membership.level = workspace_level
+                    workspace_membership.level = Level.STRING_TO_LEVEL[new_role]
                     workspace_membership.save()
                 except WorkspaceMembership.DoesNotExist:
                     # Any other row for this workspace is soft-deleted or
@@ -1552,25 +1620,16 @@ class UserRoleUpdateAPIView(APIView):
                         user=target_user,
                     ).first()
 
-                    if existing_membership and existing_membership.deleted:
-                        # Restore the soft-deleted membership; it is active
-                        # only with an active org membership (or none, for an
-                        # account read from the legacy fields).
-                        existing_membership.deleted = False
-                        existing_membership.is_active = target_is_active
-                        existing_membership.role = new_role
-                        existing_membership.level = workspace_level
-                        existing_membership.invited_by = user
-                        existing_membership.save()
-                    elif existing_membership:
-                        # Becomes active only with an active org membership
-                        # (or none, for an account read from the legacy
-                        # fields); a pending invitee's row stays inactive
-                        # until the invite is accepted.
-                        existing_membership.role = new_role
-                        existing_membership.level = workspace_level
-                        existing_membership.is_active = target_is_active
-                        existing_membership.save()
+                    if existing_deleted_membership:
+                        # Reactivate the soft-deleted membership
+                        existing_deleted_membership.deleted = False
+                        existing_deleted_membership.is_active = True
+                        existing_deleted_membership.role = new_role
+                        existing_deleted_membership.level = Level.STRING_TO_LEVEL[
+                            new_role
+                        ]
+                        existing_deleted_membership.invited_by = user
+                        existing_deleted_membership.save()
                     else:
                         # Create the workspace membership, active only with
                         # an active org membership (or none, for an account
@@ -1668,55 +1727,46 @@ class ResendInviteAPIView(APIView):
             if current_workspace and current_workspace.organization != organization:
                 current_workspace = None
 
-            if target_user.is_deactivated:
-                # A deactivated account gets no new password and no link: it
-                # comes back only through Reactivate. The answer is the usual
-                # one.
-                logger.info(
-                    "invite_email_skipped_deactivated_account",
-                    user_id=str(target_user.id),
-                )
-                return self._sent_response(target_user_id, current_workspace)
+            from accounts.models.organization_invite import (
+                InviteStatus,
+                OrganizationInvite,
+            )
+            from accounts.views.rbac_views import _actor_outranks_invitee
 
-            # A fresh password suits only an account still waiting on its
-            # invite: never an active account, and never one without a pending
-            # invitation (the state the accept link needs). Those keep their
-            # password, get no link, and receive the usual answer.
-            if target_user.is_active:
-                logger.info(
-                    "invite_email_skipped_active_account",
-                    user_id=str(target_user.id),
+            invite = (
+                OrganizationInvite.objects.filter(
+                    organization=organization,
+                    target_email__iexact=target_user.email,
+                    status=InviteStatus.PENDING,
                 )
-                return self._sent_response(target_user_id, current_workspace)
-            has_pending_invite = OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).exists()
-            if not has_pending_invite:
-                logger.info(
-                    "invite_email_skipped_no_pending_invite",
-                    user_id=str(target_user.id),
+                .order_by("-created_at")
+                .first()
+            )
+            if invite is None:
+                return self._gm.not_found(
+                    "Pending invitation not found in organization"
                 )
-                return self._sent_response(target_user_id, current_workspace)
 
-            # Refresh the matching OrganizationInvite's expiry too, so this
-            # path behaves the same as InviteResendAPIView (#2437).
+            actor_level = user.get_membership_level(organization)
+            if actor_level is None or not _actor_outranks_invitee(
+                actor_level, invite, organization
+            ):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+
+            # Renew only this org's invitation, never the shared identity credential.
             refresh_pending_invite_expiration(organization, target_user.email)
-
-            # Rotate the password; the new one is mailed in the resend email
-            new_password = generate_password()
-            target_user.set_password(new_password)
-            target_user.save()
 
             # Send invitation email with workspace context
             try:
                 # Generate token and uid for invitation link
-                token = invite_token_generator.make_token(target_user)
+                token = make_invitation_token(
+                    target_user, pending_invitation(target_user, organization)
+                )
                 uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
 
                 email_context = {
-                    "password": new_password,
                     "email": target_user.email,
                     "org_name": organization.display_name or organization.name,
                     "app_url": settings.APP_URL,
@@ -1818,6 +1868,12 @@ class DeleteUserAPIView(APIView):
             if target_user == user:
                 return self._gm.bad_request("Cannot delete your own account")
 
+            # Both the workspace and the organization paths act on the target.
+            if not actor_outranks(org_role, target_user, organization):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+
             # Get current workspace context
             current_workspace = get_current_workspace()
             # Validate workspace belongs to organization
@@ -1858,23 +1914,14 @@ class DeleteUserAPIView(APIView):
                         "User is not a member of the current workspace"
                     )
             else:
-                # Organization-level deletion - remove from all workspaces and delete user
-                with transaction.atomic():
-                    # Prevent deleting the last owner, counted from the
-                    # membership rows before anything is written.
-                    if is_last_active_owner(target_user, organization):
-                        return self._gm.bad_request("Cannot delete the last owner")
-
-                    # Clear Redis cache for immediate logout
-                    clear_user_redis_cache(target_user_id)
-
-                    # Remove from all workspaces
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=target_user, workspace__organization=organization
-                    ).update(is_active=False, deleted=True)
-
-                    # Delete user
-                    target_user.delete()
+                # Authoritative membership + owner census under the shared org lock.
+                # The service enforces this for every caller, including native tools.
+                try:
+                    offboard_organization_member(
+                        target_user, organization, actor=request.user
+                    )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
 
                 return self._gm.success_response(
                     {
@@ -1890,7 +1937,7 @@ class DeleteUserAPIView(APIView):
 
 
 class DeactivateUserAPIView(APIView):
-    """API for deactivating users (marking as inactive)"""
+    """Deactivate access to the acting organization, retaining the person."""
 
     permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
@@ -1901,7 +1948,7 @@ class DeactivateUserAPIView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request):
-        """Deactivate user by marking is_active as False"""
+        """Deactivate only this organization's grants and credentials."""
         try:
             data = request.validated_data
 
@@ -1926,9 +1973,9 @@ class DeactivateUserAPIView(APIView):
             target_user_id = data["user_id"]
 
             try:
-                target_user = User.objects.get(
-                    id=target_user_id, organization=organization
-                )
+                target_user = User.objects.get(id=target_user_id)
+                if not counts_as_member(target_user, organization):
+                    raise User.DoesNotExist
             except User.DoesNotExist:
                 return self._gm.not_found("User not found in organization")
 
@@ -1937,38 +1984,32 @@ class DeactivateUserAPIView(APIView):
                 return self._gm.bad_request("Cannot deactivate your own account")
 
             with transaction.atomic():
-                with cooperative_pg_response_writer():
-                    # Lock the account before its memberships to count active owners.
-                    if is_last_active_owner(target_user, organization):
+                # Serialize this route's owner removals on the organization,
+                # and consult authoritative memberships, not stale User roles.
+                type(organization).objects.select_for_update().get(pk=organization.pk)
+                if not actor_outranks(org_role, target_user, organization):
+                    return self._gm.forbidden_response(
+                        get_error_message("UNAUTHORIZED_ACCESS")
+                    )
+                membership = OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, organization=organization, is_active=True
+                ).first()
+                target_is_owner = (
+                    membership.level_or_legacy >= Level.OWNER
+                    if membership
+                    else resolve_org_role(target_user, organization)
+                    == OrganizationRoles.OWNER
+                )
+                if target_is_owner:
+                    owner_count = active_owner_count(organization)
+                    if owner_count <= 1:
                         return self._gm.bad_request("Cannot deactivate the last owner")
 
-                    # Clear Redis cache for immediate logout
-                    clear_user_redis_cache(target_user_id)
-
-                    # Deactivate organization membership for this org
-                    OrganizationMembership.no_workspace_objects.filter(
-                        user=target_user, organization=organization
-                    ).update(is_active=False)
-
-                    # Deactivate all workspace memberships for this user in this org
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=target_user, workspace__organization=organization
-                    ).update(is_active=False)
-
-                    # Only deactivate user globally if they have no other active
-                    # org memberships
-                    has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                        user=target_user, is_active=True
-                    ).exists()
-                    if not has_other_orgs:
-                        # Recorded as this organization's, so only it can
-                        # turn the account back on.
-                        target_user.deactivate_account(organization.id)
-
-            # The membership bulk updates above send no model signal.
-            from sockets.membership import close_sockets_for_membership
-
-            close_sockets_for_membership(target_user_id, organization.id)
+                # Never make an unserialized zero-membership decision about
+                # User.is_active: foreign creation/reactivation may commit now.
+                offboard_organization_member(
+                    target_user, organization, actor=request.user
+                )
 
             return self._gm.success_response(
                 {
@@ -1995,6 +2036,7 @@ class SwitchWorkspaceAPIView(APIView):
         responses={200: SwitchWorkspaceResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
+    @allows_no_workspace("POST")
     def post(self, request):
         """Switch to a different workspace with proper validation"""
         try:
@@ -2009,8 +2051,6 @@ class SwitchWorkspaceAPIView(APIView):
                 )
 
             new_workspace_id = data["new_workspace_id"]
-            if bound_key_names_other_workspace(request, new_workspace_id):
-                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
             try:
                 workspace = Workspace.objects.get(
@@ -2036,16 +2076,7 @@ class SwitchWorkspaceAPIView(APIView):
                 workspace_role = OrganizationRoles.WORKSPACE_ADMIN
                 access_type = "global_access"
 
-            # Update user's config with current workspace (default too, for
-            # backward compatibility), and orgWorkspaceMap so an org switch
-            # remembers this workspace.
-            org_workspace_map = dict((user.config or {}).get("orgWorkspaceMap", {}))
-            org_workspace_map[str(organization.id)] = str(new_workspace_id)
-            user.update_config(
-                currentWorkspaceId=str(new_workspace_id),
-                defaultWorkspaceId=str(new_workspace_id),
-                orgWorkspaceMap=org_workspace_map,
-            )
+            save_switch_preferences(user, organization, workspace)
 
             return self._gm.success_response(
                 {
@@ -2071,11 +2102,21 @@ class SwitchWorkspaceAPIView(APIView):
 class ManageTeamView(APIView):
     permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
+    # Mounted with and without {member_id}: POST invites on the collection
+    # route, DELETE removes on the detail route.
+    swagger_route_operation_ids = {
+        (
+            "post",
+            "/accounts/team/users/{member_id}/",
+        ): "accounts_team_users_detail_create",
+        ("delete", "/accounts/team/users/"): "accounts_team_users_collection_delete",
+    }
 
     @validated_request(
         responses={200: TeamUsersResponseSerializer, **ACCOUNTS_ERROR_RESPONSES}
     )
     def get(self, request, *args, **kwargs):
+        enforce_page_size(request.query_params.get("page_size"))
         user = request.user
         organization = resolve_org(request)
         org_role = resolve_org_role(user, organization)
@@ -2121,9 +2162,9 @@ class ManageTeamView(APIView):
             page_size = 10
             page = 1
 
-        # Get all organization members (primary + invited), deduplicated
-        team_members_qs = User.objects.filter(
-            Q(organization=organization) | Q(invited_organizations=organization),
+        # Filter authoritative membership before pagination and count. A stale
+        # legacy organization FK or invited-organizations M2M grants nothing.
+        team_members_qs = team_members_for_organization(organization).filter(
             is_active=is_active,
         )
         if search_query:
@@ -2139,13 +2180,29 @@ class ManageTeamView(APIView):
             return self._gm.not_found("Member not found in organization")
 
         # Apply pagination
-        start_idx = (page - 1) * page_size
-        end_idx = start_idx + page_size
+        start_idx, end_idx = page_bounds(page, page_size, total_count, first_page=1)
         team_members = list(team_members_qs[start_idx:end_idx])
 
         serializer = UserSerializer(team_members, many=True)
         user_data = serializer.data
+        org_memberships = {
+            row.user_id: row
+            for row in OrganizationMembership.no_workspace_objects.filter(
+                organization=organization,
+                user_id__in=[member.pk for member in team_members],
+            )
+        }
 
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        pending_invites = {
+            invite.target_email.lower(): invite
+            for invite in OrganizationInvite.objects.filter(
+                organization=organization,
+                status=InviteStatus.PENDING,
+                target_email__in=[member.email for member in team_members],
+            )
+        }
         for user in user_data:
             timestamp = user["created_at"]
             dt = datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S.%fZ")
@@ -2155,57 +2212,47 @@ class ManageTeamView(APIView):
             # Add status information
             user_obj = next((m for m in team_members if str(m.id) == user["id"]), None)
             if user_obj:
-                # Determine user status
-
-                if user_obj.invited_by and not user_obj.is_active:
-                    user["status"] = "Request Pending"
-                elif not user_obj.is_active:
-                    user["status"] = "Inactive"
-                elif user_obj.organization:
-                    user["status"] = "Active"
-                elif user_obj.invited_organizations.exists():
-                    # Check if any invitation is still active
-                    try:
-                        active_invitations = OrganizationMembership.objects.filter(
-                            user=user_obj, organization=organization, is_active=True
-                        )
-                        if active_invitations.exists():
-                            user["status"] = "Request Pending"
-                        else:
-                            user["status"] = "Request Expired"
-                    except Exception:
-                        user["status"] = "Request Expired"
+                membership = org_memberships.get(user_obj.pk)
+                user["membership_type"] = (
+                    "primary"
+                    if user_obj.organization_id == organization.pk
+                    else "invited"
+                )
+                if membership is not None:
+                    user["status"] = (
+                        "Active"
+                        if membership.is_active and user_obj.is_active
+                        else "Request Pending"
+                        if user_obj.invited_by_id and not user_obj.is_active
+                        else "Inactive"
+                    )
+                    user["role"] = (
+                        Level.to_org_string(membership.level)
+                        if membership.level is not None
+                        else membership.role
+                    )
+                    pending_invite = pending_invites.get(user_obj.email.lower())
+                    if user["status"] == "Request Pending" and pending_invite:
+                        # The provisional membership is deliberately least-privilege;
+                        # display the offer, not a grant the invitee does not yet own.
+                        user["role"] = Level.to_org_string(pending_invite.level)
+                    user["organization_role"] = user["role"]
                 else:
-                    user["status"] = "Active"
-
-                # Add membership type information
-                if user_obj.organization == organization:
-                    user["membership_type"] = "primary"
-                    # Return workspace role if organization_role is None, otherwise return org role
-                    if user_obj.organization_role:
-                        user["role"] = user_obj.organization_role
-                    elif workspace:
-                        # Try to get workspace role
-                        try:
-                            ws_membership = (
-                                WorkspaceMembership.no_workspace_objects.get(
-                                    workspace=workspace, user=user_obj, is_active=True
-                                )
-                            )
-                            user["role"] = ws_membership.role
-                        except WorkspaceMembership.DoesNotExist:
-                            user["role"] = None
-                    else:
-                        user["role"] = None
-                else:
-                    user["membership_type"] = "invited"
-                    try:
-                        membership = OrganizationMembership.objects.get(
-                            user=user_obj, organization=organization, is_active=True
-                        )
-                        user["role"] = membership.role
-                    except OrganizationMembership.DoesNotExist:
-                        user["role"] = "Unknown"
+                    # Only truly legacy identities reach this fallback; the
+                    # queryset already excluded inactive/deleted membership history.
+                    user["status"] = (
+                        "Request Pending"
+                        if user_obj.invited_by_id and not user_obj.is_active
+                        else "Active"
+                        if user_obj.is_active
+                        else "Inactive"
+                    )
+                    user["role"] = user_obj.organization_role
+                    if not user["role"] and workspace:
+                        ws_membership = WorkspaceMembership.no_workspace_objects.filter(
+                            workspace=workspace, user=user_obj, is_active=True
+                        ).first()
+                        user["role"] = ws_membership.role if ws_membership else None
 
                 # Add workspace membership information
                 if workspace:
@@ -2256,6 +2303,7 @@ class ManageTeamView(APIView):
         },
         reject_unknown_fields=True,
     )
+    @request_issuance_entry
     def post(self, request, *args, **kwargs):
         try:
             validated_data = request.validated_data
@@ -2389,27 +2437,29 @@ class ManageTeamView(APIView):
                 )
             else:
                 call_log_row = None
-            if log_and_deduct_cost_for_resource_request is not None and (
-                call_log_row is None
-                or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-            ):
-                config = json.loads(call_log_row.config)
-                return self._gm.too_many_requests(
-                    {
-                        "errors": [
-                            {
-                                "error": get_error_message(
-                                    "MEMBER_LIMIT_REACHED"
-                                ).format(
-                                    SubscriptionTierChoices(
-                                        config.get("subscription_name")
-                                    ),
-                                    config.get("limit"),
-                                )
-                            }
-                        ]
-                    }
-                )
+            if log_and_deduct_cost_for_resource_request is not None:
+                if call_log_row is None:
+                    return self._gm.bad_request(
+                        "Unable to verify member limit right now. Please try again."
+                    )
+                if call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value:
+                    config = json.loads(call_log_row.config)
+                    return self._gm.too_many_requests(
+                        {
+                            "errors": [
+                                {
+                                    "error": get_error_message(
+                                        "MEMBER_LIMIT_REACHED"
+                                    ).format(
+                                        SubscriptionTierChoices(
+                                            config.get("subscription_name")
+                                        ),
+                                        config.get("limit"),
+                                    )
+                                }
+                            ]
+                        }
+                    )
 
             # Define organization-level and workspace-level roles
             organization_level_roles = [
@@ -2472,29 +2522,77 @@ class ManageTeamView(APIView):
                             org_role = None
                             workspace_role = role
 
-                        # Check if user already exists in this organization
+                        # A retained identity is not an active member merely
+                        # because User.organization still points at this tenant.
                         existing_user = User.objects.filter(
-                            email=member_data["email"], organization=organization
+                            email=member_data["email"]
                         ).first()
-
                         if existing_user:
-                            errors.append(
-                                {
-                                    "index": index,
-                                    "email": member_data["email"],
-                                    "error": "User is already a member of this organization",
-                                }
-                            )
-                            continue
+                            if counts_as_member(existing_user, organization):
+                                errors.append(
+                                    {
+                                        "index": index,
+                                        "email": member_data["email"],
+                                        "error": "User is already a member of this organization",
+                                    }
+                                )
+                                continue
+                            departed = OrganizationMembership._base_manager.filter(
+                                user=existing_user, organization=organization
+                            ).exists()
+                            if existing_user.is_active and departed:
+                                readmit_retained_member(
+                                    existing_user,
+                                    organization,
+                                    role=org_role,
+                                    workspace=workspace,
+                                    workspace_role=workspace_role,
+                                    actor=request.user,
+                                )
+                                created_members.append(
+                                    UserSerializer(existing_user).data
+                                )
+                                continue
+                            if not existing_user.is_active and departed:
+                                from accounts.services.offboarding import (
+                                    reinvite_removed_member,
+                                )
+                                from accounts.utils import build_invite_accept_link
 
-                        # Check if user exists in other organizations
-                        user_in_other_org = (
-                            User.objects.filter(email=member_data["email"])
-                            .exclude(organization=organization)
-                            .first()
-                        )
-
-                        if user_in_other_org:
+                                reinvite_removed_member(
+                                    existing_user,
+                                    organization,
+                                    role=org_role,
+                                    workspace=workspace,
+                                    workspace_role=workspace_role,
+                                    actor=request.user,
+                                )
+                                member_response = UserSerializer(existing_user).data
+                                # Reuse the existing identity and password; send
+                                # the accept link, never a replacement password.
+                                try:
+                                    email_helper(
+                                        "You are invited to join - Future AGI",
+                                        "invite_user.html",
+                                        {
+                                            "org_name": organization.display_name
+                                            or organization.name,
+                                            "invited_by": request.user.name,
+                                            "invite_link": build_invite_accept_link(
+                                                existing_user, organization=organization
+                                            ),
+                                            "app_url": settings.APP_URL,
+                                            "ssl": ssl,
+                                        },
+                                        [existing_user.email],
+                                    )
+                                except Exception:
+                                    member_response["invite_email_warning"] = (
+                                        "Invitation created; use Members to resend the email."
+                                    )
+                                created_members.append(member_response)
+                                continue
+                            # Preserve the pre-existing flow for unrelated identities.
                             errors.append(
                                 {
                                     "index": index,
@@ -2503,73 +2601,11 @@ class ManageTeamView(APIView):
                                 }
                             )
                             continue
-                            # User exists in another organization - invite them to this organization
-                            # try:
-                            #     from accounts.models.organization_membership import OrganizationMembership
-
-                            #     # Check if already invited
-                            #     existing_invite = OrganizationMembership.objects.filter(
-                            #         user=user_in_other_org,
-                            #         organization=organization,
-                            #         is_active=True
-                            #     ).first()
-
-                            #     if existing_invite:
-                            #         errors.append(
-                            #             {
-                            #                 "email": member_data["email"],
-                            #                 "error": "User is already invited to this organization",
-                            #             }
-                            #         )
-                            #         continue
-
-                            #     # Create invitation
-                            #     OrganizationMembership.objects.create(
-                            #         user=user_in_other_org,
-                            #         organization=organization,
-                            #         role=member_data["organization_role"],
-                            #         invited_by=request.user,
-                            #         is_active=True
-                            #     )
-
-                            #     # Add user to workspace
-                            #     self._add_user_to_workspace(
-                            #         user_in_other_org,
-                            #         workspace,
-                            #         member_data.get("workspace_role", OrganizationRoles.WORKSPACE_MEMBER),
-                            #         request.user
-                            #     )
-
-                            #     # Send invitation email to existing user
-                            #     email_helper(
-                            #         f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                            #         "existing_user_invite.html",
-                            #         {
-                            #             "org_name": organization.display_name or organization.name,
-                            #             "workspace_name": workspace.name,
-                            #             "invited_by": request.user.name,
-                            #             "app_url": settings.APP_URL,
-                            #             "ssl": ssl,
-                            #         },
-                            #         [member_data["email"]],
-                            #     )
-
-                            #     created_members.append(UserSerializer(user_in_other_org).data)
-                            #     continue
-
-                            # except Exception as e:
-                            #     errors.append(
-                            #         {
-                            #             "email": member_data["email"],
-                            #             "error": f"Failed to invite existing user: {str(e)}",
-                            #         }
-                            #     )
-                            #     continue
 
                         # Keep the member, membership and accept-invite record
                         # together. Email failure must not roll back these records.
                         with transaction.atomic():
-                            new_member = User.objects.create(
+                            new_member = create_person(
                                 email=member_data["email"],
                                 name=member_data["name"],
                                 organization=organization,
@@ -2600,7 +2636,9 @@ class ManageTeamView(APIView):
 
                         member_response = UserSerializer(new_member).data
                         try:
-                            token = invite_token_generator.make_token(new_member)
+                            token = make_invitation_token(
+                                new_member, pending_invitation(new_member, organization)
+                            )
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
                             email_helper(
                                 f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
@@ -2685,6 +2723,8 @@ class ManageTeamView(APIView):
                 # Update existing membership role if different
                 if existing_membership.role != role:
                     existing_membership.role = role
+                    if role in Level.STRING_TO_LEVEL:
+                        existing_membership.level = Level.STRING_TO_LEVEL[role]
                     existing_membership.save()
             else:
                 # Check if there's a soft-deleted membership that we should reactivate
@@ -2699,6 +2739,8 @@ class ManageTeamView(APIView):
                     existing_deleted_membership.deleted = False
                     existing_deleted_membership.is_active = True
                     existing_deleted_membership.role = role
+                    if role in Level.STRING_TO_LEVEL:
+                        existing_deleted_membership.level = Level.STRING_TO_LEVEL[role]
                     existing_deleted_membership.invited_by = invited_by
                     existing_deleted_membership.save()
                     from accounts.models.audit_log import AuditAction, AuditScope
@@ -2778,15 +2820,23 @@ class ManageTeamView(APIView):
             except Workspace.DoesNotExist:
                 return self._gm.bad_request("Invalid workspace ID")
 
-        # Check if member is a primary member or invited member
-        member = get_object_or_404(User, id=member_id)
+        # Check if member is a primary member or invited member. An unknown
+        # id answers like a user outside this organization.
+        member = User.objects.filter(id=member_id).first()
+        if member is None:
+            return self._gm.not_found("Member not found in organization")
 
         if member == user:
             return self._gm.bad_request(get_error_message("USER_CANNOT_REMOVE_ORG"))
 
-        # Check if member belongs to this organization
-        if member.organization == organization:
-            # Primary member - remove from organization (this will delete the user entirely)
+        # Check if member belongs to this organization: the legacy
+        # organization field counts only with membership here or a pending
+        # invitation to it (counts_as_member), so a removed member is not a
+        # primary one.
+        if member.organization == organization and counts_as_member(
+            member, organization
+        ):
+            # Primary member - revoke only this organization's access.
             if workspace:
                 # Remove from specific workspace only
                 try:
@@ -2806,15 +2856,7 @@ class ManageTeamView(APIView):
                         f"Member is not part of workspace '{workspace.name}'"
                     )
             else:
-                # Remove from all workspaces and organization (full removal)
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=member, workspace__organization=organization
-                ).update(is_active=False)
-
-                # Clear Redis cache for immediate logout before deleting user
-                clear_user_redis_cache(member.id)
-
-                member.delete()
+                offboard_organization_member(member, organization, actor=request.user)
                 return self._gm.success_response(
                     {
                         "message": "Member removed from all workspaces and organization successfully.",
@@ -2825,7 +2867,7 @@ class ManageTeamView(APIView):
         elif member.invited_organizations.filter(id=organization.id).exists():
             # Invited member - remove from organization membership
             try:
-                membership = OrganizationMembership.objects.get(
+                OrganizationMembership.objects.get(
                     user=member, organization=organization, is_active=True
                 )
 
@@ -2850,11 +2892,9 @@ class ManageTeamView(APIView):
                             f"Invited member is not part of workspace '{workspace.name}'"
                         )
                 else:
-                    # Remove from all workspaces and organization invitation
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=member, workspace__organization=organization
-                    ).update(is_active=False)
-                    membership.delete()
+                    offboard_organization_member(
+                        member, organization, actor=request.user
+                    )
                     return self._gm.success_response(
                         {
                             "message": "Invited member removed from all workspaces and organization successfully.",
@@ -2863,6 +2903,6 @@ class ManageTeamView(APIView):
                     )
 
             except OrganizationMembership.DoesNotExist:
-                return self._gm.bad_request("Member not found in organization")
+                return self._gm.not_found("Member not found in organization")
         else:
-            return self._gm.bad_request("Member not found in organization")
+            return self._gm.not_found("Member not found in organization")
