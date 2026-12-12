@@ -277,46 +277,64 @@ def list_spans_in_traces(
 
 
 _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_trace_id)"
-# The logical statements, and the relation they embed, filter on the trace
+# The logical statements, and the relations they join, filter on the trace
 # scope in an explicit PREWHERE rather than relying on the automatic move:
 # the project's other spans are rejected on their filter columns, so their
 # content, envelopes and hash arrays are read only in a granule that also
 # holds a searched span.
 _RCA_TRACE_SCOPE = "toString(trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
-_RCA_ROW_SCOPE = f"project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
+# The searched traces' live spans: the row source each side's relation is
+# joined onto, once per side.
+_RCA_ROWS = "rca_rows"
+_RCA_SCOPED_ROWS = (
+    "(SELECT * FROM spans "
+    f"PREWHERE project_id = %(pid)s AND {_RCA_TRACE_SCOPE} "
+    f"WHERE is_deleted = 0) AS {_RCA_ROWS}"
+)
+# The same scope on a joined row, qualified: the outer SELECT aliases
+# trace_id (``_SPAN_COLS``).
+_RCA_ROW_SCOPE = (
+    f"{_RCA_ROWS}.project_id = %(pid)s AND {_RCA_ROWS}.is_deleted = 0 "
+    f"AND toString({_RCA_ROWS}.trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
+)
 
 
-def _rca_logical_text_preds(project_id: str) -> list[str] | None:
-    """The RCA text search over the logical input and output, or None to
-    keep the dev predicate.
+def _rca_logical_text_preds(project_id: str) -> tuple[str, list[str]] | None:
+    """The RCA text search over the logical input and output, as ``(joins,
+    [input predicate, output predicate])`` over ``_RCA_SCOPED_ROWS``, or
+    None to keep the dev predicate.
 
     None while NOT_READY and in a project the item gate found without
-    items (its stored columns are the content). Otherwise each side is
-    matched with ``logical_text_predicate``: an inline row on its column, a
-    compacted row on its rebuilt text, so a match is exactly the match an
-    inline row gives (envelope structure never matches, and a match across
-    two items or an item and a gap is found). The rebuild reads only the
-    searched trace set's spans, and a compacted row whose content is gone
-    or not yet visible fails the statement (``logical_content_error``)
-    rather than being skipped. The kill switch refuses (503).
+    items (its stored columns are the content). Otherwise each side's text
+    is ``logical_text_join_sql``: an inline row's column, a compacted row's
+    rebuilt text, so a match is exactly the match an inline row gives
+    (envelope structure never matches, and a match across two items or an
+    item and a gap is found). Each side's relation is joined once, so it
+    is built once per statement; it reads only the searched trace set's
+    spans, and a compacted row whose content is gone or not yet visible
+    fails the statement (``logical_content_error``) rather than being
+    skipped. The kill switch refuses (503).
     """
     from tracer.services.clickhouse.v2 import trajectory_sql
 
     if not trajectory_sql.require_logical_reads_for(project_id):
         return None
-    preds = []
-    for side in (trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE):
-        pred = trajectory_sql.logical_text_predicate(
+    joins, preds = [], []
+    for side, join_alias in (
+        (trajectory_sql.INPUT_SIDE, "lc_in"),
+        (trajectory_sql.OUTPUT_SIDE, "lc_out"),
+    ):
+        join, text = trajectory_sql.logical_text_join_sql(
             side,
-            lambda expression: f"positionCaseInsensitive({expression}, %(q)s) > 0",
             project_sql="project_id = %(pid)s",
+            alias=_RCA_ROWS,
+            join_alias=join_alias,
             span_scope_sql=_RCA_TRACE_SCOPE,
             row_scope_sql=_RCA_ROW_SCOPE,
         )
-        if pred is None:
-            return None
-        preds.append(pred)
-    return preds
+        joins.append(join)
+        preds.append(f"positionCaseInsensitive({text}, %(q)s) > 0")
+    return "\n        ".join(joins), preds
 
 
 def _execute_logical_read(query: str, params: dict, *, surface: str) -> list:
@@ -427,18 +445,18 @@ def search_spans_in_traces(
     params = {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit}
     logical = _rca_logical_text_preds(str(project_id)) if include_traj else None
     if logical is not None:
+        joins, (in_pred, out_pred) = logical
         text_pred = (
-            f"({logical[0]} OR {logical[1]} "
+            f"({in_pred} OR {out_pred} "
             "OR positionCaseInsensitive(name, %(q)s) > 0 "
             "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0)"
         )
         query = f"""
         {_RCA_TRACE_SCOPE_CTE}
         SELECT {cols}
-        FROM spans
-        PREWHERE project_id = %(pid)s AND {_RCA_TRACE_SCOPE}
-        WHERE is_deleted = 0
-          AND {text_pred}
+        FROM {_RCA_SCOPED_ROWS}
+        {joins}
+        WHERE {text_pred}
         ORDER BY trace_id, start_time
         LIMIT 1 BY id
         LIMIT %(limit)s
@@ -713,13 +731,13 @@ def search_trace_ids(
     include_traj = trajectory_read_state().projects_pointers
     logical = _rca_logical_text_preds(str(project_id)) if include_traj else None
     if logical is not None:
+        joins, (in_pred, out_pred) = logical
         query = f"""
         {_RCA_TRACE_SCOPE_CTE}
         SELECT DISTINCT toString(trace_id)
-        FROM spans
-        PREWHERE project_id = %(pid)s AND {_RCA_TRACE_SCOPE}
-        WHERE is_deleted = 0
-          AND ({logical[0]} OR {logical[1]}
+        FROM {_RCA_SCOPED_ROWS}
+        {joins}
+        WHERE ({in_pred} OR {out_pred}
             OR positionCaseInsensitive(name, %(q)s) > 0)
         LIMIT %(limit)s
     """

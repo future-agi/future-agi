@@ -1022,6 +1022,46 @@ def _cost_probes():
                         f"{with_sql} SELECT count() FROM ({inner})",
                     )
                 )
+            # count() prunes the items read's content; these read it, as the
+            # search does (lc_text needs it). "items-typed" and "items-prefix"
+            # test the same set against the items key as typed, and against
+            # its (project, scope) prefix alone.
+            relation = trajectory_sql.logical_content_relation_sql(
+                side, project_sql="project_id = %(pid)s", span_scope_sql=scope
+            )
+            referenced = trajectory_sql._referenced_items_sql(
+                side,
+                project_sql="project_id = %(pid)s",
+                table="spans",
+                span_scope_sql=scope,
+            )
+            refs = f"(SELECT tuple(*) AS r FROM ({referenced}))"
+            items = (
+                f"{with_sql} SELECT sum(length(content)) FROM trajectory_items "
+                "PREWHERE (project_id = %(pid)s) AND "
+            )
+            key = f"{side.envelope_key}/{form}"
+            probes += [
+                (
+                    f"relation-text-{key}",
+                    f"{with_sql} SELECT sum(length(lc_text)) FROM ({relation})",
+                ),
+                (
+                    f"items-{key}",
+                    f"{items}(project_id, scope_id, toString(item_hash)) "
+                    f"IN ({referenced})",
+                ),
+                (
+                    f"items-typed-{key}",
+                    f"{items}(project_id, scope_id, item_hash) IN ("
+                    "SELECT r.1, r.2, toFixedString(substring(r.3, 1, 32), 32) "
+                    f"FROM {refs} WHERE length(r.3) = 32)",
+                ),
+                (
+                    f"items-prefix-{key}",
+                    f"{items}(project_id, scope_id) IN (SELECT r.1, r.2 FROM {refs})",
+                ),
+            ]
     return probes
 
 
@@ -1067,7 +1107,7 @@ def _cost_report(native, read, control, search_ids, control_ids, statements, tra
             ]
             lines += [f"  explain {label}: {line}" for line in shown[:8]]
         search_params = {**params, "q": "needle-early", "limit": 50}
-        logical = [sql for sql in statements if "lc_code" in sql][-2:]
+        logical = [sql for sql in statements if "lc_found" in sql][-2:]
         for n, sql in enumerate(logical, 1):
             rows = native.execute(f"EXPLAIN PLAN {sql}", search_params)
             plan = [line for (line,) in rows]

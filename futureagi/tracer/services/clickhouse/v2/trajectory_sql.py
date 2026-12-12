@@ -581,8 +581,10 @@ def logical_text_predicate(
     The relation runs as one IN set of ``(project, key, code)``: 0 the
     rebuilt text satisfies the predicate, 1 it does not, 2 not yet visible,
     3 unavailable. Every membership test below uses the identical subquery
-    text (whitespace collapsed to keep the statement small), which
-    ClickHouse builds into one set. The failure is row-local: a compacted
+    text (whitespace collapsed to keep the statement small). ClickHouse 25.3
+    can still build each copy into its own set (one relation per copy, five
+    per side); a reader that must build the relation once joins it
+    (``logical_text_join_sql``). The failure is row-local: a compacted
     row whose key is 2 raises ``LOGICAL_CONTENT_NOT_YET_VISIBLE``, one whose
     key is 3 or absent ``LOGICAL_CONTENT_UNAVAILABLE``, through a
     ``throwIf`` added to the row's value (no short-circuit is relied on), so
@@ -647,6 +649,8 @@ def logical_text_join_sql(
     alias: str,
     join_alias: str = "lc_join",
     table: str = "spans",
+    span_scope_sql: str = "",
+    row_scope_sql: str = "",
 ) -> tuple[str, str]:
     """``(join_clause, text_expression)``: the side's logical text as a value.
 
@@ -659,11 +663,21 @@ def logical_text_join_sql(
     compacted row whose key did not rebuild fails the statement with the
     same markers as ``logical_text_predicate`` (row-local: only a row the
     statement evaluates can fail it), never an empty text.
+
+    Joined, the relation is one table expression of the statement and is
+    built once, however many rows or predicates read it.
+    ``span_scope_sql`` and ``row_scope_sql`` bound the relation and guard
+    the markers as in ``logical_text_predicate``; without them the SQL is
+    unchanged apart from the null-safe ``lc_found`` test.
     """
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    if bool(span_scope_sql) != bool(row_scope_sql):
+        raise ValueError("span_scope_sql and row_scope_sql go together")
     relation = " ".join(
-        logical_content_relation_sql(side, project_sql=project_sql, table=table).split()
+        logical_content_relation_sql(
+            side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+        ).split()
     )
     a = _q(alias)
     j = join_alias
@@ -676,10 +690,14 @@ def logical_text_join_sql(
     )
     inline = side_is_inline_sql(side, alias)
     compacted = f"(NOT {inline})"
+    if row_scope_sql:
+        compacted = f"({compacted} AND ({row_scope_sql}))"
+    # An unmatched row reads 0 here whether or not join_use_nulls is set.
+    found = f"ifNull({j}.lc_found, 0)"
     failures = (
-        f"throwIf({compacted} AND {j}.lc_found = 1 AND {j}.lc_status = 1, "
+        f"throwIf({compacted} AND {found} = 1 AND {j}.lc_status = 1, "
         f"'{LOGICAL_CONTENT_NOT_YET_VISIBLE}') + "
-        f"throwIf({compacted} AND ({j}.lc_found = 0 OR {j}.lc_status = 2), "
+        f"throwIf({compacted} AND ({found} = 0 OR {j}.lc_status = 2), "
         f"'{LOGICAL_CONTENT_UNAVAILABLE}')"
     )
     text = f"if(({failures}) = 0, if({inline}, {a}{side.column}, {j}.lc_text), '')"
