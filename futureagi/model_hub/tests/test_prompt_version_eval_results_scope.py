@@ -2,6 +2,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -21,6 +23,7 @@ from model_hub.serializers.prompt_template import (
     PromptHistoryExecutionSerializer,
     filter_prompt_version_evaluation_results,
 )
+from model_hub.views.prompt_template import PromptTemplateViewSet
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -425,6 +428,131 @@ def _assert_only_ws_a_and_system_results(eval_results, response_text, env):
         "INVALID_KEY_SIGNAL",
     ):
         assert secret not in response_text
+
+
+@pytest.mark.django_db
+def test_prompt_evaluations_and_configs_share_binding_scope(prompt_eval_results_env):
+    env = prompt_eval_results_env
+    client = _jwt_client(env["member_a"], env["org"], env["workspace_a"])
+    base = f"/model-hub/prompt-templates/{env['prompt_a'].id}"
+    own_id = str(env["own_config"].id)
+    system_id = str(env["system_config"].id)
+    expected = {own_id, system_id}
+
+    evaluations = client.get(f"{base}/evaluations/", {"versions": '["v1"]'})
+    assert evaluations.status_code == status.HTTP_200_OK, evaluations.content
+    version = evaluations.json()["result"]["v1"]
+    assert set(version["eval_output"]) == set(version["eval_status"]) == expected
+    assert version["eval_output"][own_id][0]["output"] == "OWN_WS_A_OK"
+    assert version["eval_output"][system_id][0]["output"] == "SYSTEM_OK"
+
+    configs = client.get(f"{base}/evaluation-configs/")
+    assert configs.status_code == status.HTTP_200_OK, configs.content
+    for rows in (version["eval_names"], configs.json()["result"]["evaluation_configs"]):
+        assert {row["id"] for row in rows} == expected
+        assert {row["config"]["criteria"] for row in rows} == {
+            "criteria-eval_ws_a",
+            "criteria-eval_system_shared",
+        }
+    for response in (evaluations, configs):
+        assert _WS_B_SIGNAL not in response.content.decode()
+        assert "criteria-eval_ws_b" not in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("editing", [False, True])
+def test_prompt_binding_requires_visible_evaluator(prompt_eval_results_env, editing):
+    env = prompt_eval_results_env
+    client = _jwt_client(env["member_a"], env["org"], env["workspace_a"])
+    binding = env["own_config"]
+    payload = {
+        "id": str(env["eval_b"].id),
+        "name": "sibling_evaluator",
+        "mapping": {"output": "model_output"},
+        "is_run": False,
+    }
+    if editing:
+        payload["user_eval_id"] = str(binding.id)
+    response = client.post(
+        f"/model-hub/prompt-templates/{env['prompt_a'].id}/update-evaluation-configs/",
+        data=payload,
+        format="json",
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert not PromptEvalConfig.no_workspace_objects.filter(
+        prompt_template=env["prompt_a"], name="sibling_evaluator"
+    ).exists()
+    binding.refresh_from_db()
+    assert binding.eval_template_id == env["eval_a"].id
+
+
+@pytest.mark.django_db
+def test_repoint_discards_only_prior_evaluator_results(
+    prompt_eval_results_env, monkeypatch
+):
+    env = prompt_eval_results_env
+    binding = env["cross_ws_config"]
+    v1, v2 = env["prompt_a_v1"], env["prompt_a_v2"]
+    old = str(binding.id)
+    own = str(env["own_config"].id)
+    v2.evaluation_results = {
+        binding.id.urn: v1.evaluation_results[old],
+        "{" + old + "}": v1.evaluation_results[old],
+        own: v1.evaluation_results[own],
+    }
+    v2.save(update_fields=["evaluation_results"])
+    client = _jwt_client(env["member_a"], env["org"], env["workspace_a"])
+    response = client.post(
+        f"/model-hub/prompt-templates/{env['prompt_a'].id}/update-evaluation-configs/",
+        data={
+            "user_eval_id": old,
+            "id": str(env["eval_system"].id),
+            "name": "replacement_evaluator",
+            "is_run": False,
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["prompt_eval_config_id"] == old
+    updated = PromptEvalConfig.no_workspace_objects.get(pk=binding.pk)
+    assert updated.eval_template_id == env["eval_system"].id
+
+    # The old evaluator finished after the edit. It cannot restore its result.
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.track_running_eval_count", lambda **_: None
+    )
+    PromptTemplateViewSet()._update_eval_result_atomically(
+        v1.id, binding, {"output": _WS_B_SIGNAL}, 0
+    )
+    v1.refresh_from_db()
+    v2.refresh_from_db()
+    expected = dict(env["preexisting_results"])
+    del expected[old]
+    assert v1.evaluation_results == expected
+    assert v2.evaluation_results == {own: expected[own]}
+
+
+@pytest.mark.django_db
+def test_multiple_versions_share_binding_lookup_and_normalize_legacy_results(
+    prompt_eval_results_env,
+):
+    env = prompt_eval_results_env
+    v1, v2 = env["prompt_a_v1"], env["prompt_a_v2"]
+    binding_id = env["own_config"].id
+    v2.evaluation_results = {
+        binding_id.urn: _eval_result_entry("own", "VISIBLE"),
+        "{" + str(env["cross_ws_config"].id) + "}": _eval_result_entry(
+            "other", _WS_B_SIGNAL
+        ),
+    }
+    with CaptureQueriesContext(connection) as queries:
+        rows = PromptHistoryExecutionSerializer([v1, v2], many=True).data
+    table = PromptEvalConfig._meta.db_table
+    assert sum(table in query["sql"] for query in queries) == 1
+    assert rows[1]["evaluation_results"] == {
+        str(binding_id): _eval_result_entry("own", "VISIBLE")
+    }
+    assert filter_prompt_version_evaluation_results(v1, [_WS_B_SIGNAL]) == {}
 
 
 @pytest.mark.django_db
