@@ -69,7 +69,7 @@ func TestScheduledJobCompletesAcrossANoOpKeySync(t *testing.T) {
 func TestLiveAndScheduledAcceptTheSameRestrictedKeyAndModel(t *testing.T) {
 	f := newScheduledExecutionFixture(t, nil)
 	k := f.srv.keyStore.Lookup(scheduledCreator)
-	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, nil, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, nil, nil, "")
 
 	live := f.request(http.MethodPost, "/v1/chat/completions", scheduledCreator, `{"model":"gpt-4o","messages":[{"role":"user","content":"test"}]}`)
 	if live.Code != http.StatusOK {
@@ -259,7 +259,7 @@ func newHeldScheduledFallbackFixture(t *testing.T, chain, allowed []string, hold
 		Routing: &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: map[string][]string{"gpt-4o": chain}},
 	})
 	k := fx.srv.keyStore.Lookup(scheduledCreator)
-	fx.srv.keyStore.Update(k.ID, nil, nil, allowed, nil, nil)
+	fx.srv.keyStore.Update(k.ID, nil, nil, allowed, nil, nil, "")
 	return fx
 }
 
@@ -398,7 +398,7 @@ func newScheduledFailoverFixture(t *testing.T, targets []config.RoutingTargetCon
 		seed *= 1000
 	}
 	k := f.srv.keyStore.Lookup(scheduledCreator)
-	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, granted, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, granted, nil, "")
 	return f
 }
 
@@ -551,10 +551,10 @@ func TestScheduledFallbackUsesTheKeyAsItIsNow(t *testing.T) {
 		{name: "access groups narrowed with fallback still granted", change: regroup("primary-and-fallback"), want: "completed"},
 		{name: "revoked", change: func(keys *auth.KeyStore, id string) { keys.Revoke(id) }, want: "not authorized"},
 		{name: "models narrowed", change: func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, []string{"gpt-4o"}, nil, nil)
+			keys.Update(id, nil, nil, []string{"gpt-4o"}, nil, nil, "")
 		}, want: "retryable"},
 		{name: "providers narrowed", change: func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, []string{"openai"}, nil)
+			keys.Update(id, nil, nil, nil, []string{"openai"}, nil, "")
 		}, want: "retryable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -768,10 +768,10 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 func TestScheduledJobWithAnUngrantedPrimaryIsTerminalWithNoUpstreamCall(t *testing.T) {
 	for name, narrow := range map[string]func(keys *auth.KeyStore, id string){
 		"model": func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, []string{"other-model"}, nil, nil)
+			keys.Update(id, nil, nil, []string{"other-model"}, nil, nil, "")
 		},
 		"provider": func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, []string{"backup"}, nil)
+			keys.Update(id, nil, nil, nil, []string{"backup"}, nil, "")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -996,7 +996,7 @@ func scheduledInternalKey(t *testing.T, f *scheduledExecutionFixture, granted []
 	if k == nil || k.KeyType != "internal" {
 		t.Fatal("the fixture's peer key is not an internal key; the test would prove nothing")
 	}
-	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil, "")
 	return k
 }
 
@@ -1459,7 +1459,7 @@ func TestScheduledRoutingExclusionUsesTheKeyAsItIsAtResolution(t *testing.T) {
 			var change func(keys *auth.KeyStore, id string)
 			want := "sched-u"
 			if changed {
-				change = func(keys *auth.KeyStore, id string) { keys.Update(id, nil, nil, nil, []string{"sched-g"}, nil) }
+				change = func(keys *auth.KeyStore, id string) { keys.Update(id, nil, nil, nil, []string{"sched-g"}, nil, "") }
 				want = "sched-g"
 			}
 			ctx, rc, err := scheduledResolution(t, f, []string{"sched-u"}, change)

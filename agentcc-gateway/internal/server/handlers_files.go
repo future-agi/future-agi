@@ -116,7 +116,11 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 				Message: "File exceeds maximum size of 512MB",
 			}
 		}
-		return h.fileStore.Upload(orgID, header.Filename, purpose, fileData), nil
+		meta, err := h.fileStore.UploadErr(orgID, header.Filename, purpose, fileData)
+		if err != nil {
+			return nil, storeUnavailableAPIError("file", err)
+		}
+		return meta, nil
 	})
 }
 
@@ -124,7 +128,10 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) ListFiles(w http.ResponseWriter, r *http.Request) {
 	purpose := r.URL.Query().Get("purpose")
 	h.serveFiles(w, r, "files.list", func(orgID string) (any, error) {
-		list := h.fileStore.List(orgID, purpose)
+		list, err := h.fileStore.ListErr(orgID, purpose)
+		if err != nil {
+			return nil, storeUnavailableAPIError("file", err)
+		}
 		if list == nil {
 			list = []models.FileObject{}
 		}
@@ -141,7 +148,10 @@ func (h *Handlers) GetFile(w http.ResponseWriter, r *http.Request) {
 	}
 	h.serveFiles(w, r, "files.get", func(orgID string) (any, error) {
 		// Another org's file answers 404, the same as a missing one.
-		stored := h.fileStore.Get(fileID, orgID)
+		stored, err := h.fileStore.GetErr(fileID, orgID)
+		if err != nil {
+			return nil, storeUnavailableAPIError("file", err)
+		}
 		if stored == nil {
 			return nil, errFileNotFound()
 		}
@@ -158,7 +168,10 @@ func (h *Handlers) GetFileContent(w http.ResponseWriter, r *http.Request) {
 	}
 	h.serveFiles(w, r, "files.content", func(orgID string) (any, error) {
 		// Another org's file answers 404, the same as a missing one.
-		stored := h.fileStore.Get(fileID, orgID)
+		stored, err := h.fileStore.GetErr(fileID, orgID)
+		if err != nil {
+			return nil, storeUnavailableAPIError("file", err)
+		}
 		if stored == nil {
 			return nil, errFileNotFound()
 		}
@@ -175,7 +188,11 @@ func (h *Handlers) DeleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	h.serveFiles(w, r, "files.delete", func(orgID string) (any, error) {
 		// Another org's file answers 404, the same as a missing one.
-		if !h.fileStore.Delete(fileID, orgID) {
+		deleted, err := h.fileStore.DeleteErr(fileID, orgID)
+		if err != nil {
+			return nil, storeUnavailableAPIError("file", err)
+		}
+		if !deleted {
 			return nil, errFileNotFound()
 		}
 		return models.FileDeleteResponse{ID: fileID, Object: "file", Deleted: true}, nil

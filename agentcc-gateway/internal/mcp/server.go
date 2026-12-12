@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // ToolCallGuard validates MCP tool calls before and after execution.
@@ -86,6 +87,8 @@ type ServerConfig struct {
 	ToolCallTimeout       time.Duration
 	SessionTTL            time.Duration
 	Separator             string
+	RedisClient           *redisstate.Client
+	RedisPrefix           string
 }
 
 // SetGuard attaches a tool call guardrail to the MCP server.
@@ -114,11 +117,18 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.Separator = "_"
 	}
 
+	var sessions *SessionManager
+	if cfg.RedisClient != nil || cfg.RedisPrefix != "" {
+		sessions = NewRedisSessionManager(cfg.RedisClient, cfg.RedisPrefix, cfg.SessionTTL)
+	} else {
+		sessions = NewSessionManager(cfg.SessionTTL)
+	}
+
 	return &Server{
 		virtualServersEnabled: cfg.VirtualServersEnabled,
 		registry:              NewRegistry(cfg.Separator),
 		separator:             cfg.Separator,
-		sessions:              NewSessionManager(cfg.SessionTTL),
+		sessions:              sessions,
 		clients:               make(map[string]*Client),
 		depth:                 NewDepthTracker(cfg.MaxAgentDepth),
 		toolTimeout:           cfg.ToolCallTimeout,

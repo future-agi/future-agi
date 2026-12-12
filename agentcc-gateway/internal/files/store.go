@@ -7,7 +7,25 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
+
+// DefaultFileTTL is how long files are retained in a shared Redis store.
+const DefaultFileTTL = 7 * 24 * time.Hour
+
+// StoreError reports a shared file-store backend failure without naming Redis
+// keys, file IDs, file contents, or raw backend error text.
+type StoreError struct {
+	Op          string
+	CircuitOpen bool
+}
+
+func (e *StoreError) Error() string {
+	if e.CircuitOpen {
+		return "file store " + e.Op + ": redis unavailable (circuit open)"
+	}
+	return "file store " + e.Op + ": redis operation failed"
+}
 
 // StoredFile holds file metadata and content.
 type StoredFile struct {
@@ -16,46 +34,80 @@ type StoredFile struct {
 	Content []byte
 }
 
-// Store is a thread-safe in-memory file store.
+// Store is a thread-safe file store backed by either process memory or Redis.
 type Store struct {
 	mu    sync.RWMutex
 	files map[string]*StoredFile
+	redis *redisBackend
 }
 
-// NewStore creates a new file store.
+// NewStore creates a new in-memory file store.
 func NewStore() *Store {
 	return &Store{
 		files: make(map[string]*StoredFile),
 	}
 }
 
+// NewRedisStore creates a Redis-backed file store shared across replicas.
+func NewRedisStore(client *redisstate.Client, prefix string) *Store {
+	return NewRedisStoreWithTTL(client, prefix, DefaultFileTTL)
+}
+
+// NewRedisStoreWithTTL creates a Redis-backed file store with an explicit TTL.
+func NewRedisStoreWithTTL(client *redisstate.Client, prefix string, ttl time.Duration) *Store {
+	if ttl <= 0 {
+		ttl = DefaultFileTTL
+	}
+	return &Store{
+		files: make(map[string]*StoredFile),
+		redis: newRedisBackend(client, prefix, ttl),
+	}
+}
+
+// Shared reports whether the store is backed by Redis rather than local memory.
+func (s *Store) Shared() bool {
+	return s.redis != nil
+}
+
 // Upload stores a file and returns its metadata.
 func (s *Store) Upload(orgID, filename, purpose string, content []byte) *models.FileObject {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	meta, _ := s.UploadErr(orgID, filename, purpose, content)
+	return meta
+}
 
-	id := newFileID()
-	for s.files[id] != nil {
-		id = newFileID()
-	}
+// UploadErr stores a file and returns its metadata or a *StoreError on backend failure.
+func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*models.FileObject, error) {
+	id := generateFileID()
+	data := append([]byte(nil), content...)
 
 	meta := models.FileObject{
 		ID:        id,
 		Object:    "file",
-		Bytes:     len(content),
+		Bytes:     len(data),
 		CreatedAt: time.Now().Unix(),
 		Filename:  filename,
 		Purpose:   purpose,
 		Status:    "uploaded",
 	}
 
-	s.files[id] = &StoredFile{
+	stored := &StoredFile{
 		Meta:    meta,
 		OrgID:   orgID,
-		Content: content,
+		Content: data,
 	}
 
-	return &meta
+	if s.redis != nil {
+		if err := s.redis.upload(stored); err != nil {
+			return nil, err
+		}
+		return &meta, nil
+	}
+
+	s.mu.Lock()
+	s.files[id] = stored
+	s.mu.Unlock()
+
+	return &meta, nil
 }
 
 // newFileID returns "file-" and 96 random bits in hex, as async job ids are.
@@ -73,22 +125,42 @@ func newFileID() string {
 // Get retrieves a file by ID. It returns nil unless the file belongs to orgID
 // exactly: "" is the no-org tenant, not a wildcard.
 func (s *Store) Get(id, orgID string) *StoredFile {
+	f, _ := s.GetErr(id, orgID)
+	return f
+}
+
+// GetErr retrieves a file by ID with org isolation, returning a *StoreError on backend failure.
+func (s *Store) GetErr(id, orgID string) (*StoredFile, error) {
+	if s.redis != nil {
+		return s.redis.get(id, orgID)
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	f := s.files[id]
 	if f == nil {
-		return nil
+		return nil, nil
 	}
 	if f.OrgID != orgID {
-		return nil
+		return nil, nil
 	}
-	return f
+	return f, nil
 }
 
 // List returns the files that belong to orgID exactly ("" lists only no-org
 // files, not every org's).
 func (s *Store) List(orgID, purpose string) []models.FileObject {
+	res, _ := s.ListErr(orgID, purpose)
+	return res
+}
+
+// ListErr returns all files for an org, or a *StoreError on backend failure.
+func (s *Store) ListErr(orgID, purpose string) ([]models.FileObject, error) {
+	if s.redis != nil {
+		return s.redis.list(orgID, purpose)
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -104,28 +176,51 @@ func (s *Store) List(orgID, purpose string) []models.FileObject {
 		}
 		result = append(result, f.Meta)
 	}
-	return result
+	return result, nil
 }
 
 // Delete removes a file that belongs to orgID exactly. Returns true if deleted.
 func (s *Store) Delete(id, orgID string) bool {
+	ok, _ := s.DeleteErr(id, orgID)
+	return ok
+}
+
+// DeleteErr removes a file with org isolation, returning a *StoreError on backend failure.
+func (s *Store) DeleteErr(id, orgID string) (bool, error) {
+	if s.redis != nil {
+		return s.redis.delete(id, orgID)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	f := s.files[id]
 	if f == nil {
-		return false
+		return false, nil
 	}
 	if f.OrgID != orgID {
-		return false
+		return false, nil
 	}
 	delete(s.files, id)
-	return true
+	return true, nil
 }
 
 // Count returns the number of files in the store.
 func (s *Store) Count() int {
+	if s.redis != nil {
+		n, _ := s.redis.count()
+		return n
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.files)
+}
+
+func generateFileID() string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand.Read failed: " + err.Error())
+	}
+	return "file-" + hex.EncodeToString(b)
 }

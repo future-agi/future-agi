@@ -97,6 +97,10 @@ type Server struct {
 	waitForKeyList         bool
 	managed                ManagedSettings
 	mcp                    *mcp.Server // nil when MCP is disabled (routes_mcp.go)
+	closeMCP               func()
+	a2aServer              *a2a.Server
+	redisClient            *redisstate.Client
+	initialSyncDone        atomic.Bool
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
 	pcaeClassifier         func(serverID, method, path string) pcae.EffectClass
@@ -472,12 +476,27 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// keeps the eligibility engine's own rule.
 	handlers.thoughtSignatureModels = cfg.Catalog.ThoughtSignatureModels
 
+	redisPrefix := cfg.Redis.Prefix
+	if redisPrefix == "" {
+		redisPrefix = "agentcc:"
+	}
+
 	// Set up Files API store.
-	fileStore := files.NewStore()
+	var fileStore *files.Store
+	if redisClient != nil {
+		fileStore = files.NewRedisStore(redisClient, redisPrefix+"files:v1:")
+	} else {
+		fileStore = files.NewStore()
+	}
 	handlers.fileStore = fileStore
 
 	// Set up Responses API store.
-	responsesStore := responses.NewStore(responses.DefaultResponseTTL)
+	var responsesStore *responses.Store
+	if redisClient != nil {
+		responsesStore = responses.NewRedisStore(redisClient, redisPrefix+"responses:v1:", responses.DefaultResponseTTL)
+	} else {
+		responsesStore = responses.NewStore(responses.DefaultResponseTTL)
+	}
 	handlers.responsesStore = responsesStore
 
 	// Video routes stay unconfigured when disabled (pin N2).
@@ -495,17 +514,101 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	// Set up async inference support.
-	asyncStore := async.NewStore()
+	var asyncStore *async.Store
+	if redisClient != nil {
+		asyncStore = async.NewRedisStore(redisClient, redisPrefix+"async:v1:")
+	} else {
+		asyncStore = async.NewStore()
+	}
 	handlers.asyncStore = asyncStore
 	handlers.asyncKeyRequired = !authEnabled && cfg.LicenseAuth.Enabled
 	handlers.resultIPACL = cfg.IPACL
-	s.registerInternalInspection("internal.async", "queued executor inspection is unsupported")
+	asyncInspection := s.registerInternalInspection("internal.async", "queued executor inspection is unsupported")
+	asyncProviderFn := func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
+		rc := models.AcquireRequestContext()
+		// Never restore HTTP inspection receipts or creator verdicts from job
+		// metadata. Selected blocking policies refuse this unqualified executor.
+		rc.Inspection = models.NewInspectionState(asyncInspection)
+		rc.Model = req.Model
+		rc.Request = req
+		rc.IsStream = false
+		for k, v := range metadata {
+			rc.Metadata[k] = v
+		}
+		if keyID, subOrgID, keyHash, ok := async.SubmitterFromContext(ctx); ok && authKeyStore != nil {
+			ident := (&auth.APIKey{
+				ID:       keyID,
+				KeyHash:  keyHash,
+				Metadata: map[string]string{"org_id": subOrgID},
+			}).ScheduledIdentity()
+			var bound bool
+			ctx, bound = authKeyStore.BindScheduledKey(ctx, ident)
+			if !bound {
+				rc.Release()
+				return nil, nil, models.ErrUnauthorized("Invalid or missing API key")
+			}
+			delete(rc.Metadata, "authorization")
+		}
 
-	// Each job carries its own executor, built by the handler that admitted
-	// it (AsyncMiddleware), so it runs on that request's routing. The worker
-	// has no provider of its own; asyncWorkerConfig bounds how much of it one
-	// org may hold.
-	asyncWorker := async.NewWorker(asyncStore, asyncWorkerConfig(cfg))
+		var provider providers.Provider
+		if handlers.orgProvidersOnly(ctx, rc) {
+			// The queuing key is limited to its org's own providers, so the job
+			// is resolved by the same rules as the request that queued it. A
+			// managed key's accepted lock may name a configured provider; the
+			// credits plugin in engine.Process below checks its balance first.
+			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			if upstreamModel != req.Model {
+				queued := *req
+				queued.Model = upstreamModel
+				rc.Model, rc.Request = upstreamModel, &queued
+			}
+			provider = p
+		} else {
+			p, err := registry.Resolve(req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
+			}
+			rc.Provider = p.ID()
+			provider = p
+		}
+
+		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+			noteRouteDrops(nil, callRC, provider, callRC.Request)
+			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
+			if err != nil {
+				return err
+			}
+			recordServedBy(callRC, provider)
+			callRC.Response = resp
+			callRC.ResolvedModel = resp.Model
+			return nil
+		}
+
+		err := engine.Process(ctx, rc, providerCall)
+		meta := make(map[string]string, len(rc.Metadata))
+		for k, v := range rc.Metadata {
+			meta[k] = v
+		}
+		resp := rc.Response
+		rc.Release()
+		return resp, meta, err
+	}
+
+	workerCfg := asyncWorkerConfig(cfg)
+	workerCfg.ProviderFn = asyncProviderFn
+	asyncWorker := async.NewWorker(asyncStore, workerCfg)
+	s.redisClient = redisClient
+	if cfg.ControlPlane.URL != "" && cfg.ControlPlane.SyncOnStartup {
+		s.initialSyncDone.Store(false)
+		asyncWorker.SetClaimReady(s.initialSyncDone.Load)
+	} else {
+		s.initialSyncDone.Store(true)
+	}
 	handlers.asyncWorker = asyncWorker
 	s.asyncWorker = asyncWorker
 	asyncWorker.Start()
@@ -565,7 +668,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Build route table. Every registration, including future Handle calls,
 	// inherits declaration admission and the nonbuffering release boundary.
 	router := NewRouter()
-	router.configureInspection(engine, authKeyStore, cfg.IPACL, tenantStore)
+	router.configureInspection(engine, authKeyStore, cfg.IPACL, tenantStore, cfg.Server.MaxRequestBodySize)
 	s.router = router
 
 	// Proxy endpoints.
@@ -895,12 +998,20 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return &resp, nil
 		}
 
+		a2aOpts := []a2a.ServerOption{
+			a2a.WithPipeline(engine, registry),
+			a2a.WithChatCompletionExecutor(a2aExecutor),
+			a2a.WithCaller(handlers.a2aCaller),
+		}
+		if redisClient != nil {
+			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(redisClient, redisPrefix+"a2a:v1:"))
+		}
 		a2aServer := a2a.NewServer(a2a.CardConfig{
 			Name:        cfg.A2A.Card.Name,
 			Description: cfg.A2A.Card.Description,
 			Version:     cfg.A2A.Card.Version,
-		}, a2aRegistry, a2a.WithPipeline(engine, registry), a2a.WithChatCompletionExecutor(a2aExecutor),
-			a2a.WithCaller(handlers.a2aCaller))
+		}, a2aRegistry, a2aOpts...)
+		s.a2aServer = a2aServer
 		s.registerInternalInspection("internal.a2a.chat", "delegates to authenticated chat HTTP dispatch; outer A2A selected blocking operations are unsupported")
 
 		// Fetch agent cards in background.
@@ -1126,14 +1237,26 @@ func (s *Server) shutdown(ctx context.Context) error {
 		}
 		return s.batchProcessor.Drain(ctx)
 	}
+	drainAsync := func() error {
+		if s.asyncWorker == nil {
+			return nil
+		}
+		return s.asyncWorker.Drain(ctx)
+	}
+	drainA2A := func() error {
+		if s.a2aServer == nil {
+			return nil
+		}
+		return s.a2aServer.Drain(ctx)
+	}
 
 	// Stop video calls and release leases before closing shared Redis.
 	if s.videoWorker != nil {
 		if err := s.videoWorker.Stop(ctx); err != nil {
-			return errors.Join(err, drainBatches())
+			return errors.Join(err, drainBatches(), drainAsync(), drainA2A())
 		}
 	}
-	// Stop async workers.
+	// Stop async workers from claiming new jobs while listeners shut down.
 	if s.asyncWorker != nil {
 		s.asyncWorker.Stop()
 	}
@@ -1163,9 +1286,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 	// Send the scoped-key refusals still pending to the audit log.
 	s.keyScopes.stop(ctx)
-	// A listener or batch drain that ran out of time is reported, but never
+	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A())
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -1229,6 +1352,12 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
+// MarkInitialSyncDone signals that the initial control-plane key and org sync
+// has completed so shared async workers may claim queued jobs safely.
+func (s *Server) MarkInitialSyncDone() {
+	s.initialSyncDone.Store(true)
+}
+
 // readyHandler answers /readyz, which the readiness probe reads: a replica
 // that answers 200 is sent traffic. One whose control plane syncs keys is not
 // ready until its first key sync has loaded them: before that it knows only
@@ -1244,10 +1373,22 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	switch {
-	case !s.ready.Load():
+	if !s.ready.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready"}`))
+		return
+	}
+	if s.redisClient != nil && !s.hosted {
+		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		err := s.redisClient.Ping(ctx)
+		cancel()
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"not_ready","reason":"redis_unavailable"}`))
+			return
+		}
+	}
+	switch {
 	case s.accountPoolInitErr != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
 		json.NewEncoder(w).Encode(map[string]any{
@@ -1278,7 +1419,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		// signal; GET /-/health/providers names the entries.
 		//
 		// A hold of the blocking budgets by the start-up spend seed
-		// (OME-1159) does not make the replica unready either: calls held
+		// does not make the replica unready either: calls held
 		// to no blocking budget are still served, every blocking budget
 		// already fails closed (503 budget_state_unavailable) on its own,
 		// and every replica of one control plane would drop out together.

@@ -28,6 +28,9 @@ func applyCallerMetadata(rc *models.RequestContext, r *http.Request, body json.R
 		mergeCallerMetadata(rc, body)
 	}
 	readMetadataHeader(rc, r)
+	if reason := models.MetadataValidationError(r.Context()); reason != "" {
+		rc.Metadata[metadataErrorKey] = reason
+	}
 }
 
 // readMetadataHeader records the dimensions of r's x-agentcc-metadata header
@@ -203,6 +206,10 @@ func mergeCallerMetadata(rc *models.RequestContext, raw json.RawMessage) bool {
 		seen[existing] = struct{}{}
 	}
 	for k, rv := range m {
+		if rc.CallerMetadata == nil {
+			rc.CallerMetadata = make(map[string]json.RawMessage)
+		}
+		rc.CallerMetadata[k] = rv
 		if isBlockedMetadataKey(k) || isAgentContextObject(k, rv) {
 			continue
 		}

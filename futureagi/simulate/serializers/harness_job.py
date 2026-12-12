@@ -1825,7 +1825,9 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     credential_files = serializers.ListField(child=serializers.CharField())
     agent_definition_id = serializers.CharField(required=False)
     elapsed_ms = serializers.IntegerField(required=False, min_value=0)
-    source = HarnessPreflightSourceSerializer(required=False, allow_null=True)
+    source = HarnessPreflightSourceSerializer(  # type: ignore[assignment]
+        required=False, allow_null=True
+    )
 
 
 class HarnessJobAdjustmentSerializer(serializers.Serializer):
@@ -2078,7 +2080,7 @@ class HarnessPublicFailureSerializer(serializers.Serializer):
     code = serializers.CharField()
     title = serializers.CharField()
     message = serializers.CharField()
-    fields = HarnessPublicFailureFieldsSerializer(required=False)
+    fields = HarnessPublicFailureFieldsSerializer(required=False)  # type: ignore[assignment]
     actions = serializers.ListField(
         child=serializers.ChoiceField(
             choices=("retry", "answer", "edit_source", "contact_support")

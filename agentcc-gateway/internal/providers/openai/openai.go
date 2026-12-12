@@ -1187,12 +1187,21 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 				}
 			}
 		}
+		mappedStatus := mapProviderStatus(status)
+		errType := privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		if errType == "" {
+			errType = defaultErrorTypeForStatus(mappedStatus)
+		}
+		errCode := privacy.RedactCredentials(codeStr, common.ProviderRedacted)
+		if errCode == "" {
+			errCode = defaultErrorCodeForStatus(mappedStatus, status)
+		}
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
-			Status:         mapProviderStatus(status),
-			Type:           privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted),
-			Code:           privacy.RedactCredentials(codeStr, common.ProviderRedacted),
+			Status:         mappedStatus,
+			Type:           errType,
+			Code:           errCode,
 			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
 			UpstreamStatus: status,
 			ProviderStatus: status,
@@ -1209,10 +1218,62 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	e := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
+	mappedStatus := mapProviderStatus(status)
+	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
+	if msg == "" {
+		fallbackMsg = fmt.Sprintf("provider error (HTTP %d)", status)
+	}
+	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusTooManyRequests {
+		return &models.APIError{
+			Status:         mappedStatus,
+			Type:           defaultErrorTypeForStatus(mappedStatus),
+			Code:           defaultErrorCodeForStatus(mappedStatus, status),
+			Message:        fallbackMsg,
+			UpstreamStatus: status,
+			ProviderStatus: status,
+		}
+	}
+	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
+	e.UpstreamStatus = status
 	e.ProviderStatus = status
 	return e
+}
+
+func defaultErrorTypeForStatus(mappedStatus int) string {
+	switch mappedStatus {
+	case http.StatusTooManyRequests:
+		return models.ErrTypeRateLimit
+	case http.StatusUnauthorized:
+		return models.ErrTypeAuthentication
+	case http.StatusForbidden:
+		return models.ErrTypePermission
+	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusNotFound:
+		return models.ErrTypeInvalidRequest
+	default:
+		return models.ErrTypeUpstream
+	}
+}
+
+func defaultErrorCodeForStatus(mappedStatus, upstreamStatus int) string {
+	switch mappedStatus {
+	case http.StatusTooManyRequests:
+		return "rate_limit_exceeded"
+	case http.StatusForbidden:
+		return "permission_denied"
+	case http.StatusBadRequest:
+		return "invalid_request"
+	default:
+		return fmt.Sprintf("provider_%d", upstreamStatus)
+	}
+}
+
+// streamErrorChunk reports whether a stream chunk is an upstream's error
+// object, which an OpenAI-compatible server sends in place of a chunk when it
+// fails mid-stream.
+func streamErrorChunk(chunk models.StreamChunk) bool {
+	raw, ok := chunk.Extra["error"]
+	return ok && string(raw) != "null"
 }
 
 // resolveModelName returns the model ID as-is. Historically this stripped

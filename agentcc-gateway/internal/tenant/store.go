@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 // for concurrent use.
 type Store struct {
 	initialSyncComplete atomic.Bool
+	metadataWarnings    map[string]bool
 	mu                  sync.RWMutex
 	configs             map[string]*storedConfig
 	self                *Store
@@ -54,10 +56,11 @@ type Store struct {
 // NewStore creates a new empty tenant config store.
 func NewStore() *Store {
 	s := &Store{
-		configs:    make(map[string]*storedConfig),
-		configHash: make(map[string][32]byte),
-		redactors:  make(map[string]*privacy.Redactor),
-		pushedGen:  make(map[string]uint64),
+		configs:          make(map[string]*storedConfig),
+		metadataWarnings: make(map[string]bool),
+		configHash:       make(map[string][32]byte),
+		redactors:        make(map[string]*privacy.Redactor),
+		pushedGen:        make(map[string]uint64),
 	}
 	s.self = s
 	return s
@@ -113,6 +116,7 @@ func (s *Store) Set(orgID string, cfg *OrgConfig) error {
 		return s.setNative(life, orgID, cfg)
 	}
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
@@ -127,6 +131,7 @@ func (s *Store) Delete(orgID string) error {
 		return s.deleteNative(life, orgID)
 	}
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	delete(s.configs, orgID)
 	delete(s.configHash, orgID)
 	delete(s.redactors, orgID)
@@ -192,6 +197,7 @@ func (s *Store) LoadBulkReturningRemoved(configs map[string]*OrgConfig) ([]strin
 		return removed, nil
 	}
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	defer s.mu.Unlock()
 	previous := s.configs
 	var removed []string
@@ -254,6 +260,7 @@ func (s *Store) MergeFetched(parsedConfigs map[string]*OrgConfig, allOrgIDs map[
 	}
 
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 
 	if s.loadedGen > fetchedAt {
 		s.mu.Unlock()
@@ -447,3 +454,33 @@ func (s *Store) GetProviderConfig(orgID, providerName string) *ProviderConfig {
 // InitialSyncComplete is true only after a complete control-plane bulk read.
 // Pushes and partially parsed lists cannot establish hosted readiness.
 func (s *Store) InitialSyncComplete() bool { return s.initialSyncComplete.Load() }
+
+// MetadataSchema returns only the org's synced schema; it never borrows another org's.
+func (s *Store) MetadataSchema(orgID string) *MetadataSchema {
+	if s == nil {
+		return nil
+	}
+	if cfg := s.Get(orgID); cfg != nil && cfg.MetadataSchema != nil {
+		return cfg.MetadataSchema
+	}
+	s.mu.RLock()
+	warned := s.metadataWarnings[orgID]
+	s.mu.RUnlock()
+	if warned {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Config may have synced while acquiring the write lock.
+	if cfg := s.configCopyLocked(orgID); cfg != nil && cfg.MetadataSchema != nil {
+		return cfg.MetadataSchema
+	}
+	if !s.metadataWarnings[orgID] {
+		slog.Warn("metadata enforcement is off because the organization schema has not synced", "org_id", orgID)
+		if s.metadataWarnings == nil {
+			s.metadataWarnings = make(map[string]bool)
+		}
+		s.metadataWarnings[orgID] = true
+	}
+	return nil
+}

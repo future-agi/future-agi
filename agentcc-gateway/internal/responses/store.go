@@ -4,10 +4,26 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // DefaultResponseTTL is how long stored responses are kept.
 const DefaultResponseTTL = 24 * time.Hour
+
+// StoreError reports a shared response-store backend failure without naming
+// Redis keys, response IDs, response payloads, or raw backend error text.
+type StoreError struct {
+	Op          string
+	CircuitOpen bool
+}
+
+func (e *StoreError) Error() string {
+	if e.CircuitOpen {
+		return "responses store " + e.Op + ": redis unavailable (circuit open)"
+	}
+	return "responses store " + e.Op + ": redis operation failed"
+}
 
 // StoredResponse holds a response for later retrieval.
 type StoredResponse struct {
@@ -26,7 +42,8 @@ type StoredResponse struct {
 	Refresh func(context.Context) ([]byte, error)
 }
 
-// Store is a thread-safe in-memory response store for the Responses API.
+// Store is a thread-safe response store for the Responses API backed by either
+// process memory or Redis.
 // Each org has its own response ids: the same id stores and reads separately
 // per org, so no org can hold, read, replace or delete another org's
 // response, whatever id its upstream answers with.
@@ -34,6 +51,7 @@ type Store struct {
 	mu        sync.RWMutex
 	responses map[storeKey]*StoredResponse
 	ttl       time.Duration
+	redis     *redisBackend
 }
 
 // storeKey is a response's id within the org that stored it ("" is the
@@ -42,7 +60,7 @@ type storeKey struct {
 	orgID, id string
 }
 
-// NewStore creates a new response store.
+// NewStore creates a new in-memory response store.
 func NewStore(ttl time.Duration) *Store {
 	if ttl <= 0 {
 		ttl = DefaultResponseTTL
@@ -53,11 +71,48 @@ func NewStore(ttl time.Duration) *Store {
 	}
 }
 
+// NewRedisStore creates a Redis-backed response store shared across replicas.
+func NewRedisStore(client *redisstate.Client, prefix string, ttl time.Duration) *Store {
+	if ttl <= 0 {
+		ttl = DefaultResponseTTL
+	}
+	return &Store{
+		responses: make(map[storeKey]*StoredResponse),
+		ttl:       ttl,
+		redis:     newRedisBackend(client, prefix, ttl),
+	}
+}
+
+// Shared reports whether the store is backed by Redis rather than local memory.
+func (s *Store) Shared() bool {
+	return s.redis != nil
+}
+
 // Put stores a response under orgID unless that org has deleted the ID within
 // the tombstone retention window. Another org's IDs never block or change this
 // org's responses. An existing live response in the same org is replaced.
 func (s *Store) Put(id, orgID string, body []byte) bool {
+	if s.redis != nil {
+		return s.PutErr(id, orgID, body) == nil
+	}
 	return s.PutBound(id, orgID, "", body)
+}
+
+// PutErr stores a response, returning a *StoreError on shared-store failure.
+func (s *Store) PutErr(id, orgID string, body []byte) error {
+	now := time.Now()
+	rec := &StoredResponse{
+		ID:        id,
+		OrgID:     orgID,
+		Body:      append([]byte(nil), body...),
+		CreatedAt: now,
+		ExpiresAt: now.Add(s.ttl),
+	}
+	if s.redis != nil {
+		return s.redis.put(rec)
+	}
+	s.PutBound(id, orgID, "", body)
+	return nil
 }
 
 // PutBound stores an upstream response and its continuation authority together.
@@ -77,7 +132,7 @@ func (s *Store) PutWithRefresh(id, orgID, binding string, body []byte, refresh f
 	if current := s.responses[key]; current != nil && current.deleted && !now.After(current.ExpiresAt) {
 		return false
 	}
-	s.responses[key] = &StoredResponse{
+	rec := &StoredResponse{
 		ContinuationBinding: binding,
 		ID:                  id,
 		OrgID:               orgID,
@@ -86,22 +141,35 @@ func (s *Store) PutWithRefresh(id, orgID, binding string, body []byte, refresh f
 		ExpiresAt:           now.Add(s.ttl),
 		Refresh:             refresh,
 	}
+	s.responses[key] = rec
+	if s.redis != nil && len(body) > 0 {
+		_ = s.redis.put(rec)
+	}
 	return true
 }
 
 // Get retrieves a response by ID. Returns nil if not found, expired, or not
 // stored under orgID exactly: "" is the no-org tenant, not a wildcard.
 func (s *Store) Get(id, orgID string) *StoredResponse {
+	r, _ := s.GetErr(id, orgID)
+	return r
+}
+
+// GetErr retrieves a response by ID with org isolation, returning a *StoreError on backend failure.
+func (s *Store) GetErr(id, orgID string) (*StoredResponse, error) {
+	if s.redis != nil {
+		return s.redis.get(id, orgID)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r := s.responses[storeKey{orgID: orgID, id: id}]
 	if r == nil || r.deleted || len(r.Body) == 0 {
-		return nil
+		return nil, nil
 	}
 	if time.Now().After(r.ExpiresAt) {
-		return nil
+		return nil, nil
 	}
-	return r
+	return r, nil
 }
 
 // CanContinue requires both the exact tenant and the effective upstream
@@ -145,11 +213,20 @@ func (s *Store) Update(previous *StoredResponse, body []byte, pending bool) *Sto
 // blocks in-flight publications for a full TTL from deletion, rather than only
 // the old response's remaining lifetime. Returns false if absent or deleted.
 func (s *Store) Delete(id, orgID string) bool {
+	ok, _ := s.DeleteErr(id, orgID)
+	return ok
+}
+
+// DeleteErr removes a response by ID with org isolation, returning a *StoreError on backend failure.
+func (s *Store) DeleteErr(id, orgID string) (bool, error) {
+	if s.redis != nil {
+		return s.redis.delete(id, orgID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := storeKey{orgID: orgID, id: id}
 	if current := s.responses[k]; current == nil || current.deleted {
-		return false
+		return false, nil
 	}
 	now := time.Now()
 	s.responses[k] = &StoredResponse{
@@ -159,11 +236,14 @@ func (s *Store) Delete(id, orgID string) bool {
 		CreatedAt: now,
 		ExpiresAt: now.Add(s.ttl),
 	}
-	return true
+	return true, nil
 }
 
 // CleanExpired removes expired responses and tombstones. Returns the count removed.
 func (s *Store) CleanExpired() int {
+	if s.redis != nil {
+		return 0
+	}
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()

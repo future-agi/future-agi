@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -146,7 +147,15 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	if req.Owner != nil {
 		owner = *req.Owner
 	}
-	key, rawKey := h.keyStore.Create(req.Name, owner, req.Models, req.Providers, req.Metadata)
+	mode := "off"
+	if req.MetadataEnforcement != nil {
+		mode = *req.MetadataEnforcement
+	}
+	if mode == "" || !config.ValidMetadataEnforcement(mode) {
+		models.WriteError(w, models.ErrBadRequest("invalid_metadata_enforcement", "metadata_enforcement must be off, log_only or reject"))
+		return
+	}
+	key, rawKey := h.keyStore.Create(req.Name, owner, req.Models, req.Providers, req.Metadata, mode)
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
@@ -156,15 +165,16 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 	key = h.keyStore.Snapshot(key)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":         key.ID,
-		"key":        rawKey, // Full key shown only on creation.
-		"key_prefix": key.KeyPrefix,
-		"name":       key.Name,
-		"owner":      key.Owner,
-		"status":     key.Status,
-		"models":     key.AllowedModels,
-		"providers":  key.AllowedProviders,
-		"created_at": key.CreatedAt,
+		"id":                   key.ID,
+		"key":                  rawKey, // Full key shown only on creation.
+		"key_prefix":           key.KeyPrefix,
+		"metadata_enforcement": key.MetadataEnforcement,
+		"name":                 key.Name,
+		"owner":                key.Owner,
+		"status":               key.Status,
+		"models":               key.AllowedModels,
+		"providers":            key.AllowedProviders,
+		"created_at":           key.CreatedAt,
 	})
 }
 
@@ -223,14 +233,15 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
-		"id":         key.ID,
-		"key_prefix": key.KeyPrefix,
-		"name":       key.Name,
-		"owner":      key.Owner,
-		"status":     key.Status,
-		"key_type":   key.KeyType,
-		"created_at": key.CreatedAt,
-		"updated_at": key.UpdatedAt,
+		"id":                   key.ID,
+		"key_prefix":           key.KeyPrefix,
+		"metadata_enforcement": key.MetadataEnforcement,
+		"name":                 key.Name,
+		"owner":                key.Owner,
+		"status":               key.Status,
+		"key_type":             key.KeyType,
+		"created_at":           key.CreatedAt,
+		"updated_at":           key.UpdatedAt,
 	}
 	if lastUsed := key.GetLastUsedAt(); lastUsed != nil {
 		resp["last_used_at"] = lastUsed
@@ -320,7 +331,15 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key, err := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata)
+	var mode string
+	if req.MetadataEnforcement != nil {
+		if *req.MetadataEnforcement == "" || !config.ValidMetadataEnforcement(*req.MetadataEnforcement) {
+			models.WriteError(w, models.ErrBadRequest("invalid_metadata_enforcement", "metadata_enforcement must be off, log_only or reject"))
+			return
+		}
+		mode = *req.MetadataEnforcement
+	}
+	key, err := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):
@@ -340,14 +359,15 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
-		"id":         key.ID,
-		"key_prefix": key.KeyPrefix,
-		"name":       key.Name,
-		"owner":      key.Owner,
-		"status":     key.Status,
-		"key_type":   key.KeyType,
-		"created_at": key.CreatedAt,
-		"updated_at": key.UpdatedAt,
+		"id":                   key.ID,
+		"key_prefix":           key.KeyPrefix,
+		"metadata_enforcement": key.MetadataEnforcement,
+		"name":                 key.Name,
+		"owner":                key.Owner,
+		"status":               key.Status,
+		"key_type":             key.KeyType,
+		"created_at":           key.CreatedAt,
+		"updated_at":           key.UpdatedAt,
 	}
 	if lastUsed := key.GetLastUsedAt(); lastUsed != nil {
 		resp["last_used_at"] = lastUsed

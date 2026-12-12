@@ -36,27 +36,28 @@ func MicrosToUSD(micros int64) float64 {
 
 // APIKey represents a virtual API key.
 type APIKey struct {
-	ID               string            `json:"id"`
-	KeyHash          string            `json:"-"`
-	KeyPrefix        string            `json:"key_prefix"`
-	Name             string            `json:"name"`
-	Owner            string            `json:"owner"`
-	Status           string            `json:"status"`   // active, revoked, expired
-	KeyType          string            `json:"key_type"` // "byok" or "managed"
-	Source           string            `json:"source"`   // "config", "sync" (control plane), or "delegated" (in-process only)
-	AllowedModels    []string          `json:"allowed_models,omitempty"`
-	AllowedProviders []string          `json:"allowed_providers,omitempty"`
-	AllowedIPs       []string          `json:"allowed_ips,omitempty"`
-	AllowedTools     []string          `json:"allowed_tools,omitempty"`
-	DeniedTools      []string          `json:"denied_tools,omitempty"`
-	MCPAllowedTools  []string          `json:"mcp_allowed_tools,omitempty"` // MCP only (bug 23): read through MCPToolLists
-	MCPDeniedTools   []string          `json:"mcp_denied_tools,omitempty"`  // MCP only (bug 23): read through MCPToolLists
-	RateLimitRPM     int               `json:"rate_limit_rpm,omitempty"`
-	RateLimitTPM     int               `json:"rate_limit_tpm,omitempty"`
-	Metadata         map[string]string `json:"metadata,omitempty"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
-	ExpiresAt        *time.Time        `json:"expires_at,omitempty"`
+	MetadataEnforcement string            `json:"metadata_enforcement"`
+	ID                  string            `json:"id"`
+	KeyHash             string            `json:"-"`
+	KeyPrefix           string            `json:"key_prefix"`
+	Name                string            `json:"name"`
+	Owner               string            `json:"owner"`
+	Status              string            `json:"status"`   // active, revoked, expired
+	KeyType             string            `json:"key_type"` // "byok" or "managed"
+	Source              string            `json:"source"`   // "config", "sync" (control plane), or "delegated" (in-process only)
+	AllowedModels       []string          `json:"allowed_models,omitempty"`
+	AllowedProviders    []string          `json:"allowed_providers,omitempty"`
+	AllowedIPs          []string          `json:"allowed_ips,omitempty"`
+	AllowedTools        []string          `json:"allowed_tools,omitempty"`
+	DeniedTools         []string          `json:"denied_tools,omitempty"`
+	MCPAllowedTools     []string          `json:"mcp_allowed_tools,omitempty"` // MCP only (bug 23): read through MCPToolLists
+	MCPDeniedTools      []string          `json:"mcp_denied_tools,omitempty"`  // MCP only (bug 23): read through MCPToolLists
+	RateLimitRPM        int               `json:"rate_limit_rpm,omitempty"`
+	RateLimitTPM        int               `json:"rate_limit_tpm,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
+	UpdatedAt           time.Time         `json:"updated_at"`
+	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
 
 	// lastUsedAt is updated atomically on every Authenticate call.
 	lastUsedAt atomic.Pointer[time.Time] `json:"-"`
@@ -302,26 +303,27 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 		}
 
 		key := &APIKey{
-			ID:               id,
-			KeyHash:          hash,
-			KeyPrefix:        prefix,
-			Name:             keyCfg.Name,
-			Owner:            keyCfg.Owner,
-			Status:           "active",
-			KeyType:          keyType,
-			Source:           "config",
-			AllowedModels:    keyCfg.Models,
-			AllowedProviders: keyCfg.Providers,
-			AllowedIPs:       keyCfg.AllowedIPs,
-			AllowedTools:     keyCfg.AllowedTools,
-			DeniedTools:      keyCfg.DeniedTools,
-			MCPAllowedTools:  keyCfg.MCPAllowedTools,
-			MCPDeniedTools:   keyCfg.MCPDeniedTools,
-			RateLimitRPM:     keyCfg.RateLimitRPM,
-			RateLimitTPM:     keyCfg.RateLimitTPM,
-			Metadata:         keyCfg.Metadata,
-			CreatedAt:        time.Now(),
-			UpdatedAt:        time.Now(),
+			ID:                  id,
+			KeyHash:             hash,
+			KeyPrefix:           prefix,
+			Name:                keyCfg.Name,
+			Owner:               keyCfg.Owner,
+			Status:              "active",
+			KeyType:             keyType,
+			Source:              "config",
+			AllowedModels:       keyCfg.Models,
+			AllowedProviders:    keyCfg.Providers,
+			AllowedIPs:          keyCfg.AllowedIPs,
+			AllowedTools:        keyCfg.AllowedTools,
+			DeniedTools:         keyCfg.DeniedTools,
+			MCPAllowedTools:     keyCfg.MCPAllowedTools,
+			MCPDeniedTools:      keyCfg.MCPDeniedTools,
+			RateLimitRPM:        keyCfg.RateLimitRPM,
+			RateLimitTPM:        keyCfg.RateLimitTPM,
+			Metadata:            keyCfg.Metadata,
+			MetadataEnforcement: metadataEnforcementOrOff(keyCfg.MetadataEnforcement),
+			CreatedAt:           time.Now(),
+			UpdatedAt:           time.Now(),
 		}
 		if keyType == "managed" && keyCfg.CreditBalance > 0 {
 			key.creditBalance.Store(USDToMicros(keyCfg.CreditBalance))
@@ -524,7 +526,7 @@ func (ks *KeyStore) SetSyncGrace(d time.Duration) {
 }
 
 // Create adds a new key. Returns the APIKey and the raw key value.
-func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string) (*APIKey, string) {
+func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, string) {
 	if ks.controlPlane && !personMetadata(metadata) {
 		return nil, ""
 	}
@@ -534,6 +536,10 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		ownedMetadata[name] = value
 	}
 	metadata = ownedMetadata
+	enforcementMode := ""
+	if len(enforcement) > 0 {
+		enforcementMode = enforcement[0]
+	}
 	rawKey := generateKey()
 	hash := HashKey(rawKey)
 	prefix := keyPrefix(rawKey)
@@ -563,6 +569,7 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		mintedAt:         now, // a sync that misses it inside the grace window keeps it
 	}
 
+	key.MetadataEnforcement = metadataEnforcementOrOff(enforcementMode)
 	ks.byHash[hash] = key
 	ks.byID[id] = key
 
@@ -748,7 +755,7 @@ func reservedChanges(key *APIKey, metadata map[string]string) []string {
 // then replaces it; a change to a reserved entry fails with a
 // *ReservedMetadataError and changes nothing, so an update can never move a key
 // to another org.
-func (ks *KeyStore) Update(id string, name, owner *string, models, providers []string, metadata map[string]string) (*APIKey, error) {
+func (ks *KeyStore) Update(id string, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
@@ -760,6 +767,9 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 		return nil, &ReservedMetadataError{Keys: changed}
 	}
 
+	if len(enforcement) > 0 && enforcement[0] != "" {
+		key.MetadataEnforcement = metadataEnforcementOrOff(enforcement[0])
+	}
 	if name != nil {
 		key.Name = *name
 	}
@@ -817,16 +827,17 @@ func (ks *KeyStore) Count() int {
 // It carries the pre-computed SHA-256 hash (the raw key is never sent over the
 // wire). SyncedKeyFromContract builds it from the wire shape.
 type SyncedKey struct {
-	ID        string
-	Name      string
-	Owner     string
-	KeyHash   string
-	KeyPrefix string
-	Models    []string
-	Providers []string
-	Metadata  map[string]string
-	CreatedAt *time.Time
-	ExpiresAt *time.Time
+	MetadataEnforcement string
+	ID                  string
+	Name                string
+	Owner               string
+	KeyHash             string
+	KeyPrefix           string
+	Models              []string
+	Providers           []string
+	Metadata            map[string]string
+	CreatedAt           *time.Time
+	ExpiresAt           *time.Time
 }
 
 // SyncedKeyFromContract checks and converts a key as the control plane sends
@@ -836,12 +847,18 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 	if k == nil || k.ID == "" || !isSHA256Hex(k.KeyHash) {
 		return SyncedKey{}, errors.New("id and a hex SHA-256 key_hash are required")
 	}
+	if k.MetadataEnforcement != nil && !config.ValidMetadataEnforcement(*k.MetadataEnforcement) {
+		return SyncedKey{}, errors.New("invalid metadata_enforcement")
+	}
 	key := SyncedKey{
 		ID:        k.ID,
 		KeyHash:   strings.ToLower(k.KeyHash),
 		Models:    k.Models,
 		Providers: k.Providers,
 		Metadata:  k.Metadata,
+	}
+	if k.MetadataEnforcement != nil {
+		key.MetadataEnforcement = *k.MetadataEnforcement
 	}
 	if k.Name != nil {
 		key.Name = *k.Name
@@ -889,20 +906,21 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		createdAt = *sk.CreatedAt
 	}
 	return &APIKey{
-		ID:               id,
-		KeyHash:          sk.KeyHash,
-		KeyPrefix:        sk.KeyPrefix,
-		Name:             sk.Name,
-		Owner:            sk.Owner,
-		Status:           "active",
-		KeyType:          "byok",
-		Source:           "sync",
-		AllowedModels:    sk.Models,
-		AllowedProviders: sk.Providers,
-		Metadata:         withoutNotPlatformSetMetadata(sk.Metadata),
-		ExpiresAt:        sk.ExpiresAt,
-		CreatedAt:        createdAt,
-		UpdatedAt:        now,
+		ID:                  id,
+		KeyHash:             sk.KeyHash,
+		KeyPrefix:           sk.KeyPrefix,
+		Name:                sk.Name,
+		Owner:               sk.Owner,
+		Status:              "active",
+		KeyType:             "byok",
+		Source:              "sync",
+		AllowedModels:       sk.Models,
+		AllowedProviders:    sk.Providers,
+		Metadata:            withoutNotPlatformSetMetadata(sk.Metadata),
+		MetadataEnforcement: metadataEnforcementOrOff(sk.MetadataEnforcement),
+		ExpiresAt:           sk.ExpiresAt,
+		CreatedAt:           createdAt,
+		UpdatedAt:           now,
 	}
 }
 
@@ -1213,4 +1231,11 @@ func (ks *KeyStore) AllowsEndUsers(key *APIKey) bool {
 		return false
 	}
 	return ks.MetadataOf(key)["end_users"] == "true"
+}
+
+func metadataEnforcementOrOff(value string) string {
+	if value == "" {
+		return "off"
+	}
+	return value
 }

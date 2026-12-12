@@ -1374,7 +1374,7 @@ def serialize_job(
             else None
         ),
     }
-    runtime = {}
+    runtime: dict[str, Any] = {}
     if attempt:
         if attempt.provider_ref and not customer_view:
             runtime["sandbox_id"] = attempt.provider_ref
@@ -3533,6 +3533,9 @@ class HostedHarnessProvider:
                 return Response(
                     serialize_job(composition), status=status.HTTP_202_ACCEPTED
                 )
+            from simulate.services.ready_agent_reading import ensure_ready_agent_contract
+
+            ensure_ready_agent_contract(agent_version)
             resolved_secrets = resolve_adaptation_agent(
                 organization,
                 agent_version,

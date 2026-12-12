@@ -1242,6 +1242,7 @@ class IdentityConfig(GatewayAdminContractModel):
 
 
 class OrgConfig(GatewayAdminContractModel):
+    metadata_schema: MetadataSchema | None = Field(None, validation_alias=AliasChoices('metadata_schema', 'metadataSchema'))
     providers: dict[str, ProviderConfig] | None = None
     guardrails: GuardrailConfig | None = None
     routing: RoutingConfig | None = None
@@ -1265,6 +1266,7 @@ class OrgConfig(GatewayAdminContractModel):
 
 
 class CreateKeyRequest(GatewayAdminContractModel):
+    metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str
     owner: str | None = None
     models: list[str] | None = None
@@ -1273,6 +1275,7 @@ class CreateKeyRequest(GatewayAdminContractModel):
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
+    metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str | None = None
     owner: str | None = None
     models: list[str] | None = None
@@ -1305,6 +1308,7 @@ class KeyListResponse(GatewayAdminContractModel):
 
 
 class SyncedKey(GatewayAdminContractModel):
+    metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     id: str
     name: str | None = None
     owner: str | None = None
@@ -1346,6 +1350,17 @@ class KeyGuardrailPolicy(GatewayAdminContractModel):
     priority: int | None = None
     key_ids: list[str] = Field(..., validation_alias=AliasChoices('key_ids', 'keyIds'))
     checks: dict[str, GuardrailCheck] | None = None
+
+
+class MetadataPropertySchema(GatewayAdminContractModel):
+    name: str
+    property_type: Literal["string", "number", "boolean", "enum"] = Field(..., validation_alias=AliasChoices('property_type', 'propertyType'))
+    required: bool
+    allowed_values: list[Any] | None = Field(None, validation_alias=AliasChoices('allowed_values', 'allowedValues'))
+
+
+class MetadataSchema(GatewayAdminContractModel):
+    properties: list[MetadataPropertySchema]
 
 
 # Defaults declared in the schema, by definition and field. Absent means

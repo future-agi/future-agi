@@ -93,21 +93,22 @@ type RequestV2 struct {
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
-	RequestID     string
-	TraceID       string
-	StartTime     time.Time
-	Model         string
-	ResolvedModel string
-	Provider      string
-	Request       *ChatCompletionRequest
-	Response      *ChatCompletionResponse
-	IsStream      bool
-	Metadata      map[string]string
-	SessionID     string
-	UserID        string
-	Flags         RequestFlags
-	Timings       map[string]time.Duration
-	Errors        []error
+	CallerMetadata map[string]json.RawMessage
+	RequestID      string
+	TraceID        string
+	StartTime      time.Time
+	Model          string
+	ResolvedModel  string
+	Provider       string
+	Request        *ChatCompletionRequest
+	Response       *ChatCompletionResponse
+	IsStream       bool
+	Metadata       map[string]string
+	SessionID      string
+	UserID         string
+	Flags          RequestFlags
+	Timings        map[string]time.Duration
+	Errors         []error
 
 	// RoutedModel is the model a routing override sent the request to in
 	// place of Model, the model the caller named: a routing.targets entry's
@@ -542,6 +543,7 @@ func AcquireRequestContext() *RequestContext {
 // on every exit path even without its own deferred RunFinalizers.
 func (rc *RequestContext) Release() {
 	rc.RunFinalizers()
+	rc.CallerMetadata = nil
 	rc.RequestID = ""
 	rc.TraceID = ""
 	rc.StartTime = time.Time{}

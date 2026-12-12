@@ -14,13 +14,17 @@ export function normalizeApiKey(key) {
   const expiresAt = key.expiresAt ?? key.expires_at ?? null;
   const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
   const status =
-    key.status === "active" && !Number.isNaN(expiresMs) && expiresMs <= Date.now()
+    key.status === "active" &&
+    !Number.isNaN(expiresMs) &&
+    expiresMs <= Date.now()
       ? "expired"
       : key.status;
 
   return {
     ...key,
     status,
+    metadataEnforcement:
+      key.metadataEnforcement ?? key.metadata_enforcement ?? "off",
     gatewayKeyId: key.gatewayKeyId ?? key.gateway_key_id ?? "",
     keyPrefix: key.keyPrefix ?? key.key_prefix ?? "",
     allowedModels: key.allowedModels ?? key.allowed_models ?? [],

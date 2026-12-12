@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // Server handles incoming A2A requests (other agents sending tasks to Agentcc).
@@ -30,7 +31,13 @@ type Server struct {
 	engine           *pipeline.Engine
 	providerRegistry *providers.Registry
 	caller           CallerFunc
+	ownerID          string
+	leaseTTL         time.Duration
 	done             chan struct{}
+	closeOnce        sync.Once
+	subCtx           context.Context
+	subCancel        context.CancelFunc
+	wg               sync.WaitGroup
 }
 
 // Caller is the API key a request was authenticated with. A task records the
@@ -51,37 +58,75 @@ func singleTenant(*http.Request) (Caller, bool) { return Caller{}, true }
 
 type ChatCompletionExecutor func(ctx context.Context, authHeader string, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)
 
-// syncTaskStore is a thread-safe, copy-on-write task store. It never shares a
-// *Task with a caller: Store saves a copy and every read returns one, so a
-// background execution, a cancel and a response encoder each work on their
-// own copy and meet only under mu.
+// syncTaskStore is a thread-safe, copy-on-write task store backed by either
+// process memory or Redis. It never shares a *Task with a caller: Store saves
+// a copy and every read returns one, so a background execution, a cancel and a
+// response encoder each work on their own copy and meet only under mu.
 type syncTaskStore struct {
 	mu    sync.RWMutex
 	store *TaskStore
+	redis *redisTaskStore
 }
 
 func newSyncTaskStore() *syncTaskStore {
 	return &syncTaskStore{store: NewTaskStore()}
 }
 
+func (s *syncTaskStore) Shared() bool {
+	return s.redis != nil
+}
+
 func (s *syncTaskStore) Store(task *Task) {
+	_ = s.StoreErr(task)
+}
+
+func (s *syncTaskStore) StoreErr(task *Task) error {
 	snapshot := cloneTask(task)
+	if s.redis != nil {
+		return s.redis.store(snapshot)
+	}
 	s.mu.Lock()
 	s.store.Store(snapshot)
 	s.mu.Unlock()
+	return nil
+}
+
+func (s *syncTaskStore) ClaimLease(task *Task, owner string, leaseTTL time.Duration) (taskLease, error) {
+	snapshot := task.clone()
+	if s.redis != nil {
+		return s.redis.claimLease(snapshot, owner, leaseTTL)
+	}
+	s.mu.Lock()
+	s.store.Store(snapshot)
+	s.mu.Unlock()
+	return taskLease{}, nil
 }
 
 // StoreResult saves the outcome of a task's execution unless the stored task
 // is already canceled: a cancel is final, so a result that loses the race
 // with it is dropped.
 func (s *syncTaskStore) StoreResult(task *Task) {
+	_ = s.StoreUnlessCanceledErr(task, taskLease{})
+}
+
+// StoreUnlessCanceled stores task unless the stored copy was already
+// canceled, so a worker that finishes after tasks/cancel cannot undo it.
+func (s *syncTaskStore) StoreUnlessCanceled(task *Task) {
+	_ = s.StoreUnlessCanceledErr(task, taskLease{})
+}
+
+func (s *syncTaskStore) StoreUnlessCanceledErr(task *Task, lease taskLease) error {
 	snapshot := cloneTask(task)
+	if s.redis != nil {
+		return s.redis.storeUnlessCanceled(snapshot, lease)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cur, ok := s.store.Get(task.ID); ok && cur.Status.State == TaskStatusCanceled {
-		return
+	if existing, ok := s.store.Get(task.ID); ok && existing.Status.State == TaskStatusCanceled {
+		return nil
 	}
 	s.store.Store(snapshot)
+	return nil
 }
 
 // CancelForOrg marks a stored task canceled, whatever its state, and returns a
@@ -89,14 +134,22 @@ func (s *syncTaskStore) StoreResult(task *Task) {
 // missing, exactly like an unknown id, and is left unchanged; a caller with no
 // org reaches only tasks created with no org.
 func (s *syncTaskStore) CancelForOrg(id, orgID string) (*Task, bool) {
+	task, ok, _ := s.CancelForOrgErr(id, orgID)
+	return task, ok
+}
+
+func (s *syncTaskStore) CancelForOrgErr(id, orgID string) (*Task, bool, error) {
 	if id == "" {
-		return nil, false
+		return nil, false, nil
+	}
+	if s.redis != nil {
+		return s.redis.cancelTaskForOrg(id, orgID)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, ok := s.store.Get(id)
 	if !ok || cur.owner.OrgID != orgID {
-		return nil, false
+		return nil, false, nil
 	}
 	canceled := cloneTask(cur)
 	canceled.Status = TaskStatus{
@@ -104,23 +157,74 @@ func (s *syncTaskStore) CancelForOrg(id, orgID string) (*Task, bool) {
 		Message: []MessagePart{{Type: "text", Text: "Task canceled"}},
 	}
 	s.store.Store(canceled)
-	return cloneTask(canceled), true
+	return cloneTask(canceled), true, nil
 }
 
 // GetForOrg returns a copy of the task only to the org that created it.
 // Another org's task is reported missing, exactly like an unknown id; a caller
 // with no org reaches only tasks created with no org.
 func (s *syncTaskStore) GetForOrg(id, orgID string) (*Task, bool) {
+	task, ok, _ := s.GetForOrgErr(id, orgID)
+	return task, ok
+}
+
+func (s *syncTaskStore) GetForOrgErr(id, orgID string) (*Task, bool, error) {
 	if id == "" {
-		return nil, false
+		return nil, false, nil
+	}
+	if s.redis != nil {
+		task, ok, err := s.redis.get(id)
+		if err != nil || !ok || task.owner.OrgID != orgID {
+			return nil, false, err
+		}
+		return task, true, nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	task, ok := s.store.Get(id)
 	if !ok || task.owner.OrgID != orgID {
-		return nil, false
+		return nil, false, nil
 	}
-	return cloneTask(task), true
+	return cloneTask(task), true, nil
+}
+
+func (s *syncTaskStore) Get(id string) (*Task, bool) {
+	task, ok, _ := s.GetErr(id)
+	return task, ok
+}
+
+func (s *syncTaskStore) GetErr(id string) (*Task, bool, error) {
+	if s.redis != nil {
+		return s.redis.get(id)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	task, ok := s.store.Get(id)
+	if !ok {
+		return nil, false, nil
+	}
+	return cloneTask(task), true, nil
+}
+
+// CancelErr transitions a non-completed task to canceled atomically and returns
+// its snapshot.
+func (s *syncTaskStore) CancelErr(id string) (*Task, bool, error) {
+	if s.redis != nil {
+		return s.redis.cancelTask(id)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task, ok := s.store.Get(id)
+	if !ok {
+		return nil, false, nil
+	}
+	if task.Status.State != TaskStatusCompleted {
+		task.Status = TaskStatus{
+			State:   TaskStatusCanceled,
+			Message: []MessagePart{{Type: "text", Text: "Task canceled"}},
+		}
+	}
+	return cloneTask(task), true, nil
 }
 
 // cloneTask copies every slice a writer could replace or modify. Raw JSON
@@ -140,6 +244,9 @@ func cloneTask(task *Task) *Task {
 }
 
 func (s *syncTaskStore) Cleanup(maxAge time.Duration) {
+	if s.redis != nil {
+		return
+	}
 	s.mu.Lock()
 	s.store.Cleanup(maxAge)
 	s.mu.Unlock()
@@ -150,30 +257,45 @@ func (s *syncTaskStore) Cleanup(maxAge time.Duration) {
 // full pipeline (pre-plugins → provider call → post-plugins). Otherwise it
 // falls back to a simple echo for testing.
 func NewServer(cardCfg CardConfig, registry *Registry, opts ...ServerOption) *Server {
+	subCtx, subCancel := context.WithCancel(context.Background())
 	s := &Server{
-		cardGen:  NewCardGenerator(cardCfg),
-		registry: registry,
-		tasks:    newSyncTaskStore(),
-		caller:   singleTenant,
-		done:     make(chan struct{}),
+		cardGen:   NewCardGenerator(cardCfg),
+		registry:  registry,
+		tasks:     newSyncTaskStore(),
+		caller:    singleTenant,
+		ownerID:   generateOwnerID(),
+		leaseTTL:  defaultLeaseTTL,
+		done:      make(chan struct{}),
+		subCtx:    subCtx,
+		subCancel: subCancel,
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
 
-	// Background cleanup every 10 minutes.
-	go func() {
-		ticker := time.NewTicker(10 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.done:
-				return
-			case <-ticker.C:
-				s.tasks.Cleanup(1 * time.Hour)
+	if s.tasks.Shared() {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.tasks.redis.subscribeCancels(s.subCtx, s.cancelLocalTask)
+		}()
+	} else {
+		// Background cleanup every 10 minutes.
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			ticker := time.NewTicker(10 * time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-s.done:
+					return
+				case <-ticker.C:
+					s.tasks.Cleanup(1 * time.Hour)
+				}
 			}
-		}
-	}()
+		}()
+	}
 
 	return s
 }
@@ -291,6 +413,23 @@ func WithChatCompletionExecutor(executor ChatCompletionExecutor) ServerOption {
 	}
 }
 
+// WithRedisTasks stores A2A tasks in Redis so every gateway replica can read
+// and cancel tasks created on any other replica.
+func WithRedisTasks(client *redisstate.Client, prefix string) ServerOption {
+	return func(s *Server) {
+		s.tasks.redis = newRedisTaskStore(client, prefix)
+	}
+}
+
+// WithLeaseTTL overrides the Redis lease duration for returnImmediately tasks.
+func WithLeaseTTL(ttl time.Duration) ServerOption {
+	return func(s *Server) {
+		if ttl > 0 {
+			s.leaseTTL = ttl
+		}
+	}
+}
+
 func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *mcp.Message, caller Caller) {
 	var params MessageSendParams
 	if err := json.Unmarshal(msg.Params, &params); err != nil {
@@ -325,7 +464,10 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 		task.Status.Message = []MessagePart{
 			{Type: "text", Text: "No text content in message"},
 		}
-		s.tasks.Store(task)
+		if err := s.tasks.StoreErr(task); err != nil {
+			writeA2AStoreUnavailable(w, msg.ID, err)
+			return
+		}
 		writeA2AResult(w, msg.ID, task)
 		return
 	}
@@ -334,21 +476,33 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 	if s.engine != nil && s.providerRegistry != nil {
 		traceID, clientIP := requestTraceID(w, r), middleware.ClientIP(r)
 		if params.Configuration != nil && params.Configuration.ReturnImmediately {
-			s.tasks.Store(task)
+			lease, err := s.tasks.ClaimLease(task, s.ownerID, s.leaseTTL)
+			if err != nil {
+				writeA2AStoreUnavailable(w, msg.ID, err)
+				return
+			}
 			ctx, cancel := taskContext(traceID, clientIP)
 			s.taskCancels.Store(task.ID, cancel)
 			// The execution gets its own copy: it writes the result while this
 			// handler is still encoding the accepted task. It releases its
 			// context when it returns, as the blocking path does.
 			authHeader, execTask := r.Header.Get("Authorization"), cloneTask(task)
+			s.wg.Add(1)
 			go func() {
+				defer s.wg.Done()
 				defer cancel()
-				s.runMessageSendWithPipeline(ctx, authHeader, execTask, inputText, params)
+				s.runMessageSendWithPipelineLeased(ctx, authHeader, execTask, inputText, params, lease)
 			}()
 			writeA2AResult(w, msg.ID, task)
 			return
 		}
 
+		if s.tasks.Shared() {
+			if err := s.tasks.StoreErr(task); err != nil {
+				writeA2AStoreUnavailable(w, msg.ID, err)
+				return
+			}
+		}
 		s.handleMessageSendWithPipeline(w, msg, r.Header.Get("Authorization"), traceID, clientIP, task, inputText, params)
 		return
 	}
@@ -367,7 +521,10 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 			},
 		},
 	}
-	s.tasks.Store(task)
+	if err := s.tasks.StoreErr(task); err != nil {
+		writeA2AStoreUnavailable(w, msg.ID, err)
+		return
+	}
 	slog.Info("a2a task completed (echo)", "task_id", task.ID)
 	writeA2AResult(w, msg.ID, task)
 }
@@ -403,13 +560,61 @@ func taskContext(traceID, clientIP string) (context.Context, context.CancelFunc)
 }
 
 func (s *Server) runMessageSendWithPipeline(ctx context.Context, authHeader string, task *Task, inputText string, params MessageSendParams) {
+	s.runMessageSendWithPipelineLeased(ctx, authHeader, task, inputText, params, taskLease{})
+}
+
+func (s *Server) runMessageSendWithPipelineLeased(ctx context.Context, authHeader string, task *Task, inputText string, params MessageSendParams, lease taskLease) {
 	defer s.taskCancels.Delete(task.ID)
+
+	stopHeartbeat := func() {}
+	if lease.Fence > 0 && s.tasks.Shared() {
+		hbDone := make(chan struct{})
+		hbExited := make(chan struct{})
+		renewEvery := s.leaseTTL / 3
+		if renewEvery < 20*time.Millisecond {
+			renewEvery = 20 * time.Millisecond
+		}
+		go func() {
+			defer close(hbExited)
+			ticker := time.NewTicker(renewEvery)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-hbDone:
+					return
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					ok, err := s.tasks.redis.renewLease(lease, s.leaseTTL)
+					if err == nil && !ok {
+						s.cancelLocalTask(task.ID)
+						return
+					}
+				}
+			}
+		}()
+		var hbOnce sync.Once
+		stopHeartbeat = func() {
+			hbOnce.Do(func() {
+				close(hbDone)
+				<-hbExited
+			})
+		}
+		defer stopHeartbeat()
+	}
+
+	persist := func() {
+		stopHeartbeat()
+		if err := s.tasks.StoreUnlessCanceledErr(task, lease); err != nil {
+			slog.Warn("a2a: failed to persist task state", "task_id", task.ID, "error", err)
+		}
+	}
 
 	model := s.resolveA2AModel(params)
 	if model == "" {
 		task.Status.State = TaskStatusFailed
 		task.Status.Message = []MessagePart{{Type: "text", Text: "A2A request must include metadata.model"}}
-		s.tasks.StoreResult(task)
+		persist()
 		slog.Warn("a2a: missing metadata.model", "task_id", task.ID)
 		return
 	}
@@ -429,16 +634,16 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, authHeader stri
 			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 				task.Status.State = TaskStatusCanceled
 				task.Status.Message = []MessagePart{{Type: "text", Text: "Task canceled"}}
-				s.tasks.StoreResult(task)
+				persist()
 				return
 			}
 			task.Status.State = TaskStatusFailed
 			task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", models.RedactSecrets(err.Error()))}}
-			s.tasks.StoreResult(task)
+			persist()
 			return
 		}
 		s.finishTaskFromResponse(task, resp)
-		s.tasks.StoreResult(task)
+		persist()
 		return
 	}
 
@@ -469,7 +674,7 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, authHeader stri
 		task.Status.Message = []MessagePart{
 			{Type: "text", Text: fmt.Sprintf("No provider for model %q: %s", model, models.RedactSecrets(err.Error()))},
 		}
-		s.tasks.StoreResult(task)
+		persist()
 		slog.Warn("a2a: provider resolution failed", "model", model, "error", err)
 		return
 	}
@@ -491,15 +696,15 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, authHeader stri
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 			task.Status.State = TaskStatusCanceled
 			task.Status.Message = []MessagePart{{Type: "text", Text: "Task canceled"}}
-			s.tasks.StoreResult(task)
+			persist()
 			slog.Info("a2a task canceled", "task_id", task.ID)
 			return
 		}
 
 		task.Status.State = TaskStatusFailed
 		task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", rc.RedactForLog(err.Error()))}}
-		s.tasks.StoreResult(task)
-		slog.Warn("a2a: pipeline error", "task_id", task.ID, "error", rc.RedactForLog(err.Error()))
+		persist()
+		slog.Warn("a2a: pipeline error", "task_id", task.ID, "error", rc.LoggedError(err))
 		return
 	}
 	// An output check that withheld the answer (a guardrail's block) dropped
@@ -508,14 +713,14 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, authHeader stri
 	if apiErr := models.WithheldAnswerError(rc); apiErr != nil {
 		task.Status.State = TaskStatusFailed
 		task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", rc.LoggedError(apiErr))}}
-		s.tasks.StoreResult(task)
+		persist()
 		slog.Warn("a2a: an output check withheld the answer", "task_id", task.ID, "error", rc.LoggedError(apiErr))
 		return
 	}
 
 	s.finishTaskFromResponse(task, rc.Response)
 
-	s.tasks.StoreResult(task)
+	persist()
 	slog.Info("a2a task completed (pipeline)", "task_id", task.ID, "model", model, "provider", rc.Provider)
 }
 
@@ -548,16 +753,21 @@ func (s *Server) handleTasksGet(w http.ResponseWriter, msg *mcp.Message, caller 
 	}
 
 	// Another org's task answers "task not found", the same as an unknown id.
-	task, ok := s.tasks.GetForOrg(params.TaskID, caller.OrgID)
-	if !ok && params.TaskIDSnake != "" {
-		task, ok = s.tasks.GetForOrg(params.TaskIDSnake, caller.OrgID)
+	var task *Task
+	var ok bool
+	var err error
+	if params.TaskID != "" {
+		task, ok, err = s.tasks.GetForOrgErr(params.TaskID, caller.OrgID)
+	}
+	if err == nil && !ok && params.TaskIDSnake != "" && params.TaskIDSnake != params.TaskID {
+		task, ok, err = s.tasks.GetForOrgErr(params.TaskIDSnake, caller.OrgID)
+	}
+	if err != nil {
+		writeA2AStoreUnavailable(w, msg.ID, err)
+		return
 	}
 	if !ok {
-		taskID := params.TaskID
-		if taskID == "" {
-			taskID = params.TaskIDSnake
-		}
-		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "task not found: "+taskID)
+		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "task not found")
 		return
 	}
 
@@ -573,25 +783,35 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message, call
 
 	// Another org's task answers "task not found", the same as an unknown id,
 	// and is neither cancelled nor changed.
-	task, ok := s.tasks.CancelForOrg(params.TaskID, caller.OrgID)
-	if !ok && params.TaskIDSnake != "" {
-		task, ok = s.tasks.CancelForOrg(params.TaskIDSnake, caller.OrgID)
+	var task *Task
+	var ok bool
+	var err error
+	if params.TaskID != "" {
+		task, ok, err = s.tasks.CancelForOrgErr(params.TaskID, caller.OrgID)
 	}
-	if !ok {
-		taskID := params.TaskID
-		if taskID == "" {
-			taskID = params.TaskIDSnake
-		}
-		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "task not found: "+taskID)
+	if err == nil && !ok && params.TaskIDSnake != "" && params.TaskIDSnake != params.TaskID {
+		task, ok, err = s.tasks.CancelForOrgErr(params.TaskIDSnake, caller.OrgID)
+	}
+	if err != nil {
+		writeA2AStoreUnavailable(w, msg.ID, err)
 		return
 	}
-
+	if !ok {
+		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "task not found")
+		return
+	}
 	// The task is already marked canceled, so whatever the stopped execution
 	// stores from here on is dropped by StoreResult.
-	if cancelFn, ok := s.taskCancels.Load(task.ID); ok {
-		cancelFn.(context.CancelFunc)()
+	if task.Status.State == TaskStatusCanceled {
+		s.cancelLocalTask(task.ID)
 	}
 	writeA2AResult(w, msg.ID, task)
+}
+
+func (s *Server) cancelLocalTask(id string) {
+	if cancelFn, ok := s.taskCancels.Load(id); ok {
+		cancelFn.(context.CancelFunc)()
+	}
 }
 
 func (s *Server) resolveA2AModel(params MessageSendParams) string {
@@ -612,9 +832,29 @@ func extractModelFromMetadata(raw json.RawMessage) string {
 	return model
 }
 
-// Close stops the background cleanup goroutine.
+// Close stops background goroutines cleanly. Idempotent.
 func (s *Server) Close() {
-	close(s.done)
+	s.closeOnce.Do(func() {
+		s.subCancel()
+		close(s.done)
+	})
+}
+
+// Drain stops background subscribers and waits for active returnImmediately
+// task workers to persist their state before ctx expires.
+func (s *Server) Drain(ctx context.Context) error {
+	s.Close()
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Registry returns the agent registry.
@@ -649,10 +889,26 @@ func writeA2AError(w http.ResponseWriter, id json.RawMessage, code int, message 
 	json.NewEncoder(w).Encode(resp)
 }
 
+func writeA2AStoreUnavailable(w http.ResponseWriter, id json.RawMessage, err error) {
+	slog.Warn("a2a task store unavailable", "error", err)
+	resp := mcp.NewErrorResponse(id, mcp.ErrCodeInternal, "task store unavailable, try again")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	json.NewEncoder(w).Encode(resp)
+}
+
 func generateTaskID() string {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
 		panic("crypto/rand.Read failed: " + err.Error())
 	}
 	return "task-" + hex.EncodeToString(b)
+}
+
+func generateOwnerID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand.Read failed: " + err.Error())
+	}
+	return "a2a-" + hex.EncodeToString(b)
 }

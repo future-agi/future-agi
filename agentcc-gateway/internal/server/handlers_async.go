@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -104,17 +105,20 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 
 	now := time.Now()
 	job := &async.Job{
-		ID:           async.GenerateJobID(),
-		Status:       async.StatusQueued,
-		OrgID:        orgID,
-		Principal:    caller.principal,
-		EndpointType: rc.EndpointType,
-		Request:      rc.Request,
-		Metadata:     jobMetadata(rc.Metadata),
-		Exec:         h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
-		CreatedAt:    now,
-		TTL:          ttl,
-		ExpiresAt:    now.Add(ttl + 24*time.Hour), // extra buffer before GC
+		ID:             async.GenerateJobID(),
+		Status:         async.StatusQueued,
+		OrgID:          orgID,
+		Principal:      caller.principal,
+		SubmitterKeyID: caller.identity.KeyID,
+		SubmitterOrgID: caller.identity.OrgID,
+		SubmitterHash:  caller.keyHash,
+		EndpointType:   rc.EndpointType,
+		Request:        rc.Request,
+		Metadata:       jobMetadata(rc.Metadata),
+		Exec:           h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
+		CreatedAt:      now,
+		TTL:            ttl,
+		ExpiresAt:      now.Add(ttl + 24*time.Hour), // extra buffer before GC
 	}
 
 	// Once submitted, the job belongs to the store and a worker may already be
@@ -122,8 +126,12 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// the queue refuses is not stored: the request gets the reason.
 	jobID, createdAt := job.ID, job.CreatedAt
 	status, expiresAt := job.Status, job.ExpiresAt
-	if apiErr := h.asyncWorker.Submit(job); apiErr != nil {
-		models.WriteError(w, apiErr)
+	if err := h.asyncWorker.SubmitErr(job); err != nil {
+		if apiErr, ok := err.(*models.APIError); ok {
+			models.WriteError(w, apiErr)
+		} else {
+			writeStoreUnavailable(w, "async job", err)
+		}
 		return true
 	}
 	if h.asyncStore != nil {
@@ -215,7 +223,11 @@ func (h *Handlers) GetAsyncJob(w http.ResponseWriter, r *http.Request) {
 	}
 	// Another org's job, or another key's job, answers 404, the same as a
 	// missing one.
-	job := h.asyncStore.GetForOwner(jobID, caller.orgID, caller.principal)
+	job, err := h.asyncStore.GetForOwnerErr(jobID, caller.orgID, caller.principal)
+	if err != nil {
+		writeStoreUnavailable(w, "async job", err)
+		return
+	}
 	if job == nil {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
 		return
@@ -255,7 +267,12 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	// Check ownership and delete in one step and, if the job is running,
 	// cancel its provider call. Another org's or another key's job answers
 	// 404, the same as a missing one, and is left untouched.
-	if !h.asyncStore.DeleteForOwner(jobID, caller.orgID, caller.principal) {
+	deleted, err := h.asyncStore.DeleteForOwnerErr(jobID, caller.orgID, caller.principal)
+	if err != nil {
+		writeStoreUnavailable(w, "async job", err)
+		return
+	}
+	if !deleted {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
 		return
 	}
@@ -306,6 +323,9 @@ type asyncCallerInfo struct {
 	// rawKey is the key the caller sent ("" without key auth).
 	rawKey   string
 	identity auth.ScheduledIdentity
+	// keyHash is the non-bearer SHA-256 key digest persisted in shared stores
+	// so another replica can bind identity against its own KeyStore.
+	keyHash string
 }
 
 // asyncCaller is the caller of an async route, from the key KeyAuth
@@ -333,9 +353,11 @@ func (h *Handlers) asyncCaller(w http.ResponseWriter, r *http.Request) (asyncCal
 	if h.keyStore != nil {
 		if k := h.keyStore.Get(id.KeyID); k != nil {
 			caller.identity = k.ScheduledIdentity()
+			caller.keyHash = k.KeyHash
 		} else if caller.rawKey != "" {
 			if k := h.keyStore.Authenticate(caller.rawKey); k != nil {
 				caller.identity = k.ScheduledIdentity()
+				caller.keyHash = k.KeyHash
 			}
 		}
 	}
@@ -394,4 +416,18 @@ func storedJobPrincipal(keyID, orgID string) string {
 		return "org:" + orgID
 	}
 	return "key:" + keyID
+}
+
+func storeUnavailableAPIError(feature string, err error) *models.APIError {
+	slog.Warn(feature+" store unavailable", "error", err)
+	return &models.APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    models.ErrTypeServer,
+		Code:    "store_unavailable",
+		Message: feature + " store unavailable, try again",
+	}
+}
+
+func writeStoreUnavailable(w http.ResponseWriter, feature string, err error) {
+	models.WriteError(w, storeUnavailableAPIError(feature, err))
 }

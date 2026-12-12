@@ -30,6 +30,9 @@ const QueueCapacity = 1000
 // DefaultCleanupInterval is how often expired jobs are garbage collected.
 const DefaultCleanupInterval = 5 * time.Minute
 
+// ProviderFunc executes a queued async request when claimed from a shared Redis store.
+type ProviderFunc func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error)
+
 // WorkerConfig bounds the worker pool. Every org's jobs share it, so these
 // limits keep one org from holding it. A zero field takes its default.
 type WorkerConfig struct {
@@ -43,6 +46,8 @@ type WorkerConfig struct {
 	// resolved (timeout_ms) can shorten it, never lengthen it. Default
 	// DefaultMaxJobTimeout.
 	MaxJobTimeout time.Duration
+	// ProviderFn executes jobs claimed from a shared Redis store across replicas.
+	ProviderFn ProviderFunc
 }
 
 func (c WorkerConfig) withDefaults() WorkerConfig {
@@ -64,38 +69,102 @@ func (c WorkerConfig) withDefaults() WorkerConfig {
 type Worker struct {
 	store         *Store
 	queue         *fairQueue
+	sharedQueue   chan string
+	providerFn    ProviderFunc
 	maxWorkers    int
 	maxJobTimeout time.Duration
+	ownerID       string
+	leaseTTL      time.Duration
+	pollInterval  time.Duration
+	reapInterval  time.Duration
+	claimReady    func() bool
 	stopCh        chan struct{}
 	stopOnce      sync.Once
+	subCtx        context.Context
+	subCancel     context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 // NewWorker creates a new async worker.
 func NewWorker(store *Store, cfg WorkerConfig) *Worker {
 	cfg = cfg.withDefaults()
+	subCtx, subCancel := context.WithCancel(context.Background())
 	return &Worker{
 		store:         store,
 		queue:         newFairQueue(QueueCapacity, QueueCapacity/2, cfg.MaxWorkersPerOrg),
+		sharedQueue:   make(chan string, QueueCapacity),
+		providerFn:    cfg.ProviderFn,
 		maxWorkers:    cfg.MaxWorkers,
 		maxJobTimeout: cfg.MaxJobTimeout,
+		ownerID:       generateOwnerID(),
+		leaseTTL:      defaultLeaseTTL,
+		pollInterval:  defaultPollInterval,
+		reapInterval:  defaultReapInterval,
 		stopCh:        make(chan struct{}),
+		subCtx:        subCtx,
+		subCancel:     subCancel,
 	}
+}
+
+// SetLeaseTiming overrides the lease TTL, queue poll interval, and expired-lease
+// reap interval for shared Redis stores. Call before Start.
+func (w *Worker) SetLeaseTiming(leaseTTL, pollInterval, reapInterval time.Duration) {
+	if leaseTTL > 0 {
+		w.leaseTTL = leaseTTL
+	}
+	if pollInterval > 0 {
+		w.pollInterval = pollInterval
+	}
+	if reapInterval > 0 {
+		w.reapInterval = reapInterval
+	}
+}
+
+// SetClaimReady sets an optional readiness predicate that must return true
+// before this worker claims shared Redis async jobs. Call before Start.
+func (w *Worker) SetClaimReady(fn func() bool) {
+	w.claimReady = fn
 }
 
 // Start begins processing jobs.
 func (w *Worker) Start() {
 	// Start worker goroutines.
 	for i := 0; i < w.maxWorkers; i++ {
-		go w.processLoop()
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			w.processLoop()
+		}()
 	}
 
-	// Start cleanup goroutine.
-	go w.cleanupLoop()
+	if w.store != nil && w.store.Shared() {
+		w.wg.Add(3)
+		go func() {
+			defer w.wg.Done()
+			w.sharedPollLoop()
+		}()
+		go func() {
+			defer w.wg.Done()
+			w.reapLoop()
+		}()
+		go func() {
+			defer w.wg.Done()
+			w.store.redis.subscribeCancels(w.subCtx, w.store.invokeLocalCancel)
+		}()
+	} else {
+		// Start cleanup goroutine for in-memory stores.
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			w.cleanupLoop()
+		}()
+	}
 
 	slog.Info("async worker started",
 		"max_workers", w.maxWorkers,
 		"max_workers_per_org", w.queue.perOrgRunning,
 		"max_job_timeout", w.maxJobTimeout,
+		"shared", w.store != nil && w.store.Shared(),
 	)
 }
 
@@ -104,9 +173,27 @@ func (w *Worker) Start() {
 // server down stops it twice): only the first call stops it.
 func (w *Worker) Stop() {
 	w.stopOnce.Do(func() {
+		w.subCancel()
 		close(w.stopCh)
 		w.queue.close()
 	})
+}
+
+// Drain stops accepting new jobs and waits for in-flight jobs to finish until
+// ctx expires.
+func (w *Worker) Drain(ctx context.Context) error {
+	w.Stop()
+	done := make(chan struct{})
+	go func() {
+		w.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Submit stores a job and queues it. When the queue refuses the job it
@@ -114,6 +201,36 @@ func (w *Worker) Stop() {
 // org already has its share of the queue queued, 503 when the queue is full
 // or the worker is stopped.
 func (w *Worker) Submit(job *Job) *models.APIError {
+	err := w.SubmitErr(job)
+	if err == nil {
+		return nil
+	}
+	if apiErr, ok := err.(*models.APIError); ok {
+		return apiErr
+	}
+	return &models.APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    models.ErrTypeServer,
+		Code:    "store_unavailable",
+		Message: "async job store unavailable, try again",
+	}
+}
+
+// SubmitErr persists and queues a job, returning a *StoreError if the shared
+// backend cannot store it, or a *models.APIError if the local queue refuses it.
+func (w *Worker) SubmitErr(job *Job) error {
+	if w.store != nil && w.store.Shared() {
+		if err := w.store.PutErr(job); err != nil {
+			return err
+		}
+		select {
+		case w.sharedQueue <- job.ID:
+		default:
+			// Already persisted in Redis queued index; pollers will claim it.
+		}
+		return nil
+	}
+
 	// Store first: a worker may take the job the moment it is queued.
 	w.store.Put(job)
 	err := w.queue.push(job.OrgID, job.ID)
@@ -139,6 +256,21 @@ func (w *Worker) Submit(job *Job) *models.APIError {
 }
 
 func (w *Worker) processLoop() {
+	if w.store != nil && w.store.Shared() {
+		for {
+			select {
+			case <-w.stopCh:
+				return
+			case jobID := <-w.sharedQueue:
+				select {
+				case <-w.stopCh:
+					return
+				default:
+				}
+				w.processSharedJob(jobID)
+			}
+		}
+	}
 	for {
 		org, jobID, ok := w.queue.next()
 		if !ok {
@@ -168,6 +300,155 @@ func (w *Worker) jobTimeout(timeoutMs string) time.Duration {
 	return w.maxJobTimeout
 }
 
+func (w *Worker) sharedPollLoop() {
+	ticker := time.NewTicker(w.pollInterval)
+	defer ticker.Stop()
+
+	batchLimit := int64(w.maxWorkers * 2)
+	if batchLimit < 16 {
+		batchLimit = 16
+	}
+
+	for {
+		select {
+		case <-w.stopCh:
+			return
+		case <-ticker.C:
+			if w.claimReady != nil && !w.claimReady() {
+				continue
+			}
+			ids, err := w.store.redis.listQueued(batchLimit)
+			if err != nil {
+				continue
+			}
+			for _, id := range ids {
+				select {
+				case w.sharedQueue <- id:
+				case <-w.stopCh:
+					return
+				default:
+					// Local worker buffer is full; retry on next tick.
+				}
+			}
+		}
+	}
+}
+
+func (w *Worker) reapLoop() {
+	ticker := time.NewTicker(w.reapInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-w.stopCh:
+			return
+		case <-ticker.C:
+			reaped, err := w.store.redis.reapExpiredLeases(time.Now())
+			if err == nil && reaped > 0 {
+				slog.Warn("reaped expired async job leases", "count", reaped)
+			}
+		}
+	}
+}
+
+func (w *Worker) processSharedJob(jobID string) {
+	if w.claimReady != nil && !w.claimReady() {
+		return
+	}
+	lease, snap, err := w.store.redis.claimLease(jobID, w.ownerID, w.leaseTTL)
+	if err != nil || snap == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
+	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
+	w.store.registerLocalCancel(jobID, cancel)
+	defer func() {
+		w.store.unregisterLocalCancel(jobID)
+		cancel()
+	}()
+
+	// Renew lease while provider call is in flight; cancel execution if the
+	// lease is lost or the job is cancelled on another replica.
+	hbDone := make(chan struct{})
+	hbExited := make(chan struct{})
+	renewEvery := w.leaseTTL / 3
+	if renewEvery < 20*time.Millisecond {
+		renewEvery = 20 * time.Millisecond
+	}
+	go func() {
+		defer close(hbExited)
+		ticker := time.NewTicker(renewEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hbDone:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ok, renewErr := w.store.redis.renewLease(lease, w.leaseTTL)
+				if renewErr == nil && !ok {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	model := ""
+	if snap.Request != nil {
+		model = snap.Request.Model
+	}
+	slog.Debug("processing async job", "job_id", jobID, "model", model)
+
+	var resp *models.ChatCompletionResponse
+	var respMeta map[string]string
+	var callErr error
+	if w.providerFn == nil {
+		callErr = models.ErrInternal("async worker has no provider executor")
+	} else {
+		resp, respMeta, callErr = w.providerFn(ctx, snap.Request, snap.Metadata)
+	}
+
+	close(hbDone)
+	<-hbExited
+
+	completedAt := time.Now()
+	snap.CompletedAt = &completedAt
+	if callErr != nil {
+		snap.Status = StatusFailed
+		if apiErr, ok := callErr.(*models.APIError); ok {
+			snap.Error = redactedJobError(apiErr)
+		} else {
+			snap.Error = models.ErrInternal(callErr.Error())
+		}
+	} else {
+		snap.Status = StatusCompleted
+		snap.Response = resp
+		if respMeta != nil {
+			if snap.Metadata == nil {
+				snap.Metadata = make(map[string]string, len(respMeta))
+			}
+			for k, v := range respMeta {
+				snap.Metadata[k] = v
+			}
+		}
+	}
+
+	ttl := snap.TTL
+	if ttl <= 0 {
+		ttl = DefaultResultTTL
+	}
+	snap.ExpiresAt = completedAt.Add(ttl)
+
+	if finishErr := w.store.redis.finishLease(lease, snap); finishErr != nil && !errors.Is(finishErr, ErrLeaseLost) {
+		slog.Warn("failed to persist async job completion", "job_id", jobID, "error", finishErr)
+	}
+
+	logAsyncOutcome(jobID, callErr)
+}
+
 func (w *Worker) processJob(jobID string) {
 	// Read the timeout from a snapshot; a job deleted since it was queued is
 	// gone, and start below refuses it.
@@ -175,7 +456,11 @@ func (w *Worker) processJob(jobID string) {
 	if snap == nil {
 		return
 	}
+	if snap.Status == StatusCancelled {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
+	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
 	defer cancel()
 
 	// Mark the job processing and register cancel in one step, so a delete
@@ -241,6 +526,10 @@ func (w *Worker) processJob(jobID string) {
 		job.ExpiresAt = completedAt.Add(ttl)
 	})
 
+	logAsyncOutcome(jobID, err)
+}
+
+func logAsyncOutcome(jobID string, err error) {
 	if err != nil {
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
@@ -295,4 +584,12 @@ func redactedJobError(apiErr *models.APIError) *models.APIError {
 	redacted := *apiErr
 	redacted.Message = message
 	return &redacted
+}
+
+func generateOwnerID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand.Read failed: " + err.Error())
+	}
+	return "worker-" + hex.EncodeToString(b)
 }

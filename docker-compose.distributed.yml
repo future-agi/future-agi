@@ -655,6 +655,10 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
+      # Optional Future AGI credentials forwarded for gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
     volumes:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
@@ -970,6 +974,7 @@ services:
       PGSSLCERT: ${PGSSLCERT:-}
       PGSSLKEY: ${PGSSLKEY:-}
       FI_AUTH_REDIS_ADDR: redis:6379
+      FI_AUTH_REDIS_DB: "0"
       # Billing usage events: only Future AGI Cloud drains usage:events.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
       FI_GRPC_ADDR: ":4317"
@@ -1049,13 +1054,13 @@ services:
 
   minio:
     # MinIO stopped publishing images (Docker Hub removed minio/minio, quay.io
-    # refuses anonymous pulls). This is a frozen build of the last community
-    # release (Coolify's, pinned by digest): same binary, flags, env vars and
-    # data format, so existing volumes keep working. It gets no more fixes;
-    # moving to a maintained S3 server is tracked separately.
-    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    # refuses anonymous pulls). Default pins the frozen community build by
+    # digest so existing volumes keep working; override MINIO_IMAGE (or switch
+    # STORAGE_BACKEND to external S3/GCS) to run a maintained S3 server.
+    image: ${MINIO_IMAGE:-ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9}
     command: server /data --console-address ":9001"
     environment:
+      MINIO_BROWSER: "off"
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-futureagi}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-futureagi}
     ports:
@@ -1172,9 +1177,10 @@ services:
     restart: unless-stopped
 
   peerdb-minio:
-    # Same frozen MinIO build as the minio service.
-    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    # Same frozen MinIO build as the minio service; override via MINIO_IMAGE.
+    image: ${MINIO_IMAGE:-ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9}
     environment:
+      MINIO_BROWSER: "off"
       MINIO_ROOT_USER: _peerdb_minioadmin
       MINIO_ROOT_PASSWORD: _peerdb_minioadmin
     volumes:

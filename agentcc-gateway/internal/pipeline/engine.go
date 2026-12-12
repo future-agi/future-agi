@@ -348,6 +348,9 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
 	}
+	if reason := models.MetadataValidationError(ctx); reason != "" {
+		rc.Metadata["metadata_error"] = reason
+	}
 	attachInspection(ctx, rc)
 	// Streaming handlers can invoke RunPostPlugins directly after Process returns,
 	// so reattach RequestContext here as well.

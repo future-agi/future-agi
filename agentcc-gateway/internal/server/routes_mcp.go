@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec"
@@ -77,14 +78,24 @@ func (s *Server) registerMCPRoutes(router *Router) {
 		return
 	}
 	endpoint := mcpEndpoint(cfg)
-	mcpServer := mcp.NewServer(mcp.ServerConfig{
+	mcpCfg := mcp.ServerConfig{
 		VirtualServersEnabled: cfg.MCP.VirtualServersEnabled,
 		MaxAgentDepth:         cfg.MCP.MaxAgentDepth,
 		ToolCallTimeout:       cfg.MCP.ToolCallTimeout,
 		SessionTTL:            cfg.MCP.SessionTTL,
 		Separator:             cfg.MCP.Separator,
-	})
+	}
+	if s.redisClient != nil {
+		prefix := cfg.Redis.Prefix
+		if prefix == "" {
+			prefix = "agentcc:"
+		}
+		mcpCfg.RedisClient = s.redisClient
+		mcpCfg.RedisPrefix = prefix + "mcp:v1:"
+	}
+	mcpServer := mcp.NewServer(mcpCfg)
 	s.mcp = mcpServer
+	s.closeMCP = sync.OnceFunc(mcpServer.Close)
 
 	// Attach per-key tool filtering if auth is configured.
 	if cfg.Auth.Enabled && s.keyStore != nil {

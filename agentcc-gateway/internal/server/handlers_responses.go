@@ -494,6 +494,21 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return
 	}
 
+	// Guard against upstreams that silently ignore background=true and execute
+	// synchronously by echoing background=false.
+	if background {
+		var bgCheck struct {
+			Background *bool `json:"background"`
+		}
+		if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
+			models.WriteError(w, models.ErrBadRequest(
+				"background_not_supported",
+				fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
+			))
+			return
+		}
+	}
+
 	// A failed response's error is the upstream's text, and a 200 body that
 	// is not a response is the upstream's error: it is stored and served
 	// with its URL credentials removed.
@@ -899,7 +914,11 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Another org's response answers 404, the same as a missing one.
-	stored := h.responsesStore.Get(responseID, orgID)
+	stored, err := h.responsesStore.GetErr(responseID, orgID)
+	if err != nil {
+		writeStoreUnavailable(w, "responses", err)
+		return
+	}
 	if stored == nil {
 		models.WriteError(w, models.ErrNotFound("response_not_found", "Response not found"))
 		return
@@ -1013,7 +1032,11 @@ func (h *Handlers) DeleteResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Another org's response answers 404, the same as a missing one.
-	deleted := h.responsesStore.Delete(responseID, orgID)
+	deleted, err := h.responsesStore.DeleteErr(responseID, orgID)
+	if err != nil {
+		writeStoreUnavailable(w, "responses", err)
+		return
+	}
 	if !deleted {
 		models.WriteError(w, models.ErrNotFound("response_not_found", "Response not found"))
 		return

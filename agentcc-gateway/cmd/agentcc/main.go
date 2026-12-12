@@ -155,14 +155,36 @@ func main() {
 	var redisBudgetStore *redisstate.BudgetStore
 	var redisCreditStore *redisstate.CreditStore
 	redisPrefix := redisKeyPrefix(cfg)
-	if rc, err := connectRedisState(cfg, redisstate.NewClient); err != nil {
-		slog.Error("hosted shared Redis initialization failed")
-		os.Exit(1)
-	} else if rc != nil {
-		redisClient = rc
-		redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
-		redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
-		slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+	if cfg.IsHosted() || !cfg.Redis.Enabled {
+		if rc, err := connectRedisState(cfg, redisstate.NewClient); err != nil {
+			slog.Error("hosted shared Redis initialization failed")
+			os.Exit(1)
+		} else if rc != nil {
+			redisClient = rc
+			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
+			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
+			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+		}
+	} else {
+		rc, connected, err := redisstate.NewResilientClient(redisstate.Config{
+			Address:  cfg.Redis.Address,
+			Password: cfg.Redis.Password,
+			DB:       cfg.Redis.DB,
+			PoolSize: cfg.Redis.PoolSize,
+			Timeout:  cfg.Redis.Timeout,
+		})
+		if err != nil {
+			slog.Warn("redis state misconfigured, running in single-instance mode", "error", err)
+		} else {
+			redisClient = rc
+			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
+			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
+			if connected {
+				slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			} else {
+				slog.Warn("redis unavailable at startup; shared stores stay bound to Redis and will fail closed until Redis recovers", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			}
+		}
 	}
 	// The request-log spool keeps the batches the control plane could not take
 	// (logspool): in the gateway's Redis, sealed with the spool key.
@@ -675,8 +697,8 @@ func main() {
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
 	if cfg.ControlPlane.URL != "" {
-		go tenant.RunControlPlaneSync(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
-			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore)
+		go tenant.RunControlPlaneSyncWithReady(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
+			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore, srv.MarkInitialSyncDone)
 	}
 
 	// Handle shutdown signals.

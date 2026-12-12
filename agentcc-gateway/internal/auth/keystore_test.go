@@ -109,7 +109,7 @@ func TestAuthenticate_SetsLastUsedAt(t *testing.T) {
 func TestAuthenticate_RevokedKeyFails(t *testing.T) {
 	ks := NewKeyStore(authCfg())
 
-	key, rawKey := ks.Create("revoked", "alice", nil, nil, nil)
+	key, rawKey := ks.Create("revoked", "alice", nil, nil, nil, "off")
 
 	if !ks.Revoke(key.ID) {
 		t.Fatal("expected revoke to succeed")
@@ -249,7 +249,7 @@ func TestCreate(t *testing.T) {
 
 	key, rawKey := ks.Create("new-key", "owner1",
 		[]string{"gpt-4"}, []string{"openai"},
-		map[string]string{"env": "prod"})
+		map[string]string{"env": "prod"}, "off")
 
 	if !strings.HasPrefix(rawKey, "sk-agentcc-") {
 		t.Errorf("expected raw key to start with sk-agentcc-, got %s", rawKey)
@@ -281,7 +281,7 @@ func TestCreate(t *testing.T) {
 
 func TestRevoke(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	key, _ := ks.Create("revokeMe", "owner", nil, nil, nil)
+	key, _ := ks.Create("revokeMe", "owner", nil, nil, nil, "off")
 
 	if !ks.Revoke(key.ID) {
 		t.Fatal("expected Revoke to return true for existing key")
@@ -304,15 +304,18 @@ func TestRevoke_NotFound(t *testing.T) {
 
 func TestUpdate(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	key, _ := ks.Create("original", "alice", nil, nil, nil)
+	key, _ := ks.Create("original", "alice", nil, nil, nil, "off")
 
 	newName := "updated"
 	newOwner := "bob"
 	newModels := []string{"gpt-4", "claude-3"}
 
-	updated, err := ks.Update(key.ID, &newName, &newOwner, newModels, nil, map[string]string{"service": "infra"})
+	updated, err := ks.Update(key.ID, &newName, &newOwner, newModels, nil, map[string]string{"service": "infra"}, "reject")
 	if err != nil {
 		t.Fatalf("Update: %v", err)
+	}
+	if updated.MetadataEnforcement != "reject" {
+		t.Errorf("expected metadata_enforcement reject, got %s", updated.MetadataEnforcement)
 	}
 	if updated.Name != "updated" {
 		t.Errorf("expected name updated, got %s", updated.Name)
@@ -449,9 +452,9 @@ func TestAuthenticate_DoesNotRaceRevoke(t *testing.T) {
 
 func TestList(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	ks.Create("a", "o1", nil, nil, nil)
-	ks.Create("b", "o2", nil, nil, nil)
-	ks.Create("c", "o3", nil, nil, nil)
+	ks.Create("a", "o1", nil, nil, nil, "off")
+	ks.Create("b", "o2", nil, nil, nil, "off")
+	ks.Create("c", "o3", nil, nil, nil, "off")
 
 	keys := ks.List()
 	if len(keys) != 3 {
@@ -682,7 +685,7 @@ func TestCreate_IDsDoNotRepeatAcrossRestarts(t *testing.T) {
 	for restart := 0; restart < 3; restart++ {
 		ks := NewKeyStore(cfg)
 		for i := 0; i < 50; i++ {
-			key, _ := ks.Create("k", "", nil, nil, nil)
+			key, _ := ks.Create("k", "", nil, nil, nil, "off")
 			if seen[key.ID] {
 				t.Fatalf("restart %d: ID %s issued twice", restart, key.ID)
 			}
@@ -710,7 +713,7 @@ func TestSyncFromHashes_RestoresIDsAndCreateAvoidsThem(t *testing.T) {
 		t.Errorf("KeyPrefix = %q, want the synced prefix", got)
 	}
 
-	created, raw := ks.Create("new", "", nil, nil, nil)
+	created, raw := ks.Create("new", "", nil, nil, nil, "off")
 	if created.ID == "key_2" || created.ID == "key_3" {
 		t.Fatalf("Create reused synced ID %s", created.ID)
 	}

@@ -92,7 +92,7 @@ func TestCancelOfAnotherOrgsRunningTaskLeavesItRunning(t *testing.T) {
 
 	for _, caller := range []string{"key-b/org-b", "key-ops/"} {
 		resp := taskCallAs(t, s, caller, MethodTasksCancel, task.ID)
-		if resp.Error == nil || resp.Error.Message != "task not found: "+task.ID {
+		if resp.Error == nil || resp.Error.Message != "task not found" {
 			t.Fatalf("tasks/cancel as %s: want task not found, got %+v", caller, resp)
 		}
 		if ctx.Err() != nil {
@@ -140,7 +140,7 @@ func TestTasksAreScopedToTheCreatorsOrg(t *testing.T) {
 		if c.found && resp.Error != nil {
 			t.Errorf("tasks/get %s as %s: %s", c.taskID, c.caller, resp.Error.Message)
 		}
-		if !c.found && (resp.Error == nil || resp.Error.Message != "task not found: "+c.taskID) {
+		if !c.found && (resp.Error == nil || resp.Error.Message != "task not found") {
 			t.Errorf("tasks/get %s as %s: want task not found, got %+v", c.taskID, c.caller, resp)
 		}
 	}

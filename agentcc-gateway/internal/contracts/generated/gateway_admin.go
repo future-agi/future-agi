@@ -1220,42 +1220,45 @@ type IdentityConfig struct {
 }
 
 type OrgConfig struct {
-	Providers     map[string]*ProviderConfig `json:"providers,omitempty"`
-	Guardrails    *GuardrailConfig           `json:"guardrails,omitempty"`
-	Routing       *RoutingConfig             `json:"routing,omitempty"`
-	Cache         *CacheConfig               `json:"cache,omitempty"`
-	RateLimiting  *RateLimitConfig           `json:"rate_limiting,omitempty"`
-	Budgets       *BudgetsConfig             `json:"budgets,omitempty"`
-	CostTracking  *CostTrackingConfig        `json:"cost_tracking,omitempty"`
-	IPACL         *IPACLConfig               `json:"ip_acl,omitempty"`
-	Alerting      *AlertingConfig            `json:"alerting,omitempty"`
-	Privacy       *PrivacyConfig             `json:"privacy,omitempty"`
-	ToolPolicy    *ToolPolicyConfig          `json:"tool_policy,omitempty"`
-	MCP           *MCPOrgConfig              `json:"mcp,omitempty"`
-	Audit         *AuditOrgConfig            `json:"audit,omitempty"`
-	A2A           *A2AOrgConfig              `json:"a2a,omitempty"`
-	ModelDatabase *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
-	ModelMap      map[string]string          `json:"model_map,omitempty"`
-	ManagedModels *ManagedModelsConfig       `json:"managed_models,omitempty"`
-	Tools         *ToolsConfig               `json:"tools,omitempty"`
-	Identity      *IdentityConfig            `json:"identity,omitempty"`
-	Meta          *ConfigMeta                `json:"meta,omitempty"`
+	MetadataSchema *MetadataSchema            `json:"metadata_schema,omitempty"`
+	Providers      map[string]*ProviderConfig `json:"providers,omitempty"`
+	Guardrails     *GuardrailConfig           `json:"guardrails,omitempty"`
+	Routing        *RoutingConfig             `json:"routing,omitempty"`
+	Cache          *CacheConfig               `json:"cache,omitempty"`
+	RateLimiting   *RateLimitConfig           `json:"rate_limiting,omitempty"`
+	Budgets        *BudgetsConfig             `json:"budgets,omitempty"`
+	CostTracking   *CostTrackingConfig        `json:"cost_tracking,omitempty"`
+	IPACL          *IPACLConfig               `json:"ip_acl,omitempty"`
+	Alerting       *AlertingConfig            `json:"alerting,omitempty"`
+	Privacy        *PrivacyConfig             `json:"privacy,omitempty"`
+	ToolPolicy     *ToolPolicyConfig          `json:"tool_policy,omitempty"`
+	MCP            *MCPOrgConfig              `json:"mcp,omitempty"`
+	Audit          *AuditOrgConfig            `json:"audit,omitempty"`
+	A2A            *A2AOrgConfig              `json:"a2a,omitempty"`
+	ModelDatabase  *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
+	ModelMap       map[string]string          `json:"model_map,omitempty"`
+	ManagedModels  *ManagedModelsConfig       `json:"managed_models,omitempty"`
+	Tools          *ToolsConfig               `json:"tools,omitempty"`
+	Identity       *IdentityConfig            `json:"identity,omitempty"`
+	Meta           *ConfigMeta                `json:"meta,omitempty"`
 }
 
 type CreateKeyRequest struct {
-	Name      string            `json:"name"`
-	Owner     *string           `json:"owner,omitempty"`
-	Models    []string          `json:"models,omitempty"`
-	Providers []string          `json:"providers,omitempty"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
+	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
+	Name                string            `json:"name"`
+	Owner               *string           `json:"owner,omitempty"`
+	Models              []string          `json:"models,omitempty"`
+	Providers           []string          `json:"providers,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
 }
 
 type UpdateKeyRequest struct {
-	Name      *string           `json:"name,omitempty"`
-	Owner     *string           `json:"owner,omitempty"`
-	Models    []string          `json:"models,omitempty"`
-	Providers []string          `json:"providers,omitempty"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
+	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
+	Name                *string           `json:"name,omitempty"`
+	Owner               *string           `json:"owner,omitempty"`
+	Models              []string          `json:"models,omitempty"`
+	Providers           []string          `json:"providers,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
 }
 
 type KeyResponse struct {
@@ -1283,16 +1286,17 @@ type KeyListResponse struct {
 }
 
 type SyncedKey struct {
-	ID        string            `json:"id"`
-	Name      *string           `json:"name,omitempty"`
-	Owner     *string           `json:"owner,omitempty"`
-	KeyHash   string            `json:"key_hash"`
-	KeyPrefix *string           `json:"key_prefix,omitempty"`
-	Models    []string          `json:"models,omitempty"`
-	Providers []string          `json:"providers,omitempty"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
-	CreatedAt *string           `json:"created_at,omitempty"`
-	ExpiresAt *string           `json:"expires_at,omitempty"`
+	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
+	ID                  string            `json:"id"`
+	Name                *string           `json:"name,omitempty"`
+	Owner               *string           `json:"owner,omitempty"`
+	KeyHash             string            `json:"key_hash"`
+	KeyPrefix           *string           `json:"key_prefix,omitempty"`
+	Models              []string          `json:"models,omitempty"`
+	Providers           []string          `json:"providers,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
+	CreatedAt           *string           `json:"created_at,omitempty"`
+	ExpiresAt           *string           `json:"expires_at,omitempty"`
 }
 
 type ImportKeysRequest struct {
@@ -1324,4 +1328,15 @@ type KeyGuardrailPolicy struct {
 	Priority *int                       `json:"priority,omitempty"`
 	KeyIds   []string                   `json:"key_ids"`
 	Checks   map[string]*GuardrailCheck `json:"checks,omitempty"`
+}
+
+type MetadataPropertySchema struct {
+	Name          string        `json:"name"`
+	PropertyType  string        `json:"property_type"`
+	Required      bool          `json:"required"`
+	AllowedValues []interface{} `json:"allowed_values,omitempty"`
+}
+
+type MetadataSchema struct {
+	Properties []*MetadataPropertySchema `json:"properties"`
 }
