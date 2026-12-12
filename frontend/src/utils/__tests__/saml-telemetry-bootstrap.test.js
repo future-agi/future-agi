@@ -3,6 +3,8 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
+import * as embedGuards from "src/sections/omega/embed/telemetry/sdk-guards";
+import { guardSentryTransport } from "src/sections/omega/embed/telemetry/sentry-replay-transport";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -22,12 +24,15 @@ function sentryOptions(hooks = {}) {
   runInNewContext(source, {
     ...projection,
     ...insights,
+    ...embedGuards,
+    guardSentryTransport,
     ...hooks,
     Sentry: {
       init(value) {
         options = value;
       },
       browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
+      makeFetchTransport: (value) => value,
     },
     SENTRY_DSN: "",
     CURRENT_ENVIRONMENT: "local",

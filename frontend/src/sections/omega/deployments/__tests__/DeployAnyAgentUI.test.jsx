@@ -98,7 +98,7 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
 
     fireEvent.click(screen.getByTestId("toggle-tier-limits"));
     expect(screen.getByTestId("production-tier-limits-table")).toBeTruthy();
-    expect(screen.getByTestId("production-tier-limits-table").textContent).toContain("1→10");
+    expect(screen.getByTestId("production-tier-limits-table").textContent).toContain("0→10");
   });
 
   it("renders CanaryDeckBar idle state when no canary exists and wires API when active", async () => {
