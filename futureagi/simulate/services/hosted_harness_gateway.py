@@ -2350,6 +2350,34 @@ _GUEST_INNER_EXCEPTION = re.compile(
 # The labels of a guest's typed failures; the stored message adds the cause it printed.
 RUNTIME_VALIDATION_FAILED = "We couldn't run this agent version in its environment"
 AUTHORING_FAILED = "Environment authoring failed before a runnable world was saved"
+BUNDLE_SOURCE_MISMATCH = "bundle_source_mismatch"
+BUNDLE_SOURCE_STALE = (
+    "This environment's cached build came from older agent source, so the run was "
+    "tried again. If it still fails, rebuild the environment."
+)
+
+
+def _bundle_source_mismatch(attempt: HostedHarnessAttempt, guest_logs: str) -> bool:
+    """Whether a run that replayed a cached bundle stopped at its source check."""
+    assembly = ((attempt.job.payload or {}).get("metadata") or {}).get("assembly") or {}
+    replayed_hit = (
+        assembly.get("outcome") == "hit"
+        or (attempt.terminal_failure or {}).get("code") == BUNDLE_SOURCE_MISMATCH
+    )
+    return replayed_hit and (
+        f"{BUNDLE_SOURCE_MISMATCH}: " in (guest_logs or "").replace("\x01", "")
+    )
+
+
+def _source_mismatch_retried(attempt: HostedHarnessAttempt) -> bool:
+    """Whether an earlier attempt of the job already stopped at the source check."""
+    return (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            job_id=attempt.job_id, terminal_failure__code=BUNDLE_SOURCE_MISMATCH
+        )
+        .exclude(id=attempt.id)
+        .exists()
+    )
 
 
 class FailureCause(StrEnum):
@@ -8565,6 +8593,9 @@ class HostedHarnessGateway:
             retry_pending = self._should_retry(attempt, "infrastructure")
         elif exit_code not in {0, 4} and not attempt.terminal_event_received:
             guest_logs = observation.get("logs", "")
+            source_mismatch = exit_code == 78 and _bundle_source_mismatch(
+                attempt, guest_logs
+            )
             # Older/full-pipeline guests return the stage's status directly. A failed
             # environment-authoring stage therefore exits 1, which used to be reported and
             # retried as an infrastructure crash even when the log explicitly said that no
@@ -8616,11 +8647,33 @@ class HostedHarnessGateway:
                     **({"harness_failure": record} if record else {}),
                 },
             }
-            if exit_code == 78 and held_failure is None:
+            if source_mismatch and held_failure is None:
+                attempt.terminal_failure = {
+                    "domain": "environment",
+                    "stage": "validating_environment",
+                    "code": BUNDLE_SOURCE_MISMATCH,
+                    "message": BUNDLE_SOURCE_STALE,
+                    "retryable": True,
+                    "details": {
+                        "guest_log_tail": guest_logs,
+                        "process_logs": observation.get("process_logs", ""),
+                    },
+                }
+            if exit_code == 78 and held_failure is None and not source_mismatch:
                 # The cause belongs to the guest's own failure; one the platform set stays as set.
                 attempt.terminal_failure["cause"] = closed_failure_cause(
                     observation.get("failure_cause")
                 )
+            # A failure the platform set is final: the same build would fail again.
+            retry_pending = held_failure is None and (
+                (source_mismatch and not _source_mismatch_retried(attempt))
+                or (
+                    not authoring_invalid
+                    and self._should_retry(attempt, "infrastructure")
+                )
+            )
+            if source_mismatch and held_failure is None:
+                attempt.terminal_failure["retryable"] = retry_pending
             attempt.state = HostedHarnessAttempt.State.FAILED
             attempt.save(
                 update_fields=[
@@ -8630,15 +8683,9 @@ class HostedHarnessGateway:
                     "updated_at",
                 ]
             )
-            # A failure the platform set is final: the same build would fail again.
-            retry_pending = (
-                held_failure is None
-                and not authoring_invalid
-                and self._should_retry(attempt, "infrastructure")
-            )
-            if (
-                exit_code == 78
-                and observation.get("refusal_file") != FAILURE_FILE_UNREADABLE
+            if exit_code == 78 and (
+                source_mismatch
+                or observation.get("refusal_file") != FAILURE_FILE_UNREADABLE
             ):
                 from simulate.services.harness_versioning import (
                     assembly as bundle_cache,
