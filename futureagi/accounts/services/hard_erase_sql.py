@@ -103,8 +103,13 @@ def guard_execute(execute, sql, params, many, context):
     if _orm_write(connection):
         return execute(sql, params, many, context)
     authority = _SQL_AUTH.get()
+    sql_text = sql
+    if not isinstance(sql_text, str) and hasattr(sql_text, "as_string"):
+        raw_conn = getattr(connection, "connection", None)
+        if raw_conn is not None:
+            sql_text = sql_text.as_string(raw_conn)
     try:
-        mutations = protected_mutations(sql, _TABLES)
+        mutations = protected_mutations(sql_text, _TABLES)
     except ValueError as exc:
         _refuse(str(exc))
     if mutations:
