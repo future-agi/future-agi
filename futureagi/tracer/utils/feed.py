@@ -176,21 +176,24 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     Called after an RCA run persists its synthesis: a ticket filed before the
     analysis ran would otherwise stay bare forever (Linear issues are
     user-owned after creation, so we comment rather than rewrite the
-    description). Best-effort — returns False when there's no linked issue,
-    no connection, or the API call fails; never raises.
+    description). The comment goes through the Linear connection of the
+    workspace that owns the cluster's project, the same one issue creation
+    uses, whatever workspace this thread has bound. Best-effort — returns
+    False when there's no linked issue, the project has no workspace in its
+    organization, that workspace has no connection, or the API call fails;
+    never raises.
     """
     # Lazy imports: views.feed imports this module, so a module-level import
     # of linear_issue_view would be circular; integrations stays off the
     # feed-query hot path.
-    from integrations.models.integration_connection import (
-        ConnectionStatus,
-        IntegrationConnection,
-        IntegrationPlatform,
-    )
     from integrations.services.credentials import CredentialManager
     from integrations.services.linear_service import LinearService
+    from tfc.middleware.workspace_context import restored_workspace_context
     from tracer.models.trace_error_analysis import TraceErrorGroup
-    from tracer.views.feed.linear_issue_view import _cluster_url
+    from tracer.views.feed.linear_issue_view import (
+        _cluster_url,
+        _linear_connection_in_scope,
+    )
 
     cluster = (
         TraceErrorGroup.objects.filter(id=cluster_pk).select_related("project").first()
@@ -198,16 +201,17 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     if cluster is None or not cluster.external_issue_id or not cluster.rca_synthesis:
         return False
 
-    connection = (
-        IntegrationConnection.objects.filter(
-            organization_id=cluster.project.organization_id,
-            platform=IntegrationPlatform.LINEAR,
-            deleted=False,
-        )
-        .exclude(status=ConnectionStatus.ERROR)
-        .order_by("-created_at")
-        .first()
-    )
+    project = cluster.project
+    workspace = project.workspace
+    organization_id = str(project.organization_id)
+    if workspace is None or str(workspace.organization_id) != organization_id:
+        return False
+    # Bind the cluster's own workspace for the lookup so a context left on
+    # this thread cannot widen or move the scope.
+    with restored_workspace_context(
+        workspace=workspace, organization=project.organization
+    ):
+        connection = _linear_connection_in_scope(project.organization, workspace)
     if connection is None:
         return False
 
