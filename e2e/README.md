@@ -387,6 +387,13 @@ test(
   **Gap:** it gives one actor. A flow with a second user (the `lib/scope-actors.ts` shape) has no
   page sign-in path for that user yet; until a helper for it exists, such a flow stays on the
   fixture it uses now.
+- **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
+  with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
+  so the test image allows Instant eval, Insights and the Turing models for its organization
+  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
+  Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
+  `harness/licensed-page-sign-in.spec.ts` pins it.
 
 `ApiClient` throws `ApiError{status, path, body}` on any response ≥ 400. Never add `||` fallback
 chains for response fields: read the serializer (or capture one live request), and code against the

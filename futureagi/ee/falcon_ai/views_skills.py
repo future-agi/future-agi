@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import Skill
 from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
@@ -69,7 +70,7 @@ def _create_custom_skill(organization, workspace, slug, data, user):
     return None
 
 
-class SkillListView(APIView):
+class SkillListView(FalconAILicenseRequired, APIView):
     """List and create skills."""
 
     permission_classes = [IsAuthenticated]
@@ -139,7 +140,7 @@ class SkillListView(APIView):
         )
 
 
-class SkillDetailView(APIView):
+class SkillDetailView(FalconAILicenseRequired, APIView):
     """Get, update, or delete a skill."""
 
     permission_classes = [IsAuthenticated]

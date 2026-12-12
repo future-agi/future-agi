@@ -66,9 +66,11 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
 )
+from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
     connected_payload,
     document_prompt,
@@ -381,6 +383,11 @@ class AgentDefinitionView(APIView):
                 validated,
                 workspace=workspace,
             ).select_related("observability_provider__project", "production_project")
+            placeholder_ids = public_benchmark_placeholder_ids(
+                user_organization, workspace=workspace
+            )
+            if placeholder_ids:
+                agents = agents.exclude(id__in=placeholder_ids)
 
             # Apply search filter
             if search_query:
@@ -856,6 +863,12 @@ class AgentDefinitionDetailView(APIView):
                         agent,
                         workspace=workspace,
                         listed_environments=listed_envs_by_agent.get(agent.id, []),
+                    ),
+                    "tracing_setup": agent_tracing_setup(
+                        agent,
+                        versions=versions,
+                        runtimes=context["runtimes"],
+                        workspace=workspace,
                     ),
                 },
                 status=status.HTTP_200_OK,
