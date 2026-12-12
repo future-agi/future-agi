@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import secrets
 import traceback
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 import jwt
@@ -421,7 +422,13 @@ def _saml_sso_entitled() -> bool:
     return not is_oss()
 
 
-class SamlSSOLicenseRequired:
+if TYPE_CHECKING:
+    _SamlMixinBase = APIView
+else:
+    _SamlMixinBase = object
+
+
+class SamlSSOLicenseRequired(_SamlMixinBase):
     """Mixin denying SAML SSO management APIs without an Enterprise license.
 
     Raises FeatureUnavailable (HTTP 402 ENTITLEMENT_DENIED) on Community OSS

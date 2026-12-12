@@ -9,10 +9,17 @@ deployment or plan lacks ``falcon_ai``.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from tfc.ee_gating import EEFeature
 
+if TYPE_CHECKING:
+    from rest_framework.views import APIView as _MixinBase
+else:
+    _MixinBase = object
 
-class FalconAILicenseRequired:
+
+class FalconAILicenseRequired(_MixinBase):
     """Mixin denying Falcon AI / Chat & Connector APIs without ``falcon_ai``."""
 
     def initial(self, request, *args, **kwargs):
