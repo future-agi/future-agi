@@ -576,6 +576,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
 
+        if request.data.get("saved_models_only"):
+            if cred is None:
+                msg = (
+                    f"No saved credential found for provider '{provider_name}'."
+                    if provider_name
+                    else "provider_name is required"
+                )
+                return self._gm.bad_request(msg)
+            return self._gm.success_response({"models": saved_models})
+
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
         requested_format = request.data.get("api_format")
         # The saved key only ever goes where it was saved for: its base URL,

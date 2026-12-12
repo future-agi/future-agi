@@ -45,6 +45,9 @@ from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS,
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
     _exact_refresh_workflow_task_id,
     begin_exact_refresh,
     exact_payload_is_complete,
@@ -1004,6 +1007,126 @@ def test_dashboard_snapshot_poll_preserves_nested_metric_series_rows():
     assert polled["metrics"][0]["series"][0]["data"] == [point]
     assert polled["query_complete"] is True
     assert polled["query_cached"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+@pytest.mark.parametrize("semantics", [None, "latest-per-bucket-v1"])
+@pytest.mark.parametrize(
+    "namespace",
+    [
+        "dashboard-query",
+        GROUPED_FILTER_DASHBOARD_NAMESPACE,
+        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+        ORDERED_DASHBOARD_NAMESPACE,
+    ],
+)
+def test_new_worker_preserves_legacy_eval_snapshot(namespace, semantics):
+    from tracer.tasks import exact_aggregation as task_module
+
+    cache.clear()
+    identity = {
+        "workspace_id": "workspace",
+        "query_config": {"metrics": [{"type": "eval_metric", "source": "traces"}]},
+    }
+    if semantics is not None:
+        identity["eval_snapshot_semantics"] = semantics
+    payload = {
+        "metrics": [],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    publish_exact_snapshot(namespace, identity, payload)
+    before = read_exact_snapshot(namespace, identity)
+    assert before is not None
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    with (
+        patch.object(
+            task_module, "_load_exact_payload", return_value={**payload, "revision": 2}
+        ) as compute,
+        patch.object(
+            task_module,
+            "publish_exact_snapshot_for_refresh",
+            wraps=publish_exact_snapshot_for_refresh,
+        ) as publish,
+    ):
+        task_module.refresh_exact_aggregation_snapshot.run_sync(
+            namespace=namespace, identity=identity, refresh_token=token
+        )
+    compute.assert_not_called()
+    publish.assert_not_called()
+    assert read_exact_snapshot(namespace, identity) == before
+    assert not refresh_claim_is_current(namespace, identity, token)
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+@override_settings(EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation")
+def test_dashboard_eval_poll_accepts_the_matching_worker_result(
+    auth_client, observe_project
+):
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+
+    cache.clear()
+    bucket = datetime(2026, 7, 31, tzinfo=UTC)
+    config = {
+        "project_ids": [str(observe_project.id)],
+        "time_range": {
+            "custom_start": bucket.isoformat(),
+            "custom_end": (bucket + timedelta(hours=1)).isoformat(),
+        },
+        "granularity": "day",
+        "metrics": [
+            {"type": "eval_metric", "name": "44444444-4444-4444-8444-444444444444"}
+        ],
+    }
+    url = "/tracer/dashboard/query/"
+
+    def post(query_url):
+        response = auth_client.post(query_url, config, format="json")
+        assert response.status_code == 200
+        return response.json()["result"]
+
+    with (
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService") as analytics,
+    ):
+        read = analytics.return_value.execute_ch_query
+        read.return_value = SimpleNamespace(
+            data=[{"time_bucket": bucket, "value": 0.75}]
+        )
+        assert post(f"{url}?refresh=true")["query_status"] == "pending"
+        enqueue.assert_called_once()
+        task_kwargs = enqueue.call_args.kwargs["kwargs"]
+
+        publish_exact_snapshot(
+            task_kwargs["namespace"],
+            task_kwargs["identity"],
+            {
+                "metrics": [],
+                "query_complete": True,
+                "query_status": "complete",
+                "query_sampled": False,
+            },
+        )
+        assert post(url)["query_status"] == "pending"
+        read.assert_not_called()
+
+        # ``._original_func`` for the same reason ``inline_temporal`` uses it: the
+        # temporal_activity wrapper's close_old_connections() drops pytest-django's
+        # test transaction. The body it wraps is the one Temporal runs.
+        refresh_exact_aggregation_snapshot._original_func(**task_kwargs)
+        polled = post(url)
+        read.assert_called_once()
+
+    assert polled["query_cached"] is True
+    assert polled["query_status"] == "complete"
+    [point] = polled["metrics"][0]["series"][0]["data"]
+    assert datetime.fromisoformat(point["timestamp"]) == bucket
+    assert point["value"] == 0.75
+    assert "eval_snapshot_semantics" not in polled
 
 
 @pytest.mark.unit

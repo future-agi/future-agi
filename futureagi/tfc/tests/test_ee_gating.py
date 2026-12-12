@@ -153,7 +153,29 @@ class TestCheckEEFeature:
             patch("tfc.ee_gating._try_capability_service", return_value=False),
             patch("tfc.ee_gating.is_oss", return_value=True),
         ):
-            check_ee_feature(EEFeature.SCIM)  # unlocked → free off-cloud
+            check_ee_feature(EEFeature.OPTIMIZATION)  # unlocked → free off-cloud
+
+    @pytest.mark.parametrize(
+        "feature",
+        [
+            EEFeature.ERROR_FEED,
+            EEFeature.SCIM,
+            EEFeature.AUDIT_LOGS,
+            EEFeature.CUSTOM_ROLES,
+            EEFeature.PROJECT_RBAC,
+            EEFeature.DATA_MASKING,
+            EEFeature.EXTENDED_RETENTION,
+            EEFeature.FIX_MY_AGENT,
+        ],
+    )
+    def test_oss_denies_enterprise_locked_features_in_fallback(self, feature):
+        with (
+            patch("tfc.ee_gating._try_capability_service", return_value=False),
+            patch("tfc.ee_gating.is_oss", return_value=True),
+        ):
+            with pytest.raises(FeatureUnavailable) as exc_info:
+                check_ee_feature(feature)
+            assert exc_info.value.feature == feature.value
 
     def test_oss_denies_with_activity_flag(self):
         """activity=True must raise a Temporal ApplicationError (non-retryable)."""

@@ -1,9 +1,10 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import { JsonViewer } from "@textea/json-viewer";
 import React, { useState, useMemo, memo } from "react";
 import PropTypes from "prop-types";
 import Image from "src/components/image";
 import { defineDataType } from "@textea/json-viewer";
-import { Dialog, DialogContent, useTheme } from "@mui/material";
+import { DialogContent, useTheme } from "@mui/material";
 import { jsonToDisplayString } from "src/utils/utils";
 import { useDebounce } from "src/hooks/use-debounce";
 import FormSearchField from "../FormSearchField/FormSearchField";
@@ -20,7 +21,7 @@ const MiniImageRender = (props) => {
         style={{ display: "inline-block" }}
         onClick={() => setOpen(true)}
       />
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={() => setOpen(false)}
         maxWidth={false}
@@ -33,7 +34,7 @@ const MiniImageRender = (props) => {
         >
           <img src={props.value} alt="full" style={{ width: "100%" }} />
         </DialogContent>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 };
@@ -59,11 +60,12 @@ const imageType = defineDataType({
 const arePropsEqual = (prevProps, nextProps) => {
   return (
     _.isEqual(prevProps.val, nextProps.val) &&
-    prevProps.theme === nextProps.theme
+    prevProps.theme === nextProps.theme &&
+    prevProps.format === nextProps.format
   );
 };
 
-export const RenderJSONString = memo(({ val, theme }) => {
+export const RenderJSONString = memo(({ val, theme, format }) => {
   const style = {
     paddingInline: "12px",
     border: "1px solid",
@@ -81,7 +83,7 @@ export const RenderJSONString = memo(({ val, theme }) => {
   };
   return (
     <div className="json-display-string" style={style}>
-      {jsonToDisplayString(val)}
+      {(format || jsonToDisplayString)(val)}
     </div>
   );
 }, arePropsEqual);
@@ -91,6 +93,8 @@ RenderJSONString.displayName = "RenderJSONString";
 RenderJSONString.propTypes = {
   val: PropTypes.any, // Changed from PropTypes.string since it accepts objects
   theme: PropTypes.object,
+  // Turns `val` into the text shown; defaults to jsonToDisplayString.
+  format: PropTypes.func,
 };
 
 const filterJson = (value, term) => {
@@ -199,6 +203,8 @@ const CustomJsonViewer = ({
 };
 
 CustomJsonViewer.propTypes = {
+  // Any parsed JSON value the viewer renders: objects and arrays (e.g. an
+  // expected_tool_calls cell).
   object: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
   searchable: PropTypes.bool,
   searchPlaceholder: PropTypes.string,

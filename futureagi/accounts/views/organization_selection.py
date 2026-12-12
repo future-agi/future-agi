@@ -150,11 +150,15 @@ class OrganizationSelectionView(APIView):
             # Loading the org list is the request that session already makes,
             # so a pending invite is accepted here before the list is built.
             # Only the person's own signed-in session accepts: an API key or
-            # another automated caller is not the user saying yes.
-            from accounts.authentication import is_browser_session
+            # another automated caller is not the user saying yes, and neither
+            # is a session support started for the user.
+            from accounts.authentication import (
+                is_browser_session,
+                is_support_session,
+            )
             from accounts.services.token_service import accept_pending_invites
 
-            if is_browser_session(request):
+            if is_browser_session(request) and not is_support_session(request):
                 accept_pending_invites(user)
 
             # Get all active memberships (primary source of truth)

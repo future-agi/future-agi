@@ -1,0 +1,1250 @@
+"""Unit tests for OAuth-only Connected Accounts, persistence, Codex OAuth, analytics, and log filter."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from agentcc.serializers.request_queries import GatewayRequestLogQuerySerializer
+from agentcc.services import account_pool_persistence as persistence
+from agentcc.services.account_pool_persistence import _decrypt_payload, _encrypt_payload
+from agentcc.views.account_pool_analytics import AccountPoolsAnalyticsView
+from agentcc.views.account_pools import (
+    AccountPoolOAuthExchangeView,
+    AccountPoolsCollectionView,
+    AccountPoolsDetailView,
+    AccountPoolsHealthView,
+    AccountPoolsOAuthRefreshView,
+    AccountPoolsOAuthStartView,
+    AccountPoolsPolicyView,
+)
+
+factory = APIRequestFactory()
+
+
+@pytest.fixture(autouse=True)
+def _explicit_integration_encryption_key(settings):
+    from cryptography.fernet import Fernet
+
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+
+def _fake_user(uid="user-1"):
+    return SimpleNamespace(id=uid, is_authenticated=True, organization_role="owner")
+
+
+def test_post_account_pool_rejects_api_key_auth_type():
+    req = factory.post(
+        "/agentcc/account-pools",
+        {
+            "provider": "openai",
+            "label": "Raw API Key",
+            "auth_type": "api_key",
+            "credentials": {"api_key": "sk-rejected"},
+        },
+        format="json",
+    )
+    force_authenticate(req, user=_fake_user())
+    with patch(
+        "agentcc.views.account_pools._verified_caller_context",
+        return_value=(("org-1", "user-1", "owner"), None),
+    ):
+        resp = AccountPoolsCollectionView.as_view()(req)
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "oauth_only_required"
+
+
+def test_post_codex_oauth_account_normalizes_and_persists():
+    req = factory.post(
+        "/agentcc/account-pools",
+        {
+            "provider": "codex",
+            "label": "Team Codex",
+            "auth_type": "oauth",
+            "scope": "workspace",
+            "credentials": {"access_token": "tok_codex"},
+        },
+        format="json",
+    )
+    force_authenticate(req, user=_fake_user())
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        201,
+        {
+            "account": {
+                "id": "acc_codex_1",
+                "provider": "openai-codex",
+                "label": "Team Codex",
+                "scope": "workspace",
+            }
+        },
+    )
+    with (
+        patch(
+            "agentcc.views.account_pools._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+        patch(
+            "agentcc.views.account_pools.get_persisted_pool_policy",
+            return_value={"allow_shared_codex_subscriptions": True},
+        ),
+        patch("agentcc.views.account_pools.persist_account_record") as mock_persist,
+    ):
+        resp = AccountPoolsCollectionView.as_view()(req)
+    assert resp.status_code == 201
+    sent_body = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent_body["provider"] == "openai-codex"
+    assert sent_body["oauth_provider"] == "openai-codex"
+    mock_persist.assert_called_once()
+    assert mock_persist.call_args.args[:2] == ("org-1", "acc_codex_1")
+
+
+def test_codex_oauth_start_injects_pkce_defaults():
+    req = factory.post(
+        "/agentcc/account-pools/oauth/start",
+        {"provider": "codex", "redirect_uri": "https://app.example.com/oauth/callback"},
+        format="json",
+    )
+    force_authenticate(req, user=_fake_user())
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {"authorize_url": "https://auth.openai.com/oauth/authorize?state=s1"},
+    )
+    with (
+        patch(
+            "agentcc.views.account_pools._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+    ):
+        resp = AccountPoolsOAuthStartView.as_view()(req)
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["provider"] == "openai-codex"
+    assert sent["auth_url"] == "https://auth.openai.com/oauth/authorize"
+    assert sent["token_url"] == "https://auth.openai.com/oauth/token"
+
+
+def test_get_account_pools_rehydrates_when_gateway_empty():
+    req = factory.get("/agentcc/account-pools")
+    force_authenticate(req, user=_fake_user())
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"accounts": []})
+    persisted = [
+        {
+            "id": "acc_rehydrate_1",
+            "provider": "openai-codex",
+            "label": "Persisted Codex",
+        }
+    ]
+    with (
+        patch(
+            "agentcc.views.account_pools._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+        patch(
+            "agentcc.views.account_pools.list_persisted_accounts",
+            return_value=persisted,
+        ),
+        patch(
+            "agentcc.views.account_pools.rehydrate_org_accounts_to_gateway"
+        ) as mock_rehydrate,
+        patch("agentcc.views.account_pools.rehydrate_oauth_configs_to_gateway"),
+        patch("agentcc.views.account_pools.rehydrate_org_policy_to_gateway"),
+    ):
+        resp = AccountPoolsCollectionView.as_view()(req)
+    assert resp.status_code == 200
+    assert resp.data["rehydrated"] is True
+    assert resp.data["accounts"][0]["id"] == "acc_rehydrate_1"
+    mock_rehydrate.assert_called_once()
+
+
+def test_patch_and_delete_sync_persisted_record():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"id": "acc_mut_1", "paused": True})
+    patch_req = factory.patch(
+        "/agentcc/account-pools/acc_mut_1",
+        {"label": "After", "paused": True},
+        format="json",
+    )
+    del_req = factory.delete("/agentcc/account-pools/acc_mut_1")
+    force_authenticate(patch_req, user=_fake_user())
+    force_authenticate(del_req, user=_fake_user())
+    with (
+        patch(
+            "agentcc.views.account_pools._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+        patch("agentcc.views.account_pools.update_persisted_account") as mock_upd,
+        patch("agentcc.views.account_pools.soft_delete_persisted_account") as mock_del,
+    ):
+        assert (
+            AccountPoolsDetailView.as_view()(
+                patch_req, account_id="acc_mut_1"
+            ).status_code
+            == 200
+        )
+        assert (
+            AccountPoolsDetailView.as_view()(
+                del_req, account_id="acc_mut_1"
+            ).status_code
+            == 200
+        )
+    mock_upd.assert_called_once_with(
+        "org-1", "acc_mut_1", {"label": "After", "paused": True}
+    )
+    mock_del.assert_called_once_with(
+        "org-1", "acc_mut_1", caller_user_id="user-1", role="owner"
+    )
+
+
+def test_persistence_encrypt_decrypt_roundtrip():
+    blob = _encrypt_payload({"access_token": "tok_secret_123"})
+    assert b"tok_secret_123" not in blob
+    assert _decrypt_payload(blob) == {"access_token": "tok_secret_123"}
+
+
+def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin():
+    now = timezone.now()
+
+    class _FakeAggQuerySet:
+        def __init__(self, rows=None):
+            self._rows = list(rows or [])
+            self.aggregate_calls = []
+            self.values_calls = []
+            self.slices = []
+
+        def filter(self, *args, **kwargs):
+            return self
+
+        def exclude(self, *args, **kwargs):
+            return self
+
+        def annotate(self, *args, **kwargs):
+            return self
+
+        def order_by(self, *args, **kwargs):
+            return self
+
+        def aggregate(self, **kwargs):
+            self.aggregate_calls.append(kwargs)
+            return {
+                "total_requests": 2,
+                "total_tokens": 1500,
+                "cached_tokens": 200,
+                "total_cost_usd": 0.02,
+                "error_count": 1,
+                "avg_latency_ms": 300.0,
+                "unique_users": 2,
+                "unique_api_keys": 1,
+            }
+
+        def values(self, *fields):
+            self.values_calls.append(fields)
+            if fields == ("_acc_id",):
+                rows = [
+                    {
+                        "_acc_id": "acc_codex_1",
+                        "requests": 2,
+                        "tokens": 1500,
+                        "cost_usd": 0.02,
+                        "errors": 1,
+                        "sample_provider": "openai-codex",
+                        "sample_label": "Team Codex",
+                        "sample_scope": "workspace",
+                    }
+                ]
+            elif fields == ("_acc_id", "_eff_model"):
+                rows = [
+                    {
+                        "_acc_id": "acc_codex_1",
+                        "_eff_model": "gpt-5.3-codex",
+                        "model_requests": 2,
+                    }
+                ]
+            elif fields == ("_user_bucket",):
+                rows = [
+                    {
+                        "_user_bucket": "user-1",
+                        "requests": 1,
+                        "tokens": 1200,
+                        "cost_usd": 0.015,
+                        "errors": 0,
+                        "account_count": 1,
+                    },
+                    {
+                        "_user_bucket": "user-2",
+                        "requests": 1,
+                        "tokens": 300,
+                        "cost_usd": 0.005,
+                        "errors": 1,
+                        "account_count": 1,
+                    },
+                ]
+            elif fields == ("_key_bucket",):
+                rows = [
+                    {
+                        "_key_bucket": "gw_key_alpha",
+                        "requests": 2,
+                        "tokens": 1500,
+                        "cost_usd": 0.02,
+                        "errors": 1,
+                        "account_count": 1,
+                    }
+                ]
+            else:
+                rows = [
+                    {
+                        "id": "log-1",
+                        "_eff_ts": now,
+                        "_acc_id": "acc_codex_1",
+                        "_meta_label": "Team Codex",
+                        "provider": "openai-codex",
+                        "_eff_model": "gpt-5.3-codex",
+                        "_eff_user": "user-1",
+                        "_eff_api_key": "gw_key_alpha",
+                        "status_code": 200,
+                        "total_tokens": 1200,
+                        "cost": 0.015,
+                        "latency_ms": 420,
+                    },
+                    {
+                        "id": "log-2",
+                        "_eff_ts": now,
+                        "_acc_id": "acc_codex_1",
+                        "_meta_label": "Team Codex",
+                        "provider": "openai-codex",
+                        "_eff_model": "gpt-5.3-codex",
+                        "_eff_user": "user-2",
+                        "_eff_api_key": "gw_key_alpha",
+                        "status_code": 500,
+                        "total_tokens": 300,
+                        "cost": 0.005,
+                        "latency_ms": 180,
+                    },
+                ]
+            sub = _FakeAggQuerySet(rows)
+            sub.slices = self.slices
+            return sub
+
+        def __getitem__(self, item):
+            assert isinstance(item, slice) and item.stop is not None
+            self.slices.append(item.stop)
+            return self._rows[item]
+
+        def __iter__(self):
+            raise AssertionError("Unbounded queryset iteration is forbidden")
+
+    fake_qs = _FakeAggQuerySet()
+
+    req = factory.get("/agentcc/account-pools/analytics?range=7d")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            "agentcc.views.account_pool_analytics._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pool_analytics._build_filtered_queryset",
+            return_value=fake_qs,
+        ),
+        patch("agentcc.views.account_pool_analytics._fetch_pool_meta", return_value={}),
+        patch(
+            "agentcc.views.account_pool_analytics._resolve_api_keys",
+            return_value={
+                "gw_key_alpha": {"name": "Alpha Key", "key_prefix": "fa_alpha"}
+            },
+        ),
+        patch(
+            "agentcc.views.account_pool_analytics._resolve_users",
+            return_value={"user-1": {"email": "alice@example.com", "name": "Alice"}},
+        ),
+    ):
+        resp = AccountPoolsAnalyticsView.as_view()(req)
+    assert resp.status_code == 200
+    assert len(fake_qs.aggregate_calls) == 1
+    assert "unique_users" in fake_qs.aggregate_calls[0]
+    assert "unique_api_keys" in fake_qs.aggregate_calls[0]
+    assert fake_qs.slices == [200, 5000, 200, 200, 50]
+    assert resp.data["summary"] == {
+        "total_requests": 2,
+        "total_tokens": 1500,
+        "cached_tokens": 200,
+        "total_cost_usd": 0.02,
+        "error_count": 1,
+        "error_rate_pct": 50.0,
+        "avg_latency_ms": 300.0,
+        "unique_users": 2,
+        "unique_api_keys": 1,
+    }
+    assert resp.data["by_account"][0]["account_pool_id"] == "acc_codex_1"
+    assert resp.data["by_account"][0]["top_model"] == "gpt-5.3-codex"
+    assert resp.data["by_account"][0]["error_rate_pct"] == 50.0
+    assert resp.data["by_api_key"][0]["name"] == "Alpha Key"
+    assert resp.data["by_api_key"][0]["account_count"] == 1
+    assert resp.data["by_user"][0]["email"] == "alice@example.com"
+    assert len(resp.data["recent_logs"]) == 2
+
+
+def test_analytics_sql_queries_compile_with_group_by_distinct_and_limits():
+    from django.db.models import Avg, Count, F, FloatField, Max, Sum, TextField, Value
+    from django.db.models.functions import Coalesce, NullIf
+
+    from agentcc.views import account_pool_analytics as analytics
+
+    cutoff = timezone.now()
+    for scope_key in ("all", "personal", "workspace"):
+        qs = analytics._build_filtered_queryset(
+            org_id="00000000-0000-0000-0000-000000000001",
+            caller_user_id="user-1",
+            role="member",
+            cutoff=cutoff,
+            scope_key=scope_key,
+            filter_account_id="acc_1",
+            filter_api_key_id="gw_key_1",
+            filter_user_id="user-1",
+            pool_meta={"acc_1": {"scope": "personal", "label": "Personal Codex"}},
+        )
+        base_sql = str(qs.query)
+        assert "user_id" in base_sql
+        assert "account_pool_id" in base_sql
+
+        empty_text = Value("", output_field=TextField())
+        acc_sql = str(
+            qs.values("_acc_id")
+            .annotate(
+                requests=Count("id"),
+                tokens=Coalesce(Sum("total_tokens"), Value(0)),
+                cost_usd=Coalesce(Sum("cost"), Value(0.0), output_field=FloatField()),
+                errors=Count("id", filter=analytics._ERROR_Q),
+                sample_provider=Max(NullIf("provider", Value(""))),
+                sample_label=Max(
+                    NullIf("_meta_label", empty_text, output_field=TextField())
+                ),
+                sample_scope=Max(
+                    NullIf("_meta_scope", empty_text, output_field=TextField())
+                ),
+            )
+            .order_by("-requests", "_acc_id")[: analytics.MAX_GROUP_BUCKETS]
+            .query
+        )
+        assert "GROUP BY" in acc_sql
+        assert f"LIMIT {analytics.MAX_GROUP_BUCKETS}" in acc_sql
+
+        user_sql = str(
+            qs.values("_user_bucket")
+            .annotate(
+                requests=Count("id"),
+                account_count=Count("_acc_id", distinct=True),
+            )
+            .order_by("-requests", "_user_bucket")[: analytics.MAX_GROUP_BUCKETS]
+            .query
+        )
+        assert "DISTINCT" in user_sql
+
+        recent_sql = str(
+            qs.order_by(F("_eff_ts").desc(nulls_last=True), "-id")
+            .values("id", "_eff_ts", "_acc_id", "latency_ms")[
+                : analytics.MAX_RECENT_LOGS
+            ]
+            .query
+        )
+        assert f"LIMIT {analytics.MAX_RECENT_LOGS}" in recent_sql
+
+        summary_sql = str(
+            qs.values("_acc_id")
+            .annotate(
+                avg_latency_ms=Avg("latency_ms"),
+                cached_tokens=Coalesce(Sum("_cached_tokens"), Value(0)),
+                unique_users=Count(
+                    NullIf("_eff_user", empty_text, output_field=TextField()),
+                    distinct=True,
+                ),
+                unique_api_keys=Count(
+                    NullIf("_eff_api_key", empty_text, output_field=TextField()),
+                    distinct=True,
+                ),
+            )
+            .query
+        )
+        assert "AVG(" in summary_sql
+        assert "DISTINCT" in summary_sql
+
+
+def test_request_log_query_serializer_accepts_account_pool_id():
+    ser = GatewayRequestLogQuerySerializer(
+        data={"account_pool_id": "acc_codex_1,acc_codex_2"}
+    )
+    assert ser.is_valid(), ser.errors
+    assert ser.validated_data["account_pool_id"] == "acc_codex_1,acc_codex_2"
+
+
+# --- Connected Accounts validation, durability and honesty -------------------
+
+_VIEWS = "agentcc.views.account_pools"
+
+
+def _call(view, req, gw, *, role="owner", policy=None, **kwargs):
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "user-1", role), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.get_persisted_pool_policy", return_value=policy or {}),
+        patch(f"{_VIEWS}.persist_pool_policy") as persist_policy,
+        patch(f"{_VIEWS}.persist_account_record") as persist_record,
+        patch(f"{_VIEWS}.list_persisted_accounts", return_value=[]),
+    ):
+        resp = view.as_view()(req, **kwargs)
+    return resp, persist_policy, persist_record
+
+
+def _create(body, **call_kwargs):
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (201, {"account": {"id": "acc_new"}})
+    req = factory.post("/agentcc/account-pools", body, format="json")
+    resp, _, persist_record = _call(AccountPoolsCollectionView, req, gw, **call_kwargs)
+    return resp, gw, persist_record
+
+
+def test_post_rejects_missing_auth_type_and_never_reaches_gateway():
+    resp, gw, _ = _create(
+        {
+            "provider": "openai",
+            "label": "No auth type",
+            "credentials": {"api_key": "sk-x"},
+        }
+    )
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "oauth_only_required"
+    gw.account_pools_request.assert_not_called()
+
+
+def test_post_rejects_api_key_hidden_inside_oauth_credentials():
+    resp, gw, _ = _create(
+        {
+            "provider": "openai",
+            "auth_type": "oauth",
+            "credentials": {"access_token": "tok", "api_key": "sk-sneaky"},
+        }
+    )
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "oauth_only_required"
+    gw.account_pools_request.assert_not_called()
+
+
+def test_post_requires_oauth_token_not_empty_credentials():
+    for creds in (None, {}, {"access_token": "  "}):
+        resp, gw, _ = _create(
+            {"provider": "anthropic", "auth_type": "oauth", "credentials": creds}
+        )
+        assert resp.status_code == 400
+        assert resp.data["error"]["code"] == "oauth_credentials_required"
+        gw.account_pools_request.assert_not_called()
+
+
+def test_post_forces_owner_to_verified_caller():
+    resp, gw, persist_record = _create(
+        {
+            "provider": "anthropic",
+            "auth_type": "oauth",
+            "owner_user_id": "someone-else",
+            "credentials": {"refresh_token": "rt"},
+        }
+    )
+    assert resp.status_code == 201
+    assert (
+        gw.account_pools_request.call_args.kwargs["json_body"]["owner_user_id"]
+        == "user-1"
+    )
+    assert persist_record.call_args.kwargs["owner_user_id"] == "user-1"
+
+
+def test_post_does_not_seed_static_model_list_for_codex():
+    resp, gw, _ = _create(
+        {
+            "provider": "codex",
+            "auth_type": "oauth",
+            "credentials": {"access_token": "tok"},
+        }
+    )
+    assert resp.status_code == 201
+    assert "models" not in gw.account_pools_request.call_args.kwargs["json_body"]
+
+
+def test_patch_rejects_api_key_credentials():
+    gw = MagicMock()
+    req = factory.patch(
+        "/agentcc/account-pools/acc_1",
+        {"credentials": {"api_key": "sk-x"}},
+        format="json",
+    )
+    resp, _, _ = _call(AccountPoolsDetailView, req, gw, account_id="acc_1")
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "oauth_only_required"
+    gw.account_pools_request.assert_not_called()
+
+
+def test_list_hides_api_key_accounts_and_shows_owner_names():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "accounts": [
+                {"id": "a1", "auth_type": "oauth", "owner_user_id": "u-1"},
+                {"id": "a2", "auth_type": "api_key", "owner_user_id": "u-1"},
+            ]
+        },
+    )
+    req = factory.get("/agentcc/account-pools")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.list_persisted_accounts", return_value=[]),
+        patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway"),
+        patch(
+            "agentcc.views.account_pool_analytics._resolve_users",
+            return_value={"u-1": {"email": "ann@example.com", "name": "Ann"}},
+        ),
+    ):
+        resp = AccountPoolsCollectionView.as_view()(req)
+    assert [a["id"] for a in resp.data["accounts"]] == ["a1"]
+    assert resp.data["accounts"][0]["owner_name"] == "Ann"
+    assert resp.data["accounts"][0]["owner_email"] == "ann@example.com"
+
+
+def test_list_rehydrates_only_accounts_missing_from_gateway():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"accounts": [{"id": "live"}]})
+    persisted = [
+        {"id": "live", "auth_type": "oauth"},
+        {"id": "lost", "auth_type": "oauth", "needs_reconnect": False},
+    ]
+    req = factory.get("/agentcc/account-pools")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.list_persisted_accounts", return_value=persisted),
+        patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway") as rehydrate,
+        patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway") as rehydrate_cfg,
+        patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway") as rehydrate_pol,
+    ):
+        resp = AccountPoolsCollectionView.as_view()(req)
+    assert resp.data["rehydrated"] is True
+    assert {a["id"] for a in resp.data["accounts"]} == {"live", "lost"}
+    assert rehydrate.call_args.kwargs["existing_ids"] == {"live"}
+    rehydrate_cfg.assert_called_once()
+    rehydrate_pol.assert_called_once()
+
+
+def test_health_hides_api_key_accounts():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "status": "ok",
+            "accounts": [{"id": "k", "auth_type": "api_key"}, {"id": "o"}],
+        },
+    )
+    req = factory.get("/agentcc/account-pools/health")
+    resp, _, _ = _call(AccountPoolsHealthView, req, gw)
+    assert [a["id"] for a in resp.data["accounts"]] == ["o"]
+
+
+def test_policy_get_replays_persisted_choice_to_restarted_gateway():
+    gw = MagicMock()
+    gw.account_pools_request.side_effect = [
+        (200, {"strategy": "round_robin", "fallback_to_byok": True}),  # GET
+        (200, {}),  # replayed PUT
+    ]
+    stored = {"fallback_to_byok": False, "allow_shared_codex_subscriptions": True}
+    req = factory.get("/agentcc/account-pools/policy")
+    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+        resp, _, _ = _call(AccountPoolsPolicyView, req, gw, policy=stored)
+    assert resp.status_code == 200
+    assert resp.data["fallback_to_byok"] is False
+    assert resp.data["allow_shared_codex_subscriptions"] is True
+    put_call = gw.account_pools_request.call_args_list[1]
+    assert put_call.args[0] == "PUT"
+    # The Django-owned flag is never sent to the gateway.
+    assert put_call.kwargs["json_body"] == {"fallback_to_byok": False}
+
+
+def test_policy_get_skips_replay_when_gateway_already_matches():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"fallback_to_byok": False})
+    stored = {"fallback_to_byok": False}
+    req = factory.get("/agentcc/account-pools/policy")
+    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+        resp, _, _ = _call(AccountPoolsPolicyView, req, gw, policy=stored)
+    assert resp.data["fallback_to_byok"] is False
+    assert gw.account_pools_request.call_count == 1
+
+
+def test_policy_get_serves_persisted_choice_when_gateway_down():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (503, {"error": {"code": "unavailable"}})
+    stored = {"fallback_to_byok": False}
+    req = factory.get("/agentcc/account-pools/policy")
+    resp, _, _ = _call(AccountPoolsPolicyView, req, gw, policy=stored)
+    assert resp.status_code == 200
+    assert resp.data["fallback_to_byok"] is False
+    assert resp.data["source"] == "persisted"
+
+
+def test_policy_put_codex_sharing_flag_is_admin_only_and_not_forwarded():
+    gw = MagicMock()
+    body = {"allow_shared_codex_subscriptions": True}
+    member, _, _ = _call(
+        AccountPoolsPolicyView,
+        factory.put("/p", body, format="json"),
+        gw,
+        role="member",
+    )
+    assert member.status_code == 403
+    admin, persist_policy, _ = _call(
+        AccountPoolsPolicyView, factory.put("/p", body, format="json"), gw, role="admin"
+    )
+    assert admin.status_code == 200
+    assert admin.data["allow_shared_codex_subscriptions"] is True
+    gw.account_pools_request.assert_not_called()
+    persist_policy.assert_called_once_with("org-1", body)
+
+
+def test_policy_put_failure_is_not_persisted():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (403, {"error": {"code": "forbidden"}})
+    req = factory.put("/p", {"fallback_to_byok": False}, format="json")
+    resp, persist_policy, _ = _call(AccountPoolsPolicyView, req, gw, role="member")
+    assert resp.status_code == 403
+    persist_policy.assert_not_called()
+
+
+def test_codex_workspace_scope_blocked_until_admin_opts_in():
+    body = {
+        "provider": "openai-codex",
+        "auth_type": "oauth",
+        "scope": "workspace",
+        "credentials": {"access_token": "tok"},
+    }
+    resp, gw, _ = _create(body)
+    assert resp.status_code == 403
+    assert resp.data["error"]["code"] == "codex_workspace_sharing_disabled"
+    gw.account_pools_request.assert_not_called()
+
+    personal, _, _ = _create({**body, "scope": "personal"})
+    assert personal.status_code == 201
+
+
+def test_codex_workspace_oauth_start_and_exchange_are_gated():
+    gw = MagicMock()
+    start = factory.post(
+        "/s", {"provider": "codex", "scope": "workspace"}, format="json"
+    )
+    resp, _, _ = _call(AccountPoolsOAuthStartView, start, gw)
+    assert resp.status_code == 403
+    exchange = factory.post(
+        "/e",
+        {"provider": "openai-codex", "scope": "workspace", "code": "c"},
+        format="json",
+    )
+    resp, _, _ = _call(AccountPoolOAuthExchangeView, exchange, gw)
+    assert resp.status_code == 403
+    gw.account_pools_request.assert_not_called()
+
+
+def test_oauth_start_explains_https_requirement():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        400,
+        {
+            "error": {
+                "message": "invalid input: redirect_uri must use https and a public host"
+            }
+        },
+    )
+    req = factory.post("/s", {"provider": "anthropic"}, format="json")
+    resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "oauth_redirect_requires_https"
+    assert "invalid input" not in resp.data["error"]["message"]
+
+
+def test_oauth_start_reports_missing_client_so_ui_can_open_client_form():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        400,
+        {"error": {"message": "OAuth client is not configured for provider anthropic"}},
+    )
+    req = factory.post("/s", {"provider": "anthropic"}, format="json")
+    with patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway", return_value=0):
+        resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+    assert resp.data["error"]["code"] == "oauth_client_not_configured"
+
+
+def test_oauth_start_replays_persisted_client_config_and_retries_once():
+    gw = MagicMock()
+    gw.account_pools_request.side_effect = [
+        (
+            400,
+            {
+                "error": {
+                    "message": "OAuth client is not configured for provider anthropic"
+                }
+            },
+        ),
+        (200, {"authorization_url": "https://claude.ai/oauth/authorize?state=s1"}),
+    ]
+    req = factory.post("/s", {"provider": "anthropic"}, format="json")
+    with patch(
+        f"{_VIEWS}.rehydrate_oauth_configs_to_gateway", return_value=1
+    ) as replay:
+        resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+    assert resp.status_code == 200
+    assert resp.data["authorization_url"].startswith("https://claude.ai/")
+    replay.assert_called_once()
+    assert gw.account_pools_request.call_count == 2
+
+
+def test_oauth_exchange_mirrors_returned_credentials_without_static_models():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "account": {
+                "id": "acc_oauth_1",
+                "provider": "openai-codex",
+                "label": "My Codex",
+                "scope": "personal",
+                "credentials": {"access_token": "tok_live", "refresh_token": "rt_live"},
+            }
+        },
+    )
+    req = factory.post(
+        "/e",
+        {"provider": "openai-codex", "scope": "personal", "code": "c1"},
+        format="json",
+    )
+    resp, _, persist_record = _call(AccountPoolOAuthExchangeView, req, gw)
+    assert resp.status_code == 200
+    persist_record.assert_called_once()
+    assert persist_record.call_args.kwargs["credentials"] == {
+        "access_token": "tok_live",
+        "refresh_token": "rt_live",
+    }
+    assert persist_record.call_args.kwargs["models_list"] is None
+
+
+def test_refresh_rejection_asks_to_reconnect_oauth_not_fix_api_key():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (401, {"error": {"message": "401"}})
+    req = factory.post("/r", {}, format="json")
+    resp, _, _ = _call(AccountPoolsOAuthRefreshView, req, gw, account_id="acc_1")
+    assert resp.status_code == 401
+    assert resp.data["error"]["code"] == "oauth_reconnect_required"
+    assert "API key" in resp.data["error"]["message"]
+    assert "reconnect" in resp.data["error"]["message"].lower()
+
+
+def test_refresh_persists_only_models_reported_by_gateway():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"account": {"models": ["live-1"]}})
+    req = factory.post("/r", {}, format="json")
+    with patch(f"{_VIEWS}.update_persisted_account") as upd:
+        resp, _, _ = _call(AccountPoolsOAuthRefreshView, req, gw, account_id="acc_1")
+    assert resp.status_code == 200
+    upd.assert_called_once_with("org-1", "acc_1", {"models": ["live-1"]})
+
+
+def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gateway():
+    def rec(account_id, creds, auth_type="oauth"):
+        return SimpleNamespace(
+            gateway_account_id=account_id,
+            provider="openai-codex",
+            label=account_id,
+            auth_type=auth_type,
+            scope="personal",
+            owner_user_id="u1",
+            models_list=[],
+            paused=False,
+            oauth_provider="openai-codex",
+            priority=2,
+            weight=3,
+            daily_token_cap=10,
+            monthly_usd_cap=1.5,
+            encrypted_credentials=creds,
+        )
+
+    token = _encrypt_payload({"access_token": "tok"})
+    records = [
+        rec("present", token),
+        rec("no-creds", b""),
+        rec("api", token, auth_type="api_key"),
+        rec("lost", token),
+    ]
+    client = MagicMock()
+    client.account_pools_request.return_value = (201, {})
+    with patch.object(
+        persistence.AgentccAccountPoolRecord.objects, "filter", return_value=records
+    ):
+        count = persistence.rehydrate_org_accounts_to_gateway(
+            client, "org-1", {}, existing_ids={"present"}
+        )
+    assert count == 1
+    sent = client.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["id"] == "lost"
+    assert sent["credentials"] == {"access_token": "tok"}
+    assert (sent["priority"], sent["weight"], sent["daily_token_cap"]) == (2, 3, 10)
+
+
+def test_rehydrate_replays_oauth_client_configs_with_secret():
+    cfg = SimpleNamespace(
+        provider="anthropic",
+        client_id="cid",
+        encrypted_client_secret=_encrypt_payload({"client_secret": "shh"}),
+        redirect_uri="https://app.example.com/cb",
+        auth_url="",
+        token_url="",
+        scopes=["a"],
+    )
+    client = MagicMock()
+    client.account_pools_request.return_value = (200, {})
+    with patch.object(
+        persistence.AgentccAccountPoolOAuthConfig.objects, "filter", return_value=[cfg]
+    ):
+        assert persistence.rehydrate_oauth_configs_to_gateway(client, "org-1", {}) == 1
+    sent = client.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["client_secret"] == "shh"
+    assert sent["provider"] == "anthropic"
+
+
+def test_persist_pool_policy_merges_partial_updates():
+    with (
+        patch.object(
+            persistence,
+            "get_persisted_pool_policy",
+            return_value={"fallback_to_byok": False},
+        ),
+        patch.object(
+            persistence.AgentccAccountPoolPolicy.objects,
+            "update_or_create",
+            return_value=(MagicMock(), True),
+        ) as upsert,
+    ):
+        persistence.persist_pool_policy("org-1", {"strategy": "priority"})
+    assert upsert.call_args.kwargs["defaults"]["policy_config"] == {
+        "fallback_to_byok": False,
+        "strategy": "priority",
+    }
+
+
+def test_analytics_pool_meta_falls_back_to_durable_labels_when_gateway_down():
+    from agentcc.services.gateway_client import GatewayClientError
+    from agentcc.views import account_pool_analytics as analytics
+
+    gw = MagicMock()
+    gw.account_pools_request.side_effect = GatewayClientError("down", status_code=502)
+    durable = {
+        "pool_9f46": {
+            "label": "Team Codex",
+            "provider": "openai-codex",
+            "scope": "workspace",
+        }
+    }
+    with (
+        patch.object(analytics.gateway_client, "get_gateway_client", return_value=gw),
+        patch.object(analytics, "persisted_pool_meta", return_value=durable),
+    ):
+        assert analytics._fetch_pool_meta("org-1", "u", "admin") == durable
+
+
+def test_resolve_users_org_scoped_uuid_only_in_8991():
+    """OME-1868: Real _resolve_users filters strictly by org membership and UUID only."""
+    from uuid import UUID, uuid4
+
+    from agentcc.views.account_pool_analytics import _resolve_users
+
+    org_b_id = str(uuid4())
+    org_a_uid = uuid4()
+    org_b_uid = uuid4()
+
+    def _fake_filter(*args, **kwargs):
+        assert not args
+        assert "email__in" not in kwargs
+        assert kwargs.get("organization_memberships__organization_id") == org_b_id
+        assert kwargs.get("organization_memberships__deleted") is False
+        assert all(isinstance(u, UUID) for u in kwargs["id__in"])
+        qs = MagicMock()
+        qs.distinct.return_value.values.return_value = [
+            {"id": org_b_uid, "email": "b@org-b.example", "name": "Org B User"}
+        ]
+        return qs
+
+    with patch(
+        "agentcc.views.account_pool_analytics.User.objects.filter",
+        side_effect=_fake_filter,
+    ):
+        resolved = _resolve_users(
+            org_b_id, [str(org_a_uid), "victim@org-a.example", str(org_b_uid)]
+        )
+    assert str(org_a_uid) not in resolved
+    assert "victim@org-a.example" not in resolved
+    assert resolved[str(org_b_uid)]["email"] == "b@org-b.example"
+
+
+def test_admin_analytics_hides_other_users_personal_account_usage():
+    """OME-1896: Admins/owners see workspace usage + own personal usage, never other users' personal accounts."""
+    from agentcc.views import account_pool_analytics as analytics
+
+    cutoff = timezone.now()
+    pool_meta = {
+        "pool_admin_personal": {
+            "scope": "personal",
+            "label": "Admin Personal",
+            "owner_user_id": "admin-1",
+        },
+        "pool_other_personal": {
+            "scope": "personal",
+            "label": "Bob Personal",
+            "owner_user_id": "bob-2",
+        },
+        "pool_team_ws": {
+            "scope": "workspace",
+            "label": "Team Workspace",
+            "owner_user_id": "admin-1",
+        },
+    }
+
+    for role in ("admin", "owner"):
+        for scope_key in ("all", "personal"):
+            qs = analytics._build_filtered_queryset(
+                org_id="00000000-0000-0000-0000-000000000001",
+                caller_user_id="admin-1",
+                role=role,
+                cutoff=cutoff,
+                scope_key=scope_key,
+                filter_account_id="",
+                filter_api_key_id="",
+                filter_user_id="",
+                pool_meta=pool_meta,
+            )
+            sql = str(qs.query)
+            # Admin/owner queryset must bind caller's own user_id on personal rows
+            # and exclude other users' personal pool IDs.
+            assert "admin-1" in sql
+            assert "pool_other_personal" in sql
+            assert "NOT" in sql
+
+        # Empty caller_user_id fails closed on personal rows even for admin/owner.
+        qs_no_caller = analytics._build_filtered_queryset(
+            org_id="00000000-0000-0000-0000-000000000001",
+            caller_user_id="",
+            role=role,
+            cutoff=cutoff,
+            scope_key="all",
+            filter_account_id="",
+            filter_api_key_id="",
+            filter_user_id="",
+            pool_meta=pool_meta,
+        )
+        sql_no_caller = str(qs_no_caller.query)
+        assert "personal" in sql_no_caller
+        assert "NOT" in sql_no_caller
+
+
+def test_explicit_user_models_preserved_separately_from_discovery_and_rehydrate():
+    from types import SimpleNamespace
+
+    from agentcc.services import account_pool_persistence as persistence
+
+    stored = SimpleNamespace(
+        gateway_account_id="acc_explicit_1",
+        provider="openai-codex",
+        label="Explicit Models Account",
+        auth_type="oauth",
+        scope="personal",
+        owner_user_id="user-1",
+        models_list=["custom-user-model"],
+        user_models=["custom-user-model"],
+        discovered_models=[],
+        models_verified=False,
+        paused=False,
+        oauth_provider="openai-codex",
+        priority=0,
+        weight=1,
+        daily_token_cap=0,
+        monthly_usd_cap=0.0,
+        encrypted_credentials=_encrypt_payload({"access_token": "tok-1"}),
+        created_at=None,
+        save=MagicMock(),
+    )
+
+    qs = MagicMock()
+    qs.first.return_value = stored
+    qs.__iter__ = lambda self: iter([stored])
+
+    with patch(
+        "agentcc.services.account_pool_persistence.AgentccAccountPoolRecord.objects.filter",
+        return_value=qs,
+    ):
+        # Discovery refresh updates discovered_models without wiping user_models.
+        persistence.update_persisted_account(
+            "org-1",
+            "acc_explicit_1",
+            {"discovered_models": ["gpt-5-codex"], "models_verified": True},
+        )
+        assert stored.user_models == ["custom-user-model"]
+        assert stored.discovered_models == ["gpt-5-codex"]
+        assert stored.models_list == ["custom-user-model", "gpt-5-codex"]
+        assert stored.models_verified is True
+
+        # Empty/failed discovery refresh marks unverified but keeps user_models.
+        persistence.update_persisted_account(
+            "org-1",
+            "acc_explicit_1",
+            {"discovered_models": [], "models_verified": False},
+        )
+        assert stored.user_models == ["custom-user-model"]
+        assert stored.discovered_models == []
+        assert stored.models_list == ["custom-user-model"]
+        assert stored.models_verified is False
+
+        listed = persistence.list_persisted_accounts("org-1", role="admin")
+        assert listed[0]["user_models"] == ["custom-user-model"]
+        assert listed[0]["discovered_models"] == []
+        assert listed[0]["models_verified"] is False
+        assert listed[0]["models_status"] == "unverified"
+
+        # Rehydrate preserves user_models in the replayed payload.
+        gw_client = MagicMock()
+        gw_client.account_pools_request.return_value = (200, {"id": "acc_explicit_1"})
+        rehydrated = persistence.rehydrate_org_accounts_to_gateway(
+            gw_client, "org-1", {"X-Org-ID": "org-1"}, existing_ids=[]
+        )
+        assert rehydrated == 1
+        replay_body = gw_client.account_pools_request.call_args.kwargs["json_body"]
+        assert replay_body["models"] == ["custom-user-model"]
+        assert replay_body["user_models"] == ["custom-user-model"]
+        assert replay_body["models_verified"] is False
+
+
+def test_top_level_api_key_rejected_on_post_and_patch():
+    from agentcc.views.account_pools import _oauth_create_error, _oauth_patch_error
+
+    create_resp = _oauth_create_error(
+        {
+            "provider": "openai",
+            "auth_type": "oauth",
+            "api_key": "sk-legacy-top-level",
+            "credentials": {"access_token": "tok-1"},
+        }
+    )
+    assert create_resp is not None
+    assert create_resp.status_code == 400
+    assert create_resp.data["error"]["code"] == "oauth_only_required"
+
+    patch_resp = _oauth_patch_error({"api_key": "sk-legacy-patch"})
+    assert patch_resp is not None
+    assert patch_resp.status_code == 400
+    assert patch_resp.data["error"]["code"] == "oauth_only_required"
+
+
+def test_migrate_legacy_account_pool_api_keys_command_dry_run_and_apply():
+    from types import SimpleNamespace
+
+    from agentcc.management.commands.migrate_legacy_account_pool_api_keys import (
+        migrate_legacy_account_pool_records,
+    )
+
+    legacy_api_key = SimpleNamespace(
+        gateway_account_id="acc_legacy_key",
+        organization_id="org-1",
+        owner_user_id="user-1",
+        provider="openai",
+        label="Legacy Key",
+        auth_type="api_key",
+        encrypted_credentials=_encrypt_payload({"api_key": "sk-old"}),
+        deleted=False,
+        save=MagicMock(),
+    )
+    legacy_empty_auth = SimpleNamespace(
+        gateway_account_id="acc_legacy_empty",
+        organization_id="org-1",
+        owner_user_id="user-1",
+        provider="anthropic",
+        label="Empty Auth",
+        auth_type="",
+        encrypted_credentials=b"",
+        deleted=False,
+        save=MagicMock(),
+    )
+    valid_oauth = SimpleNamespace(
+        gateway_account_id="acc_valid_oauth",
+        organization_id="org-1",
+        owner_user_id="user-1",
+        provider="openai-codex",
+        label="Valid OAuth",
+        auth_type="oauth",
+        encrypted_credentials=_encrypt_payload({"access_token": "tok-valid"}),
+        deleted=False,
+        save=MagicMock(),
+    )
+
+    records = [legacy_api_key, legacy_empty_auth, valid_oauth]
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=records,
+    ):
+        dry = migrate_legacy_account_pool_records(dry_run=True)
+        assert dry["flagged_count"] == 2
+        assert dry["removed_from_mirror"] == 0
+        assert dry["removed_from_gateway"] == 0
+        assert legacy_api_key.deleted is False
+        assert legacy_empty_auth.deleted is False
+
+        gw_client = MagicMock()
+        gw_client.account_pools_request.return_value = (200, {"status": "deleted"})
+        with patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=gw_client,
+        ):
+            applied = migrate_legacy_account_pool_records(dry_run=False)
+
+    assert applied["flagged_count"] == 2
+    assert applied["removed_from_mirror"] == 2
+    assert applied["removed_from_gateway"] == 2
+    assert legacy_api_key.deleted is True
+    assert legacy_empty_auth.deleted is True
+    assert valid_oauth.deleted is False
+    assert gw_client.account_pools_request.call_count == 2
