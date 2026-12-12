@@ -510,7 +510,7 @@ def test_role_lowered_before_send_refuses_the_write_call(scope, outbound):
     with workspace_context(scope.ws_a, scope.org, scope.member):
         result = _call(orchestrator, WRITE_TOOL["name"])
 
-    refused = f"Tool '{WRITE_TOOL['name']}' is no longer available in this workspace."
+    refused = UNAVAILABLE["error"]
     assert result == {
         "tool_name": WRITE_TOOL["name"],
         "result": {"content": refused, "is_error": True},

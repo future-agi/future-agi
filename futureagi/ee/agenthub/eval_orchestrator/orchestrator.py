@@ -1206,9 +1206,7 @@ class EvalOrchestrator:
             def _check_before_send() -> None:
                 live = connector_for_execution(connector_id, tool_name, tool_ctx)
                 if live is None or not caller_may_run_tool(live, tool_name, tool_ctx):
-                    raise AttemptRefused(
-                        f"Tool '{tool_name}' is no longer available in this workspace."
-                    )
+                    raise AttemptRefused(unavailable["error"])
 
             # The proxy returns a refusal as an error result, not an exception.
             proxy = MCPConnectorProxy()

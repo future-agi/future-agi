@@ -73,9 +73,11 @@ class TestEvalMcpScope:
         )
 
         load.assert_called_once()
+        # The tools load as the member the eval runs as.
         assert load.call_args.kwargs == {
             "organization": organization,
             "workspace": workspace,
+            "user": user,
         }
 
     @pytest.mark.parametrize(

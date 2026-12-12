@@ -3,8 +3,7 @@
 Only connectors that the eval's tools config names, and that the member may
 use in the eval's workspace, give tools. A member who cannot write to that
 workspace (a workspace viewer) gets only tools annotated read-only. Without a
-user_id no connector tool loads, even though the tool context would fall back
-to another user of the organization.
+user_id no connector tool loads.
 
 Each test constructs ``AgentEvaluator`` with ``user_id`` directly, runs a real
 evaluation through ``AgentEvaluator.run`` with a stand-in model and reads the
@@ -273,8 +272,9 @@ def test_member_without_access_to_the_eval_workspace_loads_none(scope):
 
 def test_connector_of_another_workspace_is_not_loaded(scope):
     """Control: the tools config names workspace B's connector too; only A's
-    load. The connector query was already limited to the eval's workspace, so
-    this passes without the member check; the test above is the one that
+    load. The connector query is limited to the eval's workspace, so this
+    passes without the member check;
+    test_member_without_access_to_the_eval_workspace_loads_none is the one that
     fails without it."""
     evaluator = _evaluator(scope, scope.member, [scope.connector_a, scope.connector_b])
 
