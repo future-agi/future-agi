@@ -299,6 +299,35 @@ def retire_key(api_key):
     return api_key
 
 
+def retire_workspace_keys(workspace):
+    """
+    Revoke on the Go gateway every key scoped to ``workspace`` that is not
+    revoked yet, marking each one revoked as soon as the gateway confirms it.
+
+    A gateway that does not hold a key (404) counts as revoked. Any other
+    gateway error raises ``GatewayClientError`` at that key: the keys revoked
+    before it stay revoked, and it and the ones after it are left as they were.
+    Returns how many keys were revoked.
+    """
+    keys = AgentccAPIKey.no_workspace_objects.filter(
+        workspace=workspace, deleted=False
+    ).exclude(status=AgentccAPIKey.REVOKED)
+    client = None
+    revoked = 0
+    for api_key in keys.order_by("created_at", "id"):
+        if api_key.gateway_key_id:
+            client = client or get_gateway_client()
+            try:
+                client.revoke_key(api_key.gateway_key_id)
+            except GatewayClientError as e:
+                if e.status_code != 404:
+                    raise
+        api_key.status = AgentccAPIKey.REVOKED
+        api_key.save(update_fields=["status", "updated_at"])
+        revoked += 1
+    return revoked
+
+
 def sync_keys(org=None):
     """
     Bidirectional sync between Go gateway and Django DB.
