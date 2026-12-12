@@ -131,6 +131,22 @@ def _canonical_playground_output(
     return payload
 
 
+def _resolve_test_output_type(config, template):
+    """Output type for a test run.
+
+    The request parser stores the type in the nested config, not at the top
+    level, so a request without a top-level ``output`` would otherwise be
+    formatted as "choices" and return the raw judge label.
+    """
+    nested = config.get("config")
+    nested_output = nested.get("output") if isinstance(nested, dict) else None
+    template_config = getattr(template, "config", None)
+    template_output = (
+        template_config.get("output") if isinstance(template_config, dict) else None
+    )
+    return config.get("output") or nested_output or template_output or "choices"
+
+
 def _build_eval_setup(
     config,
     template,
@@ -581,7 +597,7 @@ def run_eval_func(
             "output": (
                 template.config.get("output", "score")
                 if not kwargs.get("test", False)
-                else config.get("output", "choices")
+                else _resolve_test_output_type(config, template)
             ),
         }
         if partial_input_warning:
