@@ -1139,6 +1139,11 @@ err_dict = {
     "ANALYTICS_METRICS_ERROR": ["Unable to fetch simulation metrics."],
     "ANALYTICS_RUNS_ERROR": ["Unable to fetch simulation runs."],
     "ANALYTICS_ERROR": ["Unable to fetch simulation analytics."],
+    # Omega Hub error codes
+    "OMEGA_HUB_CHECKER_NOT_CONFIGURED": [
+        "The Hub checker is not configured. Nothing was stored.",
+        "Configure OMEGA_HUB_CHECKER_TOKEN on the server.",
+    ],
 }
 
 
