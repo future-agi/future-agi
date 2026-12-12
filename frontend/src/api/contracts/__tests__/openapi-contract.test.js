@@ -1325,6 +1325,36 @@ describe("OpenAPI runtime contract", () => {
       ),
     ).toMatchObject({ ok: false });
   });
+
+  it("matches attachment 204 endpoints and rejects a body on their empty 204", () => {
+    const project = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
+    const noContentEndpoints = [
+      { url: "/tracer/v1/attachment-media-sessions", method: "post" },
+      {
+        url: `/tracer/v1/projects/${project}/attachments/occurrences/${project}`,
+        method: "delete",
+      },
+      {
+        url: `/tracer/v1/projects/${project}/attachments/recordings/${project}/manifest`,
+        method: "put",
+      },
+    ];
+    for (const config of noContentEndpoints) {
+      // A bodyless 204 is skipped as a matched endpoint, so the result names
+      // the endpoint; an unknown route would be skipped without one.
+      const empty = validateContractedResponse({
+        config,
+        status: 204,
+        data: "",
+      });
+      expect(empty).toMatchObject({ ok: true, skipped: true });
+      expect(empty.endpoint).toBeDefined();
+      // A 204 that does carry a body still breaks the empty-body contract.
+      expect(
+        validateContractedResponse({ config, status: 204, data: "unexpected" }),
+      ).toMatchObject({ ok: false });
+    }
+  });
 });
 
 describe("scenario list query contract", () => {

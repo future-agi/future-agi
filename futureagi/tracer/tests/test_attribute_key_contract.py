@@ -232,9 +232,11 @@ def endpoint_ast(request, read_wrappers):
         if name.startswith("Observation")
         else "tracer/serializers/span_attributes.py"
     )
+    # The key fields of the span attribute reads refuse attachment keys
+    # through ``_readable_attribute_key``, compiled with them.
     namespace = selected_source(
         relative,
-        {name, "ProjectScopeQueryParamField"},
+        {name, "ProjectScopeQueryParamField", "_readable_attribute_key"},
         read_wrappers,
     )
     project_id = "11111111-1111-4111-8111-111111111111"
@@ -323,6 +325,7 @@ def test_ast_value_search_and_scope_guards_unchanged(read_wrappers):
         {
             "SpanAttributeValuesQuerySerializer",
             "SpanAttributeProjectQuerySerializer",
+            "_readable_attribute_key",
         },
         read_wrappers,
     )

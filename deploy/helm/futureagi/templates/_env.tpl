@@ -364,6 +364,15 @@ the collector creates. */ -}}
 {{- $_ := set $plain "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/$(POD_NAME)/dead_letter.jsonl" -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_SPOOL_DIR" "/var/lib/fi-collector/$(POD_NAME)/observed-catalog" -}}
 {{- end -}}
+{{- /* Attachments: the collector follows the backend's switch (backend.extraEnv,
+else config.extraEnv), so LiveKit calls map to Voice exactly when the
+backend serves their recordings. fiCollector.extraEnv still wins. */ -}}
+{{- $attachments := "FI_ATTACHMENTS_ENABLED" -}}
+{{- if hasKey ($v.backend.extraEnv | default dict) $attachments -}}
+{{- $_ := set $plain $attachments (get $v.backend.extraEnv $attachments | toString) -}}
+{{- else if hasKey ($v.config.extraEnv | default dict) $attachments -}}
+{{- $_ := set $plain $attachments (get $v.config.extraEnv $attachments | toString) -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "collector") | fromYaml) $overrides -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}

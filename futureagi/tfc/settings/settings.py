@@ -2410,6 +2410,22 @@ INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA = os.getenv(
     "INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 
+# New attachments never inherit legacy public-media credentials or buckets.
+from .attachments import (  # noqa: E402,F401
+    FI_ATTACHMENTS_AUDIT_RETENTION_DAYS,
+    FI_ATTACHMENTS_BIND_LOOKBACK_HOURS,
+    FI_ATTACHMENTS_BINDING_ACCESS,
+    FI_ATTACHMENTS_ENABLED,
+    FI_ATTACHMENTS_ENVELOPE_KEYS,
+    FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND,
+    FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT,
+    FI_ATTACHMENTS_IMPORT_HOSTS,
+    FI_ATTACHMENTS_MEDIA_ORIGIN,
+    FI_ATTACHMENTS_ORPHAN_GRACE_HOURS,
+    FI_ATTACHMENTS_STORAGE,
+    FI_ATTACHMENTS_TRANSFER_SECONDS,
+    FI_ATTACHMENTS_WORK_DIR,
+)
 
 # Skills v1.1 operational rollout (core OSS, not license gates). Protection
 # always remains enforced, including while paid tests/GitHub are disabled.

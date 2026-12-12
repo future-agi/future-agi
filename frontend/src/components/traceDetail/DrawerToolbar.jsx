@@ -74,7 +74,19 @@ const TabPill = ({
 }) => {
   const pill = (
     <Box
+      // Reachable and operable from the keyboard like any button; the
+      // pressed state names the active tab.
+      role="button"
+      tabIndex={0}
+      aria-pressed={!!isActive}
       onClick={onClick}
+      onKeyDown={(e) => {
+        // Only a key aimed at the pill itself, not at something inside it.
+        if (e.target !== e.currentTarget) return;
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onClick?.();
+      }}
       sx={{
         display: "inline-flex",
         alignItems: "center",

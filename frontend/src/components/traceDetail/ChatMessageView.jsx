@@ -5,6 +5,7 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import Markdown from "src/utils/safe-markdown";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
+import { MessageAttachments } from "src/components/attachments/SpanAttachments";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
 
@@ -123,7 +124,7 @@ function normalizeMessage(msg) {
 }
 
 // ── Single Message Card ──
-const MessageCard = ({ message }) => {
+const MessageCard = ({ message, position }) => {
   const role = normalizeMessageRole(message.role, "user");
   const style = getRoleStyle(role);
   const content = message.content;
@@ -221,6 +222,16 @@ const MessageCard = ({ message }) => {
         )}
       </Box>
 
+      {/* Images attached to this message. They come from the span view's
+          SpanAttachmentsProvider; without one, nothing renders here. */}
+      {position && (
+        <MessageAttachments
+          direction={position.direction}
+          messageIndex={position.messageIndex}
+          role={role}
+        />
+      )}
+
       {/* Tool calls within this message */}
       {toolCalls?.length > 0 && (
         <Box sx={{ px: 1.5, pb: 1 }}>
@@ -239,7 +250,14 @@ const MessageCard = ({ message }) => {
   );
 };
 
-MessageCard.propTypes = { message: PropTypes.object.isRequired };
+MessageCard.propTypes = {
+  message: PropTypes.object.isRequired,
+  // Where the message sits in its own list, as attachment references name it.
+  position: PropTypes.shape({
+    direction: PropTypes.oneOf(["input", "output"]).isRequired,
+    messageIndex: PropTypes.number.isRequired,
+  }),
+};
 
 // ── ChatMessageView ──
 const ChatMessageView = ({
@@ -305,10 +323,18 @@ const ChatMessageView = ({
     return [normalizeMessage({ role: "assistant", content: data })];
   }, [output, attrOutputMessages]);
 
-  const allMessages = useMemo(
-    () => [...messages, ...outputMessages],
-    [messages, outputMessages],
-  );
+  // Every message keeps its index within its own list (input or output):
+  // that index is what an attachment reference's message_index points at.
+  const allMessages = useMemo(() => {
+    const placed = (direction) => (message, messageIndex) => ({
+      message,
+      position: { direction, messageIndex },
+    });
+    return [
+      ...messages.map(placed("input")),
+      ...outputMessages.map(placed("output")),
+    ];
+  }, [messages, outputMessages]);
 
   const COLLAPSE_THRESHOLD = 4;
   const shouldCollapse = allMessages.length > COLLAPSE_THRESHOLD && !showAll;
@@ -408,7 +434,10 @@ const ChatMessageView = ({
       {/* Messages */}
       {shouldCollapse && (
         <>
-          <MessageCard message={visibleMessages[0]} />
+          <MessageCard
+            message={visibleMessages[0].message}
+            position={visibleMessages[0].position}
+          />
           <Button
             size="small"
             variant="text"
@@ -417,13 +446,23 @@ const ChatMessageView = ({
           >
             Show {hiddenCount} more message{hiddenCount > 1 ? "s" : ""}...
           </Button>
-          {visibleMessages.slice(1).map((msg, i) => (
-            <MessageCard key={i + 1} message={msg} />
+          {visibleMessages.slice(1).map((entry, i) => (
+            <MessageCard
+              key={i + 1}
+              message={entry.message}
+              position={entry.position}
+            />
           ))}
         </>
       )}
       {!shouldCollapse &&
-        allMessages.map((msg, i) => <MessageCard key={i} message={msg} />)}
+        allMessages.map((entry, i) => (
+          <MessageCard
+            key={i}
+            message={entry.message}
+            position={entry.position}
+          />
+        ))}
 
       {showAll && allMessages.length > COLLAPSE_THRESHOLD && (
         <Button

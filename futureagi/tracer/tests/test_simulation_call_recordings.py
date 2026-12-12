@@ -41,7 +41,11 @@ and one evidence statement, with their own settings), where the span or a
 row of the page names a call or a simulation mark or the organization has a
 call (a provider call id alone counts only then). A withheld trace is served
 in strict mode, no URL at all, and so is one over the evidence bound; a read
-that fails or finds no row of the trace leaves the span unavailable.
+that fails or finds no row of the trace leaves the span unavailable. A
+withheld span carries no attachment reference either, on the trace detail,
+the voice-call detail and the voice-call list: neither the references
+attribute nor a reference in message content. A span served as it is read
+keeps them.
 
 The ClickHouse reads are stood in for; the list surfaces, which need the real
 store, are in ``test_simulation_call_recordings_lists``.
@@ -116,6 +120,53 @@ def assert_unchanged(attributes):
     assert attributes["recording_url"] == RECORDING_URL
     assert attributes[OTHER_KEY] == RECORDING_URL
     assert PROVIDER_URL in attributes["raw_log"]
+
+
+# The attachment references a span carries as ingestion keeps them: the
+# normalised references attribute, and a reference in message content.
+ATTACHMENT_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+OCCURRENCE_ID = "6f1d3c2a-8b4e-4f7a-9c0d-1e2f3a4b5c6d"
+ATTACHMENT_REFS = json.dumps(
+    [
+        {
+            "attachment_id": ATTACHMENT_ID,
+            "direction": "output",
+            "mime_type": "audio/wav",
+            "modality": "audio",
+            "occurrence_id": OCCURRENCE_ID,
+            "purpose": "turn_recording",
+        }
+    ],
+    separators=(",", ":"),
+    sort_keys=True,
+)
+CONTENT_KEY = "llm.output_messages.0.message.contents.0.message_content.audio"
+CONTENT_REF = f"fi-attachment:{OCCURRENCE_ID}"
+
+
+def with_attachment_references(attributes):
+    """``attributes`` with the attachment references of a span."""
+    return {
+        **attributes,
+        "fi.attachment.schema_version": "1",
+        "fi.attachment.refs": ATTACHMENT_REFS,
+        CONTENT_KEY: CONTENT_REF,
+    }
+
+
+def assert_no_attachment_reference(payload):
+    served = json.dumps(payload, default=str).lower()
+    assert "fi.attachment." not in served
+    assert "fi-attachment:" not in served
+    assert ATTACHMENT_ID not in served
+    assert OCCURRENCE_ID not in served
+
+
+def assert_attachment_references(payload):
+    served = json.dumps(payload, default=str)
+    assert "fi.attachment.refs" in served
+    assert ATTACHMENT_ID in served
+    assert CONTENT_REF in served
 
 
 def linked_call(organization, workspace, level):
@@ -1139,6 +1190,119 @@ def test_trace_detail_withholds_a_call_id_that_names_no_call_of_the_organization
     served = json.dumps(result, default=str)
     assert "alloy" in served
     assert "customer-ended-call" in served
+
+
+# --- Attachment references ------------------------------------------------------
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_trace_detail_serves_no_attachment_reference_of_a_withheld_trace(
+    trace_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = trace_detail(with_attachment_references(linked_attributes(call.id)))
+
+    assert_no_attachment_reference(result)
+    served = json.dumps(result, default=str)
+    assert "alloy" in served
+    assert "customer-ended-call" in served
+
+
+@pytest.mark.parametrize("link", UNRESOLVED)
+def test_trace_detail_serves_no_attachment_reference_where_the_call_id_names_none(
+    trace_detail, unlinked_id, link
+):
+    result = trace_detail(
+        with_attachment_references(linked_attributes(unlinked_id(link)))
+    )
+
+    assert_no_attachment_reference(result)
+    assert "customer-ended-call" in json.dumps(result, default=str)
+
+
+@pytest.mark.parametrize("level", KEPT_LEVELS)
+def test_trace_detail_keeps_the_attachment_references_where_kept(
+    trace_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = trace_detail(with_attachment_references(linked_attributes(call.id)))
+
+    assert_attachment_references(result)
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_voice_detail_serves_no_attachment_reference_of_a_withheld_call(
+    voice_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = voice_detail(with_attachment_references(linked_attributes(call.id)))
+
+    assert_no_attachment_reference(result)
+    assert result["ended_reason"] == "customer-ended-call"
+    root, child = result["observation_span"]
+    assert root["span_attributes"]["call.status"] == "ended"
+    assert child["span_attributes"] == {"tts.voice": "alloy"}
+
+
+@pytest.mark.parametrize("link", UNRESOLVED)
+def test_voice_detail_serves_no_attachment_reference_where_the_call_id_names_none(
+    voice_detail, unlinked_id, link
+):
+    result = voice_detail(
+        with_attachment_references(linked_attributes(unlinked_id(link)))
+    )
+
+    assert_no_attachment_reference(result)
+    assert result["observation_span"][0]["span_attributes"]["call.status"] == "ended"
+
+
+@pytest.mark.parametrize("level", KEPT_LEVELS)
+def test_voice_detail_keeps_the_attachment_references_where_kept(
+    voice_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = voice_detail(with_attachment_references(linked_attributes(call.id)))
+
+    root = result["observation_span"][0]
+    assert root["span_attributes"]["fi.attachment.refs"] == ATTACHMENT_REFS
+    assert root["span_attributes"][CONTENT_KEY] == CONTENT_REF
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_the_voice_list_serves_no_attachment_reference_of_a_withheld_call(
+    organization, workspace, level
+):
+    # A row of the voice-call list, as its gate serves it: the row's own
+    # attributes on it, and its spans with theirs.
+    withheld = with_attachment_references(
+        linked_attributes(linked_call(organization, workspace, level).id)
+    )
+    kept = with_attachment_references(
+        linked_attributes(linked_call(organization, workspace, "full").id)
+    )
+    gate = PageRecordingGate(organization, [withheld, kept])
+
+    rows = []
+    for attributes in (withheld, kept):
+        entry = {
+            **attributes,
+            "observation_span": [{"span_attributes": dict(attributes)}],
+        }
+        gate.payload(entry, attributes)
+        rows.append(entry)
+    withheld_row, kept_row = rows
+
+    assert_no_attachment_reference(withheld_row)
+    assert withheld_row["call.status"] == "ended"
+    withheld_span = withheld_row["observation_span"][0]
+    assert withheld_span["span_attributes"]["call.status"] == "ended"
+    assert kept_row["fi.attachment.refs"] == ATTACHMENT_REFS
+    assert kept_row[CONTENT_KEY] == CONTENT_REF
+    assert_attachment_references(kept_row["observation_span"])
 
 
 # --- One lookup per page --------------------------------------------------------

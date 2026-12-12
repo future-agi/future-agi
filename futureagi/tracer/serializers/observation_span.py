@@ -391,10 +391,31 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         """
         Return span_attributes as the canonical source.
         Falls back to eval_attributes for old data.
+        Neither serves attachment references (``without_attachment_attributes``).
         """
+        from simulate.utils.recording_visibility import without_attachment_attributes
+
         if obj.span_attributes and obj.span_attributes != {}:
-            return obj.span_attributes
-        return obj.eval_attributes or {}
+            return without_attachment_attributes(obj.span_attributes)
+        return without_attachment_attributes(obj.eval_attributes or {})
+
+    # Span content this serializer serves with no attachment reference in it.
+    _CONTENT_FIELDS = ("input", "output", "metadata", "span_events")
+
+    def to_representation(self, instance):
+        """The span as stored, with no attachment reference in its content
+        (``without_attachment_references``): attachments are served only by
+        the trace and voice detail reads, beside their authorized projection.
+        """
+        from simulate.utils.recording_visibility import (
+            without_attachment_references,
+        )
+
+        data = super().to_representation(instance)
+        for field in self._CONTENT_FIELDS:
+            if field in data:
+                data[field] = without_attachment_references(data[field])
+        return data
 
 
 class SpanExportQuerySerializer(StrictInputSerializer):

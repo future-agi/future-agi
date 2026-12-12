@@ -160,3 +160,60 @@ describe("VoiceLeftPanel when the selected tab goes away", () => {
     );
   });
 });
+
+// A traced call whose recording is an attachment and which has no
+// transcript, the shape LiveKit and Pipecat calls arrive in today.
+const tracedCall = {
+  module: "project",
+  id: "trace-1",
+  trace_id: "trace-1",
+  status: "completed",
+  transcript: [],
+  recording_attachment: null,
+};
+const toolRow = {
+  key: "tool-1",
+  spanId: "tool-1",
+  name: "lookup_order",
+  mcp: false,
+  failed: false,
+  startMs: 3000,
+  endMs: 4000,
+  interleaved: false,
+};
+
+describe("VoiceLeftPanel background activity", () => {
+  it("shows what ran under the recording when there is no transcript", async () => {
+    const user = userEvent.setup();
+    const onSelectActivity = vi.fn();
+    render(
+      <VoiceLeftPanel
+        data={tracedCall}
+        activity={[toolRow]}
+        onSelectActivity={onSelectActivity}
+      />,
+    );
+
+    const group = screen.getByRole("region", { name: "Background activity" });
+    expect(group).toHaveTextContent(
+      "Background activity · time from call startTool calllookup_order0:03.0–0:04.0",
+    );
+    // The recording heading shows even without a transcript.
+    expect(screen.getByText("Recording")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "View span lookup_order, tool call, from 0:03.0 to 0:04.0 after call start",
+      }),
+    );
+    expect(onSelectActivity).toHaveBeenCalledExactlyOnceWith("tool-1");
+  });
+
+  it("is unchanged without activity", () => {
+    render(<VoiceLeftPanel data={tracedCall} />);
+    expect(
+      screen.queryByRole("region", { name: "Background activity" }),
+    ).toBeNull();
+    expect(screen.queryByText("Recording")).toBeNull();
+  });
+});

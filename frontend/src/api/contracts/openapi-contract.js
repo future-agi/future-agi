@@ -546,6 +546,26 @@ export function validateContractedRequestConfig(config) {
   return { ok: true, endpoint };
 }
 
+// The authenticated media gateway answers with raw bytes, not the management
+// JSON envelope. In blob mode Axios hands back an empty Blob even when the
+// response had no body, so an empty Blob counts as "no body" too.
+function mediaResponseSchema(status) {
+  const isBlob = (data) => typeof Blob !== "undefined" && data instanceof Blob;
+  if (status === 200 || status === 206) {
+    return z.custom((data) => isBlob(data), {
+      message: "Expected media bytes",
+    });
+  }
+  if ([304, 404, 416, 429].includes(status)) {
+    return z.custom(
+      (data) =>
+        data == null || data === "" || (isBlob(data) && data.size === 0),
+      { message: "Expected an empty media response" },
+    );
+  }
+  return null;
+}
+
 function responseSchemaFor(endpoint, status) {
   const responses = endpoint.contract.responses || {};
   const numericStatus = Number(status);
@@ -587,9 +607,15 @@ export function validateContractedResponse(response) {
   }
 
   const schema = responseSchemaFor(endpoint, response?.status);
-  if (!schema) return { ok: true, skipped: true, endpoint };
+  // Media statuses use the byte-level check; any other status falls back to
+  // the schema the contract declares for it.
+  const mediaSchema =
+    endpoint.contract.operationId === "getAttachmentMedia"
+      ? mediaResponseSchema(Number(response.status))
+      : null;
+  if (!schema && !mediaSchema) return { ok: true, skipped: true, endpoint };
 
-  const zodSchema = schemaToZod(schema);
+  const zodSchema = mediaSchema || schemaToZod(schema);
   const parsed = zodSchema.safeParse(response.data);
   if (parsed.success) return { ok: true, endpoint };
 

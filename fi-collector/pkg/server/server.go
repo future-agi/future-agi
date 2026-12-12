@@ -88,25 +88,26 @@ type Config struct {
 // the only difference: gRPC uses the generated stub; HTTP accepts
 // `application/x-protobuf` and `application/json` per the OTLP/HTTP spec.
 type Server struct {
-	traceNotifier   TraceNotifier
-	cfg             Config
-	writer          *chwriter.Writer
-	curated         *curatedwriter.Writer // CH-derived dimensions dual-write (P3b step2 HALF 2)
-	propertyCatalog PropertyCatalogWriter // observed keys + values spool; default nil
-	auth            *auth.Authenticator
-	router          auth.SimulationRouter // nil: requests of sandbox keys are dropped
-	refusalLog      auth.LogLimiter
-	writeLog        auth.LogLimiter
-	usage           UsageEmitter
-	metering        Metering
-	log             *slog.Logger
-	pricer          chexp.Pricer
-	trajCfg         trajectory.Config
-	trajSeen        *trajectory.SeenStore
-	trajGate        trajectory.WriteGate // nil: closed, no span is extracted
-	grpc            *grpc.Server
-	httpd           *http.Server
-	pii             piiScrubber
+	attachmentStager AttachmentBindingStager
+	traceNotifier    TraceNotifier
+	cfg              Config
+	writer           *chwriter.Writer
+	curated          *curatedwriter.Writer // CH-derived dimensions dual-write (P3b step2 HALF 2)
+	propertyCatalog  PropertyCatalogWriter // observed keys + values spool; default nil
+	auth             *auth.Authenticator
+	router           auth.SimulationRouter // nil: requests of sandbox keys are dropped
+	refusalLog       auth.LogLimiter
+	writeLog         auth.LogLimiter
+	usage            UsageEmitter
+	metering         Metering
+	log              *slog.Logger
+	pricer           chexp.Pricer
+	trajCfg          trajectory.Config
+	trajSeen         *trajectory.SeenStore
+	trajGate         trajectory.WriteGate // nil: closed, no span is extracted
+	grpc             *grpc.Server
+	httpd            *http.Server
+	pii              piiScrubber
 
 	// The ingest budget (ingest_limits.go): its two pools, the live-heap
 	// backstop, the gRPC in-flight limits, and what was refused.

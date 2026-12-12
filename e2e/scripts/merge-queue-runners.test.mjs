@@ -60,6 +60,7 @@ const MOVED = {
     "agentic-eval",
     "slim-smoke",
     "code-executor-base-pin",
+    "attachment-schema-isolated",
     "collection",
     "terminal-parity",
     "backend-tests",
@@ -531,6 +532,7 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
     "backend-ci/test",
     "backend-ci/saml-multiworker",
     "backend-ci/agentic-eval",
+    "backend-ci/attachment-schema-isolated",
   ]);
   // Only the report job's harness install changes its Yarn cache off pool.
   const yarnJobs = new Set(["e2e-ci/report"]);

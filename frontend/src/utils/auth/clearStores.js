@@ -45,6 +45,8 @@ export const resetAllUserStores = () => {
     ["prompt", resetPromptState],
     ["graph-builder", () => resetUserStore("graph-builder")],
     ["develop-detail", resetDevelopDetailStates],
+    // Attachment media-session handles held in memory (selectors, no secrets).
+    ["attachment-media", () => resetUserStore("attachment-media")],
   ];
 
   for (const [name, reset] of resets) {

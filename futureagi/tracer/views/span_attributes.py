@@ -770,9 +770,16 @@ class SpanAttributeValuesView(APIView):
                     "Span attribute values are temporarily unavailable. Please retry.",
                     code="service_unavailable",
                 )
+            # No attachment reference is served as an attribute value.
+            from simulate.utils.recording_visibility import is_attachment_reference
+
             return Response(
                 {
-                    "result": [asdict(row) for row in read.rows],
+                    "result": [
+                        asdict(row)
+                        for row in read.rows
+                        if not is_attachment_reference(getattr(row, "value", None))
+                    ],
                     **read.metadata.public_payload(),
                 },
                 status=200,
@@ -865,6 +872,24 @@ class SpanAttributeDetailView(APIView):
                     "query_sampled": False,
                 },
             )
+            # No attachment reference is served as an attribute value.
+            from simulate.utils.recording_visibility import is_attachment_reference
+
+            top_values = (
+                payload.get("top_values") if isinstance(payload, dict) else None
+            )
+            if isinstance(top_values, list):
+                payload = {
+                    **payload,
+                    "top_values": [
+                        item
+                        for item in top_values
+                        if not (
+                            isinstance(item, dict)
+                            and is_attachment_reference(item.get("value"))
+                        )
+                    ],
+                }
             return Response(payload, status=200)
         except Exception as exc:
             logger.exception(
