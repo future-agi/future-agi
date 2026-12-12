@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from django.conf import settings
 from django.db import models, transaction
@@ -9,6 +10,39 @@ from simulate.pydantic_schemas.agent_version import AgentConfigurationSnapshot
 from tfc.utils.base_model import BaseModel
 
 _UNSET_WORKSPACE = object()
+_KNOWLEDGE_BASE_NOT_FOUND = "Knowledge base not found in your organization."
+
+
+def _resolve_snapshot_knowledge_base_id(
+    raw_kb_id: object, organization_id: Any, requested_workspace: object
+) -> uuid.UUID | None:
+    """Validate a snapshot's knowledge_base id within org and workspace scope."""
+    if raw_kb_id is None:
+        return None
+    if isinstance(raw_kb_id, uuid.UUID):
+        kb_uuid = raw_kb_id
+    elif isinstance(raw_kb_id, str):
+        if not raw_kb_id:
+            return None
+        try:
+            kb_uuid = uuid.UUID(raw_kb_id)
+        except ValueError:
+            raise ValueError(_KNOWLEDGE_BASE_NOT_FOUND) from None
+    else:
+        raise ValueError(_KNOWLEDGE_BASE_NOT_FOUND)
+
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+    from simulate.services.voice_binding import workspace_scope_q
+
+    kb_exists = (
+        KnowledgeBaseFile.no_workspace_objects.using("default")
+        .filter(pk=kb_uuid, organization_id=organization_id)
+        .filter(workspace_scope_q(requested_workspace, organization_id))
+        .exists()
+    )
+    if not kb_exists:
+        raise ValueError(_KNOWLEDGE_BASE_NOT_FOUND)
+    return kb_uuid
 
 
 def merged_snapshot(**fields):
@@ -321,6 +355,12 @@ class AgentVersion(BaseModel):
         snapshot = version.configuration_snapshot
         if not snapshot:
             raise ValueError("No configuration snapshot available")
+        has_knowledge_base = "knowledge_base" in snapshot
+        resolved_kb_id: uuid.UUID | None = None
+        if has_knowledge_base:
+            resolved_kb_id = _resolve_snapshot_knowledge_base_id(
+                snapshot["knowledge_base"], organization_id, requested_workspace
+            )
         # Import readers still use the definition key. Keep the current key for
         # the same destination; never move it or copy a key from history.
         provider = snapshot.get("provider")
@@ -347,8 +387,8 @@ class AgentVersion(BaseModel):
         }
         for name in fields.intersection(snapshot):
             setattr(agent, name, snapshot[name])
-        if "knowledge_base" in snapshot:
-            agent.knowledge_base_id = snapshot["knowledge_base"]
+        if has_knowledge_base:
+            agent.knowledge_base_id = resolved_kb_id
         from simulate.models.agent_skill import AgentVersionSkill
         from simulate.models.harness_versioning import HarnessAgentVersionRuntime
         from simulate.services.agent_skills import (
