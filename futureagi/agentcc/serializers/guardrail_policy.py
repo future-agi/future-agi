@@ -1,5 +1,6 @@
 import copy
 import uuid
+from collections.abc import Mapping
 
 import structlog
 from rest_framework import serializers
@@ -106,6 +107,57 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Names starting with __ are reserved")
         return value
 
+    def _preserved_out_of_scope_key_ids(self, org, request):
+        """Stored live org key IDs on this policy that the caller cannot see.
+
+        Guardrail policies are organization-scoped, while the API key list is
+        scoped to the caller's workspace. Merging back live out-of-scope IDs on
+        update prevents a save from workspace A from silently dropping guardrail
+        coverage on keys in workspace B.
+        """
+        if self.instance is None or org is None or request is None:
+            return []
+        initial_data = getattr(self, "initial_data", None)
+        initial_scope = (
+            initial_data.get("scope") if isinstance(initial_data, Mapping) else None
+        )
+        effective_scope = (
+            initial_scope if initial_scope is not None else self.instance.scope
+        )
+        if effective_scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            return []
+
+        stored = []
+        for key_id in getattr(self.instance, "applied_keys", None) or []:
+            try:
+                parsed = str(uuid.UUID(key_id)) if isinstance(key_id, str) else None
+            except (ValueError, AttributeError):
+                parsed = None
+            if parsed is not None and parsed not in stored:
+                stored.append(parsed)
+        if not stored:
+            return []
+
+        stored_org_keys = AgentccAPIKey.no_workspace_objects.filter(
+            organization=org, deleted=False, id__in=stored
+        )
+        live_ids = {
+            str(key_id) for key_id in stored_org_keys.values_list("id", flat=True)
+        }
+        if not live_ids:
+            return []
+        visible_ids = {
+            str(key_id)
+            for key_id in scope_api_keys_for_request(
+                stored_org_keys, request
+            ).values_list("id", flat=True)
+        }
+        return [
+            key_id
+            for key_id in stored
+            if key_id in live_ids and key_id not in visible_ids
+        ]
+
     def validate_applied_keys(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("applied_keys must be a list")
@@ -122,19 +174,23 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 normalized.append(parsed)
         org = self.context.get("organization")
         request = self.context.get("request")
-        known = set()
+        preserved = self._preserved_out_of_scope_key_ids(org, request)
+        known = set(preserved)
         if org is not None and normalized:
             keys = AgentccAPIKey.no_workspace_objects.filter(
                 organization=org, deleted=False, id__in=normalized
             )
             if request is not None:
                 keys = scope_api_keys_for_request(keys, request)
-            known = {str(key_id) for key_id in keys.values_list("id", flat=True)}
+            known |= {str(key_id) for key_id in keys.values_list("id", flat=True)}
         invalid = malformed + [key_id for key_id in normalized if key_id not in known]
         if invalid:
             raise serializers.ValidationError(
                 f"Unknown or unauthorized key IDs: {invalid}"
             )
+        for key_id in preserved:
+            if key_id not in normalized:
+                normalized.append(key_id)
         return normalized
 
     def validate(self, attrs):

@@ -699,10 +699,10 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         assert resp.status_code == status.HTTP_404_NOT_FOUND
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_key_created_via_post_from_workspace_b_stays_org_wide_across_workspaces(
+    def test_key_created_via_post_carries_workspace_and_is_hidden_from_other_workspace(
         self, mock_gateway_client, organization, two_workspaces
     ):
-        """Keys created via POST without a project stay org-wide across workspaces."""
+        """POST keys carry the creating workspace and stay hidden elsewhere."""
         workspace_a, workspace_b = two_workspaces
         member_a = _org_user(
             organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
@@ -717,9 +717,9 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         )
         mock_gateway_client.return_value.create_key.side_effect = [
             {
-                "id": "gw-created-org-wide",
-                "key": "pk-created-org-wide-secret",
-                "key_prefix": "pk-orgw",
+                "id": "gw-created-ws-b",
+                "key": "pk-created-ws-b-secret",
+                "key_prefix": "pk-wsb",
                 "models": [],
                 "providers": [],
             },
@@ -733,16 +733,16 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         ]
 
         client_b = _jwt_client(member_b, organization, workspace_b)
-        org_resp = client_b.post(
+        ws_resp = client_b.post(
             API_KEYS_URL,
-            {"name": "org-wide-from-ws-b"},
+            {"name": "created-from-ws-b"},
             format="json",
         )
-        assert org_resp.status_code == status.HTTP_201_CREATED, org_resp.json()
-        org_wide_id = org_resp.json()["result"]["id"]
-        org_wide_row = AgentccAPIKey.no_workspace_objects.get(id=org_wide_id)
-        assert org_wide_row.workspace_id is None
-        assert org_wide_row.project_id is None
+        assert ws_resp.status_code == status.HTTP_201_CREATED, ws_resp.json()
+        ws_key_id = ws_resp.json()["result"]["id"]
+        ws_key_row = AgentccAPIKey.no_workspace_objects.get(id=ws_key_id)
+        assert ws_key_row.workspace_id == workspace_b.id
+        assert ws_key_row.project_id is None
 
         project_resp = client_b.post(
             API_KEYS_URL,
@@ -751,19 +751,28 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         )
         assert project_resp.status_code == status.HTTP_201_CREATED, project_resp.json()
         project_key_id = project_resp.json()["result"]["id"]
+        project_key_row = AgentccAPIKey.no_workspace_objects.get(id=project_key_id)
+        assert project_key_row.workspace_id == workspace_b.id
+        assert project_key_row.project_id == project_b.id
 
-        # Under the org-wide key rule, a key created without a project in
-        # workspace B is listed and readable from workspace A; a key linked to
-        # workspace B's project stays isolated to workspace B.
+        # Both keys are listed and readable from their creating workspace B.
+        list_b = client_b.get(API_KEYS_URL)
+        assert list_b.status_code == status.HTTP_200_OK, list_b.json()
+        ids_b = _json_gateway_ids(list_b)
+        assert {"gw-created-ws-b", "gw-created-proj-b"} <= ids_b
+        detail_ws_b = client_b.get(f"{API_KEYS_URL}{ws_key_id}/")
+        assert detail_ws_b.status_code == status.HTTP_200_OK
+
+        # Neither key is listed or readable from workspace A.
         client_a = _jwt_client(member_a, organization, workspace_a)
         list_a = client_a.get(API_KEYS_URL)
         assert list_a.status_code == status.HTTP_200_OK, list_a.json()
         ids_a = _json_gateway_ids(list_a)
-        assert "gw-created-org-wide" in ids_a
+        assert "gw-created-ws-b" not in ids_a
         assert "gw-created-proj-b" not in ids_a
 
-        detail_org_wide = client_a.get(f"{API_KEYS_URL}{org_wide_id}/")
-        assert detail_org_wide.status_code == status.HTTP_200_OK
+        detail_ws = client_a.get(f"{API_KEYS_URL}{ws_key_id}/")
+        assert detail_ws.status_code == status.HTTP_404_NOT_FOUND
         detail_project = client_a.get(f"{API_KEYS_URL}{project_key_id}/")
         assert detail_project.status_code == status.HTTP_404_NOT_FOUND
 
@@ -882,3 +891,130 @@ class TestGuardrailPolicyAPIKeyScope:
             admin, [scoped_keys["org_key"].id, scoped_keys["key_b"].id]
         )
         assert valid, errors
+
+    @patch("agentcc.services.config_push.get_gateway_client")
+    def test_guardrail_policy_update_and_apply_preserve_out_of_scope_keys(
+        self, mock_gateway_client, organization, two_workspaces, scoped_keys
+    ):
+        """Saving an org-wide policy from workspace A keeps workspace B's key IDs."""
+        workspace_a, _ = two_workspaces
+        member_a = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+
+        key_a_id = str(scoped_keys["key_a"].id)
+        project_a_id = str(scoped_keys["project_a_key"].id)
+        key_b_id = str(scoped_keys["key_b"].id)
+        project_b_id = str(scoped_keys["project_b_key"].id)
+        default_key_id = str(scoped_keys["default_key"].id)
+
+        policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+            organization=organization,
+            name="cross-workspace-policy",
+            scope=AgentccGuardrailPolicy.SCOPE_KEY,
+            mode="monitor",
+            applied_keys=[key_a_id, key_b_id, project_b_id],
+            checks=[
+                {"name": "secret-detection", "enabled": True, "action": "block"},
+            ],
+            runs_on_gateway=True,
+        )
+
+        client_a = _jwt_client(member_a, organization, workspace_a)
+        policy_url = f"{GUARDRAIL_POLICIES_URL}{policy.id}/"
+
+        # Workspace-A PolicyDialog save submits only keys visible in workspace A
+        # (swapping key_a -> project_a_key); workspace-B keys must stay attached.
+        patch_resp = client_a.patch(
+            policy_url,
+            {
+                "name": "renamed-from-ws-a",
+                "scope": "key",
+                "applied_keys": [project_a_id],
+            },
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_200_OK, patch_resp.json()
+        policy.refresh_from_db()
+        assert policy.name == "renamed-from-ws-a"
+        assert policy.applied_keys == [project_a_id, key_b_id, project_b_id]
+
+        # Full PUT round-trip echoing stored out-of-scope IDs is accepted.
+        put_payload = _policy_payload(
+            "put-from-ws-a", [project_a_id, key_b_id, project_b_id]
+        )
+        put_resp = client_a.put(policy_url, put_payload, format="json")
+        assert put_resp.status_code == status.HTTP_200_OK, put_resp.json()
+        policy.refresh_from_db()
+        assert policy.applied_keys == [project_a_id, key_b_id, project_b_id]
+
+        # /apply/ from workspace A updates workspace-A keys and keeps workspace-B keys.
+        apply_resp = client_a.post(
+            f"{policy_url}apply/",
+            {"key_ids": [key_a_id]},
+            format="json",
+        )
+        assert apply_resp.status_code == status.HTTP_200_OK, apply_resp.json()
+        policy.refresh_from_db()
+        assert policy.applied_keys == [key_a_id, key_b_id, project_b_id]
+
+        # Removing all workspace-A keys keeps workspace-B keys protected.
+        clear_ws_a = client_a.patch(
+            policy_url,
+            {"scope": "key", "applied_keys": []},
+            format="json",
+        )
+        assert clear_ws_a.status_code == status.HTTP_200_OK, clear_ws_a.json()
+        policy.refresh_from_db()
+        assert policy.applied_keys == [key_b_id, project_b_id]
+
+        # Attaching an unassigned out-of-scope key is still rejected.
+        bad_attach = client_a.patch(
+            policy_url,
+            {"applied_keys": [key_a_id, default_key_id]},
+            format="json",
+        )
+        assert bad_attach.status_code == status.HTTP_400_BAD_REQUEST
+        assert "applied_keys" in bad_attach.json()["result"]
+
+        # Switching to project scope while out-of-scope keys remain is rejected.
+        bad_scope = client_a.patch(
+            policy_url,
+            {"scope": "project", "applied_keys": []},
+            format="json",
+        )
+        assert bad_scope.status_code == status.HTTP_400_BAD_REQUEST
+        assert "applied_keys" in bad_scope.json()["result"]
+        policy.refresh_from_db()
+        assert policy.scope == AgentccGuardrailPolicy.SCOPE_KEY
+        assert policy.applied_keys == [key_b_id, project_b_id]
+
+        # Deleted out-of-scope keys are dropped while live out-of-scope keys stay.
+        scoped_keys["project_b_key"].deleted = True
+        scoped_keys["project_b_key"].save(update_fields=["deleted"])
+        cleanup_resp = client_a.patch(
+            policy_url,
+            {"applied_keys": [key_a_id]},
+            format="json",
+        )
+        assert cleanup_resp.status_code == status.HTTP_200_OK, cleanup_resp.json()
+        policy.refresh_from_db()
+        assert policy.applied_keys == [key_a_id, key_b_id]
+
+        # An org Admin with no workspace sees all org keys and can remove key_b.
+        clear_workspace_context()
+        admin_req = APIRequestFactory().patch(policy_url)
+        admin_req.user = admin
+        admin_req.organization = organization
+        admin_req.workspace = None
+        admin_serializer = AgentccGuardrailPolicySerializer(
+            policy,
+            data={"applied_keys": [key_a_id]},
+            partial=True,
+            context={"organization": organization, "request": admin_req},
+        )
+        assert admin_serializer.is_valid(), admin_serializer.errors
+        admin_serializer.save()
+        policy.refresh_from_db()
+        assert policy.applied_keys == [key_a_id]
