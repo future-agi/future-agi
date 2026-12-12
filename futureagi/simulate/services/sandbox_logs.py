@@ -2731,8 +2731,8 @@ def count_trial_event_lines(
     for ex in executions:
         call = ex.call_execution
         job = jobs.get(ex.job_id)
-        attempt = latest.get(ex.job_id)
-        if _trial_logs_expired(call, attempt, job):
+        latest_attempt = latest.get(ex.job_id)
+        if _trial_logs_expired(call, latest_attempt, job):
             continue
         execution_key, scenario_key, _title = _trial_identity(call, ex)
         match_keys = _trial_match_keys(

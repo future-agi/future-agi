@@ -351,7 +351,7 @@ def vertex_sign_in_failed(exc):
     error_types = _google_sign_in_error_types()
     if not error_types:
         return False
-    seen = set()
+    seen: set[int] = set()
     stack = [exc]
     while stack and len(seen) < 20:
         current = stack.pop()

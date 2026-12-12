@@ -64,7 +64,8 @@ def _read_bundle_json(path: Path) -> dict[str, Any]:
     raw_bytes = path.read_bytes()
     if path.suffix == ".gz":
         raw_bytes = gzip.decompress(raw_bytes)
-    return json.loads(raw_bytes.decode("utf-8"))
+    data: dict[str, Any] = json.loads(raw_bytes.decode("utf-8"))
+    return data
 
 
 def _load_catalog_bundle() -> dict[str, Any]:

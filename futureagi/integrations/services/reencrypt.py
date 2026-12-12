@@ -266,15 +266,22 @@ def _rows(model, cols, after, chunk: int, *, using: str):
     return list(qs.order_by("pk").only("pk", *cols)[:chunk])
 
 
+def _column_identifier(model: type[models.Model], field_name: str) -> sql.Identifier:
+    column = getattr(model._meta.get_field(field_name), "column", None)
+    if not isinstance(column, str):
+        raise TypeError(f"{model._meta.label}.{field_name} has no database column")
+    return sql.Identifier(column)
+
+
 def _raw_delivery_rows(model, cols, after, chunk: int, *, using: str):
     """Fetch raw database strings for EncryptedDeliveryField columns with row locks."""
     conn = connections[using]
     tbl_ident = sql.Identifier(model._meta.db_table)
     pk_ident = sql.Identifier(model._meta.pk.column)
-    col_idents = [sql.Identifier(model._meta.get_field(col).column) for col in cols]
+    col_idents = [_column_identifier(model, col) for col in cols]
     select_cols = sql.SQL(", ").join([pk_ident, *col_idents])
     params: list = []
-    where = sql.SQL("")
+    where: sql.Composable = sql.SQL("")
     if after is not None:
         where = sql.SQL(" WHERE {pk} > %s").format(pk=pk_ident)
         params.append(after)
@@ -308,7 +315,7 @@ def _count_delivery_columns(
         tbl_ident = sql.Identifier(model._meta.db_table)
         for col in cols:
             key_name = f"{model._meta.db_table}.{col}"
-            col_ident = sql.Identifier(model._meta.get_field(col).column)
+            col_ident = _column_identifier(model, col)
             rem_count = 0
             undec_count = 0
             with conn.cursor() as cursor:
@@ -373,12 +380,13 @@ def _rotate_delivery_columns(
                             continue
                         updates[col] = ENC_V1_PREFIX + rotated.decode("utf-8")
                     if updates:
-                        assignments = sql.SQL(", ").join(
+                        assignment_parts: list[sql.Composable] = [
                             sql.SQL("{col} = %s").format(
-                                col=sql.Identifier(model._meta.get_field(c).column)
+                                col=_column_identifier(model, c)
                             )
                             for c in updates
-                        )
+                        ]
+                        assignments = sql.SQL(", ").join(assignment_parts)
                         with conn.cursor() as cursor:
                             cursor.execute(
                                 sql.SQL(
