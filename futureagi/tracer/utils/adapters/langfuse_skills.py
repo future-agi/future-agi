@@ -6,6 +6,7 @@ import json
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.project_tags import tag_validation_error
 from tracer.utils.skill_attributes import LANGFUSE_SKILLS, NATIVE_AVAILABILITY
 
@@ -76,11 +77,12 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
                 kept[name] = value
     if not kept and NATIVE_AVAILABILITY not in attributes:
         return {}
+    kept = {key: sanitize_nonfinite_floats(value) for key, value in kept.items()}
     status = _metadata_status(kept)
     if status != "retained":
         return {"fi.external.langfuse.skills_status": status}
     if NATIVE_AVAILABILITY in attributes:
-        native = attributes[NATIVE_AVAILABILITY]
+        native = sanitize_nonfinite_floats(attributes[NATIVE_AVAILABILITY])
         kept[NATIVE_AVAILABILITY] = native
         status = _metadata_status(kept)
         if status == "retained" and not _valid_availability(native):

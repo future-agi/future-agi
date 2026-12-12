@@ -20,6 +20,7 @@ from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.model_price_key import claude_price_key
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import content_attribute
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.normalization import (
     CONTRACT,
     normalize_span,
@@ -884,6 +885,18 @@ def _as_count(field: str, value: Any) -> int | None:
     return None if value is None else _as_number(field, value, int)
 
 
+def adapter_token_count(field: str, value: Any) -> int | None:
+    """Parse a token count for a trace adapter without quoting its value.
+
+    A float that is not finite drops only this field so a non-finite count
+    never loses the batch. Any other non-numeric value raises
+    ``NumberFieldError`` naming only *field*, never echoing raw text.
+    """
+    if value is None or (isinstance(value, float) and not math.isfinite(value)):
+        return None
+    return _as_count(field, value)
+
+
 # A span's events must be a list, or absent; the message names the field only.
 EVENTS_NOT_A_LIST = "events must be a list"
 
@@ -1384,6 +1397,7 @@ def _process_eval_tags(eval_tags, project, skip_invalid_mappings: bool = False):
         except json.JSONDecodeError as e:
             raise ValueError(f"Invalid JSON format for eval_tags: {str(e)}") from e
 
+    eval_tags = sanitize_nonfinite_floats(eval_tags)
     processed_eval_tags = []
 
     for eval_tag in eval_tags:
@@ -1463,8 +1477,8 @@ def _create_custom_eval_configs(processed_eval_tags, project):
         final_eval_tags.append(
             {
                 "custom_eval_config_id": str(custom_eval_config.id),
-                "type": eval_tag.get("type"),
-                "value": eval_tag.get("value"),
+                "type": sanitize_nonfinite_floats(eval_tag.get("type")),
+                "value": sanitize_nonfinite_floats(eval_tag.get("value")),
             }
         )
 
@@ -1547,7 +1561,7 @@ def get_or_create_project_version(
                 version=version,
                 eval_tags=final_eval_tags,
                 start_time=datetime.now(),
-                metadata=metadata or {},
+                metadata=sanitize_nonfinite_floats(metadata or {}),
                 config=get_default_trace_config(),
             )
             return project_version

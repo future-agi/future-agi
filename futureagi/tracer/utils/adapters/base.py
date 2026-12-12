@@ -8,6 +8,7 @@ Follows the same registry pattern as integrations/services/base.py.
 """
 
 import json
+import math
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -147,6 +148,9 @@ def set_io_value(
             sanitize_nonfinite_floats(value), default=str
         )
         attributes[f"{key}.mime_type"] = "application/json"
+    elif isinstance(value, float) and not math.isfinite(value):
+        attributes[f"{key}.value"] = value
+        attributes[f"{key}.mime_type"] = "text/plain"
     else:
         attributes[f"{key}.value"] = str(value)
         attributes[f"{key}.mime_type"] = "text/plain"

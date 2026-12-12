@@ -1,12 +1,13 @@
 """Legacy kind aliases must agree with downstream LLM classification."""
 
 import json
+import math
 
 import pytest
 
 from tracer.utils.adapters import normalize_span_attributes
-from tracer.utils.adapters.otel_genai import OtelGenAIAdapter
-from tracer.utils.otel import SpanAttributes
+from tracer.utils.adapters.otel_genai import OtelGenAIAdapter, _set_tool_io
+from tracer.utils.otel import NumberFieldError, SpanAttributes
 
 
 @pytest.mark.parametrize(
@@ -77,3 +78,65 @@ def test_explicit_non_llm_kind_beats_operation_and_model(kind):
     assert "output.value" not in attrs
     assert SpanAttributes.RAW_INPUT not in attrs
     assert SpanAttributes.LLM_MODEL_NAME not in attrs
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_token_count_drops_only_that_field(bad):
+    attrs = OtelGenAIAdapter().normalize(
+        {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "synthetic-model",
+            "gen_ai.usage.input_tokens": bad,
+            "gen_ai.usage.output_tokens": 5,
+            "gen_ai.usage.total_tokens": bad,
+        }
+    )
+
+    assert SpanAttributes.LLM_TOKEN_COUNT_PROMPT not in attrs
+    assert attrs["gen_ai.usage.input_tokens"] is None
+    assert attrs[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] == 5
+    assert SpanAttributes.LLM_TOKEN_COUNT_TOTAL not in attrs
+    assert attrs["gen_ai.usage.total_tokens"] is None
+
+
+def test_non_numeric_usage_raises_without_quoting_value():
+    secret = "raw-usage-token-secret"
+    with pytest.raises(NumberFieldError) as raised:
+        OtelGenAIAdapter().normalize(
+            {
+                "gen_ai.operation.name": "chat",
+                "gen_ai.request.model": "synthetic-model",
+                "gen_ai.usage.input_tokens": secret,
+            }
+        )
+
+    assert str(raised.value) == "prompt_tokens must be a number"
+    assert raised.value.__cause__ is None
+    assert secret not in str(raised.value)
+
+
+@pytest.mark.parametrize("bad_kind", [float("nan"), 123, True, ""])
+def test_non_text_fi_span_kind_falls_through_to_gen_ai_span_kind(bad_kind):
+    attrs = OtelGenAIAdapter().normalize(
+        {
+            "fi.span.kind": bad_kind,
+            "gen_ai.span.kind": "TOOL",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "synthetic-model",
+        }
+    )
+
+    assert attrs[SpanAttributes.SPAN_KIND] == "TOOL"
+
+
+def test_set_tool_io_with_nan():
+    scalar_attrs: dict[str, object] = {}
+    _set_tool_io(scalar_attrs, "input", float("nan"))
+    assert isinstance(scalar_attrs["input.value"], float)
+    assert math.isnan(scalar_attrs["input.value"])
+    assert scalar_attrs["input.mime_type"] == "text/plain"
+
+    nested_attrs: dict[str, object] = {}
+    _set_tool_io(nested_attrs, "output", {"score": float("nan"), "ok": 1})
+    assert json.loads(str(nested_attrs["output.value"])) == {"score": None, "ok": 1}
+    assert nested_attrs["output.mime_type"] == "application/json"

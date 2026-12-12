@@ -32,6 +32,7 @@ from tracer.utils.trace_ingestion import (
     _clear_nonfinite_floats,
     _convert_attributes,
     _convert_span_attributes,
+    _parse_otel_request,
     _sanitize_nonfinite_floats,
     _serialize_json_field_value,
 )
@@ -253,6 +254,122 @@ class TestNonFiniteDoubleAttributes:
         assert text_attribute("chat") == "chat"
         for value in (float("nan"), 1.5, 7, True, None, ["chat"], {"a": "b"}):
             assert text_attribute(value) == ""
+
+    @pytest.mark.parametrize("key", IDENTIFIER_KEYS)
+    @pytest.mark.parametrize(
+        "raw_value,expected",
+        [
+            ({"double_value": float("inf")}, "Infinity"),
+            ({"doubleValue": float("-inf")}, "-Infinity"),
+            ({"double_value": float("nan")}, "NaN"),
+            ({"string_value": float("nan")}, "NaN"),
+            (float("nan"), "NaN"),
+            (float("inf"), "Infinity"),
+        ],
+    )
+    def test_json_decoded_nonfinite_identifiers_use_canonical_text(
+        self, key, raw_value, expected
+    ):
+        converted = _convert_span_attributes([{"key": key, "value": raw_value}])
+
+        assert converted[key] == expected
+
+    def test_bare_nonfinite_values_outside_double_value_parse_safely(self):
+        arr_values = [float("nan"), {"double_value": 1.5}]
+        converted = _convert_span_attributes(
+            [
+                float("nan"),
+                {"key": "direct", "value": float("nan")},
+                {"key": "arr", "value": {"array_value": {"values": arr_values}}},
+                {"key": "arr_nan", "value": {"array_value": {"values": float("nan")}}},
+                {"key": "kv", "value": {"kvlist_value": float("inf")}},
+                {"key": "kv_nan", "value": {"kvlist_value": {"values": float("nan")}}},
+                {"key": "gen_ai.tool.call.arguments", "value": float("nan")},
+            ]
+        )
+
+        assert math.isnan(converted["direct"])
+        assert math.isnan(converted["arr"][0])
+        assert converted["arr"][1] == 1.5
+        assert math.isnan(converted["arr_nan"])
+        assert math.isinf(converted["kv"])
+        assert converted["kv_nan"] == {}
+        assert math.isnan(converted["gen_ai.tool.call.arguments"])
+        assert _convert_span_attributes(float("nan")) == {}
+        assert _convert_attributes(float("nan")) == {}
+
+    def test_parse_otel_request_guards_bare_nan_in_span_envelope(self):
+        request_data = {
+            "resource_spans": [
+                float("nan"),
+                {
+                    "resource": {
+                        "attributes": [
+                            _pair("project_name", "string_value", "proj"),
+                            _pair("project_type", "string_value", "observe"),
+                        ]
+                    },
+                    "scope_spans": [
+                        float("nan"),
+                        {
+                            "scope": float("nan"),
+                            "spans": [
+                                float("nan"),
+                                {
+                                    "trace_id": "a" * 32,
+                                    "span_id": "00f067aa0ba902b7",
+                                    "parent_span_id": float("nan"),
+                                    "name": float("nan"),
+                                    "start_time_unix_nano": float("nan"),
+                                    "end_time_unix_nano": float("inf"),
+                                    "dropped_events_count": float("nan"),
+                                    "dropped_links_count": float("nan"),
+                                    "status": float("nan"),
+                                    "events": [
+                                        {
+                                            "name": float("nan"),
+                                            "time_unix_nano": float("nan"),
+                                            "dropped_attributes_count": float("nan"),
+                                            "attributes": float("nan"),
+                                        }
+                                    ],
+                                    "links": float("nan"),
+                                    "attributes": float("nan"),
+                                },
+                                {
+                                    "trace_id": "b" * 32,
+                                    "span_id": "00f067aa0ba902b8",
+                                    "name": "events-nan",
+                                    "start_time_unix_nano": 1,
+                                    "end_time_unix_nano": 2,
+                                    "events": float("nan"),
+                                    "links": [float("nan")],
+                                    "attributes": [],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ]
+        }
+
+        span, second = _parse_otel_request(request_data)
+        assert span["name"] == ""
+        assert span["parent_id"] is None
+        assert span["start_time"] == 0
+        assert span["end_time"] == 0
+        assert span["dropped_events_count"] == 0
+        assert span["dropped_links_count"] == 0
+        assert span["status"] == "UNSET"
+        assert span["attributes"] == {}
+        assert span["links"] == []
+        assert span["events"][0]["name"] is None
+        assert span["events"][0]["timestamp"] is None
+        assert span["events"][0]["dropped_attributes_count"] == 0
+        assert span["events"][0]["attributes"] == {}
+        assert second["name"] == "events-nan"
+        assert second["events"] == []
+        assert second["links"] == []
 
 
 def _span_with_nonfinite_floats():

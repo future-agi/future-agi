@@ -70,8 +70,15 @@ OTLP_STATUS_MAP = {
 # --- Helper Functions for Data Transformation ---
 
 
+def _dict_items(value: Any) -> list[dict[str, Any]]:
+    """Return dict elements of *value* when it is a list, otherwise empty."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
 def _convert_attributes(
-    attributes: list[dict[str, Any]],
+    attributes: Any,
     *,
     int_values: bool = False,
     double_values: bool = False,
@@ -84,11 +91,12 @@ def _convert_attributes(
     a float: ``MessageToDict`` and OTLP/JSON give it as the text "NaN",
     "Infinity" or "-Infinity".
     """
-    if not attributes:
+    items = _dict_items(attributes)
+    if not items:
         return {}
     return {
         item["key"]: _attribute_value(item["value"], int_values, double_values)
-        for item in attributes
+        for item in items
         if "key" in item and "value" in item and item["value"]
     }
 
@@ -100,22 +108,30 @@ _NONFINITE_DOUBLE_TEXT = ("NaN", "Infinity", "-Infinity")
 
 
 def _attribute_value(
-    value: dict[str, Any], int_values: bool, double_values: bool = False
+    value: Any,
+    int_values: bool,
+    double_values: bool = False,
 ) -> Any:
     """The value an OTLP ``AnyValue`` dict carries in its first field."""
     if not value:
         return None
+    if not isinstance(value, dict):
+        return value
     field = next(iter(value))
     raw = value[field]
     if field in ("kvlist_value", "kvlistValue"):
+        if not isinstance(raw, dict):
+            return raw
         return _convert_attributes(
             raw.get("values", []), int_values=int_values, double_values=double_values
         )
     if field in ("array_value", "arrayValue"):
-        return [
-            _attribute_value(item, int_values, double_values)
-            for item in raw.get("values", [])
-        ]
+        if not isinstance(raw, dict):
+            return raw
+        values = raw.get("values", [])
+        if not isinstance(values, list):
+            return values
+        return [_attribute_value(item, int_values, double_values) for item in values]
     if (
         int_values
         and field in _INT_VALUE_FIELDS
@@ -139,8 +155,12 @@ _TOOL_ARGUMENT_KEYS = frozenset(
 )
 
 
-def _tool_arguments(value: dict[str, Any]) -> Any:
+def _tool_arguments(value: Any) -> Any:
     """Unwrap a wire KeyValueList, not a JSON object that happens to hold values."""
+    if not value:
+        return None
+    if not isinstance(value, dict):
+        return value
     field = next(iter(value))
     if field not in {"kvlist_value", "kvlistValue"}:
         return _attribute_value(value, False, True)
@@ -179,17 +199,34 @@ _IDENTIFIER_KEYS = frozenset(
 )
 
 
-def _keeps_double_text(key: Any, value: dict[str, Any]) -> bool:
-    """Whether *value*, sent under *key*, keeps its text: a double that is not
-    finite ("NaN", "Infinity" or "-Infinity") in an identifier field
+def _nonfinite_double_text(value: Any) -> str | None:
+    """Canonical OTLP text ("NaN", "Infinity" or "-Infinity") for a double that
+    is not finite, whether given as proto3 JSON text or decoded as a float."""
+    if isinstance(value, str) and value in _NONFINITE_DOUBLE_TEXT:
+        return value
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
+    return None
+
+
+def _identifier_nonfinite_text(key: Any, value: Any) -> str | None:
+    """Canonical non-finite text when *value*, sent under *key*, carries a
+    non-finite double or bare non-finite float in an identifier field
     (``_IDENTIFIER_KEYS``)."""
-    if key not in _IDENTIFIER_KEYS:
-        return False
+    if key not in _IDENTIFIER_KEYS or not value:
+        return None
+    if not isinstance(value, dict):
+        return _nonfinite_double_text(value)
     field = next(iter(value))
-    return field in _DOUBLE_VALUE_FIELDS and value[field] in _NONFINITE_DOUBLE_TEXT
+    raw = value[field]
+    if field in _DOUBLE_VALUE_FIELDS or _is_nonfinite_float(raw):
+        return _nonfinite_double_text(raw)
+    return None
 
 
-def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
+def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
     """Convert span attributes, keeping an int ``session.id`` of 0 as an int.
 
     OTLP JSON (and ``MessageToDict``) carries int64 values as strings, so an
@@ -203,21 +240,29 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     string attribute with that text. Such a double comes back as a float, so
     every stored copy has null for it (``_sanitize_nonfinite_floats``), while
     a string attribute keeps its text. An identifier field (a session id, a
-    user id or its hash, ``_IDENTIFIER_KEYS``) keeps the text: the session or
-    end user is named and keyed by it, and a float NaN is not equal to itself,
-    so redaction would read it as changed. Tool argument maps
-    (``_TOOL_ARGUMENT_KEYS``) expose their named entries. Every other value
-    keeps the form ``_convert_attributes`` gives it.
+    user id or its hash, ``_IDENTIFIER_KEYS``) keeps the canonical text
+    ("NaN", "Infinity" or "-Infinity"): the session or end user is named and
+    keyed by it, and a float NaN is not equal to itself, so redaction would
+    read it as changed. Tool argument maps (``_TOOL_ARGUMENT_KEYS``) expose
+    their named entries. Every other value keeps the form
+    ``_convert_attributes`` gives it.
     """
-    converted = _convert_attributes(attributes, double_values=True)
+    items = _dict_items(attributes)
+    converted = _convert_attributes(items, double_values=True)
     # The dict comprehension keeps the last usable entry for a repeated key.
     seen: set[str] = set()
-    for item in reversed(attributes or []):
+    for item in reversed(items):
         key = item.get("key")
         if not item.get("value") or key not in _IDENTIFIER_KEYS or key in seen:
             continue
         seen.add(key)
         value = item["value"]
+        nonfinite_text = _identifier_nonfinite_text(key, value)
+        if nonfinite_text is not None:
+            converted[key] = nonfinite_text
+            continue
+        if not isinstance(value, dict):
+            continue
         type_key = next(iter(value))
         if key == SpanAttributes.SESSION_ID and type_key in _INT_VALUE_FIELDS:
             try:
@@ -226,10 +271,8 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
                 is_zero = False
             if is_zero:
                 converted[SpanAttributes.SESSION_ID] = 0
-        elif _keeps_double_text(key, value):
-            converted[key] = value[type_key]
     # The last usable entry of a tool argument attribute wins, as above.
-    for item in attributes or []:
+    for item in items:
         if item.get("key") in _TOOL_ARGUMENT_KEYS and item.get("value"):
             converted[item["key"]] = _tool_arguments(item["value"])
     return converted
@@ -247,17 +290,19 @@ def _is_hex(s: str) -> bool:
     return re.fullmatch(r"^[0-9a-fA-F]+$", s or "") is not None
 
 
-def _format_if_needed(raw: str) -> str | None:
+def _format_if_needed(raw: Any) -> str | None:
     """Format an ID to hex if it's not already in that format."""
-    if not raw:
+    if not raw or not isinstance(raw, str):
         return None
     return raw if _is_hex(raw) else _format_id(raw)
 
 
-def _format_span_id(raw: str) -> str | None:
+def _format_span_id(raw: Any) -> str | None:
     # A reserved literal is not base64. Preserve it for per-span admission
     # after project resolution instead of decoding it or failing the batch.
-    return raw if contains_id_token(raw) else _format_if_needed(raw)
+    if isinstance(raw, str) and contains_id_token(raw):
+        return raw
+    return _format_if_needed(raw)
 
 
 # --- Helper Functions for Database Interaction ---
@@ -316,12 +361,20 @@ def _contains_null_char(value: Any) -> bool:
     return False
 
 
-def _serialize_json_field_value(val: Any) -> str | None:
+def _serialize_json_field_value(
+    val: Any,
+    *,
+    parse_json_str: bool = True,
+) -> str | None:
     """
     Serialize a value for PostgreSQL JSONField in COPY operations.
 
     Args:
         val: The value to serialize
+        parse_json_str: When True, a string that parses as JSON is emitted as
+            that JSON value (with non-finite floats scrubbed to null). When
+            False (used for Django model ``JSONField`` columns), a Python
+            ``str`` is always encoded as a JSON string, matching Django's ORM.
 
     Returns:
         JSON string representation or None
@@ -330,6 +383,8 @@ def _serialize_json_field_value(val: Any) -> str | None:
         return None
 
     if isinstance(val, str):
+        if not parse_json_str:
+            return json.dumps(val.replace("\x00", ""), allow_nan=False)
         try:
             parsed = json.loads(val)
         except (json.JSONDecodeError, TypeError):
@@ -401,7 +456,7 @@ def _bulk_create_with_copy(model: type[models.Model], objects: Sequence[models.M
 
                 # Handle JSONField values
                 if isinstance(field, models.JSONField):
-                    val = _serialize_json_field_value(val)
+                    val = _serialize_json_field_value(val, parse_json_str=False)
                 elif isinstance(val, str):
                     # text/varchar columns cannot store NUL either; COPY writes
                     # the raw byte stream, so strip \x00 off plain strings too.
@@ -690,67 +745,89 @@ def _fetch_prompt_versions(
 # --- Core Logic for Span Ingestion Pipeline ---
 
 
+def _finite_or_zero(value: Any) -> Any:
+    """Return 0 when *value* is a non-finite float, otherwise *value*."""
+    return 0 if _is_nonfinite_float(value) else value
+
+
+def _safe_unix_nano(value: Any) -> int:
+    """Unix nanosecond timestamp as int, or 0 when missing or non-finite."""
+    if value is None or isinstance(value, bool) or _is_nonfinite_float(value):
+        return 0
+    return int(value)
+
+
+def _parse_span_event(event: dict[str, Any]) -> dict[str, Any]:
+    event_name = event.get("name")
+    event_time = _safe_unix_nano(event.get("time_unix_nano"))
+    dropped = _finite_or_zero(event.get("dropped_attributes_count", 0))
+    timestamp = (
+        datetime.fromtimestamp(event_time / 1e9).isoformat() if event_time else None
+    )
+    return {
+        "name": None if _is_nonfinite_float(event_name) else event_name,
+        "dropped_attributes_count": dropped,
+        # int_value as int: the PII scrub guards ids and epochs.
+        # A bytes_value is kept as its base64 string.
+        "attributes": _convert_attributes(event.get("attributes"), int_values=True),
+        "timestamp": timestamp,
+    }
+
+
 def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Parses a dict from an OTLP request and extracts a flat list of span data."""
-    resource_spans = request_data.get("resource_spans", [])
     otel_data_list = []
 
-    for resource_span in resource_spans:
-        resource_attributes = _convert_attributes(
-            resource_span.get("resource", {}).get("attributes", [])
-        )
-        scope_spans = resource_span.get("scope_spans", [])
-        for scope_span in scope_spans:
-            for span in scope_span.get("spans", []):
-                start_time_unix_nano = int(span.get("start_time_unix_nano", 0))
-                end_time_unix_nano = int(span.get("end_time_unix_nano", 0))
+    for resource_span in _dict_items(request_data.get("resource_spans", [])):
+        raw_resource = resource_span.get("resource")
+        resource_dict = raw_resource if isinstance(raw_resource, dict) else {}
+        resource_attributes = _convert_attributes(resource_dict.get("attributes", []))
+        for scope_span in _dict_items(resource_span.get("scope_spans", [])):
+            raw_scope = scope_span.get("scope")
+            scope = raw_scope if isinstance(raw_scope, dict) else {}
+            for span in _dict_items(scope_span.get("spans", [])):
+                raw_start = span.get("start_time_unix_nano", 0)
+                raw_end = span.get("end_time_unix_nano", 0)
+                start_time_unix_nano = _safe_unix_nano(raw_start)
+                end_time_unix_nano = _safe_unix_nano(raw_end)
+                raw_name = span.get("name")
+                span_name = "" if _is_nonfinite_float(raw_name) else raw_name
+                raw_status = span.get("status")
+                status_dict = raw_status if isinstance(raw_status, dict) else {}
+                raw_code = status_dict.get("code")
+                span_status = "UNSET"
+                if isinstance(raw_code, str):
+                    span_status = OTLP_STATUS_MAP.get(raw_code, "UNSET")
+                dropped_events = _finite_or_zero(span.get("dropped_events_count", 0))
+                dropped_links = _finite_or_zero(span.get("dropped_links_count", 0))
                 span_data = {
                     "resource": {"attributes": resource_attributes},
-                    "scope": scope_span.get("scope", {}),
+                    "scope": scope,
                     "trace_id": _format_if_needed(span.get("trace_id")),
                     "span_id": _format_span_id(span.get("span_id")),
-                    "name": span.get("name"),
+                    "name": span_name,
                     "start_time": start_time_unix_nano,
                     "end_time": end_time_unix_nano,
                     "attributes": _convert_span_attributes(span.get("attributes")),
                     "events": [
-                        {
-                            "name": event.get("name"),
-                            "dropped_attributes_count": event.get(
-                                "dropped_attributes_count", 0
-                            ),
-                            # int_value as int: the PII scrub guards ids and epochs.
-                            # A bytes_value is kept as its base64 string.
-                            "attributes": _convert_attributes(
-                                event.get("attributes"), int_values=True
-                            ),
-                            "timestamp": (
-                                datetime.fromtimestamp(
-                                    int(event.get("time_unix_nano")) / 1e9
-                                ).isoformat()
-                                if event.get("time_unix_nano")
-                                else None
-                            ),
-                        }
-                        for event in span.get("events", [])
+                        _parse_span_event(event)
+                        for event in _dict_items(span.get("events", []))
                     ],
                     "links": [
                         {
                             "trace_id": _format_if_needed(link.get("trace_id")),
                             "span_id": _format_span_id(link.get("span_id")),
                             "attributes": _convert_attributes(link.get("attributes")),
-                            "dropped_attributes_count": link.get(
-                                "dropped_attributes_count", 0
+                            "dropped_attributes_count": _finite_or_zero(
+                                link.get("dropped_attributes_count", 0)
                             ),
                         }
-                        for link in span.get("links", [])
+                        for link in _dict_items(span.get("links", []))
                     ],
-                    "dropped_events_count": span.get("dropped_events_count", 0),
-                    "dropped_links_count": span.get("dropped_links_count", 0),
-                    "status": OTLP_STATUS_MAP.get(
-                        span.get("status", {}).get("code"), "UNSET"
-                    ),
-                    "status_message": span.get("status", {}).get("message"),
+                    "dropped_events_count": dropped_events,
+                    "dropped_links_count": dropped_links,
+                    "status": span_status,
+                    "status_message": status_dict.get("message"),
                     "parent_id": _format_span_id(span.get("parent_span_id")),
                     "project_name": resource_attributes.get("project_name"),
                     "project_type": resource_attributes.get("project_type"),
