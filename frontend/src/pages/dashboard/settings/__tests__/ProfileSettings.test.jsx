@@ -62,9 +62,13 @@ vi.mock("src/utils/Mixpanel", () => ({
   PropertyName: { formFields: "formFields" },
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: vi.fn(),
-}));
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: vi.fn(),
+  };
+});
 
 vi.mock("src/utils/logger", () => ({
   default: { error: vi.fn() },

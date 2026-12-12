@@ -562,6 +562,9 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
     metadata = serializers.DictField()
+    metadata_enforcement = serializers.ChoiceField(
+        choices=["off", "log_only", "reject"], default="off"
+    )
     expires_at = serializers.DateTimeField(allow_null=True)
 
 

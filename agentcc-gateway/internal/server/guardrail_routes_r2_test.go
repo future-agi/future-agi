@@ -59,6 +59,9 @@ func (u *routeR2Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/audio/speech":
 		w.Header().Set("Content-Type", "audio/mpeg")
 		fmt.Fprint(w, routeR2Audio)
+	case "/v1beta/models/gemini-3.8-flash:embedContent":
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"embedding":{"values":[0.1,0.2]}}`)
 	default:
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		(&dialectUpstream{reply: "safe reply"}).ServeHTTP(w, r)
@@ -79,6 +82,7 @@ type routeR2Options struct {
 	org          *tenant.GuardrailConfig
 	staticRedact bool
 	translated   bool
+	nativeGenAI  bool
 }
 
 func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *runtimePolicyAudit) {
@@ -94,6 +98,9 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 		{Name: "other-org", Key: "sk-agentcc-r2-c", Owner: "synthetic", KeyType: "internal", Metadata: map[string]string{"org_id": "org-r2-other"}},
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5", "gpt-3.5-turbo-instruct", "text-embedding-3-small", "tts-1"}}
+	if opts.nativeGenAI {
+		cfg.Providers["google_fixture"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
+	}
 	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
 	static := map[string]guardrails.Guardrail{}
 	if opts.staticRedact {

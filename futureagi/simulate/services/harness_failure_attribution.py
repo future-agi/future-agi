@@ -495,7 +495,8 @@ def _parse_v2_reason(
                 # Drop invalid evidence path (e.g. path containing spaces) without
                 # discarding the entire FailureReason so customer copy still renders.
                 continue
-            evidence.append((epath, eline))
+            if isinstance(epath, str) and isinstance(eline, int):
+                evidence.append((epath, eline))
 
     # P1-5: ALK C1 encodes missing env var name in candidates[0] for runtime_env_var_missing
     # and safe display language in candidates[0] for runtime_language_unsupported.
@@ -983,15 +984,17 @@ def public_failure_for_dict(
     can_retry: bool = True,
 ) -> dict[str, Any] | None:
     """Build C3 ``public_failure`` from a failure dictionary (and optional attempt)."""
-    explicit_failure = isinstance(failure, Mapping) and bool(failure)
-    if not explicit_failure:
+    if not isinstance(failure, Mapping) or not failure:
         if attempt is None or not getattr(attempt, "failure_attribution", None):
             return None
-        failure = getattr(attempt, "terminal_failure", None) or {}
+        failure_dict: Mapping[str, Any] = (
+            getattr(attempt, "terminal_failure", None) or {}
+        )
         effective_attempt = attempt
     else:
+        failure_dict = failure
         effective_attempt = (
-            attempt if _attempt_matches_failure(attempt, failure) else None
+            attempt if _attempt_matches_failure(attempt, failure_dict) else None
         )
 
     stored_attr = (
@@ -1018,7 +1021,7 @@ def public_failure_for_dict(
         evidence_source = trusted_terminal.get("evidence_source")
         pub_code = trusted_terminal.get("public_code")
         if not isinstance(pub_code, str) or pub_code not in COPY:
-            derived = _verdict_from_failure_dict(failure)
+            derived = _verdict_from_failure_dict(failure_dict)
             pub_code = (
                 derived.code
                 if derived.attribution == attr
@@ -1044,7 +1047,7 @@ def public_failure_for_dict(
             can_retry=can_retry,
         )
 
-    verdict = _verdict_from_failure_dict(failure)
+    verdict = _verdict_from_failure_dict(failure_dict)
     # D3: Never claim charge_waived=True unless an attributed attempt explicitly
     # recorded PLATFORM_INTERNAL with platform evidence.
     return _format_public_failure(
@@ -1138,7 +1141,7 @@ def public_sentence_for_receipt_failure(
     if not isinstance(failure, Mapping) or not failure:
         return ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] + "."
     code = str(failure.get("code") or "").strip() or None
-    if code in _RECEIPT_FAILURE_COPY:
+    if code is not None and code in _RECEIPT_FAILURE_COPY:
         return _RECEIPT_FAILURE_COPY[code]
     return public_sentence_for_code(code)
 

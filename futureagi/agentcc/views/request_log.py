@@ -189,6 +189,19 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         if is_error not in (None, ""):
             queryset = queryset.filter(is_error=_parse_bool(is_error))
 
+        metadata_error = params.get("metadata_error")
+        if metadata_error not in (None, ""):
+            has_error = (
+                Q(metadata__has_key="metadata_error")
+                & ~Q(metadata__metadata_error="")
+                & ~Q(metadata__metadata_error=None)
+            )
+            queryset = (
+                queryset.filter(has_error)
+                if _parse_bool(metadata_error)
+                else queryset.exclude(has_error)
+            )
+
         cache_hit = params.get("cache_hit")
         if cache_hit not in (None, ""):
             queryset = queryset.filter(cache_hit=_parse_bool(cache_hit))

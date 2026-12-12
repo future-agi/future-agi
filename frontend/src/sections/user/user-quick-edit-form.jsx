@@ -26,7 +26,12 @@ import logger from "src/utils/logger";
 
 // ----------------------------------------------------------------------
 
-export default function UserQuickEditForm({ currentUser, open, onClose }) {
+export default function UserQuickEditForm({
+  currentUser,
+  open,
+  onClose,
+  onSave,
+}) {
   const { enqueueSnackbar } = useSnackbar();
 
   const NewUserSchema = Yup.object().shape({
@@ -72,14 +77,21 @@ export default function UserQuickEditForm({ currentUser, open, onClose }) {
   } = methods;
 
   const onSubmit = handleSubmit(async (data) => {
+    if (typeof onSave !== "function") {
+      enqueueSnackbar(
+        "Quick user updates are not supported in this view. Manage members in Team Settings.",
+        { variant: "warning" },
+      );
+      return;
+    }
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await onSave(data);
       reset();
       onClose();
-      enqueueSnackbar("Update success!");
-      logger.debug("DATA", data);
+      enqueueSnackbar("User updated.", { variant: "success" });
     } catch (error) {
-      logger.debug(error);
+      logger.error("Failed to update user", error);
+      enqueueSnackbar("Failed to update user.", { variant: "error" });
     }
   });
 
@@ -184,5 +196,6 @@ export default function UserQuickEditForm({ currentUser, open, onClose }) {
 UserQuickEditForm.propTypes = {
   currentUser: PropTypes.object,
   onClose: PropTypes.func,
+  onSave: PropTypes.func,
   open: PropTypes.bool,
 };

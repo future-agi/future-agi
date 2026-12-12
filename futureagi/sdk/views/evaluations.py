@@ -898,10 +898,13 @@ class ConfigureEvaluationsView(APIView):
             platform = request.validated_data.get("platform")
             custom_eval_name = request.validated_data.get("custom_eval_name")
 
-            credentials = request.data.copy()
-            credentials.pop("eval_config", None)
-            credentials.pop("platform", None)
-            credentials.pop("custom_eval_name", None)
+            raw_credentials = request.data.copy()
+            raw_credentials.pop("eval_config", None)
+            raw_credentials.pop("platform", None)
+            raw_credentials.pop("custom_eval_name", None)
+            credentials = ExternalEvalConfig.filter_allowed_credentials(
+                platform, raw_credentials
+            )
 
             serializer = ConfigureEvaluationsSerializer(
                 data=eval_config, context={"request": request}

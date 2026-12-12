@@ -136,6 +136,20 @@ class Entitlements:
             .values("value_int", "value_bool")
             .first()
         )
+        if default is None and plan == "startup":
+            for fallback_plan in ("payg", "free"):
+                default = (
+                    rows.filter(
+                        feature=feature,
+                        plan=fallback_plan,
+                        organization__isnull=True,
+                        deleted=False,
+                    )
+                    .values("value_int", "value_bool")
+                    .first()
+                )
+                if default is not None:
+                    break
         if default:
             val = (
                 default["value_int"]
@@ -270,13 +284,35 @@ class Entitlements:
         """Get retention period in days for a data type.
 
         data_type: 'traces', 'gateway_logs', 'eval_results', 'sim_recordings'
-        (also accepts the 'simulation_recordings' alias).
-        Returns -1 for unlimited retention.
+        (or 'simulation_recordings').
+        On Cloud deployments, billed ``PlanEntitlement`` overrides written by
+        ``ee.cloud`` are authoritative (never bypassed by unbilled local
+        ``OrganizationRetentionPolicy`` rows). On self-hosted EE, checks
+        plan-clamped ``OrganizationRetentionPolicy`` first, then falls back to
+        ``PlanEntitlement`` / plan config. Returns -1 for unlimited retention.
         """
-        normalized_type = (
+        from django.apps import apps
+
+        if not apps.is_installed("ee.cloud.control_plane"):
+            try:
+                from ee.usage.services.retention_policy import (
+                    get_effective_retention_days,
+                )
+
+                policy_days = get_effective_retention_days(str(org_id), data_type)
+                if policy_days is not None:
+                    return policy_days
+            except Exception:  # noqa: BLE001 - best-effort policy lookup fallback
+                logger.warning(
+                    "retention_policy_lookup_failed",
+                    org_id=str(org_id),
+                    data_type=data_type,
+                )
+
+        internal_type = (
             "sim_recordings" if data_type == "simulation_recordings" else data_type
         )
-        feature_key = f"retention_{normalized_type}_days"
+        feature_key = f"retention_{internal_type}_days"
         days = (
             Entitlements.get_limit(org_id, feature_key)
             if use_cache

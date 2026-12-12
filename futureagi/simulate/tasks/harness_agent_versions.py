@@ -121,7 +121,9 @@ DESIGN_READING_ATTEMPTS = 2
 DESIGN_READING_DEADLINE_SECONDS = (
     READING_ACTIVITY_TIMEOUT_SECONDS * DESIGN_READING_ATTEMPTS + 300
 )
-_CRASHED_MESSAGE = "Reading the agent stopped before it finished. Build again."
+_CRASHED_MESSAGE = (
+    "Reading the agent stopped before it finished. Retry to read it again."
+)
 
 
 def _retries_left(info) -> bool:
@@ -221,7 +223,10 @@ def schedule_design_reading(job_id: Any):
     queue="simulation_runner",
 )
 def read_harness_agent_version_contract(
-    version_id: str, *, capacity_hops: int = 0
+    version_id: str,
+    preparation_id: str | None = None,
+    *,
+    capacity_hops: int = 0,
 ) -> str:
     from simulate.services.agent_reading_sandbox import capacity_wait_mode
     from simulate.services.sandbox_admission import AgentReadingCapacityDeferred
@@ -236,12 +241,37 @@ def read_harness_agent_version_contract(
         except AgentReadingCapacityDeferred:
             if capacity_hops < 4:
                 read_harness_agent_version_contract.apply_async(
-                    args=[str(version_id)],
+                    args=[str(version_id), preparation_id]
+                    if preparation_id
+                    else [str(version_id)],
                     kwargs={"capacity_hops": capacity_hops + 1},
                     task_id=f"harness-agent-contract-{version_id}-cap-{uuid.uuid4().hex[:8]}",
                     start_delay=timedelta(seconds=30),
                 )
+            elif preparation_id is not None:
+                from simulate.services.ready_agent_reading import (
+                    finish_ready_agent_reading,
+                )
+
+                finish_ready_agent_reading(
+                    version_id,
+                    preparation_id,
+                    failed=True,
+                    message=(
+                        "Reading the agent timed out waiting for sandbox capacity. "
+                        "Retry to prepare it again."
+                    ),
+                )
             return "capacity_deferred"
+        if preparation_id is not None:
+            from simulate.services.ready_agent_reading import finish_ready_agent_reading
+
+            finish_ready_agent_reading(
+                version_id,
+                preparation_id,
+                failed=outcome.status == "failed",
+                message=outcome.message,
+            )
         if outcome.status == "failed":
             logger.warning(
                 "agent_contract_reading_failed",
@@ -254,12 +284,15 @@ def read_harness_agent_version_contract(
         close_old_connections()
 
 
-def schedule_agent_contract_reading(version_id: Any):
+def schedule_agent_contract_reading(
+    version_id: Any, *, preparation_id: str | None = None
+):
     from temporalio.common import WorkflowIDConflictPolicy
 
     return read_harness_agent_version_contract.apply_async(
-        args=[str(version_id)],
-        task_id=f"harness-agent-contract-{version_id}",
+        args=[str(version_id), preparation_id] if preparation_id else [str(version_id)],
+        task_id=f"harness-agent-contract-{version_id}"
+        + (f"-{preparation_id}" if preparation_id else ""),
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
 

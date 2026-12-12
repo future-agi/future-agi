@@ -11,6 +11,7 @@ const FILTER_KEY_MAP = {
   statusCodeMin: "min_status_code",
   statusCodeMax: "max_status_code",
   isError: "is_error",
+  metadataError: "metadata_error",
   cacheHit: "cache_hit",
   guardrailTriggered: "guardrail_triggered",
   userId: "user_id",

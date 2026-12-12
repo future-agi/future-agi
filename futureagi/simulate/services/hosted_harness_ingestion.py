@@ -1062,7 +1062,7 @@ def _store_event(
                     cause=raw_cause,
                     reason_code=raw_code if raw_code in REASON_ATTRIBUTION else None,
                 )
-            return _apply_failure_attribution(
+            verdict, fields = _apply_failure_attribution(
                 attempt,
                 exit_code=None,
                 platform_cause=(
@@ -1070,6 +1070,7 @@ def _store_event(
                 ),
                 guest=guest_record,
             )
+            return verdict, list(fields)
     return None, []
 
 

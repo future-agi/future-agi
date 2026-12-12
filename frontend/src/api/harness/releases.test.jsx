@@ -11,13 +11,86 @@ import axios from "src/utils/axios";
 import {
   approveHarnessAdaptation,
   useHarnessAdaptationDesign,
+  useHarnessReleaseFit,
 } from "./releases";
 
 const ID = "6f7f0a44-7f5b-4b6d-9d62-1ad9a4a5cf16";
 
 beforeEach(() => {
   axios.get.mockReset();
-  axios.post.mockClear();
+  axios.post.mockReset().mockResolvedValue({ data: {} });
+});
+
+describe("ready agent preparation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    axios.post.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const setup = () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return renderHook(
+      () => useHarnessReleaseFit({ suiteId: ID, agentVersionId: ID }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+  };
+
+  it("polls preparation and automatically returns the matching result", async () => {
+    axios.post
+      .mockRejectedValueOnce({ error: "agent_reading_pending" })
+      .mockResolvedValue({ data: { agent_tools: [{ name: "lookup_order" }] } });
+    const { result, unmount } = setup();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(result.current.error.error).toBe("agent_reading_pending");
+    await act(() => vi.advanceTimersByTimeAsync(10100));
+    expect(result.current.data.agent_tools).toEqual([{ name: "lookup_order" }]);
+    expect(axios.post).toHaveBeenCalledTimes(2);
+    expect(
+      axios.post.mock.calls.every(
+        ([, body]) => body.retry_reading === undefined,
+      ),
+    ).toBe(true);
+    unmount();
+  });
+
+  it("stops on failure and sends an explicit retry only once", async () => {
+    axios.post.mockRejectedValue({ error: "agent_reading_failed" });
+    const { result, unmount } = setup();
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    axios.post.mockRejectedValue({ error: "agent_reading_pending" });
+    await act(() => result.current.retryReading());
+    expect(axios.post.mock.calls[1][1].retry_reading).toBe(true);
+    const [url, data] = axios.post.mock.calls[1];
+    expect(
+      validateContractedRequestConfig({ url, method: "post", data }),
+    ).toMatchObject({ ok: true });
+    await act(() => vi.advanceTimersByTimeAsync(10100));
+    expect(axios.post.mock.calls[2][1].retry_reading).toBeUndefined();
+    unmount();
+  });
+
+  it("caps pending polling and resumes only on an explicit retry", async () => {
+    axios.post.mockRejectedValue({ error: "agent_reading_pending" });
+    const { result, unmount } = setup();
+    await act(() => vi.advanceTimersByTimeAsync(700000));
+    expect(axios.post).toHaveBeenCalledTimes(60);
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(axios.post).toHaveBeenCalledTimes(60);
+    await act(() => result.current.retryReading());
+    expect(axios.post.mock.calls[60][1].retry_reading).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(10100));
+    expect(axios.post).toHaveBeenCalledTimes(62);
+    expect(axios.post.mock.calls[61][1].retry_reading).toBeUndefined();
+    unmount();
+  });
 });
 
 describe("approveHarnessAdaptation", () => {

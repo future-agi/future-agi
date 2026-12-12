@@ -66,7 +66,13 @@ export function omegaConsoleSwitch() {
  * component that must follow the answer reads it through useOmegaConsole(),
  * which re-renders it when the probe settles.
  */
-export function isOmegaConsoleEnabled() {
+export function isOmegaConsoleEnabled(env) {
+  if (env !== undefined) {
+    const raw = String(env?.VITE_OMEGA_CONSOLE ?? "")
+      .trim()
+      .toLowerCase();
+    return raw === "1" || raw === "true";
+  }
   const mode = omegaConsoleSwitch();
   if (mode === OMEGA_SWITCH.AUTO) {
     return gatewayProbeState() === GATEWAY_STATE.UP;

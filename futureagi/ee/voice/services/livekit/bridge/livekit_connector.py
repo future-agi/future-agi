@@ -14,6 +14,7 @@ Flow:
 import asyncio
 import json
 import logging
+from typing import TYPE_CHECKING
 
 import aiohttp
 from livekit import rtc
@@ -29,6 +30,9 @@ from livekit.api import (
 from ee.voice.services.livekit.bridge.audio_utils import resample_pcm
 from ee.voice.services.livekit.bridge.connector import ProviderConnector
 from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public
+
+if TYPE_CHECKING:
+    from ee.voice.services.livekit.bridge.connector import ConnectorConfig
 
 logger = logging.getLogger(__name__)
 

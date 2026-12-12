@@ -435,15 +435,16 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
+    creds = config.get_decrypted_credentials()
     langfuse = Langfuse(
-        secret_key=config.credentials.get("langfuse_secret_key"),
-        public_key=config.credentials.get("langfuse_public_key"),
-        host=config.credentials.get("langfuse_host"),
+        secret_key=creds.get("langfuse_secret_key"),
+        public_key=creds.get("langfuse_public_key"),
+        host=creds.get("langfuse_host"),
     )
 
     langfuse.create_score(
-        trace_id=str(config.credentials.get("trace_id")),
-        observation_id=str(config.credentials.get("span_id")),
+        trace_id=str(creds.get("trace_id")),
+        observation_id=str(creds.get("span_id")),
         name=config.name,
         value=_process_results_langfuse(value),
         comment=reason,

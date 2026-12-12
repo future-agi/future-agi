@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // ToolCallGuard validates MCP tool calls before and after execution.
@@ -61,6 +62,8 @@ type ServerConfig struct {
 	ToolCallTimeout time.Duration
 	SessionTTL      time.Duration
 	Separator       string
+	RedisClient     *redisstate.Client
+	RedisPrefix     string
 }
 
 // SetGuard attaches a tool call guardrail to the MCP server.
@@ -82,11 +85,18 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.Separator = "_"
 	}
 
+	var sessions *SessionManager
+	if cfg.RedisClient != nil || cfg.RedisPrefix != "" {
+		sessions = NewRedisSessionManager(cfg.RedisClient, cfg.RedisPrefix, cfg.SessionTTL)
+	} else {
+		sessions = NewSessionManager(cfg.SessionTTL)
+	}
+
 	return &Server{
-		registry:   NewRegistry(cfg.Separator),
-		sessions:   NewSessionManager(cfg.SessionTTL),
-		clients:    make(map[string]*Client),
-		depth:      NewDepthTracker(cfg.MaxAgentDepth),
+		registry:    NewRegistry(cfg.Separator),
+		sessions:    sessions,
+		clients:     make(map[string]*Client),
+		depth:       NewDepthTracker(cfg.MaxAgentDepth),
 		toolTimeout: cfg.ToolCallTimeout,
 		serverInfo: Implementation{
 			Name:    "agentcc-gateway",
@@ -235,7 +245,12 @@ func (s *Server) HandleSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing MCP-Session-Id", http.StatusBadRequest)
 		return
 	}
-	session := s.sessions.Get(sessionID)
+	session, err := s.sessions.GetErr(sessionID)
+	if err != nil {
+		slog.Warn("mcp session store unavailable", "error", err)
+		http.Error(w, "session store unavailable, try again", http.StatusServiceUnavailable)
+		return
+	}
 	if session == nil {
 		http.Error(w, "invalid or expired session", http.StatusNotFound)
 		return
@@ -285,6 +300,7 @@ func (s *Server) HandleSSE(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 			// Touch session to keep it alive.
 			session.Touch()
+			_ = s.sessions.TouchErr(sessionID)
 
 		case <-r.Context().Done():
 			return
@@ -302,7 +318,11 @@ func (s *Server) handleInitialize(w http.ResponseWriter, r *http.Request, msg *M
 	}
 
 	// Create session.
-	session := s.sessions.Create(params.ClientInfo, params.Capabilities)
+	session, err := s.sessions.CreateErr(params.ClientInfo, params.Capabilities)
+	if err != nil {
+		writeMCPStoreUnavailable(w, msg.ID, err)
+		return
+	}
 
 	caps := ServerCapabilities{
 		Tools: &ToolsCapability{ListChanged: true},
@@ -591,7 +611,11 @@ func (s *Server) validateSession(w http.ResponseWriter, r *http.Request, msg *Me
 		writeJSONRPCError(w, msg.ID, ErrCodeInvalidRequest, "missing MCP-Session-Id header")
 		return nil
 	}
-	session := s.sessions.Get(sessionID)
+	session, err := s.sessions.GetErr(sessionID)
+	if err != nil {
+		writeMCPStoreUnavailable(w, msg.ID, err)
+		return nil
+	}
 	if session == nil {
 		// Per MCP spec, expired/invalid session → HTTP 404 so client re-initializes.
 		w.WriteHeader(http.StatusNotFound)
@@ -638,6 +662,14 @@ func writeJSONRPCResult(w http.ResponseWriter, id json.RawMessage, result interf
 func writeJSONRPCError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
 	resp := NewErrorResponse(id, code, message)
 	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func writeMCPStoreUnavailable(w http.ResponseWriter, id json.RawMessage, err error) {
+	slog.Warn("mcp session store unavailable", "error", err)
+	resp := NewErrorResponse(id, ErrCodeInternal, "session store unavailable, try again")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
 	json.NewEncoder(w).Encode(resp)
 }
 

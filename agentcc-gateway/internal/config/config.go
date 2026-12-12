@@ -306,21 +306,22 @@ type LicenseAuthPublicKey struct {
 
 // AuthKeyConfig is a single API key definition in config.
 type AuthKeyConfig struct {
-	Name          string                    `yaml:"name" json:"name"`
-	Key           string                    `yaml:"key" json:"-"`
-	Owner         string                    `yaml:"owner" json:"owner"`
-	KeyType       string                    `yaml:"key_type" json:"key_type"`             // "byok" (default) or "managed"
-	CreditBalance float64                   `yaml:"credit_balance" json:"credit_balance"` // initial USD balance for managed keys
-	Models        []string                  `yaml:"models" json:"models"`
-	Providers     []string                  `yaml:"providers" json:"providers"`
-	RateLimitRPM  int                       `yaml:"rate_limit_rpm" json:"rate_limit_rpm"`
-	RateLimitTPM  int                       `yaml:"rate_limit_tpm" json:"rate_limit_tpm"`
-	Metadata      map[string]string         `yaml:"metadata" json:"metadata"`
-	ExpiresAt     string                    `yaml:"expires_at" json:"expires_at"`
-	AllowedIPs    []string                  `yaml:"allowed_ips" json:"allowed_ips,omitempty"`
-	AllowedTools  []string                  `yaml:"allowed_tools" json:"allowed_tools,omitempty"`
-	DeniedTools   []string                  `yaml:"denied_tools" json:"denied_tools,omitempty"`
-	Guardrails    *KeyGuardrailPolicyConfig `yaml:"guardrails" json:"guardrails,omitempty"`
+	MetadataEnforcement string                    `yaml:"metadata_enforcement" json:"metadata_enforcement"`
+	Name                string                    `yaml:"name" json:"name"`
+	Key                 string                    `yaml:"key" json:"-"`
+	Owner               string                    `yaml:"owner" json:"owner"`
+	KeyType             string                    `yaml:"key_type" json:"key_type"`             // "byok" (default) or "managed"
+	CreditBalance       float64                   `yaml:"credit_balance" json:"credit_balance"` // initial USD balance for managed keys
+	Models              []string                  `yaml:"models" json:"models"`
+	Providers           []string                  `yaml:"providers" json:"providers"`
+	RateLimitRPM        int                       `yaml:"rate_limit_rpm" json:"rate_limit_rpm"`
+	RateLimitTPM        int                       `yaml:"rate_limit_tpm" json:"rate_limit_tpm"`
+	Metadata            map[string]string         `yaml:"metadata" json:"metadata"`
+	ExpiresAt           string                    `yaml:"expires_at" json:"expires_at"`
+	AllowedIPs          []string                  `yaml:"allowed_ips" json:"allowed_ips,omitempty"`
+	AllowedTools        []string                  `yaml:"allowed_tools" json:"allowed_tools,omitempty"`
+	DeniedTools         []string                  `yaml:"denied_tools" json:"denied_tools,omitempty"`
+	Guardrails          *KeyGuardrailPolicyConfig `yaml:"guardrails" json:"guardrails,omitempty"`
 }
 
 // KeyGuardrailPolicyConfig defines per-key guardrail policy overrides.
@@ -1773,6 +1774,12 @@ func loadFromEnv(cfg *Config) {
 
 // Validate checks that the config is valid.
 func (c *Config) Validate() error {
+	for _, key := range c.Auth.Keys {
+		if !ValidMetadataEnforcement(key.MetadataEnforcement) {
+			return fmt.Errorf("invalid metadata_enforcement for key %q", key.Name)
+		}
+	}
+
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
@@ -2337,4 +2344,9 @@ func videoCredentialValid(s string) bool {
 		return true
 	}
 	return rest != "" && (scheme == "vault" || scheme == "aws-sm" || scheme == "gcp-sm" || scheme == "azure-kv")
+}
+
+// ValidMetadataEnforcement accepts the omitted legacy mode as Off.
+func ValidMetadataEnforcement(mode string) bool {
+	return mode == "" || mode == "off" || mode == "log_only" || mode == "reject"
 }

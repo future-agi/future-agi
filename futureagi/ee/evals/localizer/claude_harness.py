@@ -128,7 +128,7 @@ class LocalizationCase:
     # of "missing findings" if the agent cannot finish without it.
     media_tool_error: MediaToolUnavailable | None = None
 
-    def __init__(self, localizer: ClaudeAgentLocalizer, media: MediaRegistry):
+    def __init__(self, localizer: ErrorLocalizer, media: MediaRegistry):
         self.localizer = localizer
         self.media = media
         self.inputs: dict[str, tuple] = {}
@@ -163,7 +163,7 @@ class LocalizationCase:
         ):
             return self.media_tool_error
         input_type = self.localizer.input_type or {}
-        if self.localizer.simulation_audio is not None and not any(
+        if getattr(self.localizer, "simulation_audio", None) is not None and not any(
             input_type.get(opened) == "audio" for opened in self.inputs
         ):
             return self.media_tool_error
@@ -188,7 +188,8 @@ class LocalizationCase:
             modality, data = self._source(key)
             if not _is_chunkable(modality, data):
                 raise ValueError(f"Input type {modality!r} cannot be localized")
-            if modality == "audio" and self.localizer.simulation_audio is not None:
+            sim_audio = getattr(self.localizer, "simulation_audio", None)
+            if modality == "audio" and sim_audio is not None:
                 from ee.evals.localizer.conversation_audio import (
                     create_utterance_segments,
                 )
@@ -196,7 +197,7 @@ class LocalizationCase:
                 units, blocks, dims = await asyncio.to_thread(
                     create_utterance_segments,
                     data,
-                    self.localizer.simulation_audio.get(key, []),
+                    sim_audio.get(key, []),
                 )
             else:
                 units, blocks, dims = await asyncio.to_thread(
@@ -321,7 +322,7 @@ class LocalizationCase:
         if key not in self.inputs or not entries:
             raise ValueError("Inspect the selected input and supply findings first")
         modality, data, units, _, dims = self.inputs[key]
-        if self.localizer.simulation_audio is not None:
+        if getattr(self.localizer, "simulation_audio", None) is not None:
             if modality != "audio" or args["outcome"] != "localized":
                 raise ValueError(
                     "Simulation findings require tested-agent audio utterances"
@@ -565,6 +566,9 @@ class ClaudeAgentLocalizer(ErrorLocalizer):
                 "model": MODEL,
                 "token_usage": transport.usage,
                 "requests": transport.request_count,
+                "usage_complete": 0
+                < transport.request_count
+                == transport.known_usage_requests,
             }
         return replace(case.result, cost=self.cost)
 

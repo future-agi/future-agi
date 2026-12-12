@@ -65,6 +65,7 @@ const buildPromptRunOutput = (runStatus) => {
         text: typeof output === "string" ? output : JSON.stringify(output),
         metadata: {
           cost: metadata?.cost?.total_cost,
+          pricingSource: metadata?.cost?.pricing_source,
           tokens: metadata?.usage?.total_tokens,
           responseTime: metadata?.response_time,
         },
@@ -526,6 +527,7 @@ const WorkbenchProvider = ({ children }) => {
                     ...opt,
                     metadata: {
                       cost: wsData.metadata?.cost?.total_cost,
+                      pricingSource: wsData.metadata?.cost?.pricing_source,
                       tokens: wsData.metadata?.usage?.total_tokens,
                       responseTime: wsData.metadata?.response_time,
                     },
@@ -669,6 +671,7 @@ const WorkbenchProvider = ({ children }) => {
           text: opt,
           metadata: {
             cost: data?.metadata?.[outputIdx]?.cost?.total_cost,
+            pricingSource: data?.metadata?.[outputIdx]?.cost?.pricing_source,
             tokens: data?.metadata?.[outputIdx]?.usage?.total_tokens,
             responseTime: data?.metadata?.[outputIdx]?.response_time,
           },
@@ -825,6 +828,8 @@ const WorkbenchProvider = ({ children }) => {
             text: opt,
             metadata: {
               cost: version?.metadata?.[outputIdx]?.cost?.total_cost,
+              pricingSource:
+                version?.metadata?.[outputIdx]?.cost?.pricing_source,
               tokens: version?.metadata?.[outputIdx]?.usage?.total_tokens,
               responseTime: version?.metadata?.[outputIdx]?.response_time,
             },
@@ -1375,6 +1380,7 @@ const WorkbenchProvider = ({ children }) => {
           text: opt,
           metadata: {
             cost: version?.metadata?.[index]?.cost?.total_cost,
+            pricingSource: version?.metadata?.[index]?.cost?.pricing_source,
             tokens: version?.metadata?.[index]?.usage?.total_tokens,
             responseTime: version?.metadata?.[index]?.response_time,
           },

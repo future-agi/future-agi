@@ -29,10 +29,14 @@ class Command(BaseCommand):
 
         try:
             from ee.cloud.billing.stripe_service import StripeService
-        except ImportError as exc:
+        except ModuleNotFoundError as exc:
+            if not exc.name or not (
+                exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+            ):
+                raise
             raise CommandError(
-                "backfill_payg_metered_subscriptions is only available on Future AGI Cloud "
-                "deployments (the optional ee.cloud Stripe billing package is not installed)."
+                "backfill_payg_metered_subscriptions is a Cloud-only billing "
+                "command and requires the ee.cloud package."
             ) from exc
         from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 

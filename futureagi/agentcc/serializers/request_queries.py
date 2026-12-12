@@ -55,6 +55,10 @@ class GatewayRequestLogStatusQuerySerializer(serializers.Serializer):
 
 
 class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
+    metadata_error = serializers.BooleanField(
+        required=False,
+        help_text="Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+    )
     page = serializers.IntegerField(required=False, min_value=1)
     # The list never capped `limit`; documenting it must not start rejecting
     # callers that already passed values above 100.

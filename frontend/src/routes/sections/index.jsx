@@ -92,6 +92,10 @@ export default function Router() {
         element: <SOSLoginPage />,
       },
       {
+        path: "/setup-org",
+        element: <Navigate to={paths.auth.jwt.setup_org} replace />,
+      },
+      {
         path: "/console",
         element: <ConsoleAliasRedirect />,
       },

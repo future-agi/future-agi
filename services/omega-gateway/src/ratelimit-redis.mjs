@@ -40,6 +40,32 @@ end
 return {1, 0}
 `;
 
+// KEYS: bucket keys. ARGV: capacity and refill per millisecond for each key, in order.
+// Returns 1 after returning one token (capped at capacity) to each existing bucket, deleting
+// buckets that reach full capacity so keys do not linger in Redis.
+export const REFUND_SCRIPT = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+for i = 1, #KEYS do
+  local cap = tonumber(ARGV[i * 2 - 1])
+  local rate = tonumber(ARGV[i * 2])
+  local state = redis.call('HMGET', KEYS[i], 'tk', 'ts')
+  local tokens = tonumber(state[1])
+  local ts = tonumber(state[2])
+  if tokens ~= nil and ts ~= nil then
+    if now > ts then tokens = math.min(cap, tokens + (now - ts) * rate) end
+    local refilled = math.min(cap, tokens + 1)
+    if refilled >= cap then
+      redis.call('DEL', KEYS[i])
+    else
+      redis.call('HSET', KEYS[i], 'tk', tostring(refilled), 'ts', tostring(now))
+      redis.call('PEXPIRE', KEYS[i], math.ceil(cap / rate) + 1000)
+    end
+  end
+end
+return 1
+`;
+
 export function encodeCommand(args) {
   const parts = [`*${args.length}\r\n`];
   for (const arg of args) {
@@ -262,6 +288,17 @@ export function createRedisStore(options, client = createRedisClient(options)) {
         allowed: Number(reply[0]) === 1,
         retryAfterMs: Number(reply[1]),
       };
+    },
+    async refund(buckets) {
+      if (!Array.isArray(buckets) || buckets.length === 0) return;
+      const argv = buckets.flatMap((bucket) => [bucket.capacity, bucket.perMs]);
+      await client.command([
+        "EVAL",
+        REFUND_SCRIPT,
+        buckets.length,
+        ...buckets.map((bucket) => bucket.key),
+        ...argv,
+      ]);
     },
     warm() {
       client.warm?.();

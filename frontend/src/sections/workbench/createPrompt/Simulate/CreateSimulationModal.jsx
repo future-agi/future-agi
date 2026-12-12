@@ -3,7 +3,6 @@ import {
   Button,
   Checkbox,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -23,6 +22,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
@@ -242,7 +242,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -252,12 +252,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
       }}
     >
       <DialogTitle>
-        <Box display="flex" justifyContent="space-between" alignItems="center">
-          <Typography variant="h6">Create Chat Simulation</Typography>
-          <IconButton onClick={onClose} size="small">
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
-        </Box>
+        <Typography variant="h6">Create Chat Simulation</Typography>
       </DialogTitle>
 
       <DialogContent dividers>
@@ -551,7 +546,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
               : "Create Simulation"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

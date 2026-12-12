@@ -9,22 +9,23 @@ import "github.com/futureagi/agentcc-gateway/internal/config"
 
 // OrgConfig holds the merged configuration for a single organization.
 type OrgConfig struct {
-	Providers     map[string]*ProviderConfig `json:"providers,omitempty"`
-	Guardrails    *GuardrailConfig           `json:"guardrails,omitempty"`
-	Routing       *RoutingConfig             `json:"routing,omitempty"`
-	Cache         *CacheConfig               `json:"cache,omitempty"`
-	RateLimiting  *RateLimitConfig           `json:"rate_limiting,omitempty"`
-	Budgets       *BudgetsConfig             `json:"budgets,omitempty"`
-	CostTracking  *CostTrackingConfig        `json:"cost_tracking,omitempty"`
-	IPACL         *IPACLConfig               `json:"ip_acl,omitempty"`
-	Alerting      *AlertingConfig            `json:"alerting,omitempty"`
-	Privacy       *PrivacyConfig             `json:"privacy,omitempty"`
-	ToolPolicy    *ToolPolicyConfig          `json:"tool_policy,omitempty"`
-	MCP           *MCPOrgConfig              `json:"mcp,omitempty"`
-	Audit         *AuditOrgConfig            `json:"audit,omitempty"`
-	A2A           *A2AOrgConfig              `json:"a2a,omitempty"`
-	ModelDatabase *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
-	ModelMap      map[string]string          `json:"model_map,omitempty"`
+	MetadataSchema *MetadataSchema            `json:"metadata_schema,omitempty"`
+	Providers      map[string]*ProviderConfig `json:"providers,omitempty"`
+	Guardrails     *GuardrailConfig           `json:"guardrails,omitempty"`
+	Routing        *RoutingConfig             `json:"routing,omitempty"`
+	Cache          *CacheConfig               `json:"cache,omitempty"`
+	RateLimiting   *RateLimitConfig           `json:"rate_limiting,omitempty"`
+	Budgets        *BudgetsConfig             `json:"budgets,omitempty"`
+	CostTracking   *CostTrackingConfig        `json:"cost_tracking,omitempty"`
+	IPACL          *IPACLConfig               `json:"ip_acl,omitempty"`
+	Alerting       *AlertingConfig            `json:"alerting,omitempty"`
+	Privacy        *PrivacyConfig             `json:"privacy,omitempty"`
+	ToolPolicy     *ToolPolicyConfig          `json:"tool_policy,omitempty"`
+	MCP            *MCPOrgConfig              `json:"mcp,omitempty"`
+	Audit          *AuditOrgConfig            `json:"audit,omitempty"`
+	A2A            *A2AOrgConfig              `json:"a2a,omitempty"`
+	ModelDatabase  *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
+	ModelMap       map[string]string          `json:"model_map,omitempty"`
 
 	// unbuilt is set only by the store's sync (see Unbuilt). It is never read
 	// from or written to JSON.
@@ -661,4 +662,15 @@ type CapabilityOverrideOrg struct {
 	SystemMessages    *bool `json:"system_messages,omitempty"`
 	PromptCaching     *bool `json:"prompt_caching,omitempty"`
 	Reasoning         *bool `json:"reasoning,omitempty"`
+}
+
+// MetadataSchema is nil until a schema has synced; an empty Properties list is a valid schema.
+type MetadataSchema struct {
+	Properties []MetadataPropertySchema `json:"properties"`
+}
+type MetadataPropertySchema struct {
+	Name          string `json:"name"`
+	PropertyType  string `json:"property_type"`
+	Required      bool   `json:"required"`
+	AllowedValues []any  `json:"allowed_values,omitempty"`
 }

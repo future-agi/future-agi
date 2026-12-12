@@ -228,17 +228,18 @@ class VoiceServiceBlueprint(ABC):
                     time.sleep(retry_delay)
 
     def _is_url_reachable(self, url: str, timeout: int = 5) -> bool:
-        """Lightweight reachability check with default 5 sec timeout."""
+        """SSRF-guarded HTTPS-only HEAD reachability probe (no GET fallback)."""
+        from tfc.utils.ssrf_guard import safe_fetch
+
         try:
-            resp = requests.head(url, timeout=timeout, allow_redirects=True)
-            if resp.status_code < 400:
-                return True
-            # HEAD failed — try GET with stream to avoid downloading body
-            resp = requests.get(url, timeout=timeout, stream=True)
-            try:
-                return resp.status_code < 400
-            finally:
-                resp.close()
+            resp = safe_fetch(
+                url,
+                method="HEAD",
+                timeout=timeout,
+                total_timeout=timeout,
+                allowed_schemes=("https",),
+            )
+            return bool(resp.status_code < 400)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[BG] URL check failed for {url}: {e}")
             return False

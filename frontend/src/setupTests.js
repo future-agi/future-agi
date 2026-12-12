@@ -62,3 +62,34 @@ Object.defineProperty(window, "matchMedia", {
     dispatchEvent: vi.fn(),
   })),
 });
+
+// Node 22's undici Request rejects jsdom's AbortSignal when react-router /
+// @remix-run/router constructs a client-side Request with new AbortController().signal.
+if (
+  typeof globalThis.Request === "function" &&
+  typeof globalThis.AbortController === "function"
+) {
+  let needsSignalShim = false;
+  try {
+    // eslint-disable-next-line no-new
+    new globalThis.Request("http://localhost/", {
+      signal: new globalThis.AbortController().signal,
+    });
+  } catch (err) {
+    needsSignalShim =
+      err instanceof TypeError && String(err.message).includes("AbortSignal");
+  }
+  if (needsSignalShim) {
+    const NativeRequest = globalThis.Request;
+    globalThis.Request = new Proxy(NativeRequest, {
+      construct(Target, args, newTarget) {
+        const [input, init, ...rest] = args;
+        if (init && typeof init === "object" && init.signal != null) {
+          const { signal: _signal, ...cleanInit } = init;
+          return Reflect.construct(Target, [input, cleanInit, ...rest], newTarget);
+        }
+        return Reflect.construct(Target, args, newTarget);
+      },
+    });
+  }
+}

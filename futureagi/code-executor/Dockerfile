@@ -14,13 +14,13 @@
 # Dockerfile.base, published as futureagi/code-executor-base by
 # .github/workflows/base-image-publish.yml.
 #
-# v1.1.0 is the multi-stage base (~185 MB gzip instead of v1.0.0's 331 MB) with
-# the sandbox libs pinned to futureagi/uv.lock. It must be published before a
-# release builds this file; pin it by digest once it is:
-#   CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.0@sha256:<index digest>
+# v1.1.2 refreshes the Debian Bookworm Python 3.11 base and OS security updates
+# on top of the multi-stage base with sandbox libs pinned to futureagi/uv.lock.
+# It must be published before a release builds this file; pin it by digest once it is:
+#   CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.2@sha256:<index digest>
 # To build without publishing, build the base locally under that tag first:
-#   docker build -f Dockerfile.base -t futureagi/code-executor-base:v1.1.0 .
-ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.0
+#   docker build -f Dockerfile.base -t futureagi/code-executor-base:v1.1.2 .
+ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.2
 FROM ${CODE_EXECUTOR_BASE}
 
 # config/python.cfg is not read: server.py passes nsjail flags (see above).

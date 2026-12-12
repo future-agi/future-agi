@@ -18,6 +18,13 @@ class UsageConfig(AppConfig):
         # This ensures tables exist before we try to insert data
         post_migrate.connect(self.create_usage_entries_after_migrate, sender=self)
 
+        from ee.usage.services.managed_routing import register_managed_routing
+
+        reason = register_managed_routing()
+        state = "on" if reason == "ready" else "off"
+        msg = f"managed_routing={state} reason={reason}"
+        logger.info(msg)
+
     def create_usage_entries_after_migrate(self, sender, **kwargs):
         """
         Create usage entries after migrations are complete.

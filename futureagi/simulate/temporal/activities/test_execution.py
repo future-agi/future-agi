@@ -442,11 +442,6 @@ async def create_call_execution_records(
                             "call_direction": call_direction,
                             "user_assistant_id": snapshot.get("assistant_id"),
                             "user_phone_number": call_execution_phone_number,
-                            "user_api_key": await sync_to_async(
-                                resolve_api_key_for_version
-                            )(agent_version)
-                            if agent_version
-                            else None,
                         }
 
                         # Build call_metadata for CallExecution

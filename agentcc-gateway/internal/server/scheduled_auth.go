@@ -453,6 +453,14 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 		if marked := toolRefusal.Load(); marked != nil {
 			return nil, &scheduledToolRefusalError{refusal: marked}
 		}
+		// Preserve a local metadata refusal for the scheduler's permanent-error
+		// handling. A provider's identically coded response is not this refusal.
+		if !dispatched.Load() {
+			var refusal models.ErrorResponse
+			if json.Unmarshal(w.Body.Bytes(), &refusal) == nil && refusal.Error.Code == "metadata_required" {
+				return nil, &models.APIError{Status: w.Code, Type: refusal.Error.Type, Code: refusal.Error.Code, Message: refusal.Error.Message, Param: refusal.Error.Param}
+			}
+		}
 	}
 	switch w.Code {
 	case http.StatusUnauthorized, http.StatusForbidden:

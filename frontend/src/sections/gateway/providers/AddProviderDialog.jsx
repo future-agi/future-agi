@@ -135,13 +135,20 @@ const PROVIDER_PRESETS = {
     keyPlaceholder: "Enter your Mistral API key",
     supportedFormats: ["openai"],
   },
-  // Perplexity's Agent API (/v1/responses). Its Sonar chat completions are
-  // served without the version segment: add them as a custom provider with an
-  // empty API Path Prefix.
+  // Perplexity's Agent API (/v1/responses).
   perplexity: {
     label: "Perplexity",
     baseUrl: "https://api.perplexity.ai/v1",
     apiFormat: "openai",
+    keyPlaceholder: "pplx-...",
+    supportedFormats: ["openai"],
+  },
+  // Perplexity Sonar chat completions (/chat/completions without /v1 prefix).
+  "perplexity-chat": {
+    label: "Perplexity Sonar (Chat)",
+    baseUrl: "https://api.perplexity.ai",
+    apiFormat: "openai",
+    pathPrefix: "",
     keyPlaceholder: "pplx-...",
     supportedFormats: ["openai"],
   },

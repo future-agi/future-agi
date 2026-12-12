@@ -79,6 +79,27 @@ const fieldErrors = (error) => {
 const keyPrefixLabel = (key) =>
   (key.keyPrefix || key.key_prefix || "").replace(/\.+$/, "");
 
+const effectiveKeyStatus = (key) => {
+  if (!key) return "unknown";
+  if (key.status === "revoked" || key.status === "expired") return key.status;
+  const expiresAt = key.expiresAt || key.expires_at;
+  if (expiresAt) {
+    const ts = Date.parse(expiresAt);
+    if (!Number.isNaN(ts) && ts <= Date.now()) return "expired";
+  }
+  return key.status || "active";
+};
+
+const keyOptionLabel = (key) => {
+  const status = effectiveKeyStatus(key);
+  const created = key.createdAt || key.created_at;
+  const createdPart = created ? ` · created ${String(created).slice(0, 10)}` : "";
+  return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
+};
+
+const UNENFORCEABLE_ROUTES_NOTE =
+  "Not enforceable on plain pass-through content routes (/v1/images/*, /v1/audio/*, /v1/files, /v1/batches, /v1/rerank), which do not run input guardrail checks.";
+
 // The check editor reads `confidence_threshold`; policy checks may store
 // either spelling.
 const thresholdForEditor = (check) =>
@@ -291,10 +312,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 multiple
                 options={keys}
                 value={keys.filter((key) => appliedKeys.includes(key.id))}
-                getOptionLabel={(key) =>
-                  `${key.name} (${keyPrefixLabel(key)}…) · ${key.status}`
-                }
-                getOptionDisabled={(key) => key.status !== "active"}
+                getOptionLabel={keyOptionLabel}
+                getOptionDisabled={(key) => effectiveKeyStatus(key) !== "active"}
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, selected) =>
                   change(
@@ -351,6 +370,14 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 transcripts (not on Cartesia turn-based transcription). A check
                 that runs before the model is skipped on speech-to-text streams
                 instead of stopping them.
+              </Typography>
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                data-testid="policy-route-enforceability-note"
+                sx={{ display: "block", mt: 0.5 }}
+              >
+                {UNENFORCEABLE_ROUTES_NOTE}
               </Typography>
               {errors.mode && (
                 <Typography variant="s3" color="error">

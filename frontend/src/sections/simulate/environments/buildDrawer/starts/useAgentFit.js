@@ -52,10 +52,10 @@ export function useFit(choice) {
     // False while the fit shown counts another pairing than the one asked for.
     counted: Boolean(query.data && !query.isPlaceholderData),
     isFetching: Boolean(query.isFetching),
-    // A just-connected code agent whose code is still being read.
+    // A new or older code agent being prepared by the shared reader.
     reading:
       query.isError && fitStillReading(query.error, query.errorUpdateCount),
     error: query.isError ? query.error : null,
-    retry: query.refetch,
+    retry: query.retryReading,
   };
 }

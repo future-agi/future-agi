@@ -87,16 +87,34 @@ export const createSortBySelectedProvider = (prioritizedProvider) => {
   };
 };
 
+// Text as a provider search compares it: lower case, without spaces, "_" or
+// "-", so "Hugging Face", "hugging-face" and "huggingface" read the same.
+const providerSearchKey = (text) => {
+  const lower = String(text ?? "").toLowerCase();
+  return lower.replace(/[\s_-]+/g, "");
+};
+
+// Whether a provider card matches a search, by the name the card shows or by
+// its provider id. Every provider card search uses it.
+export const providerMatchesSearch = (provider, search = "") => {
+  const term = providerSearchKey(search);
+  if (!term) return true;
+  const texts = [
+    provider?.display_name,
+    provider?.displayName,
+    provider?.provider,
+  ];
+  return texts.some((text) => providerSearchKey(text).includes(term));
+};
+
 export const filterAndSortProviders = (
   providers = [],
   type,
   search = "",
   sortFn,
 ) => {
-  const searchTerm = search.toLowerCase();
-
   const filtered = providers.filter((p) => {
-    const matchesSearch = p.display_name?.toLowerCase().includes(searchTerm);
+    const matchesSearch = providerMatchesSearch(p, search);
 
     if (type === "json") {
       // Include json-type or cloud-only providers regardless of type

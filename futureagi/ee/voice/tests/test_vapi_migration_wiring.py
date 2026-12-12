@@ -14,13 +14,12 @@ Run with: pytest ee/voice/tests/test_vapi_migration_wiring.py -v
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from ee.voice.services.types.voice import PersistAudioInput
-from ee.voice.services.vapi_service import _update_recording_payload
-from ee.voice.services.vapi_service import VapiService
+from ee.voice.services.vapi_service import VapiService, _update_recording_payload
 
 
 @pytest.fixture

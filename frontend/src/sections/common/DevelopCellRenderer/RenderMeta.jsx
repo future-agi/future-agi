@@ -8,6 +8,19 @@ import SvgColor from "src/components/svg-color";
 import { copyToClipboard } from "src/utils/utils";
 import logger from "src/utils/logger";
 
+const formatCellCost = (cost) => {
+  if (!cost) {
+    return "-";
+  }
+  if (cost.pricing_source === "unknown" || cost.total_cost === null) {
+    return "Price unknown";
+  }
+  if (cost.total_cost === undefined) {
+    return "-";
+  }
+  return `${cost.total_cost}`;
+};
+
 const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
   if (!["run_prompt", "optimisation", "text"].includes(originType)) {
     return <></>;
@@ -63,10 +76,10 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
             color="text.secondary"
           />
           <Typography typography="s3" color="text.secondary">
-            {originType == "text"
-              ? meta?.cost?.total_cost
+            {originType === "text"
+              ? formatCellCost(meta?.cost)
               : valuesInfo?.metadata
-                ? `${valuesInfo?.metadata?.cost?.total_cost}`
+                ? formatCellCost(valuesInfo?.metadata?.cost)
                 : "-"}
           </Typography>
         </Box>

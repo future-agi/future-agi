@@ -129,7 +129,9 @@ class HarnessConversationBlockingInputSerializer(serializers.Serializer):
     """The question or confirmation the builder or build waits on."""
 
     schema_version = serializers.IntegerField(required=False)
-    source = serializers.ChoiceField(choices=("chat", "build"), required=False)
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=("chat", "build"), required=False
+    )
     message_id = serializers.CharField()
     kind = serializers.CharField(
         help_text="question_requested, confirmation_requested, or build_question."

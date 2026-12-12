@@ -21,6 +21,7 @@ import (
 // entire document, not just a hand-built GuardrailCheck. Cloud qualification can
 // additionally supply the exact HTTPX request bytes via GUARDRAIL_R5_PAYLOAD_PATH.
 const r5ProjectedOrgJSON = `{
+  "metadata_schema": {"properties": []},
   "providers": {},
   "guardrails": {
     "pipeline_mode": "parallel",

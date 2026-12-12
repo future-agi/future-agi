@@ -2585,7 +2585,28 @@ describe("AddProviderDialog provider names", () => {
       .getAllByRole("option")
       .map((option) => option.getAttribute("data-value"));
 
-    expect(offered).toEqual(expect.arrayContaining(GATEWAY_PRESET_IDS));
+    expect(offered).toEqual(
+      expect.arrayContaining([...GATEWAY_PRESET_IDS, "perplexity-chat", "deepgram"]),
+    );
+  });
+
+  it("submits Perplexity Sonar chat preset with empty path prefix", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Perplexity Sonar (Chat)" }),
+    );
+    await userEvent.type(screen.getByLabelText(/API Key/i), "pplx-test-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await addModel("sonar");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+    const [payload] = updateMutate.mock.calls[0];
+    expect(payload.name).toBe("perplexity-chat");
+    expect(payload.config.api_format).toBe("openai");
+    expect(payload.config.base_url).toBe("https://api.perplexity.ai");
+    expect(payload.config.api_path_prefix).toBe("");
   });
 
   it("refuses to add a preset under an ID that is already a provider", async () => {

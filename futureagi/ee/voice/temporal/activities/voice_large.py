@@ -58,6 +58,33 @@ from simulate.temporal.types.activities import (
 )
 
 
+async def _dispatch_credentials(input: InitiateCallInput) -> dict[str, str]:
+    """The customer's provider credentials the simulator dispatch carries.
+
+    Values the input carries are used as they are; otherwise they are read by
+    call id. The LiveKit key and secret go only with a LiveKit bridge call.
+    """
+    from ee.voice.temporal.activities.customer_credentials import (
+        read_customer_credentials,
+    )
+
+    carried = input.metadata or {}
+    api_key = input.user_api_key or ""
+    livekit_api_key = carried.get("customer_livekit_api_key") or ""
+    livekit_api_secret = carried.get("customer_livekit_api_secret") or ""
+    if not (api_key or livekit_api_key or livekit_api_secret):
+        credentials = await read_customer_credentials(input.call_id)
+        api_key = credentials.api_key
+        livekit_api_key = credentials.livekit_api_key
+        livekit_api_secret = credentials.livekit_api_secret
+
+    values = {"customer_api_key": api_key}
+    if input.connection_type == "web_livekit_bridge":
+        values["customer_livekit_api_key"] = livekit_api_key
+        values["customer_livekit_api_secret"] = livekit_api_secret
+    return values
+
+
 @activity.defn(name="initiate_call")
 async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
     """
@@ -87,6 +114,10 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
 
         try:
             from ee.voice.services.voice_service_manager import VoiceServiceManager
+            from ee.voice.temporal.activities.customer_credentials import (
+                read_customer_credentials,
+                strip_customer_secrets,
+            )
 
             call_data = input.call_data
             call_type = call_data.get("call_type")
@@ -100,7 +131,7 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
             # Common variables for both inbound and outbound
             system_prompt = input.system_prompt
             voice_settings = input.voice_settings
-            metadata = input.metadata
+            metadata = strip_customer_secrets(input.metadata)
             background_sound = voice_settings.get("background_sound")
             language = voice_settings.get("language", "en-US")
 
@@ -129,6 +160,7 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
 
                 from ee.voice.services.types.voice import InboundCallInput
 
+                dispatch_credentials = await _dispatch_credentials(input)
                 result = await sync_to_async(
                     system_vsm.initiate_inbound_call, thread_sensitive=False
                 )(
@@ -138,8 +170,8 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         system_prompt=system_prompt,
                         voice_settings=voice_settings,
                         metadata={
-                            **(metadata or {}),
-                            "customer_api_key": input.user_api_key or "",
+                            **metadata,
+                            **dispatch_credentials,
                             "customer_assistant_id": input.user_assistant_id or "",
                         },
                         connection_type=connection_type,
@@ -169,6 +201,9 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
 
                 # Validate required outbound parameters
                 user_api_key = input.user_api_key or None
+                if not user_api_key:
+                    credentials = await read_customer_credentials(input.call_id)
+                    user_api_key = credentials.api_key or None
                 user_assistant_id = input.user_assistant_id or None
                 user_phone = input.user_phone_number or None
                 system_phone_number = input.phone_number
@@ -266,7 +301,10 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         provider_data={
                             "assistant_id": setup_result.assistant_id,
                             "phone_number": setup_result.phone_number,
-                            "trigger_response": trigger_response,
+                            "trigger_response": {
+                                "id": provider_call_id,
+                                "status": trigger_response.get("status"),
+                            },
                         },
                     )
 
@@ -321,19 +359,24 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
 
         from ee.voice.services.vapi_service import is_permanent_call_rejection
         from ee.voice.services.voice_service_manager import VoiceServiceManager
+        from ee.voice.temporal.activities.customer_credentials import (
+            read_customer_credentials,
+        )
         from tracer.models.observability_provider import ProviderChoices
 
         # Only OUTBOUND calls poll the customer's provider account: the
         # provider_call_id belongs there and we poll with the customer's API key
-        # (via provider_config). Inbound flows through the VAPI simulator, so its
-        # call id lives in our VAPI account — poll with the system engine. An
-        # unknown/unregistered client_provider (web_<provider>, livekit_bridge)
-        # falls back to VAPI, preserving today's behavior; polling Bland with a
-        # VAPI call-id would throw every iteration and spin the monitor to its
-        # 4h cap.
+        # (from provider_config, or else read by call id). Inbound flows through
+        # the VAPI simulator, so its call id lives in our VAPI account — poll
+        # with the system engine. An unknown/unregistered client_provider
+        # (web_<provider>, livekit_bridge) falls back to VAPI, preserving
+        # today's behavior; polling Bland with a VAPI call-id would throw every
+        # iteration and spin the monitor to its 4h cap.
         api_key = (
             input.provider_config.get("api_key") if input.provider_config else None
         )
+        if not api_key and input.call_type == CallType.OUTBOUND.value:
+            api_key = (await read_customer_credentials(input.call_id)).api_key or None
         try:
             client_enum = ProviderChoices(input.client_provider)
         except ValueError:
@@ -572,8 +615,11 @@ async def fetch_and_persist_call_result(
             f"call_type={input.call_type}, provider={input.provider}"
         )
 
-        from simulate.models.run_test import CreateCallExecution
         from ee.voice.services.voice_service_manager import VoiceServiceManager
+        from ee.voice.temporal.activities.customer_credentials import (
+            read_customer_credentials,
+        )
+        from simulate.models.run_test import CreateCallExecution
         from tracer.models.observability_provider import ProviderChoices
 
         async with Heartbeater(factor=4) as heartbeater:
@@ -587,11 +633,12 @@ async def fetch_and_persist_call_result(
             )
             # SIP outbound: the customer's own account holds the call data, so
             # fetch from their provider engine (selected from the registry by
-            # client_provider) with their API key. Inbound / web bridge / LiveKit
-            # keep the system engine — transcripts and recordings live on our
-            # server. Every engine exposes the same fetch/recordings/costs
-            # methods the steps below call, so the rest of the activity is
-            # provider-agnostic.
+            # client_provider) with their API key (from provider_config, or
+            # else read by call id when there is a provider call to fetch).
+            # Inbound / web bridge / LiveKit keep the system engine —
+            # transcripts and recordings live on our server. Every engine
+            # exposes the same fetch/recordings/costs methods the steps below
+            # call, so the rest of the activity is provider-agnostic.
             use_customer_account = is_outbound and not is_web_bridge
 
             if use_customer_account:
@@ -600,6 +647,9 @@ async def fetch_and_persist_call_result(
                     if input.provider_config
                     else None
                 )
+                if not api_key and input.provider_call_id:
+                    credentials = await read_customer_credentials(input.call_id)
+                    api_key = credentials.api_key
                 voice_manager = VoiceServiceManager(
                     api_key=api_key or "",
                     system_voice_provider=ProviderChoices(input.client_provider),
