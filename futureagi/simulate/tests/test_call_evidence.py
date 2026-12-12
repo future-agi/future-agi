@@ -572,6 +572,66 @@ def test_scenario_is_the_authored_scenario(voice_call, scenario):
     assert evidence.content["description"] == "A caller asks for a refund of 150."
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("row_id", [None, "invalid", str(uuid.UUID(int=1))])
+def test_an_unresolved_grouped_call_does_not_use_the_suite_source(voice_call, row_id):
+    from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
+
+    voice_call.scenario.metadata = {"origin": GROUPED_SCENARIOS_ORIGIN}
+    voice_call.call_metadata = {"row_id": row_id}
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+
+    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("situation", ["", "   ", None])
+def test_a_blank_saved_situation_does_not_use_a_later_cell_edit(
+    voice_call, organization, workspace, situation
+):
+    from model_hub.models.develop_dataset import Cell
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": situation}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    voice_call.call_metadata = {"row_data": {"situation": situation}}
+    updated = Cell.objects.filter(row=row, column__name="situation").update(
+        value="Added after the run."
+    )
+    assert updated == 1
+
+    for states_only in (True, False):
+        evidence = _one(voice_call, Kind.SCENARIO, states_only=states_only)
+        assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+def test_metadata_row_id_reads_only_the_calls_scenario_dataset(
+    voice_call, organization, workspace
+):
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization,
+        "Refunds",
+        [{"situation": f"Use {FAKE_KEY} for a refund."}],
+        workspace=workspace,
+    )
+    voice_call.call_metadata = {"row_id": str(row.id)}
+    assert _one(voice_call, Kind.SCENARIO).cause == Cause.NO_RECORD
+
+    voice_call.scenario.dataset = dataset
+    evidence = _one(voice_call, Kind.SCENARIO)
+
+    assert evidence.content == "Use [REDACTED] for a refund."
+    assert evidence.marks == (reader.SECRETS_MASKED,)
+    assert evidence.digest == canonical_digest(evidence.content)
+
+
 # --- tool calls: one source for each kind of run ------------------------------
 
 

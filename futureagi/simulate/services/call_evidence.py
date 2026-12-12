@@ -611,15 +611,51 @@ def _agent_instructions(read: _Read) -> Evidence:
 
 
 def _scenario(read: _Read) -> Evidence:
+    from model_hub.models.develop_dataset import Cell
+    from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
+
+    row_data = _mapping(read.metadata.get("row_data"))
+    situation = row_data.get("situation")
+    if isinstance(situation, str) and situation.strip():
+        return _masked_record(Kind.SCENARIO, "call_row_situation", situation)
+
     scenario = read.call.scenario
+    row_id = read.call.row_id or read.metadata.get("row_id")
+    if row_id:
+        # A saved blank must not pick up a later edit to the cell.
+        if "situation" in row_data:
+            return _missing(Kind.SCENARIO, Cause.NO_RECORD)
+        try:
+            row_id = uuid.UUID(str(row_id))
+        except ValueError:
+            return _missing(Kind.SCENARIO, Cause.NO_RECORD)
+        run_test = read.call.test_execution.run_test
+        situation = (
+            Cell.all_objects.filter(
+                row_id=row_id,
+                row__dataset_id=scenario.dataset_id,
+                column__name="situation",
+                column__dataset_id=scenario.dataset_id,
+                dataset_id=scenario.dataset_id,
+                dataset__organization_id=run_test.organization_id,
+                dataset__workspace_id=run_test.workspace_id,
+            )
+            .values_list("value", flat=True)
+            .first()
+        )
+        if not situation or not situation.strip():
+            return _missing(Kind.SCENARIO, Cause.NO_RECORD)
+        return _masked_record(Kind.SCENARIO, "scenario_situation_cell", situation)
+
+    # A grouped scenario's source can be the first case, not this call's.
+    if _mapping(scenario.metadata).get("origin") == GROUPED_SCENARIOS_ORIGIN:
+        return _missing(Kind.SCENARIO, Cause.NO_RECORD)
     content = {
         "name": scenario.name,
         "description": scenario.description,
         "scenario_type": scenario.scenario_type,
         "source": scenario.source,
     }
-    if read.call.row_id:
-        content["row_id"] = str(read.call.row_id)
     return _masked_record(Kind.SCENARIO, "scenario", content)
 
 
