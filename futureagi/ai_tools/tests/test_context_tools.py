@@ -149,6 +149,155 @@ class TestSearchOwnership:
         assert result.data["total"] == 0
 
 
+def _member(organization, label, seats=()):
+    """An organization Member with an active seat in each of ``seats``."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    user = User.objects.create_user(
+        email=f"{label}-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name=f"{label} member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    for workspace in seats:
+        WorkspaceMembership.no_workspace_objects.create(
+            user=user,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=org_membership,
+            is_active=True,
+        )
+    return user
+
+
+def _without_workspace(user, organization):
+    return ToolContext(user=user, organization=organization, workspace=None)
+
+
+def _found_ids(result):
+    assert not result.is_error, result.content
+    return {row["id"] for rows in result.data["results"].values() for row in rows}
+
+
+@pytest.mark.django_db
+class TestSearchWithoutWorkspace:
+    """A caller with an organization but no active workspace."""
+
+    def _seed_default_and_private(self, tool_context):
+        private = _context_in_private_workspace(
+            tool_context, "Private Search Workspace"
+        )
+        default_rows = _seed(tool_context, "Default")
+        private_rows = _seed(private, "Private")
+        return default_rows, private_rows, private.workspace
+
+    def test_member_seated_in_the_default_workspace_reads_only_it(self, tool_context):
+        default_rows, private_rows, _ = self._seed_default_and_private(tool_context)
+        member = _member(
+            tool_context.organization, "search-member", [tool_context.workspace]
+        )
+
+        result = _search(_without_workspace(member, tool_context.organization))
+
+        _assert_sees_only(result, default_rows, private_rows)
+
+    def test_member_without_a_default_workspace_seat_reads_nothing(self, tool_context):
+        _, _, private_workspace = self._seed_default_and_private(tool_context)
+        member = _member(
+            tool_context.organization, "private-member", [private_workspace]
+        )
+
+        result = _search(_without_workspace(member, tool_context.organization))
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 0
+
+    def test_context_without_a_user_reads_nothing(self, tool_context):
+        self._seed_default_and_private(tool_context)
+
+        result = _search(_without_workspace(None, tool_context.organization))
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 0
+
+    def test_owner_reads_every_workspace_of_the_organization(self, tool_context):
+        default_rows, private_rows, _ = self._seed_default_and_private(tool_context)
+
+        result = _search(
+            _without_workspace(tool_context.user, tool_context.organization)
+        )
+
+        assert _found_ids(result) == {
+            default_rows["experiment"],
+            default_rows["trace"],
+            private_rows["experiment"],
+            private_rows["trace"],
+        }
+
+    @pytest.mark.parametrize("caller", ["owner", "member"])
+    def test_caller_from_another_organization_reads_none(self, tool_context, caller):
+        self._seed_default_and_private(tool_context)
+        # A row with no workspace is in every default workspace's view, so only
+        # the organization filter keeps it from the other organization.
+        project = make_project(
+            tool_context, name="Unassigned search project", workspace=None
+        )
+        # save() fills the workspace from the active context; keep it empty.
+        type(project)._base_manager.filter(pk=project.pk).update(workspace=None)
+        project.refresh_from_db()
+        assert project.workspace_id is None
+        make_trace(tool_context, project=project, name=SHARED_NAME)
+        other = _context_in_new_organization("Other Search Org")
+        user = other.user
+        if caller == "member":
+            user = _member(other.organization, "other-member", [other.workspace])
+
+        result = _search(_without_workspace(user, other.organization))
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 0
+
+    def test_member_reads_nothing_when_the_organization_has_no_default_workspace(
+        self, tool_context
+    ):
+        organization = Organization.objects.create(name="No Default Search Org")
+        owner = User.objects.create_user(
+            email=f"no-default-owner-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="No default owner",
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        workspace = Workspace.objects.create(
+            name="Only Private Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=owner,
+        )
+        member = _member(organization, "no-default-member", [workspace])
+        _seed(
+            ToolContext(user=member, organization=organization, workspace=workspace),
+            "Private",
+        )
+
+        result = _search(_without_workspace(member, organization))
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 0
+
+
 @pytest.mark.django_db
 class TestSearchTool:
     @pytest.mark.parametrize("query", ['{"status":"FAILED"}', '["ERROR"]'])
