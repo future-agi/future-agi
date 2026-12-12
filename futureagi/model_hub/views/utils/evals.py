@@ -131,6 +131,64 @@ def _canonical_playground_output(
     return payload
 
 
+def _prepare_eval_template_for_call(
+    template,
+    org,
+    *,
+    use_working_copy: bool = False,
+    resolved_version=None,
+    resolve_when_off: bool = False,
+    tracking_path: str = "views.utils.evals.run_eval_func",
+):
+    """The template an evaluator builds from, the version it tracks, and whether
+    building from saved versions is on. With the switch on, the template is read as
+    of its version: a version passed in (checked to be this template's), else the
+    one resolved here. ``resolve_when_off`` resolves the version for tracking even
+    with the switch off, as grading does."""
+    if use_working_copy and resolved_version is not None:
+        raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
+
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+        validate_pinned_version_template,
+    )
+
+    build_from_version = build_from_version_enabled()
+    tracked_version = None
+    if not use_working_copy and (build_from_version or resolve_when_off):
+        if resolved_version is not None and (
+            not build_from_version or not getattr(resolved_version, "deleted", False)
+        ):
+            if build_from_version:
+                validate_pinned_version_template(
+                    resolved_version, getattr(template, "pk", None)
+                )
+            tracked_version = resolved_version
+        else:
+            if resolved_version is not None and build_from_version:
+                validate_pinned_version_template(
+                    resolved_version, getattr(template, "pk", None)
+                )
+            if not is_template_version_copy(template):
+                tracked_version = resolve_version_for_tracking(
+                    lambda: eval_instance_module.resolve_version(
+                        template, organization=org
+                    ),
+                    path=tracking_path,
+                    template_id=str(getattr(template, "id", "")),
+                )
+        if build_from_version and not is_template_version_copy(template):
+            template = template_as_of_version(template, tracked_version)
+
+    return template, tracked_version, build_from_version
+
+
 def _build_eval_setup(
     config,
     template,
@@ -225,8 +283,18 @@ def build_eval_instance(
     kb_id=None,
     source="eval_playground",
     with_examples=True,
+    use_working_copy=False,
+    resolved_version=None,
 ):
     """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
+    template, tracked_version, build_from_version = _prepare_eval_template_for_call(
+        template,
+        org,
+        use_working_copy=use_working_copy,
+        resolved_version=resolved_version,
+        resolve_when_off=False,
+        tracking_path="views.utils.evals.build_eval_instance",
+    )
     _, eval_instance, _, _ = _build_eval_setup(
         config,
         template,
@@ -237,6 +305,8 @@ def build_eval_instance(
         kb_id=kb_id,
         source=source,
         with_examples=with_examples,
+        use_working_copy=use_working_copy,
+        resolved_version=tracked_version if build_from_version else None,
     )
     return eval_instance
 
@@ -251,42 +321,14 @@ def run_eval_func(
     **kwargs,
 ):
     use_working_copy = bool(kwargs.get("use_working_copy", False))
-    if use_working_copy and kwargs.get("resolved_version") is not None:
-        raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
-
-    from evaluations.engine import instance as eval_instance_module
-    from evaluations.engine.version_switch import (
-        build_from_version_enabled,
-        resolve_version_for_tracking,
+    template, tracked_version, build_from_version = _prepare_eval_template_for_call(
+        template,
+        org,
+        use_working_copy=use_working_copy,
+        resolved_version=kwargs.get("resolved_version"),
+        resolve_when_off=True,
+        tracking_path="views.utils.evals.run_eval_func",
     )
-    from model_hub.services.eval_template_as_of import (
-        is_template_version_copy,
-        template_as_of_version,
-        validate_pinned_version_template,
-    )
-
-    build_from_version = build_from_version_enabled()
-    tracked_version = None
-    if not use_working_copy:
-        passed_version = kwargs.get("resolved_version")
-        if passed_version is not None and (
-            not build_from_version or not getattr(passed_version, "deleted", False)
-        ):
-            if build_from_version:
-                validate_pinned_version_template(
-                    passed_version, getattr(template, "pk", None)
-                )
-            tracked_version = passed_version
-        elif not is_template_version_copy(template):
-            tracked_version = resolve_version_for_tracking(
-                lambda: eval_instance_module.resolve_version(
-                    template, organization=org
-                ),
-                path="views.utils.evals.run_eval_func",
-                template_id=str(getattr(template, "id", "")),
-            )
-        if build_from_version and not is_template_version_copy(template):
-            template = template_as_of_version(template, tracked_version)
 
     api_call_log_row = None
     try:

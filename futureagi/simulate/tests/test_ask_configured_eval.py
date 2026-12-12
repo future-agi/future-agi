@@ -79,9 +79,12 @@ def _agent_template(
     prompt_messages=None,
     model="turing_large",
     versioned=True,
+    choices=None,
+    data_injection=None,
 ):
     """A configured eval, saved with its first version as the product saves one."""
     choice_scores = {"Yes": 1.0, "No": 0.0} if choice_scores is None else choice_scores
+    choices = list(choice_scores) if choices is None else list(choices)
     config = {
         "eval_type_id": eval_type_id,
         "output": output,
@@ -89,6 +92,8 @@ def _agent_template(
         "rule_prompt": criteria,
         "agent_mode": "quick",
     }
+    if data_injection is not None:
+        config["data_injection"] = data_injection
     template = EvalTemplate.no_workspace_objects.create(
         name=f"refund-limit-{eval_type_id}-{output}".lower().replace("/", "-"),
         organization=organization,
@@ -97,7 +102,7 @@ def _agent_template(
         eval_type="agent" if eval_type_id == "AgentEvaluator" else "llm",
         config=config,
         criteria=criteria,
-        choices=list(choice_scores),
+        choices=choices,
         choice_scores=choice_scores,
         model=model,
         visible_ui=True,
@@ -411,6 +416,7 @@ def test_an_input_the_agent_evaluator_would_cut_is_unmeasured_and_never_sent(
 
 @pytest.mark.django_db
 def test_a_configured_eval_edited_after_launch_is_not_graded(
+    settings,
     organization,
     workspace,
     user,
@@ -419,6 +425,8 @@ def test_a_configured_eval_edited_after_launch_is_not_graded(
     queued,
     agent_model,
 ):
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     template = _agent_template(organization, workspace, user)
     ask = _launch(
         selection,
@@ -645,8 +653,10 @@ def test_an_eval_deleted_or_of_another_organisation_is_refused_at_launch_and_not
 
 @pytest.mark.django_db
 def test_an_eval_edited_between_being_chosen_and_the_launch_is_refused(
-    organization, workspace, user, selection, gate_passes, queued
+    settings, organization, workspace, user, selection, gate_passes, queued
 ):
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     template = _agent_template(organization, workspace, user)
     definition = configured_eval("c1", template, modality="voice")
     template.config = {**template.config, "rule_prompt": "Something else entirely."}
@@ -899,10 +909,12 @@ def test_another_caller_of_the_shared_evaluator_still_gets_its_examples(
     ids=["multi_choice", "recording_read", "another_evaluator", "call_context"],
 )
 def test_an_eval_no_longer_offered_when_launched_is_refused(
-    organization, workspace, user, selection, gate_passes, queued, change
+    settings, organization, workspace, user, selection, gate_passes, queued, change
 ):
     """Chosen, then changed in the library before the launch: the launch offers the
     eval again, and refuses one that would no longer be offered as chosen."""
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     template = _agent_template(organization, workspace, user)
     definition = configured_eval("c1", template, modality="voice")
     fields = dict(change)
@@ -936,10 +948,13 @@ def test_an_eval_that_reads_the_calls_own_context_is_not_offered(
 ):
     """The evaluator fills these from context its caller passes. An ask passes none,
     so the criteria would be graded with "(call data not provided)" in its place."""
-    template = _agent_template(organization, workspace, user, criteria=criteria)
-    if injection:
-        template.config = {**template.config, "data_injection": injection}
-        template.save(update_fields=["config"])
+    template = _agent_template(
+        organization,
+        workspace,
+        user,
+        criteria=criteria,
+        data_injection=injection or None,
+    )
 
     with pytest.raises(LaunchRefused) as refused:
         configured_eval("c1", template, modality="voice")
@@ -1057,6 +1072,7 @@ def test_a_configured_only_ask_does_not_need_instant_eval(
     ids=["choice_scores", "agent_mode"],
 )
 def test_a_configured_eval_changed_only_where_the_digest_sees_it_is_not_graded(
+    settings,
     organization,
     workspace,
     user,
@@ -1067,6 +1083,8 @@ def test_a_configured_eval_changed_only_where_the_digest_sees_it_is_not_graded(
     change,
 ):
     """A change after launch that the criteria, model and labels don't show."""
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     template = _agent_template(organization, workspace, user)
     ask = _launch(
         selection,

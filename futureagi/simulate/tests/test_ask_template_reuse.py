@@ -525,8 +525,10 @@ def test_every_version_field_is_compared_or_placed():
 
 @pytest.mark.django_db(transaction=True)
 def test_an_edit_between_match_and_store_never_grades(
-    organization, workspace, user, selection, gate_passes, queued
+    settings, organization, workspace, user, selection, gate_passes, queued
 ):
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     first = _launch(selection, organization, workspace, user)
     matched_id = first.questions[0]["eval_template_id"]
 

@@ -739,6 +739,7 @@ def test_a_grading_delivered_twice_charges_once_and_leaves_one_row(
 @pytest.mark.django_db
 @pytest.mark.parametrize("change", ["instructions", "new_version", "deleted"])
 def test_a_question_edited_in_the_library_after_launch_is_not_graded(
+    settings,
     organization,
     workspace,
     user,
@@ -750,6 +751,8 @@ def test_a_question_edited_in_the_library_after_launch_is_not_graded(
 ):
     """The template is in the org's library and can change while the ask runs; a
     row is graded only on the question as it was launched, and costs nothing."""
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     from ee.usage.models.usage import APICallLog
     from model_hub.models.evals_metric import EvalTemplateVersion
 
@@ -1038,6 +1041,7 @@ def _put_template(auth_client, template_id, body):
 @pytest.mark.django_db
 @pytest.mark.parametrize("edit", ["label_definitions", "choice_scores"])
 def test_an_in_place_edit_through_the_update_view_is_not_graded(
+    settings,
     organization,
     workspace,
     user,
@@ -1050,6 +1054,8 @@ def test_an_in_place_edit_through_the_update_view_is_not_graded(
 ):
     """A draft update edits a template in place, with no new version; a row is
     graded only on the definition the ask launched."""
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     from ee.usage.models.usage import APICallLog
     from model_hub.models.evals_metric import EvalTemplateVersion
 

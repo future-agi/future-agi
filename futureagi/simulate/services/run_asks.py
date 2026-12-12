@@ -191,6 +191,10 @@ def _listing_entry(
     from simulate.services import harness_evals
 
     try:
+        current = versions.get(template.id)
+        # As the evaluator would build it: when it builds from the saved version,
+        # an unsaved edit on the row neither hides the eval nor changes its inputs.
+        template = ask_engine._effective_template(template, current)
         keys = harness_evals._required_keys(template)
         suggested = {key: ask_engine.suggested_kind(key, modality) for key in keys}
         ask_engine.configured_eval(
@@ -200,7 +204,7 @@ def _listing_entry(
             # Whether an eval is accepted does not depend on what its inputs
             # read, so each is given a kind the step can send.
             mapping={key: kind or Kind.TRANSCRIPT for key, kind in suggested.items()},
-            current_version=versions.get(template.id),
+            current_version=current,
         )
     except LaunchRefused:
         return None
@@ -262,10 +266,15 @@ def list_run_evaluations(
     for config_id, template_id in configs:
         applied.setdefault(template_id, config_id)
     tries = _listed_templates(offered, applied)
+    from evaluations.engine.version_switch import build_from_version_enabled
+
     # Only an agent evaluator reaches the criteria the version holds; the rest are
-    # refused before it.
+    # refused before it. When evaluators build from the saved version, the version
+    # says which kind of evaluator a template is, so every one is read.
     versions = EvalTemplateVersion.objects.get_defaults(
-        [
+        [one for each in tries for one in each]
+        if build_from_version_enabled()
+        else [
             one
             for each in tries
             for one in each

@@ -1875,8 +1875,10 @@ def test_by_name_eval_skips_evaluator_build_and_keeps_template_model(
 
 @pytest.mark.django_db
 def test_by_name_eval_matches_base_decision_check_and_ignores_version_model(
-    organization, workspace, user, stub_agent_eval
+    settings, organization, workspace, user, stub_agent_eval
 ):
+    # Switch off: the row decides. Switch on: the twin below.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
     # By-name uses _is_decision_model (not prefix check), matching base behaviour.
     prefix_template = _make_template(
@@ -1940,6 +1942,64 @@ def test_by_name_eval_matches_base_decision_check_and_ignores_version_model(
         {**stored_question, "version_model": "turing_large"},
         organization.id,
         workspace.id,
+    )
+
+
+@pytest.mark.django_db
+def test_by_name_eval_graded_on_its_saved_version_when_the_switch_is_on(
+    settings, organization, workspace, user, stub_agent_eval
+):
+    """With the switch on the evaluator builds from the saved version, so an edit to
+    the row's model is not a change, and an edit to the version's model is."""
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 1
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(
+        organization,
+        workspace,
+        user,
+        model="turing_large",
+        version_model="turing_large",
+    )
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        organization=organization,
+        workspace=workspace,
+    )
+    assert defn.version_model is None
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=1,
+            answers_required=True,
+        )
+    stored_question = ask.questions[0]
+    assert "version_model" not in stored_question
+
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+        model="claude-3-5-sonnet"
+    )
+    template.refresh_from_db()
+    assert ask_engine._as_launched(
+        template, stored_question, organization.id, workspace.id
+    )
+
+    EvalTemplateVersion.objects.filter(eval_template=template, is_default=True).update(
+        model="claude-3-5-sonnet"
+    )
+    assert not ask_engine._as_launched(
+        template, stored_question, organization.id, workspace.id
     )
 
 
