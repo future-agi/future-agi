@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import structlog
+
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
@@ -25,6 +27,9 @@ from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
 from tfc.settings.runtime_setting_specs import NumericSettingSpec as _NumericSettingSpec
+from tfc.settings.runtime_setting_specs import (
+    load_collector_end_user_settings as _load_collector_end_user_settings,
+)
 from tfc.settings.runtime_setting_specs import (
     load_numeric_settings as _load_numeric_settings,
 )
@@ -2314,6 +2319,40 @@ del _runtime_numeric_settings
 # CH-direct stacks set it to `tracer_eval_logger_v2`). See
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
+
+# Count collector spans that ingestion would link to an end user. The paused
+# schedule on tasks_l also requires this flag. Manual counts run with it off,
+# but web and ingest processes publish their key fingerprint only while it is
+# on, so a manual count then holds every redacting project on key parity; a
+# useful count needs the flag on, and a restart, on web and ingest.
+
+
+def _collector_end_user_resolve_enabled(raw: str | None) -> bool:
+    """The resolver flag: on for "true", "1" or "yes" in any case, else off."""
+    return (raw or "").strip().lower() in ("true", "1", "yes")
+
+
+# Its knobs are loaded on their own: one outside its bounds, or knobs that do
+# not fit together, turn the resolver off with a logged error and the defaults
+# stand in, so one bad value never stops a process from starting.
+(
+    _collector_end_user_settings,
+    TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED,
+    TRACER_COLLECTOR_END_USER_SETTINGS_ERROR,
+) = _load_collector_end_user_settings(
+    os.environ,
+    enabled=_collector_end_user_resolve_enabled(
+        os.getenv("TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED")
+    ),
+)
+globals().update(_collector_end_user_settings)
+del _collector_end_user_settings
+if TRACER_COLLECTOR_END_USER_SETTINGS_ERROR is not None:
+    structlog.get_logger("tfc.settings").error(
+        "collector_end_user_settings_invalid",
+        reason=TRACER_COLLECTOR_END_USER_SETTINGS_ERROR,
+        resolver_enabled=False,
+    )
 
 # Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
 # Default False so deploying application code BEFORE an operator applies 040

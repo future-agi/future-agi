@@ -44,6 +44,10 @@ from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: 
 from tfc.middleware.jwt_auth import JWTAuthMiddleware  # noqa: E402
 from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
 from tfc.utils.api_errors import build_error_envelope  # noqa: E402
+from tracer.utils.id_signer_fingerprint import (  # noqa: E402
+    ROLE_WEB,
+    start_fingerprint_publisher,
+)
 
 # Django ASGI app for standard HTTP requests
 _django_app = SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
@@ -52,6 +56,11 @@ _django_app = SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
 # complete route graph now so a newly spawned worker cannot charge broad view
 # imports to its first customer request.
 warm_http_urlconf()
+# While the collector end user resolver is on, every web worker process
+# publishes the fingerprint of the key it signs end user id tokens with, so the
+# resolver can confirm it holds the same key. Starts a daemon thread; never
+# blocks or raises; does nothing while the resolver flag is off.
+start_fingerprint_publisher(ROLE_WEB)
 if settings.STARTUP_SCHEMA_GUARD_ENABLED:
     warm_migration_modules()
 

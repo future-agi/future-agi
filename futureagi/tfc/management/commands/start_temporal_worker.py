@@ -336,6 +336,21 @@ class Command(BaseCommand):
             queues_to_poll = [task_queue]
             workflows, activities = get_workflows_and_activities_for_queue(task_queue)
 
+        # While the collector end user resolver is on, every worker process
+        # publishes the fingerprint of the key it signs end user id tokens
+        # with, under the ingest role when it polls the trace ingestion queue.
+        # Starts a daemon thread; never blocks or raises; does nothing while the
+        # resolver flag is off.
+        from tracer.utils.id_signer_fingerprint import (
+            ROLE_INGEST,
+            ROLE_WORKER,
+            start_fingerprint_publisher,
+        )
+
+        start_fingerprint_publisher(
+            ROLE_INGEST if "trace_ingestion" in queues_to_poll else ROLE_WORKER
+        )
+
         log.info(
             "temporal_worker_initializing",
             queues=queues_to_poll,

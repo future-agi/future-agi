@@ -202,6 +202,23 @@ def _activity_interceptor(pool: concurrent.futures.Executor):
     return _Interceptor()
 
 
+def _publish_signer_fingerprint(plans: list[_QueuePlan]) -> None:
+    """Publish the fingerprint of the key this process signs end user id
+    tokens with, as ``start_temporal_worker`` does: under the ingest role when
+    a plan polls the trace ingestion queue, else under the worker role. Covers
+    the standalone multi-queue worker, which runs no management command.
+    Starts a daemon thread; never blocks or raises; does nothing while the
+    collector end user resolver flag is off."""
+    from tracer.utils.id_signer_fingerprint import (
+        ROLE_INGEST,
+        ROLE_WORKER,
+        start_fingerprint_publisher,
+    )
+
+    polls_ingestion = any(plan.queue == "trace_ingestion" for plan in plans)
+    start_fingerprint_publisher(ROLE_INGEST if polls_ingestion else ROLE_WORKER)
+
+
 def _worker_kwargs(client, plan: _QueuePlan, interceptor) -> dict:
     from temporalio.worker import PollerBehaviorSimpleMaximum, UnsandboxedWorkflowRunner
 
@@ -529,6 +546,7 @@ class EmbeddedTemporalWorker:
             return
 
         plans = _worker_plans()
+        _publish_signer_fingerprint(plans)
         pools: list[concurrent.futures.ThreadPoolExecutor] = []
         try:
             workers = []

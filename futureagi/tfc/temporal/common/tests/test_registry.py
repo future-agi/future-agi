@@ -265,3 +265,42 @@ def test_the_ask_engine_jobs_are_registered_with_the_worker():
     short_queue = registry.get_activities_for_queue("tasks_s")
     assert _ACTIVITY_WRAPPERS[run_ask._activity_name] in long_queue
     assert _ACTIVITY_WRAPPERS[settle_ask_later._activity_name] in short_queue
+
+
+def test_the_collector_end_user_resolver_is_registered_paused_on_tasks_l():
+    """Users-view parity for collector spans: one registered activity on the
+    large-task queue, run once per interval and never retried, from a schedule
+    that is created paused. Its time limit and interval are the constants the
+    settings validator checks the resolver's knobs against."""
+    from tfc.settings.runtime_setting_specs import (
+        COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS,
+        COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS,
+    )
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules import ALL_SCHEDULES
+    from tfc.temporal.schedules.manager import _build_schedule_for_config
+    from tracer.tasks.collector_end_users import resolve_collector_end_users
+
+    (config,) = [
+        schedule
+        for schedule in ALL_SCHEDULES
+        if schedule.schedule_id == "resolve-collector-end-users"
+    ]
+    assert config.activity_name == "tracer.resolve_collector_end_users"
+    assert config.activity_name == resolve_collector_end_users._activity_name
+    assert config.queue == "tasks_l"
+    assert resolve_collector_end_users._metadata["queue"] == "tasks_l"
+    assert config.paused is True
+    assert config.interval_seconds == COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS
+    metadata = resolve_collector_end_users._metadata
+    assert metadata["time_limit"] == COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS
+    assert COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS == 240
+    assert metadata["schedule_to_start_timeout"] == 120
+    # One attempt per interval: retries could count the same window twice.
+    assert metadata["max_retries"] == 0
+    run_input = _build_schedule_for_config(config).action.args[0]
+    assert run_input.max_retries == 0
+    assert run_input.time_limit == COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS
+    assert "tracer.tasks.collector_end_users" in registry.TEMPORAL_ACTIVITY_MODULES
+    activities = registry.get_activities_for_queue("tasks_l")
+    assert _ACTIVITY_WRAPPERS["tracer.resolve_collector_end_users"] in activities
