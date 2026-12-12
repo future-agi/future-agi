@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Box,
   ButtonBase,
@@ -65,9 +65,17 @@ TextLink.propTypes = {
   disabled: PropTypes.bool,
 };
 
-function PairRow({ row, agentName, agentTools, disabled, onPair }) {
+function PairRow({ row, agentName, agentTools, disabled, onPair, claimFocus }) {
+  const ref = useRef(null);
+  // A row that just moved to the other group takes the focus its old select had.
+  useEffect(() => {
+    if (claimFocus(row.world)) {
+      ref.current?.querySelector('[role="combobox"]')?.focus();
+    }
+  }, [claimFocus, row.world]);
   return (
     <Stack
+      ref={ref}
       direction="row"
       spacing={1.5}
       alignItems="center"
@@ -117,21 +125,68 @@ PairRow.propTypes = {
   agentTools: PropTypes.array.isRequired,
   disabled: PropTypes.bool,
   onPair: PropTypes.func.isRequired,
+  claimFocus: PropTypes.func.isRequired,
 };
 
+const GROUP = {
+  mapped: {
+    label: "Mapped tools",
+    icon: "solar:check-circle-linear",
+    status: "success",
+  },
+  unmapped: {
+    label: "Unmapped tools",
+    icon: "solar:minus-circle-linear",
+    status: "warning",
+  },
+};
+
+const GROUPS = ["mapped", "unmapped"];
+
+// The status icon of a group: its colour while it has tools of that status, grey at none.
+function GroupIcon({ group, count }) {
+  const status = count ? GROUP[group].status : "neutral";
+  return (
+    <Box
+      component="span"
+      aria-hidden
+      data-status={status}
+      sx={{
+        display: "inline-flex",
+        color: `status.${status}.fg`,
+        flexShrink: 0,
+      }}
+    >
+      <Iconify icon={GROUP[group].icon} width={18} />
+    </Box>
+  );
+}
+GroupIcon.propTypes = {
+  group: PropTypes.oneOf(["mapped", "unmapped"]).isRequired,
+  count: PropTypes.number.isRequired,
+};
+
+// One group of the pairing table.
 function ToolGroup({
-  label,
+  group,
   rows,
-  mapped,
+  open,
+  columns,
+  onToggle,
   agentName,
   agentTools,
   disabled,
   onPair,
+  claimFocus,
 }) {
-  const [open, setOpen] = useState(!mapped);
   const id = useId();
+  const count = rows.length;
+  const { label } = GROUP[group];
+  // An empty group keeps its box, greyed out, with nothing to open.
+  const empty = !count;
   return (
     <Box
+      data-testid={`tool-group-${group}`}
       sx={{
         border: "1px solid",
         borderColor: "divider",
@@ -141,9 +196,10 @@ function ToolGroup({
     >
       <ButtonBase
         id={`${id}-heading`}
-        aria-expanded={open}
-        aria-controls={`${id}-tools`}
-        onClick={() => setOpen((value) => !value)}
+        disabled={empty}
+        aria-expanded={empty ? undefined : open}
+        aria-controls={empty ? undefined : `${id}-tools`}
+        onClick={onToggle}
         sx={{
           width: 1,
           justifyContent: "flex-start",
@@ -159,14 +215,16 @@ function ToolGroup({
           },
         }}
       >
-        <Iconify
-          icon={
-            mapped ? "solar:check-circle-linear" : "solar:minus-circle-linear"
-          }
-          width={18}
-          sx={{ color: mapped ? "status.success.fg" : "status.warning.fg" }}
-        />
-        <Typography sx={{ ...T13, fontWeight: 600 }}>{label}</Typography>
+        <GroupIcon group={group} count={count} />
+        <Typography
+          sx={{
+            ...T13,
+            fontWeight: 600,
+            color: empty ? "text.secondary" : "text.primary",
+          }}
+        >
+          {label}
+        </Typography>
         <Box
           component="span"
           sx={{
@@ -177,82 +235,86 @@ function ToolGroup({
             color: "text.secondary",
           }}
         >
-          {rows.length}
+          {count}
         </Box>
         <Iconify
           icon={
-            open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
+            open && !empty
+              ? "solar:alt-arrow-up-linear"
+              : "solar:alt-arrow-down-linear"
           }
           width={16}
-          sx={{ ml: "auto", color: "text.secondary" }}
+          sx={{
+            ml: "auto",
+            color: empty ? "text.disabled" : "text.secondary",
+          }}
         />
       </ButtonBase>
-      <Collapse in={open} unmountOnExit>
+      <Collapse in={open && !empty} unmountOnExit>
         <Box id={`${id}-tools`} role="region" aria-labelledby={`${id}-heading`}>
-          {rows.length ? (
-            <>
-              <Stack
-                direction="row"
-                spacing={1.5}
-                sx={{
-                  px: 1.5,
-                  py: 0.75,
-                  borderTop: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Typography
-                  sx={{
-                    ...T12,
-                    color: "text.tertiary",
-                    width: 190,
-                    flexShrink: 0,
-                  }}
-                >
-                  World tool
-                </Typography>
-                <Typography
-                  sx={{ ...T12, color: "text.tertiary", flex: 1 }}
-                >{`${agentName}'s tool`}</Typography>
-              </Stack>
-              {rows.map((row) => (
-                <PairRow
-                  key={row.world}
-                  row={row}
-                  agentName={agentName}
-                  agentTools={agentTools}
-                  disabled={disabled}
-                  onPair={onPair}
-                />
-              ))}
-            </>
-          ) : (
-            <Typography
+          {columns && (
+            <Stack
+              direction="row"
+              spacing={1.5}
               sx={{
-                ...T12,
-                color: "text.secondary",
                 px: 1.5,
-                py: 1.25,
+                py: 0.75,
                 borderTop: "1px solid",
                 borderColor: "divider",
               }}
             >
-              {mapped ? "No tools mapped yet." : "All world tools are mapped."}
-            </Typography>
+              <Typography
+                sx={{
+                  ...T12,
+                  color: "text.tertiary",
+                  width: 190,
+                  flexShrink: 0,
+                }}
+              >
+                World tool
+              </Typography>
+              <Typography
+                sx={{ ...T12, color: "text.tertiary", flex: 1 }}
+              >{`${agentName}'s tool`}</Typography>
+            </Stack>
           )}
+          {rows.map((row) => (
+            <PairRow
+              key={row.world}
+              row={row}
+              agentName={agentName}
+              agentTools={agentTools}
+              disabled={disabled}
+              onPair={onPair}
+              claimFocus={claimFocus}
+            />
+          ))}
         </Box>
       </Collapse>
     </Box>
   );
 }
 ToolGroup.propTypes = {
-  label: PropTypes.string.isRequired,
+  group: PropTypes.oneOf(["mapped", "unmapped"]).isRequired,
   rows: PropTypes.array.isRequired,
-  mapped: PropTypes.bool.isRequired,
+  open: PropTypes.bool.isRequired,
+  // Whether this group shows the column headings: only the first open one does.
+  columns: PropTypes.bool,
+  onToggle: PropTypes.func.isRequired,
   agentName: PropTypes.string.isRequired,
   agentTools: PropTypes.array.isRequired,
   disabled: PropTypes.bool,
   onPair: PropTypes.func.isRequired,
+  claimFocus: PropTypes.func.isRequired,
+};
+
+/*
+  Which groups start open for a fit: Unmapped when it has tools, Mapped when every tool is
+  mapped. Set again for another agent, version or world.
+*/
+const openFor = (key, rows) => {
+  const anyUnmapped = rows.some((row) => !row.agent);
+  return { key, mapped: !anyUnmapped, unmapped: anyUnmapped };
 };
 
 /**
@@ -276,6 +338,42 @@ export default function WorldFitReport({
   const matched = rows.filter((row) => row.agent);
   const missing = rows.filter((row) => !row.agent);
   const platformActions = fit.platform_actions || [];
+  const fitKey = [
+    agentName,
+    fit.agent?.version ?? "",
+    ...rows.map((row) => row.world),
+  ].join("\n");
+  const [opened, setOpened] = useState(() => openFor(fitKey, rows));
+  const open = opened.key === fitKey ? opened : openFor(fitKey, rows);
+  if (open !== opened) setOpened(open);
+  const toggle = (group) =>
+    setOpened((was) => ({ ...was, [group]: !was[group] }));
+  // The world tool whose row is moving groups, so its new select takes the focus.
+  const moving = useRef(null);
+  const claimFocus = useCallback((world) => {
+    if (moving.current !== world) return false;
+    moving.current = null;
+    return true;
+  }, []);
+  // A pairing change moves the row to its group at once, and opens that group.
+  const pair = (world, agentTool) => {
+    const was = rows.find((row) => row.world === world);
+    if (Boolean(was?.agent) !== Boolean(agentTool)) {
+      const to = agentTool ? "mapped" : "unmapped";
+      moving.current = world;
+      setOpened((current) => ({ ...current, [to]: true }));
+    }
+    onPair(world, agentTool);
+  };
+  const rowsOf = { mapped: matched, unmapped: missing };
+  const columnsIn = GROUPS.find((group) => open[group] && rowsOf[group].length);
+  const groupProps = {
+    agentName,
+    agentTools: fit.agent_tools,
+    disabled,
+    onPair: pair,
+    claimFocus,
+  };
   const cases = (n) => `${n} ${n === 1 ? "case" : "cases"}`;
   const tasks = (n) => `${n} ${n === 1 ? "task" : "tasks"}`;
 
@@ -390,26 +488,20 @@ export default function WorldFitReport({
           ))}
 
 
-          <Stack spacing={1.5}>
-            <ToolGroup
-              label="Mapped tools"
-              rows={matched}
-              mapped
-              agentName={agentName}
-              agentTools={fit.agent_tools}
-              disabled={disabled}
-              onPair={onPair}
-            />
-            <ToolGroup
-              label="Unmapped tools"
-              rows={missing}
-              mapped={false}
-              agentName={agentName}
-              agentTools={fit.agent_tools}
-              disabled={disabled}
-              onPair={onPair}
-            />
-          </Stack>
+      <Stack spacing={1.5}>
+        {GROUPS.map((group) => (
+          <ToolGroup
+            key={group}
+            group={group}
+            rows={rowsOf[group]}
+            open={open[group]}
+            columns={group === columnsIn}
+            onToggle={() => toggle(group)}
+            {...groupProps}
+          />
+        ))}
+      </Stack>
+
         </>
       )}
 

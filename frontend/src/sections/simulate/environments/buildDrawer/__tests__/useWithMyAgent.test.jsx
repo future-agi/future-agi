@@ -165,6 +165,20 @@ const render = () => {
 };
 
 const run = () => screen.getByRole("button", { name: /^Run the/ });
+const group = (name) => screen.getByTestId(`tool-group-${name}`);
+const groupIcon = (name) => group(name).querySelector("[data-status]");
+const select = (worldTool) =>
+  screen.getByRole("combobox", { name: `ShopMate's tool for ${worldTool}` });
+// Picks with the keyboard, as a keyboard or screen-reader user would.
+const pickWithKeys = (worldTool, option) => {
+  select(worldTool).focus();
+  fireEvent.keyDown(select(worldTool), { key: "ArrowDown" });
+  const item = within(screen.getByRole("listbox")).getByRole("option", {
+    name: option,
+  });
+  item.focus();
+  fireEvent.keyDown(item, { key: "Enter" });
+};
 const PAIRED = {
   verify_order_owner: "check_owner",
   get_order: "order_details",
@@ -335,6 +349,74 @@ describe("Use with my agent", () => {
     });
   });
 
+  it("moves a newly paired tool into Mapped, opens it and keeps focus on its select", async () => {
+    render();
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 2" }),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    pickWithKeys("create_draft", "check_owner");
+
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 3" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(within(group("mapped")).getAllByRole("combobox")).toContain(
+      select("create_draft"),
+    );
+    expect(select("create_draft")).toHaveTextContent("check_owner");
+    // Unmapped is now empty: its box stays, grey and inactive.
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 0" }),
+    ).toBeDisabled();
+    expect(groupIcon("unmapped")).toHaveAttribute("data-status", "neutral");
+    await waitFor(() => expect(select("create_draft")).toHaveFocus());
+  });
+
+  it("moves an unpaired tool into Unmapped and keeps focus on its select", async () => {
+    render();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mapped tools 2" }));
+    pickWithKeys("get_order", "Not available");
+
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 2" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(within(group("unmapped")).getAllByRole("combobox")).toContain(
+      select("get_order"),
+    );
+    expect(select("get_order")).toHaveTextContent("Not available");
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 1" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(select("get_order")).toHaveFocus());
+  });
+
+  it("opens Mapped and greys out Unmapped when every tool is mapped", () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: {
+        ...FIT,
+        rows: FIT.rows.map((row) => ({
+          ...row,
+          agent: row.agent || "check_owner",
+          kind: "mapped",
+        })),
+        unmeasured: [],
+      },
+      isError: false,
+    });
+    render();
+
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 3" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(groupIcon("mapped")).toHaveAttribute("data-status", "success");
+    expect(select("create_draft")).toHaveTextContent("check_owner");
+    const unmapped = screen.getByRole("button", { name: "Unmapped tools 0" });
+    expect(unmapped).toBeDisabled();
+    expect(unmapped).not.toHaveAttribute("aria-expanded");
+    expect(groupIcon("unmapped")).toHaveAttribute("data-status", "neutral");
+  });
+
   it("says nothing can be measured when no tool matches", () => {
     useHarnessReleaseFit.mockReturnValue({ data: NO_MATCH, isError: false });
     render();
@@ -346,12 +428,14 @@ describe("Use with my agent", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Not available")).toHaveLength(3);
+    // An empty group keeps its box, grey and with nothing to open.
     expect(
       screen.getByRole("button", { name: "Mapped tools 0" }),
-    ).toBeInTheDocument();
+    ).toBeDisabled();
+    expect(groupIcon("mapped")).toHaveAttribute("data-status", "neutral");
     expect(
       screen.getByRole("button", { name: "Unmapped tools 3" }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("aria-expanded", "true");
     expect(
       screen.getByText("3 cases can't be measured with ShopMate"),
     ).toBeInTheDocument();
