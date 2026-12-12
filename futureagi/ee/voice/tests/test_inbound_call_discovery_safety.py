@@ -26,9 +26,9 @@ from simulate.models.test_execution import CallExecution, CallTranscript, TestEx
 from simulate.semantics import CallExecutionStatus, CallType
 from simulate.services.customer_call_claim import (
     DUPLICATE_CUSTOMER_CALL_ID_ERROR,
-    advisory_xact_lock,
     persist_claimed_customer_call,
 )
+from simulate.services.harness_agent_versions import advisory_xact_lock
 from simulate.services.test_executor import TestExecutor
 from simulate.temporal.retry_policies import RESULT_READ_RETRY_POLICY
 from simulate.temporal.types.activities import FetchClientCallInput
@@ -436,6 +436,27 @@ def test_incomplete_our_number_pair_refuses_even_valid_candidate(
 
 
 @pytest.mark.unit
+def test_inbound_primary_phone_id_alone_does_not_supply_a_number():
+    service = _make_vapi_service()
+    ours = _make_our_call(system_phone="", raw_phone=None)
+    primary = _primary_vapi_payload("primary-id-only")
+    del primary["artifact"]["variableValues"]
+    primary["phoneNumberId"] = "phone-id-1"
+    ours.raw_log[ProviderChoices.VAPI.value] = primary
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=[]) as list_calls,
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched is None
+    list_calls.assert_not_called()
+
+
+@pytest.mark.unit
 @patch("ee.voice.services.vapi_service.send_critical_slack_notification")
 def test_single_low_score_candidate_is_refused(mock_slack):
     service = _make_vapi_service()
@@ -645,8 +666,19 @@ async def test_duplicate_customer_call_id_is_refused_in_discovery_and_race(
 @pytest.mark.requires_ee
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("workflow_number", "primary_phone_field"),
+    [
+        pytest.param(SYSTEM_NUMBER, None, id="workflow-number"),
+        pytest.param(None, None, id="inbound-artifact-number"),
+        pytest.param(None, "number", id="inbound-phone-number"),
+        pytest.param(None, "twilioPhoneNumber", id="inbound-twilio-number"),
+    ],
+)
 async def test_discovery_skips_claimed_leg_and_attaches_unclaimed_match(
     make_call_execution,
+    workflow_number,
+    primary_phone_field,
 ):
     _, create_async = make_call_execution
     await create_async(
@@ -654,6 +686,14 @@ async def test_discovery_skips_claimed_leg_and_attaches_unclaimed_match(
         customer_call_id="claimed-leg",
     )
     second_call = await create_async(primary_call_id="primary-second")
+    # Inbound simulations dial out from the primary leg. The workflow only
+    # acquires a system number for outbound simulations.
+    if primary_phone_field:
+        primary = second_call.provider_call_data["vapi"]
+        del primary["artifact"]["variableValues"]
+        primary["phoneNumberId"] = "phone-id-1"
+        primary["phoneNumber"] = {primary_phone_field: SYSTEM_NUMBER}
+        await second_call.asave(update_fields=["provider_call_data"])
     candidates = [
         _make_candidate("claimed-leg", use_artifact_messages=True),
         _make_candidate("unclaimed-leg", use_artifact_messages=True),
@@ -682,7 +722,7 @@ async def test_discovery_skips_claimed_leg_and_attaches_unclaimed_match(
                 client_provider="vapi",
                 client_api_key="customer-key",
                 client_assistant_id="customer-assistant",
-                system_phone_number=SYSTEM_NUMBER,
+                system_phone_number=workflow_number,
                 customer_phone_number=CUSTOMER_NUMBER,
                 expected_provider_call_id="primary-second",
             ),

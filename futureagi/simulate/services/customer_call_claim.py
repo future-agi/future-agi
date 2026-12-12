@@ -28,6 +28,8 @@ def claimed_customer_call_ids(
             normalized.append(cid.strip())
     if not normalized:
         return set()
+    # Provider IDs are claimed across organizations, including soft-deleted
+    # calls. Keep the same all_objects scope in the locked check below.
     queryset = CallExecution.all_objects.filter(customer_call_id__in=normalized)
     if exclude_call_execution_id is not None:
         queryset = queryset.exclude(id=exclude_call_execution_id)
