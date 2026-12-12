@@ -1276,6 +1276,8 @@ func defaultErrorCodeForStatus(mappedStatus, upstreamStatus int) string {
 	switch mappedStatus {
 	case http.StatusTooManyRequests:
 		return "rate_limit_exceeded"
+	case http.StatusForbidden:
+		return "permission_denied"
 	case http.StatusBadRequest:
 		return "invalid_request"
 	default:

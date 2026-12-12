@@ -332,6 +332,25 @@ export const AccountsAwsMarketplaceSignupCreateResponse = zod.object({
 });
 
 /**
+ * Change the signed-in user's password after verifying their current password.
+ */
+
+export const AccountsChangePasswordCreateBody = zod.object({
+  current_password: zod.string().min(1),
+  new_password: zod.string().min(1),
+  repeat_password: zod.string().min(1),
+});
+
+export const AccountsChangePasswordCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    message: zod.string().min(1),
+    access: zod.string().min(1).optional(),
+    refresh: zod.string().min(1).optional(),
+  }),
+});
+
+/**
  * List API client libraries seen in the caller's workspace over the last 30 days.
  */
 
