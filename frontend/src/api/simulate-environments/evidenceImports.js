@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax,
@@ -29,6 +30,8 @@ export const TRANSCRIPT_NAME_CHARS =
 export const MAX_IMPORT_KEPT_CHARS = 60_000;
 // How often drafting progress and open imports are polled while a batch runs.
 export const REVIEW_POLL_MS = 10_000;
+// Interactive timeout for evidence picker, import list, and review reads.
+export const EVIDENCE_REQUEST_TIMEOUT_MS = INTERACTIVE_REQUEST_TIMEOUT_MS;
 
 const importsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/evidence-imports/", {
@@ -79,9 +82,10 @@ const refreshImports = (queryClient, envId) => {
   });
 };
 // Every import review of the environment: one import's change can move another's
-// cases, as a discard that makes another import's repeat the case to draft. A read
-// still under way is dropped first, since it answers from before the change.
-const refreshReviews = async (queryClient, envId) => {
+// cases, as a discard or a Reject that makes another import's copy the case to
+// draft. A read still under way is dropped first, since it answers from before
+// the change.
+export const refreshReviews = async (queryClient, envId) => {
   const queryKey = evidenceImportKey(envId).slice(0, 2);
   await queryClient.cancelQueries({ queryKey });
   return queryClient.invalidateQueries({ queryKey });
@@ -169,9 +173,20 @@ export const createEvidenceImport = async (envId, body) => {
   return (await axios.post(importsPath(envId), createBody(body))).data;
 };
 
-/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>} */
-export const listEvidenceImports = async (envId) =>
-  isDesignEnvId(envId) ? [] : (await axios.get(importsPath(envId))).data;
+/**
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>}
+ */
+export const listEvidenceImports = async (envId, { signal } = {}) =>
+  isDesignEnvId(envId)
+    ? []
+    : (
+        await axios.get(importsPath(envId), {
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+        })
+      ).data;
 
 // Nothing of it added: the import goes, and a transcript's stored text with
 // it. Some of it added: only the cases not added go.
@@ -318,8 +333,10 @@ export function useAddEvidenceCases(envId, importId) {
 export function useEvidenceImports(envId) {
   return useQuery({
     queryKey: evidenceImportsKey(envId),
-    queryFn: () => listEvidenceImports(envId),
+    queryFn: ({ signal }) => listEvidenceImports(envId, { signal }),
     enabled: Boolean(envId),
+    refetchOnWindowFocus: false,
+    retry: false,
     refetchInterval: (query) =>
       Array.isArray(query.state.data) &&
       query.state.data.some((item) => item.status === "drafting")

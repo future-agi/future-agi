@@ -1,5 +1,7 @@
 import csv
+import itertools
 import json
+import math
 import os
 from io import StringIO
 from typing import Any
@@ -8,6 +10,7 @@ from zipfile import is_zipfile
 import pandas as pd
 import structlog
 
+from model_hub.services.file_import_limits import MAX_IMPORT_ROWS
 from model_hub.utils.spreadsheet_reader import (
     SpreadsheetError,
     bounded_rows,
@@ -16,11 +19,67 @@ from model_hub.utils.spreadsheet_reader import (
 
 logger = structlog.get_logger(__name__)
 
+MAX_EXCEL_ROWS = 50_000
+MAX_EXCEL_COLS = 500
+
 
 class FileProcessingError(Exception):
     """Custom exception for file processing errors"""
 
     pass
+
+
+def _reject_non_finite_json(token: str) -> Any:
+    raise FileProcessingError(
+        f"Invalid JSON format: non-finite float value ({token}) is not allowed."
+    )
+
+
+def _contains_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_nul(item) for item in value)
+    return False
+
+
+def _contains_non_finite(value: Any) -> bool:
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, dict):
+        return any(_contains_non_finite(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_non_finite(item) for item in value)
+    return False
+
+
+def _has_unclosed_csv_quote(text: str, delimiter: str, quotechar: str = '"') -> bool:
+    """Return True if RFC 4180 quote state remains open at EOF."""
+    in_quotes = False
+    at_field_start = True
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_quotes:
+            if ch == quotechar:
+                if i + 1 < n and text[i + 1] == quotechar:
+                    i += 2
+                    continue
+                in_quotes = False
+            i += 1
+        else:
+            if at_field_start and ch == quotechar:
+                in_quotes = True
+                at_field_start = False
+            elif ch == delimiter or ch in ("\n", "\r"):
+                at_field_start = True
+            else:
+                at_field_start = False
+            i += 1
+    return in_quotes
 
 
 class FileProcessor:
@@ -32,16 +91,27 @@ class FileProcessor:
         """
         Rename duplicate column names by appending _1, _2, etc.
         E.g., ["id", "name", "id"] -> ["id", "name", "id_1"]
+
+        Names are compared after stripping whitespace. A generated name
+        never equals a name used earlier in the list or any original header,
+        so ["a", "a", "a_1"] -> ["a", "a_2", "a_1"].
         """
-        seen: dict[str, int] = {}
-        result = []
+        reserved = {col.strip() for col in columns}
+        used: set[str] = set()
+        next_suffix: dict[str, int] = {}
+        result: list[str] = []
         for col in columns:
-            if col in seen:
-                seen[col] += 1
-                result.append(f"{col}_{seen[col]}")
-            else:
-                seen[col] = 0
-                result.append(col)
+            name = col
+            if name.strip() in used:
+                suffix = next_suffix.get(col.strip(), 0)
+                while True:
+                    suffix += 1
+                    name = f"{col}_{suffix}"
+                    if name.strip() not in used and name.strip() not in reserved:
+                        break
+                next_suffix[col.strip()] = suffix
+            used.add(name.strip())
+            result.append(name)
         return result
 
     @staticmethod
@@ -167,14 +237,33 @@ class FileProcessor:
         best_cols = 0
         max_row_count = 0
         saw_wider_inconsistent = False
+        saw_unclosed_quote = False
         for delim in delimiters_to_try:
+            if _has_unclosed_csv_quote(text, delim):
+                saw_unclosed_quote = True
+                continue
             try:
-                rows = list(csv.reader(StringIO(text), delimiter=delim, quotechar='"'))
+                rows = list(
+                    itertools.islice(
+                        csv.reader(
+                            StringIO(text),
+                            delimiter=delim,
+                            quotechar='"',
+                            strict=True,
+                        ),
+                        MAX_IMPORT_ROWS + 2,
+                    )
+                )
             except (csv.Error, ValueError):
                 # ValueError: csv.reader rejects the delimiter char itself
                 # (e.g. a quote or newline) — skip it, never abort the whole
                 # candidate parse.
                 continue
+            if len(rows) > MAX_IMPORT_ROWS + 1:
+                raise FileProcessingError(
+                    f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
+                    "Split the file into smaller imports."
+                )
             max_row_count = max(max_row_count, len(rows))
             if not rows or len(rows) < 2:
                 continue
@@ -198,11 +287,14 @@ class FileProcessor:
             best_df = df
             best_cols = expected_cols
 
+        if saw_unclosed_quote and (best_df is None or best_cols <= 1):
+            raise FileProcessingError("Malformed CSV: unclosed quote detected.")
+
         return best_df, best_cols, max_row_count, saw_wider_inconsistent
 
     @staticmethod
     def _read_csv_file(file_obj: Any) -> pd.DataFrame:
-        encodings = ["utf-8", "latin1", "cp1252", "iso-8859-1"]
+        encodings = ["utf-8-sig", "utf-8", "latin1", "cp1252", "iso-8859-1"]
         fallback_delimiters = [",", "\t", ";", "|"]
 
         for encoding in encodings:
@@ -211,6 +303,15 @@ class FileProcessor:
                 raw_data = file_obj.read()
                 if isinstance(raw_data, bytes):
                     raw_data = raw_data.decode(encoding)
+                elif isinstance(raw_data, str) and raw_data.startswith("\ufeff"):
+                    raw_data = raw_data.lstrip("\ufeff")
+
+                if "\x00" in raw_data:
+                    raise FileProcessingError(
+                        "File contains invalid NUL (\\x00) characters."
+                    )
+                if not raw_data.strip():
+                    raise FileProcessingError("The file contains no data")
 
                 candidates = [raw_data]
                 normalized = FileProcessor._normalize_smart_quotes(raw_data)
@@ -242,6 +343,8 @@ class FileProcessor:
                 ):
                     return best_df
 
+                if max_row_count == 0:
+                    raise FileProcessingError("The file contains no data")
                 if max_row_count == 1:
                     raise FileProcessingError(
                         "The file contains only a header row with no data."
@@ -266,52 +369,111 @@ class FileProcessor:
         if extension == ".xls" and not is_zipfile(file_obj):
             try:
                 file_obj.seek(0)
-                return pd.read_excel(file_obj, engine="xlrd")
+                df = pd.read_excel(file_obj, engine="xlrd")
             except Exception as exc:
                 raise SpreadsheetError("Invalid Excel file format") from exc
-
-        with open_upload_workbook(file_obj) as workbook:
-            # Validate the sheet before pandas pads rows and infers column types.
-            for _ in bounded_rows(workbook.worksheets[0]):
-                pass
-            return pd.read_excel(workbook, engine="openpyxl")
+        else:
+            with open_upload_workbook(file_obj) as workbook:
+                # Validate the sheet before pandas pads rows and infers column types.
+                for _ in bounded_rows(workbook.worksheets[0]):
+                    pass
+                df = pd.read_excel(workbook, engine="openpyxl")
+        df.columns = FileProcessor._deduplicate_columns(
+            [str(c).lstrip("\ufeff") for c in df.columns]
+        )
+        return df
 
     @staticmethod
     def _read_json_file(file_obj: Any, lines: bool = False) -> pd.DataFrame:
-        """Read JSON/JSONL file"""
+        """Read JSON/JSONL file strictly (BOM-safe, rejecting NUL bytes and NaN/Infinity)."""
+        file_type = "JSONL" if lines else "JSON"
         try:
-            return pd.read_json(file_obj, lines=lines)
-        except ValueError as e:
-            error_msg = str(e)
+            file_obj.seek(0)
+            raw_data = file_obj.read()
+            if isinstance(raw_data, bytes):
+                raw_text = raw_data.decode("utf-8-sig")
+            else:
+                raw_text = str(raw_data).lstrip("\ufeff")
 
-            # Check if error is due to mismatched array lengths (single object with mixed types)
-            if "All arrays must be of the same length" in error_msg and not lines:
-                logger.info(
-                    "Detected mismatched array lengths, attempting to parse as single record"
+            if "\x00" in raw_text:
+                raise FileProcessingError(
+                    "File contains invalid NUL (\\x00) characters."
                 )
-                try:
-                    # Reset file pointer and parse JSON manually
-                    file_obj.seek(0)
-                    raw_data = file_obj.read()
-                    if isinstance(raw_data, bytes):
-                        raw_data = raw_data.decode("utf-8")
+            if not raw_text.strip():
+                raise FileProcessingError("The file contains no data")
 
-                    data = json.loads(raw_data)
-
-                    # If it's a single dict (not list), treat as one row
-                    # This handles JSON objects with mixed scalar/array/nested values
-                    if isinstance(data, dict) and data:
-                        logger.info("Treating JSON object as single record")
-                        return pd.DataFrame([data])
-
-                except Exception as parse_error:
-                    logger.warning(
-                        f"Failed to parse as single record: {str(parse_error)}"
+            if lines:
+                records: list[Any] = []
+                for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
+                    stripped = raw_line.strip()
+                    if not stripped:
+                        continue
+                    if len(records) >= MAX_IMPORT_ROWS:
+                        raise FileProcessingError(
+                            f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
+                            "Split the file into smaller imports."
+                        )
+                    record = json.loads(
+                        stripped, parse_constant=_reject_non_finite_json
                     )
+                    if _contains_nul(record):
+                        raise FileProcessingError(
+                            f"Invalid JSONL at line {line_no}: contains NUL (\\x00) characters."
+                        )
+                    if not isinstance(record, dict):
+                        raise FileProcessingError(
+                            f"Invalid JSONL format: line {line_no} must be a JSON object."
+                        )
+                    records.append(record)
+                if not records:
+                    raise FileProcessingError("The file contains no data")
+                return pd.DataFrame(records)
 
-            # If not the padding case or padding failed, raise original error
+            data = json.loads(raw_text, parse_constant=_reject_non_finite_json)
+            if _contains_nul(data):
+                raise FileProcessingError(
+                    "File contains invalid NUL (\\x00) characters."
+                )
+            if isinstance(data, list):
+                if not data:
+                    raise FileProcessingError("The file contains no data")
+                if len(data) > MAX_IMPORT_ROWS:
+                    raise FileProcessingError(
+                        f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
+                        "Split the file into smaller imports."
+                    )
+                if all(isinstance(item, dict) for item in data):
+                    return pd.DataFrame(data)
+                return pd.read_json(
+                    StringIO(raw_text), lines=False, dtype=False, convert_dates=False
+                )
+            if isinstance(data, dict):
+                if not data:
+                    raise FileProcessingError("The file contains no data")
+                # Column-oriented dict of equal-length lists/dicts preserves
+                # pandas orientation; single-record dicts with mixed types fall
+                # back cleanly to a 1-row DataFrame.
+                try:
+                    return pd.read_json(
+                        StringIO(raw_text),
+                        lines=False,
+                        dtype=False,
+                        convert_dates=False,
+                    )
+                except ValueError as orient_err:
+                    if "All arrays must be of the same length" in str(
+                        orient_err
+                    ) or "If using all scalar values" in str(orient_err):
+                        return pd.DataFrame([data])
+                    raise
+            raise FileProcessingError(
+                f"Invalid {file_type} format: expected a JSON object or array."
+            )
+        except FileProcessingError:
+            raise
+        except (ValueError, UnicodeDecodeError) as e:
+            error_msg = str(e)
             logger.warning(f"Error reading JSON file: {error_msg}")
-            file_type = "JSONL" if lines else "JSON"
             raise FileProcessingError(f"Invalid {file_type} format: {error_msg}") from e
 
     @staticmethod
@@ -322,5 +484,17 @@ class FileProcessor:
         """
         if df.empty:
             return "The file contains no data"
+
+        for col in df.columns:
+            if "\x00" in str(col):
+                return "File contains invalid NUL (\\x00) characters."
+        for col in df.columns:
+            series = df[col]
+            if series.dtype == object:
+                for val in series:
+                    if _contains_nul(val):
+                        return "File contains invalid NUL (\\x00) characters."
+                    if isinstance(val, (dict, list)) and _contains_non_finite(val):
+                        return "File contains non-finite float values (NaN/Infinity)."
 
         return None

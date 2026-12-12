@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { render, screen, userEvent, within } from "src/utils/test-utils";
 import { functionCallTranscriptRows } from "src/api/simulate-environments/runDetail";
 import TranscriptView from "../TranscriptView";
 
@@ -32,54 +32,114 @@ describe("function calls in voice transcripts", () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it("renders a separate header, arguments and result with recorded timing", () => {
+  it("shows a call as one line: time, tool, key argument and result", async () => {
     showTranscript();
-    expect(screen.getByText("Function call")).toBeInTheDocument();
-    expect(screen.getByText("geocode_address")).toBeInTheDocument();
-    expect(screen.getByText("geocode_address").parentElement).toHaveTextContent(
-      "Function call · geocode_address · 309ms",
-    );
-    const args = screen.getByText(`→ args: ${JSON.stringify(call.arguments)}`);
-    const result = screen.getByText(`← result: ${JSON.stringify(call.result)}`);
-    expect(args).not.toBe(result);
-    expect(args.parentElement).toBe(result.parentElement);
-    expect(screen.getByText("0:07")).toBeInTheDocument();
+    const row = screen.getByTestId("tool-call-row");
+    expect(row).toHaveTextContent("0:07");
+    expect(row).toHaveTextContent("geocode_address");
+    expect(row).toHaveTextContent('"SFO Airport"');
+    expect(row).toHaveTextContent("candidates · 1");
+    expect(screen.queryByText(/→ args:/)).toBeNull();
     expect(screen.getByText("Hello there")).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /geocode_address/ }),
+    );
+    expect(screen.getByText("Arguments")).toBeInTheDocument();
+    expect(screen.getByText("market")).toBeInTheDocument();
+    expect(screen.getByText("US-SF")).toBeInTheDocument();
+    expect(screen.getByText("309ms")).toBeInTheDocument();
   });
 
-  it("keeps structured function calls searchable and copyable", async () => {
+  it("keeps per-turn annotate inside a group", async () => {
+    const onAnnotate = vi.fn();
+    const transcript = [
+      { id: "speech-1", speaker_role: "user", content: "Hello there" },
+      ...functionCallTranscriptRows([
+        call,
+        {
+          ...call,
+          id: "lookup-2",
+          name: "book_ride",
+          start_time_seconds: 12,
+          end_time_seconds: 12.3,
+        },
+      ]),
+    ];
+    render(<TranscriptView transcript={transcript} onAnnotate={onAnnotate} />);
+    await userEvent.click(
+      within(screen.getAllByTestId("tool-call-row")[1]).getAllByRole(
+        "button",
+      )[0],
+    );
+    await userEvent.click(
+      within(screen.getAllByTestId("tool-call-row")[1]).getByRole("button", {
+        name: "Annotate turn",
+      }),
+    );
+    expect(onAnnotate).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "tool" }),
+    );
+  });
+
+  it("folds a run of calls into one group that opens on click", async () => {
+    showTranscript(
+      ["a", "b", "c", "d"].map((id, i) => ({
+        ...call,
+        id,
+        name: i === 3 ? "book_ride" : "geocode_address",
+        start_time_seconds: 7 + i,
+      })),
+    );
+    const group = screen.getByRole("button", { name: /4 tool calls/ });
+    expect(group).toHaveTextContent("geocode_address ×3 · book_ride");
+    expect(group).toHaveTextContent("0:07–0:10");
+    expect(screen.queryByTestId("tool-call-row")).toBeNull();
+    await userEvent.click(group);
+    expect(screen.getAllByTestId("tool-call-row")).toHaveLength(4);
+  });
+
+  it("opens a group with a failed call and marks it", () => {
+    showTranscript(
+      ["a", "b", "c", "d"].map((id, i) => ({
+        ...call,
+        id,
+        ...(i === 2 && { result: null, error: "timeout after 10s" }),
+      })),
+    );
+    expect(screen.getByText("1 failed")).toBeInTheDocument();
+    expect(screen.getAllByTestId("tool-call-row")).toHaveLength(4);
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+  });
+
+  it("keeps calls searchable and copyable", async () => {
     const user = userEvent.setup();
     showTranscript();
     await user.type(screen.getByPlaceholderText("Search transcript"), "SFO");
     expect(screen.queryByText("Hello there")).not.toBeInTheDocument();
-    expect(screen.getByText("Function call")).toBeInTheDocument();
-    expect(screen.getByText("SFO").tagName).toBe("MARK");
+    expect(screen.getAllByText("SFO")[0].tagName).toBe("MARK");
+    expect(screen.getByText("Arguments")).toBeInTheDocument();
     const copy = vi.spyOn(navigator.clipboard, "writeText");
-    await user.click(
-      screen.getByRole("button", { name: "Copy function call" }),
-    );
-    expect(copy).toHaveBeenCalledWith(
-      expect.stringContaining(functionCallTranscriptRows([call])[0].content),
-    );
+    await user.click(screen.getByRole("button", { name: "Copy call" }));
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining('"SFO Airport"'));
   });
 
-  it("preserves false/zero results and omits unavailable timing", () => {
+  it("preserves false/zero results and omits unavailable timing", async () => {
     showTranscript([
       { id: "a", name: "check", arguments: {}, result: false },
       { id: "b", function: { name: "count", arguments: "{}" }, output: 0 },
     ]);
-    expect(screen.getByText("← result: false")).toBeInTheDocument();
-    expect(screen.getByText("← result: 0")).toBeInTheDocument();
-    expect(screen.getByText("check").parentElement).toHaveTextContent(
-      /^Function call · check$/,
-    );
+    const rows = screen.getAllByTestId("tool-call-row");
+    expect(rows[0]).toHaveTextContent(/^check\s*false$/);
+    expect(rows[1]).toHaveTextContent(/^count\s*0$/);
   });
 
-  it("shows tool strings literally instead of interpreting them as markdown", () => {
+  it("shows tool strings literally instead of interpreting them as markdown", async () => {
     showTranscript([{ name: "read", result: "**raw** <script>text</script>" }]);
+    await userEvent.click(screen.getByRole("button", { name: /read/ }));
     expect(
-      screen.getByText("← result: **raw** <script>text</script>"),
-    ).toBeInTheDocument();
+      screen.getAllByText("**raw** <script>text</script>").length,
+    ).toBeGreaterThan(0);
     expect(document.querySelector("script")).toBeNull();
   });
 });
@@ -126,7 +186,12 @@ const chipLabels = () =>
 
 describe("actors in voice transcripts", () => {
   it("names each actor with their role and how they were heard", () => {
-    render(<TranscriptView transcript={withCallActors} participants={PARTICIPANTS} />);
+    render(
+      <TranscriptView
+        transcript={withCallActors}
+        participants={PARTICIPANTS}
+      />,
+    );
     expect(screen.getAllByText("Rowan · roommate").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Sam · son").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Heard nearby").length).toBeGreaterThan(0);
@@ -135,7 +200,12 @@ describe("actors in voice transcripts", () => {
   });
 
   it("names an actor, not their raw role, on the speaker timeline", () => {
-    render(<TranscriptView transcript={withCallActors} participants={PARTICIPANTS} />);
+    render(
+      <TranscriptView
+        transcript={withCallActors}
+        participants={PARTICIPANTS}
+      />,
+    );
     expect(
       screen.getByLabelText(/^Rowan · roommate · \d+:\d{2}$/),
     ).toBeInTheDocument();
@@ -201,7 +271,12 @@ describe("actors in voice transcripts", () => {
   });
 
   it("filters to the others on the call", async () => {
-    render(<TranscriptView transcript={withCallActors} participants={PARTICIPANTS} />);
+    render(
+      <TranscriptView
+        transcript={withCallActors}
+        participants={PARTICIPANTS}
+      />,
+    );
     expect(chipLabels()).toEqual(["All", "Assistant", "Customer", "Others"]);
     await userEvent.click(screen.getByRole("button", { name: "Others" }));
     expect(screen.getByText("Make it two")).toBeInTheDocument();
@@ -211,7 +286,12 @@ describe("actors in voice transcripts", () => {
   });
 
   it("shows every turn when Others was picked and the next call has none", async () => {
-    const { rerender } = render(<TranscriptView transcript={withCallActors} participants={PARTICIPANTS} />);
+    const { rerender } = render(
+      <TranscriptView
+        transcript={withCallActors}
+        participants={PARTICIPANTS}
+      />,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Others" }));
     rerender(<TranscriptView transcript={plainCall} />);
     expect(screen.queryByText("No matching turns")).toBeNull();
@@ -241,7 +321,12 @@ const showActions = (actions) =>
     <TranscriptView
       customerName="Maya"
       participants={[
-        { id: "manager", name: "Arjun Mehta", role: "store manager", channel: null },
+        {
+          id: "manager",
+          name: "Arjun Mehta",
+          role: "store manager",
+          channel: null,
+        },
       ]}
       transcript={[customer, ...functionCallTranscriptRows(actions)]}
     />,

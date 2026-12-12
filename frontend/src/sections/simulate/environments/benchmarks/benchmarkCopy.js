@@ -4,13 +4,17 @@
 export const IMPORT_STEPS = [
   { key: "choose", number: 1, label: "Choose" },
   { key: "version", number: 2, label: "Version and tasks" },
-  { key: "check", number: 3, label: "Check" },
-  { key: "lock", number: 4, label: "Lock" },
+  { key: "check", number: 3, label: "Check and lock" },
 ];
 
 export const BENCHMARK_COPY = {
   importButton: "Import benchmark",
   dialogTitle: "Import public benchmark",
+  lockSectionTitle: "Lock as a release",
+  discardTitle: "Discard this import?",
+  discardBody:
+    "The benchmark, version, tasks and check results you set up here won't be kept. You'll start again from the beginning.",
+  discardConfirm: "Discard",
   dialogSubtitle:
     "Import a pinned upstream benchmark, verify score parity against its own grader, and lock it as a release.",
   viewerImport: "You don't have permission to import benchmarks.",
@@ -21,7 +25,7 @@ export const BENCHMARK_COPY = {
     `We run the benchmark here and score it with ${name}'s own grader. Before it's ready, a pinned reference run must score the same here as upstream, including a task it's known to fail.`,
   officialScoreTitle: "Official score",
   officialScoreNote:
-    "Scored by the benchmark's own grader. Future AGI evaluations below score this run separately and never change its official score.",
+    "Scored only by the benchmark's own grader, separate from Future AGI evaluations. Not comparable to official leaderboard scores.",
   extraEvalsTitle: "Future AGI evaluations",
   extraEvalsNote:
     "Extra evaluations score this run separately and never change its official benchmark score.",
@@ -41,27 +45,102 @@ export const BENCHMARK_COPY = {
     "Timed out waiting for the sandbox to report back. The job may still be running — click Retry to check again.",
   selectedHiddenByFilter: "Selected · hidden by filter",
   emptyFilterNotice: "No benchmarks match your current filter.",
+  connectAgentCta: "Connect your agent",
+  connectAgentToRun: "Connect your agent first to run this benchmark.",
+  unconnectedSubtitle:
+    "Public benchmark environment · Connect your agent to run",
+  unconnectedAgentBody:
+    "Connect your agent to run and score it on this benchmark.",
+  unconnectedDescription:
+    "Locked public benchmark environment. Connect your agent to measure it against the benchmark's own grader.",
+  viewerConnect: "Viewers can't attach an agent to this benchmark.",
+  needsAgentLabel: "Needs agent",
+  needsAgentTooltip: "Connect your agent to run this benchmark.",
 };
+
+/**
+ * Whether an environment is an imported public benchmark release still on its
+ * synthetic placeholder runner (no real user agent has been connected yet).
+ */
+export function isUnconnectedBenchmarkEnv(env) {
+  return (
+    Boolean(env?.benchmarkRelease?.isLocked) &&
+    env?.source?.kind === "public_benchmark"
+  );
+}
+
+/**
+ * Whether a locked public benchmark environment is still waiting for its
+ * §6 detail `source` payload to arrive (prevents Run flicker before source loads).
+ */
+export function isBenchmarkSourcePending(env) {
+  return Boolean(env?.benchmarkRelease?.isLocked) && !env?.source;
+}
+
+/**
+ * Whether a locked public benchmark environment should be treated as awaiting
+ * an attached user agent (either confirmed unconnected or source still loading).
+ */
+export function isBenchmarkAwaitingAgent(env) {
+  return isUnconnectedBenchmarkEnv(env) || isBenchmarkSourcePending(env);
+}
 
 export function metricLabelForRepeats(repeats) {
   return repeats === 1 ? "pass@1" : `pass^${repeats}`;
+}
+
+export function resolveMetricLabel(repeats, metricName) {
+  if (repeats == null) {
+    return metricName || "—";
+  }
+  return metricName === "pass^k"
+    ? `pass^${repeats}`
+    : metricName || metricLabelForRepeats(repeats);
 }
 
 export function formatRepeatsMetric(repeats, metricName) {
   if (repeats == null) {
     return metricName || "—";
   }
-  const resolved =
-    metricName === "pass^k"
-      ? `pass^${repeats}`
-      : metricName || metricLabelForRepeats(repeats);
+  const resolved = resolveMetricLabel(repeats, metricName);
   return `${repeats} (${resolved})`;
+}
+
+/**
+ * Turn raw snake_case benchmark domain/category identifiers (e.g.
+ * "grade_school_math", "code_generation") into readable labels while leaving
+ * already-humanized strings untouched.
+ */
+export function humanizeCategoryLabel(value) {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  if (!/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(trimmed)) {
+    return trimmed;
+  }
+  const words = trimmed.split("_").filter(Boolean);
+  if (!words.length) return trimmed;
+  const ACRONYMS = new Set(["sql", "api", "mcp", "ctf", "swe", "cli", "qa", "rl", "ui", "os"]);
+  return words
+    .map((word, index) => {
+      if (ACRONYMS.has(word)) return word.toUpperCase();
+      if (index === 0) return word.charAt(0).toUpperCase() + word.slice(1);
+      return word;
+    })
+    .join(" ");
+}
+
+function humanizeInlineIdentifiers(text) {
+  if (typeof text !== "string") return text;
+  return text.replace(/\b[a-z0-9]+(?:_[a-z0-9]+)+\b/g, (token) =>
+    token.replace(/_/g, " "),
+  );
 }
 
 export function subsetNoticeOf({ isSubset, subsetLabel, count, total }) {
   if (!isSubset) return null;
   const label =
-    subsetLabel ||
+    (subsetLabel && humanizeInlineIdentifiers(subsetLabel)) ||
     (count != null && total != null
       ? `Subset · ${count} of ${total} tasks`
       : "Subset");
@@ -79,14 +158,20 @@ export function paritySummaryOf(parity) {
   return `${matched} of ${total} tasks score the same as upstream${refPart}, including ${knownLabel}`;
 }
 
-export function lockedParitySummaryOf(parity) {
+// The counts behind a locked release's "Matched" badge, without the verdict.
+export function lockedParityDetailOf(parity) {
   if (!parity) return "";
   const matched = parity.matched ?? 0;
   const total = parity.total ?? 0;
   const known = parity.knownFailures ?? 0;
   const knownLabel =
     known === 1 ? "1 known failure" : `${known} known failures`;
-  return `Matched · ${matched} of ${total}, including ${knownLabel}`;
+  return `${matched} of ${total}, including ${knownLabel}`;
+}
+
+export function lockedParitySummaryOf(parity) {
+  if (!parity) return "";
+  return `Matched · ${lockedParityDetailOf(parity)}`;
 }
 
 export const BENCHMARK_CATEGORIES = [
@@ -244,29 +329,28 @@ export function benchmarkJobStatusLabelOf(status) {
   return BENCHMARK_JOB_STATUS_LABELS[status] || null;
 }
 
-export function parityProgressCopyOf(status) {
-  if (
-    !status ||
-    status === "received" ||
-    status === "queued" ||
-    status === "admitted"
-  ) {
-    return BENCHMARK_COPY.parityQueuedE2B;
-  }
-  if (status === "provisioning") {
-    return BENCHMARK_COPY.parityProvisioningE2B;
-  }
-  return BENCHMARK_COPY.parityRunningE2B;
+// Plain-language import progress steps (TH-14318), in order. The parity job
+// covers the first three; locking is the build.
+export const IMPORT_PROGRESS_STEPS = [
+  "Adapting tasks",
+  "Setting up graders",
+  "Preparing the run environment",
+  "Building the environment",
+];
+
+const PARITY_STATUS_STEP = { received: 0, queued: 0, admitted: 1 };
+
+function importProgressLine(index) {
+  return `Step ${index + 1} of ${IMPORT_PROGRESS_STEPS.length} · ${IMPORT_PROGRESS_STEPS[index]}…`;
 }
 
-export function lockProgressCopyOf(status) {
-  if (status === "received" || status === "queued" || status === "admitted") {
-    return BENCHMARK_COPY.lockQueuedE2B;
-  }
-  if (status === "provisioning") {
-    return BENCHMARK_COPY.lockProvisioningE2B;
-  }
-  return BENCHMARK_COPY.lockRunningE2B;
+export function parityProgressCopyOf(status) {
+  if (!status) return importProgressLine(0);
+  return importProgressLine(PARITY_STATUS_STEP[status] ?? 2);
+}
+
+export function lockProgressCopyOf() {
+  return importProgressLine(IMPORT_PROGRESS_STEPS.length - 1);
 }
 
 // Maps known verification modes to canonical copy and formats unknown non-empty

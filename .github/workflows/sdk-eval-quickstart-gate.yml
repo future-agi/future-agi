@@ -1,0 +1,71 @@
+name: SDK eval quickstart gate
+
+# Runs unmocked SDK new-eval quickstart contract tests (sync + async/poll) and
+# run_eval dispatch regression tests on every PR touching SDK/evaluation engine
+# code (including drafts) and on dev/main landings.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "futureagi/sdk/**"
+      - "futureagi/evaluations/**"
+      - "futureagi/agentic_eval/**"
+      - ".github/workflows/sdk-eval-quickstart-gate.yml"
+  push:
+    branches: [dev, main]
+    paths:
+      - "futureagi/sdk/**"
+      - "futureagi/evaluations/**"
+      - ".github/workflows/sdk-eval-quickstart-gate.yml"
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-eval-quickstart-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sdk-eval-quickstart:
+    name: SDK eval quickstart contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - id: uv
+        name: Set up uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.13.9"
+          enable-cache: "true"
+          prune-cache: "false"
+          cache-suffix: "no-torch-v2"
+          cache-dependency-glob: futureagi/uv.lock
+
+      - name: Start test services and sync backend dependencies
+        working-directory: futureagi
+        env:
+          PROFILE: tuned
+          UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
+          UV_PYTHON: "3.12.3"
+          SERVICES: test-db test-redis test-clickhouse
+          INCLUDE_TORCH: "false"
+        run: |
+          date +%s > "$RUNNER_TEMP/backend-setup-start"
+          bash ../.github/actions/backend-test-packages/environment/setup.sh
+
+      - name: Run SDK eval quickstart contract and run_eval regression tests
+        working-directory: futureagi
+        env:
+          CH_HTTP_PORT: "18123"
+        run: |
+          uv run pytest --create-db -q \
+            sdk/tests/test_sdk_eval_quickstart_contract.py \
+            evaluations/engine/tests/test_jev_dispatch.py

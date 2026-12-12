@@ -8,11 +8,15 @@ class RlPolicySerializer(serializers.Serializer):
 
     base_url = serializers.CharField()
     api_key = serializers.CharField(write_only=True, trim_whitespace=True)
+    url_mode = serializers.ChoiceField(
+        choices=("header", "path"), required=False, default="header"
+    )
+    model = serializers.CharField(required=False, allow_blank=False, max_length=255)
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and set(data) - set(self.fields):
             raise serializers.ValidationError(
-                "policy is {base_url, api_key} and nothing else."
+                "policy is {base_url, api_key, url_mode, model} and nothing else."
             )
         return super().to_internal_value(data)
 
@@ -22,16 +26,42 @@ class RlRunRequestSerializer(serializers.Serializer):
 
     env_name = serializers.CharField(required=False, allow_blank=True)
     task_specs = serializers.ListField(
-        child=serializers.CharField(), required=False, allow_null=True
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+        allow_empty=False,
+        error_messages={
+            "empty": "task_specs must be non-empty, or omit it to run the whole train split."
+        },
     )
     trials = serializers.IntegerField(
         required=False, default=1, min_value=1, max_value=20
     )
+    lock_id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    release_digest = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=160
+    )
+    parallelism = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=8, default=None
+    )
     policy = RlPolicySerializer()
+    training_run = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    round = serializers.IntegerField(required=False, allow_null=True)
+    checkpoint = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class RlPolicyViewSerializer(serializers.Serializer):
     base_url = serializers.CharField()
+    model = serializers.CharField(required=False, allow_null=True)
+
+
+class RlRunErrorSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
 
 
 class RlRunSerializer(serializers.Serializer):
@@ -40,9 +70,23 @@ class RlRunSerializer(serializers.Serializer):
     split = serializers.CharField()
     task_specs = serializers.ListField(child=serializers.CharField())
     trials = serializers.IntegerField()
+    parallelism = serializers.IntegerField()
     episodes = serializers.IntegerField()
     policy = RlPolicyViewSerializer()
     state = serializers.CharField()
+    training_run = serializers.CharField(required=False, allow_null=True)
+    round = serializers.IntegerField(required=False, allow_null=True)
+    checkpoint = serializers.CharField(required=False, allow_null=True)
+    cancel_reason = serializers.CharField(allow_null=True)
+    error = RlRunErrorSerializer(allow_null=True)
+
+
+class RlRunsQuerySerializer(serializers.Serializer):
+    env_name = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlRunsSerializer(serializers.Serializer):
+    runs = RlRunSerializer(many=True)
 
 
 class RlReleaseRefSerializer(serializers.Serializer):
@@ -75,12 +119,16 @@ class RlEpisodeGradingSerializer(serializers.Serializer):
 class RlTranscriptLineSerializer(serializers.Serializer):
     role = serializers.CharField()
     content = serializers.CharField(allow_blank=True)
+    kind = serializers.CharField(required=False)
+    tool_calls = serializers.ListField(child=serializers.JSONField(), required=False)
 
 
 class RlEpisodeSerializer(serializers.Serializer):
     episode_id = serializers.UUIDField()
     task_spec = serializers.CharField()
     trial_index = serializers.IntegerField()
+    attempt_number = serializers.IntegerField(allow_null=True)
+    attempt_id = serializers.CharField(allow_null=True)
     finished = serializers.BooleanField()
     reward = serializers.FloatField(allow_null=True)
     grading = RlEpisodeGradingSerializer(allow_null=True)
@@ -88,6 +136,18 @@ class RlEpisodeSerializer(serializers.Serializer):
     policy_calls = serializers.IntegerField(allow_null=True)
 
 
+class RlRunEpisodesQuerySerializer(serializers.Serializer):
+    finished = serializers.BooleanField(required=False, allow_null=True, default=None)
+    limit = serializers.IntegerField(
+        required=False, min_value=1, max_value=500, default=100
+    )
+    offset = serializers.IntegerField(required=False, min_value=0, default=0)
+    include_tool_calls = serializers.BooleanField(required=False, default=False)
+
+
 class RlRunEpisodesSerializer(RlRunSerializer):
-    # The run with its episodes listed, where the run alone carries their count.
+    # The run with its episodes listed, plus pagination metadata for the slice.
     episodes = RlEpisodeSerializer(many=True)  # type: ignore[assignment]
+    total = serializers.IntegerField()
+    has_more = serializers.BooleanField()
+    next_offset = serializers.IntegerField(allow_null=True)

@@ -1,0 +1,131 @@
+{
+  "spec": "FA-AGENTS-BRIDGE-SPEC-r1",
+  "protocol": "omega-embed/1",
+  "childToParent": [
+    {
+      "type": "embed.agents.result",
+      "id": "req-1",
+      "op": "list",
+      "agents": [
+        {
+          "id": "agt_01JZ8Q4V6R3M2N1P0K9H7G5F4E",
+          "name": "support-bot",
+          "owner": {
+            "kind": "user",
+            "display": "Ada Example"
+          },
+          "type": "workflow",
+          "project": "demo",
+          "environments": [
+            {
+              "name": "local",
+              "deployment": "support-bot",
+              "source": "local-docker",
+              "status": "live"
+            },
+            {
+              "name": "dev",
+              "deployment": null,
+              "source": null,
+              "status": "none"
+            },
+            {
+              "name": "staging",
+              "deployment": null,
+              "source": null,
+              "status": "none"
+            },
+            {
+              "name": "prod",
+              "deployment": null,
+              "source": null,
+              "status": "none"
+            }
+          ],
+          "createdAt": "2026-11-30T00:00:00.000Z",
+          "updatedAt": "2026-11-30T01:00:00.000Z",
+          "activity": {
+            "lastRunAt": "2026-11-30T00:30:00.000Z",
+            "runs24h": 3,
+            "failed24h": 1,
+            "costUsd24h": 0.0125
+          }
+        }
+      ]
+    },
+    {
+      "type": "embed.agents.result",
+      "id": "req-2",
+      "op": "get",
+      "agent": {
+        "id": "agt_01JZ8Q4V6R3M2N1P0K9H7G5F4E",
+        "name": "support-bot",
+        "owner": {
+          "kind": "user",
+          "display": "Ada Example"
+        },
+        "type": "workflow",
+        "project": "demo",
+        "environments": [
+          {
+            "name": "local",
+            "deployment": "support-bot",
+            "source": "local-docker",
+            "status": "live"
+          },
+          {
+            "name": "dev",
+            "deployment": null,
+            "source": null,
+            "status": "none"
+          },
+          {
+            "name": "staging",
+            "deployment": null,
+            "source": null,
+            "status": "none"
+          },
+          {
+            "name": "prod",
+            "deployment": null,
+            "source": null,
+            "status": "none"
+          }
+        ],
+        "createdAt": "2026-11-30T00:00:00.000Z",
+        "updatedAt": "2026-11-30T01:00:00.000Z",
+        "activity": {
+          "lastRunAt": "2026-11-30T00:30:00.000Z",
+          "runs24h": 3,
+          "failed24h": 1,
+          "costUsd24h": 0.0125
+        }
+      }
+    },
+    {
+      "type": "embed.agents.refused",
+      "id": "req-3",
+      "refusal": {
+        "code": "STUDIO_EMBED_NOT_READY",
+        "cause": "Studio holds no accepted key, so it cannot read its agents.",
+        "next": "Send embed.key, wait for embed.gate ready, then ask again.",
+        "kind": "setup",
+        "retryable": true,
+        "docs": "docs/public-docs/reference/cli/dev.md#agents-bridge"
+      }
+    }
+  ],
+  "parentToChild": [
+    {
+      "type": "embed.agents.request",
+      "id": "req-1",
+      "op": "list"
+    },
+    {
+      "type": "embed.agents.request",
+      "id": "req-2",
+      "op": "get",
+      "agentId": "agt_01JZ8Q4V6R3M2N1P0K9H7G5F4E"
+    }
+  ]
+}
