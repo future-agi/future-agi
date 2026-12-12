@@ -46,11 +46,16 @@ def is_unpriced_log(log: Any) -> bool:
 
 def effective_cost_expression() -> Case:
     """SQL expression mapping unpriced logs to NULL and priced logs to ``cost``."""
-    decimal_field = DecimalField(max_digits=12, decimal_places=6)
     return Case(
-        When(UNPRICED_LOG_Q, then=Value(None, output_field=decimal_field)),
+        When(
+            UNPRICED_LOG_Q,
+            then=Value(
+                None,
+                output_field=DecimalField(max_digits=12, decimal_places=6),
+            ),
+        ),
         default=F("cost"),
-        output_field=decimal_field,
+        output_field=DecimalField(max_digits=12, decimal_places=6),
     )
 
 
