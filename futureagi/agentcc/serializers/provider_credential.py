@@ -780,6 +780,40 @@ def _system_one_default_prefix(provider_name, base_url):
     return _SYSTEM_ONE_GENERIC_PREFIX
 
 
+# The API formats the gateway infers when a row with its own base_url leaves
+# api_format blank (override.go inferAPIFormat); any other provider ID defaults
+# to "openai".
+_INFERRED_API_FORMATS = {
+    "anthropic": "anthropic",
+    "google": "gemini",
+    "gemini": "gemini",
+    "cohere": "cohere",
+    "deepgram": "deepgram",
+    "cartesia": "cartesia",
+    "typesafe": "systemone",
+}
+
+# Providers whose model listing ignores api_path_prefix even when api_format is
+# blank (fetch_models matches these by provider_name before falling back to
+# "openai").
+_FIXED_PREFIX_LISTING_PROVIDERS = frozenset(
+    {"anthropic", "google", "gemini", "google_gemini", "cohere"}
+)
+
+
+def _gateway_api_format(instance):
+    """The API format the gateway uses for ``instance`` (override.go).
+
+    When ``api_format`` is blank, the gateway infers it from ``provider_name``
+    via ``inferAPIFormat``, defaulting to ``"openai"``.
+    """
+    api_format = _normalized_api_format(instance.api_format)
+    if api_format:
+        return api_format
+    provider_name = getattr(instance, "provider_name", None) or ""
+    return _INFERRED_API_FORMATS.get(provider_name, "openai")
+
+
 def _gateway_api_path_prefix(instance, extra_config):
     """The path prefix the gateway builds ``instance``'s URLs with when its
     extra_config is ``extra_config``, as compared for a destination change.
@@ -789,17 +823,33 @@ def _gateway_api_path_prefix(instance, extra_config):
     applies the row's stated prefix there; one stating none inherits the
     entry's. So for it any stated prefix counts whatever the row's format.
     Otherwise the prefix counts only for a format the gateway applies it
-    to. An unstated one is the default the format uses: per vendor for
-    System One, "/v1" for any other (what the config read shows for it, and
-    the dialog sends back).
+    to (including the format inferred for a blank ``api_format``). An
+    unstated one is the default the format uses: per vendor for System One,
+    "/v1" for any other (what the config read shows for it, and the dialog
+    sends back).
     """
     prefix = stated_api_path_prefix(extra_config)
-    api_format = _normalized_api_format(instance.api_format)
+    api_format = _gateway_api_format(instance)
     if normalized_base_url(instance.base_url) and api_format not in PATH_PREFIX_FORMATS:
         return None
     if prefix is None and api_format == "systemone":
         return _system_one_default_prefix(instance.provider_name, instance.base_url)
     return normalized_api_path_prefix(prefix)
+
+
+def _listing_api_path_prefix(instance, extra_config):
+    """The path prefix model listing uses when ``instance.api_format`` is blank.
+
+    ``fetch_models`` treats a blank ``api_format`` as ``"openai"``, so any
+    provider outside the fixed-path ``provider_name`` branches sends the saved
+    key to ``extra_config``'s path prefix (default ``"/v1"``).
+    """
+    if _normalized_api_format(instance.api_format):
+        return None
+    provider_name = (getattr(instance, "provider_name", None) or "").lower()
+    if provider_name in _FIXED_PREFIX_LISTING_PROVIDERS:
+        return None
+    return normalized_api_path_prefix(stated_api_path_prefix(extra_config))
 
 
 def changes_destination(instance, data):
@@ -811,7 +861,8 @@ def changes_destination(instance, data):
     move it. ``extra_config`` replaces the saved one whole, so a prefix it
     leaves out goes back to the default. The prefix is compared as the
     gateway applies it (``_gateway_api_path_prefix``): for a format that
-    ignores it, it moves nothing, unless the row has no base_url.
+    ignores it, it moves nothing, unless the row has no base_url or model
+    listing still applies the prefix for a blank ``api_format``.
     """
     if "base_url" in data:
         new_url = normalized_base_url(data["base_url"])
@@ -824,7 +875,11 @@ def changes_destination(instance, data):
     if "extra_config" not in data:
         return False
     new_prefix = _gateway_api_path_prefix(instance, data["extra_config"])
-    return new_prefix != _gateway_api_path_prefix(instance, instance.extra_config)
+    if new_prefix != _gateway_api_path_prefix(instance, instance.extra_config):
+        return True
+    new_listing_prefix = _listing_api_path_prefix(instance, data["extra_config"])
+    saved_listing_prefix = _listing_api_path_prefix(instance, instance.extra_config)
+    return new_listing_prefix != saved_listing_prefix
 
 
 def _shown_credentials(instance):
