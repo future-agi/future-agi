@@ -18,6 +18,8 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     remap_left_join,
     resolved_id_expr,
+    seeded_survivor_map_subquery,
+    survivor_map_subquery,
 )
 
 
@@ -117,6 +119,68 @@ class RemapLeftJoinTests(unittest.TestCase):
         # dev/test/prod switch (no hard-coded `default.`).
         join = remap_left_join("s.end_user_id", "end_user_id_remap")
         self.assertNotIn("default.", join)
+
+
+class SeededSurvivorMapTests(unittest.TestCase):
+    def seeded(self, seed_cte="eu_remap_seed", seed_column="seed_end_user_id"):
+        return seeded_survivor_map_subquery(
+            "end_user_id_remap", seed_cte=seed_cte, seed_column=seed_column
+        )
+
+    def test_one_full_read_per_arm_and_no_window(self):
+        sql = self.seeded()
+        # FINAL stays on both reads: the inner key-filtered read and the outer
+        # read of the touched groups. No window sort over the whole table.
+        self.assertEqual(sql.count("end_user_id_remap FINAL"), 2)
+        self.assertNotIn("OVER (", sql)
+        self.assertNotIn("UNION ALL", sql)
+        # The outer step is the global map's aggregator, not argMin(toString).
+        self.assertIn("SELECT any_id, min(survivor_id) AS survivor_id FROM (", sql)
+        self.assertIn("argMin(old_id, toString(old_id)) AS survivor_id", sql)
+        self.assertIn("arrayDistinct(arrayConcat(groupArray(old_id), [new_id]))", sql)
+        seed = "SELECT seed_end_user_id FROM eu_remap_seed"
+        self.assertIn(f"WHERE old_id IN ({seed})", sql)
+        self.assertIn(f"OR new_id IN ({seed})", sql)
+        # The old_id filter sits on the inner read only; the outer read filters
+        # new_id after the merge.
+        inner = sql.split("WHERE new_id IN (", 1)[1]
+        self.assertTrue(inner.startswith("SELECT new_id FROM end_user_id_remap FINAL"))
+        self.assertTrue(sql.rstrip().endswith("GROUP BY new_id) GROUP BY any_id"))
+
+    def test_exact_text(self):
+        self.assertEqual(
+            self.seeded(),
+            "SELECT any_id, min(survivor_id) AS survivor_id FROM ("
+            "SELECT arrayJoin(arrayDistinct(arrayConcat(groupArray(old_id), "
+            "[new_id]))) AS any_id, argMin(old_id, toString(old_id)) AS survivor_id "
+            "FROM end_user_id_remap FINAL "
+            "WHERE new_id IN (SELECT new_id FROM end_user_id_remap FINAL "
+            "WHERE old_id IN (SELECT seed_end_user_id FROM eu_remap_seed)) "
+            "OR new_id IN (SELECT seed_end_user_id FROM eu_remap_seed) "
+            "GROUP BY new_id) GROUP BY any_id",
+        )
+
+    def test_bad_seed_names_raise(self):
+        for bad in ("", "eu-remap-seed", "seed; DROP", "two words", "seed)", "a.b"):
+            with self.subTest(seed_cte=bad), self.assertRaises(ValueError):
+                self.seeded(seed_cte=bad)
+            with self.subTest(seed_column=bad), self.assertRaises(ValueError):
+                self.seeded(seed_column=bad)
+
+    def test_global_map_is_unchanged(self):
+        # The pinned historical builders import this helper from installed code
+        # (tests/fixtures/base_list_parity); its text must not move.
+        self.assertEqual(
+            survivor_map_subquery("end_user_id_remap"),
+            "SELECT any_id, min(survivor_id) AS survivor_id FROM ("
+            "SELECT old_id AS any_id, "
+            "argMin(old_id, toString(old_id)) OVER (PARTITION BY new_id) "
+            "AS survivor_id FROM end_user_id_remap FINAL "
+            "UNION ALL "
+            "SELECT new_id AS any_id, argMin(old_id, toString(old_id)) "
+            "AS survivor_id FROM end_user_id_remap FINAL "
+            "GROUP BY new_id) GROUP BY any_id",
+        )
 
 
 if __name__ == "__main__":
