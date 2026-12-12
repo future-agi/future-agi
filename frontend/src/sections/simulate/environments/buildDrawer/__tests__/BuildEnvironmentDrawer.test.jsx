@@ -1152,6 +1152,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     const onClose = render();
     fireEvent.click(screen.getByRole("tab", { name: /Hosted platforms/ }));
     connect("Vapi");
+    fireEvent.click(screen.getByRole("radio", { name: "Connect only" }));
     fireEvent.change(screen.getByPlaceholderText("asst_9f2c…"), {
       target: { value: "asst_1" },
     });

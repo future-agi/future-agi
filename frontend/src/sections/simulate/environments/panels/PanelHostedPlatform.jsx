@@ -19,9 +19,8 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import { connectorLabel } from "src/sections/agent-playground/connect/frameworkLabels";
 import { readBuildDraft, saveBuildDraft } from "../buildDrawer/buildDraft";
-import { Box, Button, Link, Stack, Tab, Typography } from "@mui/material";
+import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { SegmentedTabs } from "src/components/tabs/tabs";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import Field from "../components/Field";
 import Label from "../components/Label";
@@ -30,14 +29,23 @@ import PlatformLogo from "../components/PlatformLogo";
 import { PLATFORM_LOGOS } from "../components/platformLogos";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import ContactInformation from "./ContactInformation";
-import { isValidPhoneNumber, phoneNumberError } from "../components/phoneNumber";
+import ExecutionModeChoice from "./ExecutionModeChoice";
+import usePrefersReducedMotion from "../components/usePrefersReducedMotion";
+import {
+  isValidPhoneNumber,
+  phoneNumberError,
+} from "../components/phoneNumber";
 import { livekitUrlErrorOf } from "../components/livekitUrl";
 import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import { PREFLIGHT_FIELD } from "./preflightChecks";
 import KeysNotChecked from "../components/KeysNotChecked";
 import DisabledReason from "../components/DisabledReason";
-import { ChipToggle, FormFooter, PreflightRow } from "../buildDrawer/forms/formBits";
+import {
+  ChipToggle,
+  FormFooter,
+  PreflightRow,
+} from "../buildDrawer/forms/formBits";
 import DrawerEnvValues from "../buildDrawer/forms/DrawerEnvValues";
 import { DEFAULT_BRANCH, REPO_VISIBILITY } from "../repoProviders";
 import { BTN_SX, FILL_SX } from "../buildDrawer/drawerStyles";
@@ -50,7 +58,10 @@ import usePanelBuild from "../hooks/usePanelBuild";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
 import { ENTRY_AGENT_TYPES } from "../agentTypes";
-import { HOSTED_PLATFORMS_BY_TYPE, HOSTED_EMPTY_ROSTER_COPY } from "../hostedPlatforms";
+import {
+  HOSTED_PLATFORMS_BY_TYPE,
+  HOSTED_EMPTY_ROSTER_COPY,
+} from "../hostedPlatforms";
 
 /* Type gate first — the platform roster only makes sense once we know what kind
    of agent is being connected. Default to voice (what we integrate with today)
@@ -59,34 +70,22 @@ import { HOSTED_PLATFORMS_BY_TYPE, HOSTED_EMPTY_ROSTER_COPY } from "../hostedPla
    `agentSpeaksFirst` waits for the agent's greeting. `systemPrompt` is the
    pasted prompt Others and LiveKit need, since neither exposes one to fetch;
    `livekitUrl` and `apiSecret` are LiveKit-only. */
-const EXECUTION_MODE_META = {
-  [PROVIDER_EXECUTION_MODE.CONNECT_ONLY]: {
-    label: "Connect only",
-    description:
-      "Calls your live agent as-is. Tools reach your own external systems (no seeded sandbox DB).",
-  },
-  [PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT]: {
-    label: "Clone & rewire",
-    description:
-      "Clones the agent per scenario and rewires its tool webhooks to your repository's sandbox server and seeded DB.",
-  },
-  [PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED]: {
-    label: "Environment backed",
-    description:
-      "Your repository provisions an ephemeral agent wired to its sandbox backend and seeded DB.",
-  },
-};
-
 const TWO_COLUMNS_SX = {
   display: "grid",
   gap: 1.5,
   gridTemplateColumns: "1fr 1fr",
 };
 
+// Clone & rewire is the default wherever a platform offers it, so the build gets a seeded DB.
+const defaultModeFor = (modes) =>
+  modes.includes(PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT)
+    ? PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT
+    : PROVIDER_EXECUTION_MODE.CONNECT_ONLY;
+
 const initial = {
   agentType: AGENT_TYPES.VOICE,
   platform: (HOSTED_PLATFORMS_BY_TYPE[AGENT_TYPES.VOICE] || [])[0]?.id || "",
-  executionMode: PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+  executionMode: PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT,
   id: "",
   key: "",
   apiSecret: "",
@@ -125,7 +124,13 @@ const LOOKUP_CONNECTORS = ["vapi", "retell", "retell_chat", "livekit"];
 
 // What the connected-agent lookup is asked: the assistant, or a LiveKit agent's
 // name and URL, and the number a phone test dials. Null until they are filled.
-const connectedQueryOf = ({ chosen, promptOnly, id, livekitUrl, phoneNumber }) => {
+const connectedQueryOf = ({
+  chosen,
+  promptOnly,
+  id,
+  livekitUrl,
+  phoneNumber,
+}) => {
   const connector = PROVIDER_TO_CONNECTOR[chosen?.id];
   if (promptOnly || !LOOKUP_CONNECTORS.includes(connector) || !id.trim()) {
     return null;
@@ -148,7 +153,11 @@ const withoutSecrets = (form) =>
     Object.entries(form).filter(([field]) => !UNSAVED_FIELDS.includes(field)),
   );
 
-export default function PanelHostedPlatform({ platformByType, onBusyChange, draftKey }) {
+export default function PanelHostedPlatform({
+  platformByType,
+  onBusyChange,
+  draftKey,
+}) {
   const lockedTypes = platformByType ? Object.keys(platformByType) : null;
   const [form, dispatch] = useReducer(reducer, lockedTypes, (types) => {
     const start = types?.length
@@ -159,7 +168,14 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         }
       : initial;
     const saved = draftKey ? readBuildDraft(draftKey) : null;
-    return saved ? { ...start, ...withoutSecrets(saved) } : start;
+    // A draft saved before the mode choice existed was Connect only.
+    return saved
+      ? {
+          ...start,
+          executionMode: PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+          ...withoutSecrets(saved),
+        }
+      : start;
   });
   useEffect(() => {
     if (draftKey) saveBuildDraft(draftKey, withoutSecrets(form));
@@ -170,6 +186,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
   }, [build.committing, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const { canEdit } = useSimulationAccess();
+  const collapseTimeout = usePrefersReducedMotion() ? 0 : "auto";
   // Any edit invalidates a prior preflight result, so re-disable Build.
   const set = (field) => (value) => {
     dispatch({ field, value });
@@ -218,7 +235,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       : (HOSTED_PLATFORMS_BY_TYPE[nextType] || [])[0];
     set("agentType")(nextType);
     set("platform")(first?.id || "");
-    set("executionMode")(PROVIDER_EXECUTION_MODE.CONNECT_ONLY);
+    set("executionMode")(PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT);
     set("id")("");
     set("key")("");
     set("apiSecret")("");
@@ -240,11 +257,12 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
 
   const chosen = platforms.find((p) => p.id === platform) || platforms[0];
   const connector = PROVIDER_TO_CONNECTOR[chosen?.id];
-  const supportedModes =
-    SUPPORTED_PROVIDER_MODES[connector] || [PROVIDER_EXECUTION_MODE.CONNECT_ONLY];
+  const supportedModes = SUPPORTED_PROVIDER_MODES[connector] || [
+    PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+  ];
   const effectiveExecutionMode = supportedModes.includes(executionMode)
     ? executionMode
-    : PROVIDER_EXECUTION_MODE.CONNECT_ONLY;
+    : defaultModeFor(supportedModes);
   const showModeSelector = supportedModes.length > 1;
   const isProviderImport =
     effectiveExecutionMode === PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT;
@@ -253,19 +271,15 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
   const needsRepo = isProviderImport || isEnvironmentBacked;
   const isPrivateRepo = repoVisibility === REPO_VISIBILITY.PRIVATE;
 
-  const pickPlatform = (nextPlatform) => {
-    const nextConnector = PROVIDER_TO_CONNECTOR[nextPlatform];
-    const nextSupported =
-      SUPPORTED_PROVIDER_MODES[nextConnector] || [PROVIDER_EXECUTION_MODE.CONNECT_ONLY];
-    set("platform")(nextPlatform);
-    if (!nextSupported.includes(executionMode)) {
-      set("executionMode")(PROVIDER_EXECUTION_MODE.CONNECT_ONLY);
-    }
-  };
+  // The picked mode is kept across platforms; one a platform lacks falls back to its default.
+  const pickPlatform = set("platform");
 
   const pickExecutionMode = (nextMode) => {
     set("executionMode")(nextMode);
-    if (nextMode !== PROVIDER_EXECUTION_MODE.CONNECT_ONLY && simMode === "phone") {
+    if (
+      nextMode !== PROVIDER_EXECUTION_MODE.CONNECT_ONLY &&
+      simMode === "phone"
+    ) {
       set("simMode")("web");
     }
   };
@@ -277,9 +291,12 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
   // Others has no WebRTC path, so it requires a number regardless of simMode;
   // other voice envs only require it in Phone mode (and Connect only).
   const phoneRequired =
-    agentType === AGENT_TYPES.VOICE && !needsRepo && (isOther || simMode === "phone");
+    agentType === AGENT_TYPES.VOICE &&
+    !needsRepo &&
+    (isOther || simMode === "phone");
   const phoneOk =
-    !phoneRequired || isValidPhoneNumber(COUNTRY_BY_ISO[countryIso]?.dial, contactNumber);
+    !phoneRequired ||
+    isValidPhoneNumber(COUNTRY_BY_ISO[countryIso]?.dial, contactNumber);
   const phoneError = phoneRequired
     ? phoneNumberError(COUNTRY_BY_ISO[countryIso]?.dial, contactNumber)
     : null;
@@ -305,10 +322,15 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
     ),
     400,
   );
-  const connectedQuery = useMemo(() => JSON.parse(connectedKey), [connectedKey]);
+  const connectedQuery = useMemo(
+    () => JSON.parse(connectedKey),
+    [connectedKey],
+  );
   const { data: connectedAgent } = useConnectedAgent(connectedQuery);
   const connected = connectedQuery ? connectedAgent : null;
-  const routingFields = [id, livekitUrl, key, apiSecret].map((value) => value.trim());
+  const routingFields = [id, livekitUrl, key, apiSecret].map((value) =>
+    value.trim(),
+  );
   const routingStarted = livekitPhone && routingFields.some(Boolean);
   const routingComplete = livekitPhone && routingFields.every(Boolean);
   const routingError =
@@ -316,9 +338,11 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       ? "Fill all four fields to run the check, or clear them to skip it"
       : null;
   const legacyOutboundPhone =
-    phoneRequired && (chosen?.id === "vapi" || chosen?.id === "retell") && !inboundCalls;
+    phoneRequired &&
+    (chosen?.id === "vapi" || chosen?.id === "retell") &&
+    !inboundCalls;
   const livekitUrlError =
-    (isLiveKit || livekitPhone) ? livekitUrlErrorOf(livekitUrl) : null;
+    isLiveKit || livekitPhone ? livekitUrlErrorOf(livekitUrl) : null;
   const parsedRepo = needsRepo ? parseGitHubInput(repoUrl) : null;
   const repoError =
     needsRepo && repoUrl.trim() && !parsedRepo
@@ -380,7 +404,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
             !!livekitUrl.trim() &&
             !livekitUrlError &&
             hasPrompt));
-  const canGo = !!chosen && credsOk && repoOk && phoneOk && !legacyOutboundPhone;
+  const canGo =
+    !!chosen && credsOk && repoOk && phoneOk && !legacyOutboundPhone;
   const parallelOk = !(
     build.parallelismEnabled !== false &&
     isParallelismOverLimit(build.parallelismInput)
@@ -436,7 +461,9 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
           repoRef: repoRef.trim() || DEFAULT_BRANCH,
           repoSubfolder: normalizeSubfolder(repoSubfolder),
           repoVisibility,
-          repoInstallationId: isPrivateRepo ? repoInstallationId.trim() || null : null,
+          repoInstallationId: isPrivateRepo
+            ? repoInstallationId.trim() || null
+            : null,
           envText: envText.trim() || null,
           egress: egress.trim() || null,
           secretFiles,
@@ -485,109 +512,112 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         sx={platformByType ? { p: 2.5, flex: 1 } : { p: 1.5 }}
       >
         {(!lockedTypes || lockedTypes.length > 1) && (
-        <Box>
-          <Label>Agent type</Label>
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
-            {ENTRY_AGENT_TYPES.filter(
-              (t) => !lockedTypes || lockedTypes.includes(t.id),
-            ).map((t) => (
-              <ChipCard
-                key={t.id}
-                icon={t.icon}
-                label={t.label}
-                comingSoon={t.comingSoon}
-                on={agentType === t.id}
-                onClick={() => pickAgentType(t.id)}
-              />
-            ))}
-          </Box>
-        </Box>
-        )}
-        {!platformByType && (
-        <Box>
-          <Label>Platform</Label>
-          {platforms.length === 0 ? (
-            <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 1 }}>
-              {HOSTED_EMPTY_ROSTER_COPY}
-            </Typography>
-          ) : (
-            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
-              {orderedPlatforms.map((p) => (
+          <Box>
+            <Label>Agent type</Label>
+            <Box
+              sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}
+            >
+              {ENTRY_AGENT_TYPES.filter(
+                (t) => !lockedTypes || lockedTypes.includes(t.id),
+              ).map((t) => (
                 <ChipCard
-                  key={p.id}
-                  /* "Others" has no brand logo — render its Solar icon instead. */
-                  icon={p.isOther ? p.icon : undefined}
-                  logo={p.isOther ? undefined : <PlatformLogo id={p.id} name={p.name} />}
-                  /* Wordmark logos already spell the name — don't repeat it. */
-                  label={PLATFORM_LOGOS[p.id]?.type === "wordmark" ? null : p.name}
-                  comingSoon={p.comingSoon}
-                  on={platform === p.id}
-                  onClick={() => pickPlatform(p.id)}
+                  key={t.id}
+                  icon={t.icon}
+                  label={t.label}
+                  comingSoon={t.comingSoon}
+                  on={agentType === t.id}
+                  onClick={() => pickAgentType(t.id)}
                 />
               ))}
             </Box>
-          )}
-        </Box>
+          </Box>
+        )}
+        {!platformByType && (
+          <Box>
+            <Label>Platform</Label>
+            {platforms.length === 0 ? (
+              <Typography
+                sx={{ typography: "s3", color: "text.subtitle", mt: 1 }}
+              >
+                {HOSTED_EMPTY_ROSTER_COPY}
+              </Typography>
+            ) : (
+              <Box
+                sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}
+              >
+                {orderedPlatforms.map((p) => (
+                  <ChipCard
+                    key={p.id}
+                    /* "Others" has no brand logo — render its Solar icon instead. */
+                    icon={p.isOther ? p.icon : undefined}
+                    logo={
+                      p.isOther ? undefined : (
+                        <PlatformLogo id={p.id} name={p.name} />
+                      )
+                    }
+                    /* Wordmark logos already spell the name — don't repeat it. */
+                    label={
+                      PLATFORM_LOGOS[p.id]?.type === "wordmark" ? null : p.name
+                    }
+                    comingSoon={p.comingSoon}
+                    on={platform === p.id}
+                    onClick={() => pickPlatform(p.id)}
+                  />
+                ))}
+              </Box>
+            )}
+          </Box>
         )}
         {chosen && (
           <>
-            {showModeSelector ? (
-              <Box>
-                <Label>Execution mode</Label>
-                <Box sx={{ mt: 0.75 }}>
-                  <SegmentedTabs
-                    value={effectiveExecutionMode}
-                    onChange={(_e, next) => pickExecutionMode(next)}
-                    aria-label="Execution mode"
-                  >
-                    {supportedModes.map((mode) => (
-                      <Tab
-                        key={mode}
-                        value={mode}
-                        disableRipple
-                        label={EXECUTION_MODE_META[mode].label}
-                      />
-                    ))}
-                  </SegmentedTabs>
-                </Box>
-                <Typography sx={{ typography: "s3", color: "text.secondary", mt: 0.75 }}>
-                  {EXECUTION_MODE_META[effectiveExecutionMode].description}
-                </Typography>
-              </Box>
-            ) : (
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {isLiveKit
-                  ? "Hosted LiveKit runs in Connect only mode against your live worker (no seeded sandbox DB). For an isolated seeded DB, build your LiveKit repository from GitHub or Code upload."
-                  : "Phone runs in Connect only mode against your live number (no seeded sandbox DB)."}
-              </Typography>
-            )}
             {promptOnly ? (
               <>
                 <Field
                   label="System prompt"
                   required
                   placeholder="You are a friendly returns agent for Acme…"
-                  value={systemPrompt} onChange={set("systemPrompt")}
+                  value={systemPrompt}
+                  onChange={set("systemPrompt")}
                   multiline
-                  helper={livekitPhone
-                    ? "LiveKit doesn't expose your agent's prompt, so paste it here. We call the number below from our own line, and your LiveKit dispatch rule picks the agent that answers. The prompt only seeds scenarios; it never changes the live agent."
-                    : "The platform dials the number below with its own telephony. The prompt only seeds scenarios; it never changes the live agent."}
+                  helper={
+                    livekitPhone
+                      ? "LiveKit doesn't expose your agent's prompt, so paste it here. We call the number below from our own line, and your LiveKit dispatch rule picks the agent that answers. The prompt only seeds scenarios; it never changes the live agent."
+                      : "The platform dials the number below with its own telephony. The prompt only seeds scenarios; it never changes the live agent."
+                  }
                 />
                 {livekitPhone && (
-                  <Stack spacing={1.5} sx={{ p: 1.5, borderRadius: "8px", border: "1px solid", borderColor: "divider" }}>
+                  <Stack
+                    spacing={1.5}
+                    sx={{
+                      p: 1.5,
+                      borderRadius: "8px",
+                      border: "1px solid",
+                      borderColor: "divider",
+                    }}
+                  >
                     <Box>
                       <Typography sx={{ typography: "s1", fontWeight: 500 }}>
                         Check the number reaches your agent (optional)
                       </Typography>
-                      <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}>
-                        Fill all four and preflight checks, read-only, that your LiveKit project routes this number to this agent and no other. They are used for that check only and are not saved.
+                      <Typography
+                        sx={{
+                          typography: "s3",
+                          color: "text.subtitle",
+                          mt: 0.25,
+                        }}
+                      >
+                        Fill all four and preflight checks, read-only, that your
+                        LiveKit project routes this number to this agent and no
+                        other. They are used for that check only and are not
+                        saved.
                       </Typography>
                     </Box>
                     <Field
                       id={PREFLIGHT_FIELD.agent}
                       label={chosen.idLabel || "Agent name"}
                       placeholder={chosen.idPlaceholder}
-                      value={id} onChange={set("id")}
+                      value={id}
+                      onChange={set("id")}
                       autoComplete="new-password"
                       mono
                       helper={chosen.idHelper}
@@ -596,7 +626,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       id={PREFLIGHT_FIELD.livekitUrl}
                       label="LiveKit URL"
                       placeholder="wss://your-project.livekit.cloud"
-                      value={livekitUrl} onChange={set("livekitUrl")}
+                      value={livekitUrl}
+                      onChange={set("livekitUrl")}
                       error={livekitUrlError}
                       mono
                     />
@@ -604,7 +635,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       id={PREFLIGHT_FIELD.key}
                       label={chosen.keyLabel || "API key"}
                       placeholder={chosen.keyPlaceholder || "sk-…"}
-                      value={key} onChange={set("key")}
+                      value={key}
+                      onChange={set("key")}
                       type="password"
                       autoComplete="new-password"
                       mono
@@ -613,7 +645,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       id={PREFLIGHT_FIELD.secret}
                       label="LiveKit API secret"
                       placeholder="secret…"
-                      value={apiSecret} onChange={set("apiSecret")}
+                      value={apiSecret}
+                      onChange={set("apiSecret")}
                       type="password"
                       autoComplete="new-password"
                       mono
@@ -624,25 +657,31 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
               </>
             ) : (
               <>
-                {!isEnvironmentBacked && (
+                <Collapse
+                  in={!isEnvironmentBacked}
+                  timeout={collapseTimeout}
+                  unmountOnExit
+                >
                   <Field
                     id={PREFLIGHT_FIELD.agent}
                     label={chosen.idLabel || "Agent ID"}
                     required
                     placeholder={chosen.idPlaceholder}
-                    value={id} onChange={set("id")}
+                    value={id}
+                    onChange={set("id")}
                     autoComplete="new-password"
                     mono
                     helper={chosen.idHelper}
                   />
-                )}
+                </Collapse>
                 {isLiveKit && (
                   <Field
                     id={PREFLIGHT_FIELD.livekitUrl}
                     label="LiveKit URL"
                     required
                     placeholder="wss://your-project.livekit.cloud"
-                    value={livekitUrl} onChange={set("livekitUrl")}
+                    value={livekitUrl}
+                    onChange={set("livekitUrl")}
                     error={livekitUrlError}
                     mono
                   />
@@ -652,7 +691,9 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     data-testid="connected-agent-keys"
                     sx={{ typography: "s3", color: "text.subtitle" }}
                   >
-                    {"This agent is connected already, so the environment runs with the keys stored on "}
+                    {
+                      "This agent is connected already, so the environment runs with the keys stored on "
+                    }
                     <Link
                       id={PREFLIGHT_FIELD.agentKeys}
                       component={RouterLink}
@@ -668,7 +709,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     label={chosen.keyLabel || "API key"}
                     required
                     placeholder={chosen.keyPlaceholder || "sk-…"}
-                    value={key} onChange={set("key")}
+                    value={key}
+                    onChange={set("key")}
                     type="password"
                     autoComplete="new-password"
                     mono
@@ -687,7 +729,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                         label="LiveKit API secret"
                         required
                         placeholder="secret…"
-                        value={apiSecret} onChange={set("apiSecret")}
+                        value={apiSecret}
+                        onChange={set("apiSecret")}
                         type="password"
                         autoComplete="new-password"
                         mono
@@ -697,13 +740,27 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       label="System prompt"
                       required
                       placeholder="You are a friendly returns agent for Acme…"
-                      value={systemPrompt} onChange={set("systemPrompt")}
+                      value={systemPrompt}
+                      onChange={set("systemPrompt")}
                       multiline
                       helper="LiveKit doesn't expose your agent's prompt, so paste it here. It only seeds scenarios; it never changes the live agent."
                     />
                   </>
                 )}
               </>
+            )}
+            {showModeSelector ? (
+              <ExecutionModeChoice
+                modes={supportedModes}
+                value={effectiveExecutionMode}
+                onChange={pickExecutionMode}
+              />
+            ) : (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {isLiveKit
+                  ? "Hosted LiveKit runs in Connect only mode against your live worker (no seeded sandbox DB). For an isolated seeded DB, build your LiveKit repository from GitHub or Code upload."
+                  : "Phone runs in Connect only mode against your live number (no seeded sandbox DB)."}
+              </Typography>
             )}
             {agentType === AGENT_TYPES.VOICE && (
               <ContactInformation
@@ -723,16 +780,25 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 inboundOnly={phoneRequired && (promptOnly || inboundCalls)}
               />
             )}
-            {needsRepo && (
+            <Collapse in={needsRepo} timeout={collapseTimeout} unmountOnExit>
               <Stack
                 spacing={1.5}
-                sx={{ p: 1.5, borderRadius: 1, border: "1px solid", borderColor: "divider" }}
+                sx={{
+                  p: 1.5,
+                  borderRadius: 1,
+                  border: "1px solid",
+                  borderColor: "divider",
+                }}
               >
                 <Box>
                   <Typography sx={{ typography: "s1", fontWeight: 500 }}>
-                    {isProviderImport ? "Tool webhook repository" : "Agent lifecycle repository"}
+                    {isProviderImport
+                      ? "Tool webhook repository"
+                      : "Agent lifecycle repository"}
                   </Typography>
-                  <Typography sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}>
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
+                  >
                     {isProviderImport
                       ? "Required. The sandbox compiles and seeds this repository's DB and rewires cloned tool webhooks to it."
                       : "Required. The sandbox compiles this repository's backend, seeds its DB, and provisions an ephemeral agent via its lifecycle manifest."}
@@ -771,18 +837,26 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     <ChipToggle
                       label="Public"
                       on={!isPrivateRepo}
-                      onClick={() => set("repoVisibility")(REPO_VISIBILITY.PUBLIC)}
+                      onClick={() =>
+                        set("repoVisibility")(REPO_VISIBILITY.PUBLIC)
+                      }
                       fullWidth
                     />
                     <ChipToggle
                       label="Private"
                       on={isPrivateRepo}
-                      onClick={() => set("repoVisibility")(REPO_VISIBILITY.PRIVATE)}
+                      onClick={() =>
+                        set("repoVisibility")(REPO_VISIBILITY.PRIVATE)
+                      }
                       fullWidth
                     />
                   </Box>
                 </Box>
-                {isPrivateRepo && (
+                <Collapse
+                  in={isPrivateRepo}
+                  timeout={collapseTimeout}
+                  unmountOnExit
+                >
                   <Field
                     label="GitHub App installation ID"
                     placeholder="12345678"
@@ -791,9 +865,13 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     mono
                     helper="The installation that grants the runner access to this repository."
                   />
-                )}
-                {isProviderImport && (
-                  <>
+                </Collapse>
+                <Collapse
+                  in={isProviderImport}
+                  timeout={collapseTimeout}
+                  unmountOnExit
+                >
+                  <Stack spacing={1.5}>
                     <Box sx={TWO_COLUMNS_SX}>
                       <Field
                         label="Tool webhook path (optional)"
@@ -821,9 +899,13 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       mono
                       helper="Only needed if the repository exposes more than one HTTP service."
                     />
-                  </>
-                )}
-                {isEnvironmentBacked && (
+                  </Stack>
+                </Collapse>
+                <Collapse
+                  in={isEnvironmentBacked}
+                  timeout={collapseTimeout}
+                  unmountOnExit
+                >
                   <Field
                     label="Lifecycle manifest (optional)"
                     placeholder="alk.yaml"
@@ -833,7 +915,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     mono
                     helper="Repository-relative path to the provider lifecycle manifest (defaults to alk.yaml)."
                   />
-                )}
+                </Collapse>
                 <DrawerEnvValues
                   envText={envText}
                   onEnvText={set("envText")}
@@ -843,7 +925,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   onSecretFiles={set("secretFiles")}
                 />
               </Stack>
-            )}
+            </Collapse>
           </>
         )}
         <ScenarioCount value={scenarioCount} onChange={set("scenarioCount")} />
@@ -856,7 +938,10 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         />
         <BuildTestField value={form.testFocus} onChange={set("testFocus")} />
         {canEdit && build.sources && (
-          <BuildSourceFields sources={build.sources} disabled={build.committing} />
+          <BuildSourceFields
+            sources={build.sources}
+            disabled={build.committing}
+          />
         )}
         <PreflightRow
           build={{
