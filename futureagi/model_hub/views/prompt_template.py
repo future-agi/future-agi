@@ -1938,6 +1938,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not ws_manager:
             ws_manager = get_websocket_manager(organization_id)
 
+        if is_run is True:
+            is_run = "prompt"
+
         # Notify UI that process has started and all inputs will be associated with this session UUID
         if not is_sdk:
             total_iterations = (
@@ -2031,8 +2034,6 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 responses = []
                 value_infos = []
 
-            if is_run is True:
-                is_run = "prompt"
             effective_version = (
                 version_to_run if version_to_run else execution.template_version
             )
