@@ -11,11 +11,22 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
-const maxFlushRetries = 3 // drop records after this many consecutive failures
+const (
+	maxFlushRetries = 3 // drop records after this many consecutive failures
+
+	// maxWebhookBatchSize caps each webhook HTTP POST so Django ingestion never
+	// times out on 5k-10k record payloads under high concurrency (OME-1912).
+	defaultMaxWebhookBatch    = 1000
+	defaultMaxConcurrentPosts = 4
+	minBatchTimeout           = 15 * time.Second
+	maxBatchTimeout           = 60 * time.Second
+	timeoutPerRecord          = 15 * time.Millisecond
+)
 
 // Enqueue refuses records while the buffer holds twice maxBuffer, and warns
 // about it at most this often.
@@ -39,8 +50,11 @@ type LogFlusher struct {
 	webhookSecret    string
 	interval         time.Duration
 	maxBuffer        int
+	maxBatchSize     int
+	maxConcurrent    int
 	client           *http.Client
 	consecutiveFails int
+	dropped          atomic.Int64
 
 	// kick asks Run for a flush once the buffer reaches maxBuffer. It holds
 	// one request, so the records that arrive during a slow send wait for
@@ -105,8 +119,17 @@ func NewLogFlusher(webhookURL, webhookSecret string, interval time.Duration, max
 		webhookSecret: webhookSecret,
 		interval:      interval,
 		maxBuffer:     maxBuffer,
-		client:        &http.Client{Timeout: 15 * time.Second},
+		maxBatchSize:  defaultMaxWebhookBatch,
+		maxConcurrent: defaultMaxConcurrentPosts,
+		client:        &http.Client{Timeout: minBatchTimeout},
 	}
+}
+
+// Dropped returns the total number of log records dropped over the flusher's
+// lifetime due to buffer overflow, marshaling failures, 4xx errors, or
+// exhausting retries.
+func (f *LogFlusher) Dropped() int64 {
+	return f.dropped.Load()
 }
 
 func (f *LogFlusher) Run(ctx context.Context) {
@@ -146,6 +169,7 @@ func (f *LogFlusher) Enqueue(rec TraceRecord) {
 		// The webhook is not keeping up: refuse the record rather than let
 		// the buffer grow without bound.
 		f.overflow++
+		f.dropped.Add(1)
 		overflow := f.overflow
 		warn := time.Since(f.overflowWarned) >= overflowWarnInterval
 		if warn {
@@ -196,8 +220,20 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 			reqHeaders, _ = json.Marshal(rec.RequestHeaders)
 		}
 		// Extract cost from metadata to promote as top-level field.
+		// Gateway cache hits incur zero upstream cost and record cost_source="cache_hit".
 		var cost float64
-		if costStr, ok := rec.Metadata["cost"]; ok {
+		meta := rec.Metadata
+		if rec.CacheHit {
+			cost = 0
+			if meta == nil || meta["cost_source"] == "" {
+				copied := make(map[string]string, len(meta)+1)
+				for k, v := range meta {
+					copied[k] = v
+				}
+				copied["cost_source"] = "cache_hit"
+				meta = copied
+			}
+		} else if costStr, ok := rec.Metadata["cost"]; ok {
 			cost, _ = strconv.ParseFloat(costStr, 64)
 		}
 		entries[i] = logEntry{
@@ -222,7 +258,7 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 			AuthKeyID:          rec.AuthKeyID,
 			UserID:             rec.UserID,
 			SessionID:          rec.SessionID,
-			Metadata:           rec.Metadata,
+			Metadata:           meta,
 			RequestBody:        reqBody,
 			ResponseBody:       respBody,
 			RequestHeaders:     reqHeaders,
@@ -241,61 +277,145 @@ func (f *LogFlusher) flush() {
 		return
 	}
 
-	body, err := encodeLogs(records)
-	if err != nil {
-		slog.Error("log flusher: marshal failed", "error", err, "count", len(records))
-		f.countLost(len(records))
-		return
+	batchSize := f.maxBatchSize
+	if batchSize <= 0 {
+		batchSize = defaultMaxWebhookBatch
+	}
+	chunks := splitRecordChunks(records, batchSize)
+
+	concurrency := f.maxConcurrent
+	if concurrency <= 0 {
+		concurrency = 1
+	}
+	if len(chunks) < concurrency {
+		concurrency = len(chunks)
 	}
 
-	status, err := f.post(f.sendCtx, body)
-	if err != nil && f.sendCtx.Err() != nil {
-		// Close's deadline passed during the send; Close counts these.
-		f.reEnqueue(records)
-		return
+	type chunkResult struct {
+		chunk  []TraceRecord
+		status int
+		err    error
 	}
-	if retryable(status, err) {
-		cause := slog.Any("error", err)
-		if err == nil {
-			cause = slog.Int("status", status)
+	results := make([]chunkResult, len(chunks))
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	for i, chunk := range chunks {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, batch []TraceRecord) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			body, err := encodeLogs(batch)
+			if err != nil {
+				slog.Error("log flusher: marshal failed", "error", err, "count", len(batch))
+				f.dropped.Add(int64(len(batch)))
+				f.countLost(len(batch))
+				results[idx] = chunkResult{chunk: batch}
+				return
+			}
+			postCtx, cancel := f.batchContext(f.sendCtx, len(batch))
+			defer cancel()
+			status, postErr := f.post(postCtx, body)
+			results[idx] = chunkResult{chunk: batch, status: status, err: postErr}
+		}(i, chunk)
+	}
+	wg.Wait()
+
+	var retryRecords []TraceRecord
+	var anyRetryableErr error
+	var anyRetryableStatus int
+	var anySucceeded bool
+
+	for _, res := range results {
+		if res.err == nil && res.status == 0 {
+			// Already dropped on marshal failure.
+			continue
+		}
+		if res.err != nil && f.sendCtx.Err() != nil {
+			// Close's deadline passed during the send; Close counts these.
+			f.reEnqueue(res.chunk)
+			continue
+		}
+		if retryable(res.status, res.err) {
+			retryRecords = append(retryRecords, res.chunk...)
+			if anyRetryableErr == nil && res.err != nil {
+				anyRetryableErr = res.err
+			}
+			if anyRetryableStatus == 0 && res.status != 0 {
+				anyRetryableStatus = res.status
+			}
+			continue
+		}
+		if res.status >= 400 {
+			slog.Error("log flusher: webhook returned client error, dropping records",
+				"status", res.status,
+				"count", len(res.chunk),
+			)
+			f.dropped.Add(int64(len(res.chunk)))
+			f.countLost(len(res.chunk))
+			continue
+		}
+		anySucceeded = true
+		slog.Debug("log flusher: sent records",
+			"count", len(res.chunk),
+			"status", res.status,
+		)
+	}
+
+	if len(retryRecords) > 0 {
+		cause := slog.Any("error", anyRetryableErr)
+		if anyRetryableErr == nil {
+			cause = slog.Int("status", anyRetryableStatus)
 		}
 		f.consecutiveFails++
 		if f.consecutiveFails > maxFlushRetries && !f.closing() {
 			slog.Error("log flusher: max retries exceeded, dropping records",
 				cause,
-				"count", len(records),
+				"count", len(retryRecords),
 				"consecutive_failures", f.consecutiveFails,
 			)
 			f.consecutiveFails = 0
-			f.countLost(len(records))
+			f.dropped.Add(int64(len(retryRecords)))
+			f.countLost(len(retryRecords))
 			return
 		}
 		slog.Error("log flusher: send failed, re-enqueuing records",
 			cause,
-			"count", len(records),
+			"count", len(retryRecords),
 			"retry", f.consecutiveFails,
 		)
-		f.reEnqueue(records)
+		f.reEnqueue(retryRecords)
 		return
 	}
-	if status >= 400 {
-		// Client error — retrying won't help, drop immediately.
-		slog.Error("log flusher: webhook returned client error, dropping records",
-			"status", status,
-			"count", len(records),
-		)
+
+	if anySucceeded || len(retryRecords) == 0 {
 		f.consecutiveFails = 0
-		f.countLost(len(records))
-		return
 	}
+}
 
-	// Success — reset retry counter.
-	f.consecutiveFails = 0
+func splitRecordChunks(records []TraceRecord, maxChunk int) [][]TraceRecord {
+	if maxChunk <= 0 || len(records) <= maxChunk {
+		return [][]TraceRecord{records}
+	}
+	chunks := make([][]TraceRecord, 0, (len(records)+maxChunk-1)/maxChunk)
+	for start := 0; start < len(records); start += maxChunk {
+		chunks = append(chunks, records[start:min(start+maxChunk, len(records))])
+	}
+	return chunks
+}
 
-	slog.Debug("log flusher: sent records",
-		"count", len(records),
-		"status", status,
-	)
+// batchContext derives a timeout proportional to batch size while respecting
+// any stricter deadline on parent or custom test HTTP clients.
+func (f *LogFlusher) batchContext(parent context.Context, count int) (context.Context, context.CancelFunc) {
+	d := minBatchTimeout + time.Duration(count)*timeoutPerRecord
+	if d > maxBatchTimeout {
+		d = maxBatchTimeout
+	}
+	if f.client != nil && f.client.Timeout > 0 && f.client.Timeout < d {
+		// Preserve custom short client timeouts (e.g. unit tests).
+		return parent, func() {}
+	}
+	return context.WithTimeout(parent, d)
 }
 
 // Close stops accepting records and makes a last attempt to deliver the
@@ -504,12 +624,14 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 		capacity = len(records)
 	}
 	if capacity <= 0 {
+		f.dropped.Add(int64(len(records)))
 		slog.Warn("log flusher: buffer full, dropping records",
 			"dropped", len(records),
 		)
 		return
 	}
 	if len(records) > capacity {
+		f.dropped.Add(int64(len(records) - capacity))
 		slog.Warn("log flusher: partial re-enqueue, dropping excess",
 			"re_enqueued", capacity,
 			"dropped", len(records)-capacity,

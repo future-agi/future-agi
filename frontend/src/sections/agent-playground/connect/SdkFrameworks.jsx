@@ -101,6 +101,7 @@ export default function SdkFrameworks({
   comingSoonItems,
   onPick,
   readingNote = null,
+  disabled = false,
 }) {
   const [mode, setMode] = useState("cli");
   const supportedId = useId();
@@ -202,7 +203,7 @@ export default function SdkFrameworks({
               key={item.id}
               item={item}
               onPick={onPick}
-              disabled={!readingAvailable}
+              disabled={!readingAvailable || disabled}
             />
           ))}
         </Box>
@@ -268,4 +269,5 @@ SdkFrameworks.propTypes = {
   comingSoonItems: PropTypes.array.isRequired,
   onPick: PropTypes.func.isRequired,
   readingNote: PropTypes.string,
+  disabled: PropTypes.bool,
 };

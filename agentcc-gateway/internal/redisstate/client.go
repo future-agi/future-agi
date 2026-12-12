@@ -63,6 +63,63 @@ func NewClient(cfg Config) (*Client, error) {
 	}, nil
 }
 
+// NewResilientClient creates a Redis client with circuit breaker that does NOT
+// drop the client when Redis is unreachable at boot. If the initial ping fails,
+// the circuit breaker starts open so callers fail closed until Redis recovers
+// and reconnect automatically without a gateway restart.
+// Returns (client, connectedAtBoot, err). Only configuration errors (such as an
+// empty address) return a non-nil error.
+func NewResilientClient(cfg Config) (*Client, bool, error) {
+	if cfg.Address == "" {
+		return nil, false, fmt.Errorf("redis address is empty")
+	}
+	if cfg.PoolSize <= 0 {
+		cfg.PoolSize = 10
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 2 * time.Second
+	}
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr:         cfg.Address,
+		Password:     cfg.Password,
+		DB:           cfg.DB,
+		PoolSize:     cfg.PoolSize,
+		DialTimeout:  cfg.Timeout,
+		ReadTimeout:  cfg.Timeout,
+		WriteTimeout: cfg.Timeout,
+	})
+
+	cb := newCircuitBreaker(3, 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
+	defer cancel()
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		cb.openNow()
+		return &Client{rdb: rdb, breaker: cb}, false, nil
+	}
+
+	return &Client{
+		rdb:     rdb,
+		breaker: cb,
+	}, true, nil
+}
+
+// Ping checks Redis connectivity through the circuit breaker so readiness probes
+// report unhealthy during an outage and trigger half-open recovery once the
+// cooldown elapses.
+func (c *Client) Ping(ctx context.Context) error {
+	return c.Do(func(rdb redis.UniversalClient) error {
+		return rdb.Ping(ctx).Err()
+	})
+}
+
+// SetCooldown overrides the circuit breaker cooldown duration (used in tests).
+func (c *Client) SetCooldown(d time.Duration) {
+	if c != nil && c.breaker != nil && d > 0 {
+		c.breaker.cooldown = d
+	}
+}
+
 // Redis returns the underlying go-redis client for direct use.
 func (c *Client) Redis() redis.UniversalClient { return c.rdb }
 
@@ -137,6 +194,11 @@ func (cb *circuitBreaker) recordSuccess() {
 		cb.openedAt.Store(0)
 		slog.Info("redis circuit breaker closed")
 	}
+}
+
+func (cb *circuitBreaker) openNow() {
+	cb.failures.Store(cb.threshold)
+	cb.openedAt.Store(time.Now().UnixNano())
 }
 
 func (cb *circuitBreaker) recordFailure() {

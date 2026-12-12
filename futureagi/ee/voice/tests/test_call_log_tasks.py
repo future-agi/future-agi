@@ -4,14 +4,13 @@ from unittest.mock import patch
 
 import pytest
 
+from ee.voice.tasks.call_log_tasks import _ingest_call_logs, ingest_call_logs_task
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import AgentDefinition, CallLogEntry, Scenarios
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
-
-from ee.voice.tasks.call_log_tasks import _ingest_call_logs, ingest_call_logs_task
 
 
 @pytest.fixture

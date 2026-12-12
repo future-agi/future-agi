@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import get_args
 
 from drf_yasg import openapi
@@ -22,12 +23,17 @@ from simulate.constants.harness_environment import (
     STATUS_COMPLETED,
     STATUS_DESIGNING,
     STATUS_FAILED,
+    STATUS_NEEDS_INPUT,
     STATUS_READING,
     STATUS_RUNNING,
     WORKER_REASON_CODES,
     BulkArchiveSkipCode,
     HistoryKindChoice,
     ScenarioRunOutcomeChoice,
+)
+from simulate.constants.remote_browser import (
+    BrowserEgressPolicy,
+    RemoteBrowserProvider,
 )
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.scenario_faults import FAULT_MODES
@@ -44,7 +50,9 @@ from simulate.serializers.harness_image_world import (
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
+    HarnessBuildSecretFileRefSerializer,
     HarnessCapabilityScopeSerializer,
+    HarnessCredentialProbeResultSerializer,
     HarnessRunHeldBackSerializer,
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
@@ -116,6 +124,7 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
         choices=(
             STATUS_READING,
             STATUS_AWAITING_APPROVAL,
+            STATUS_NEEDS_INPUT,
             STATUS_BUILDING,
             STATUS_RUNNING,
             STATUS_COMPLETED,
@@ -170,8 +179,97 @@ class HarnessEnvironmentSurfaceSitesSerializer(serializers.Serializer):
     )
 
 
+class RemoteBrowserSummarySerializer(serializers.Serializer):
+    """Secret-free summary of remote cloud browser settings."""
+
+    provider = serializers.ChoiceField(
+        choices=RemoteBrowserProvider.choices,
+        required=False,
+        allow_null=True,
+    )
+    egress_policy = serializers.ChoiceField(
+        choices=BrowserEgressPolicy.choices,
+        required=False,
+        allow_null=True,
+    )
+    solve_captcha = serializers.BooleanField(required=False, allow_null=True)
+    record_session = serializers.BooleanField(required=False, allow_null=True)
+    block_heavy_media = serializers.BooleanField(required=False, allow_null=True)
+    stealth = serializers.CharField(required=False, allow_null=True)
+    verified = serializers.BooleanField(required=False, allow_null=True)
+    session_timeout_s = serializers.IntegerField(required=False, allow_null=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if isinstance(instance, Mapping):
+            return {k: v for k, v in data.items() if k in instance}
+        return data
+
+
+class UrlGymSummarySerializer(serializers.Serializer):
+    """Summary of URL-to-Gym capture and replay provenance."""
+
+    track = serializers.CharField(required=False, allow_null=True)
+    mode = serializers.CharField(required=False, allow_null=True)
+    target_url = serializers.CharField(required=False, allow_null=True)
+    capture_epoch_ms = serializers.IntegerField(required=False, allow_null=True)
+    archive_digest = serializers.CharField(required=False, allow_null=True)
+    origins_count = serializers.IntegerField(required=False, allow_null=True)
+
+
+class HarnessEnvironmentSurfaceSummarySerializer(serializers.Serializer):
+    """Typed Browser/CUA surface summary with additive passthrough for legacy keys."""
+
+    kind = serializers.CharField(required=False, allow_null=True)
+    works_by = serializers.CharField(required=False, allow_null=True)
+    live_sites = serializers.BooleanField(required=False, allow_null=True)
+    rl_blocked_reason = serializers.CharField(required=False, allow_null=True)
+    remote_browser = RemoteBrowserSummarySerializer(required=False, allow_null=True)
+    url_gym = UrlGymSummarySerializer(required=False, allow_null=True)
+    max_parallel_browsers = serializers.IntegerField(required=False, allow_null=True)
+    simulated_sites = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+        required=False,
+        allow_null=True,
+    )
+    allowed_sites = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+    )
+    site_host_aliases = serializers.DictField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+    )
+    read_only_writes = serializers.BooleanField(required=False, allow_null=True)
+    local_world = serializers.BooleanField(required=False, allow_null=True)
+    viewport = serializers.DictField(
+        child=JsonValueField(allow_null=True),
+        required=False,
+        allow_null=True,
+    )
+    first_page = serializers.CharField(
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+    desktop = JsonValueField(required=False, allow_null=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if isinstance(instance, Mapping):
+            for key, value in instance.items():
+                if key not in data:
+                    data[key] = value
+        return data
+
+
 class HarnessEnvironmentSurfaceSitesResponseSerializer(serializers.Serializer):
-    surface = serializers.DictField(allow_null=True)
+    surface = HarnessEnvironmentSurfaceSummarySerializer(
+        required=False,
+        allow_null=True,
+    )
 
 
 class HarnessEnvironmentRenameSerializer(serializers.Serializer):
@@ -228,6 +326,7 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
             STATUS_BUILDING,
             STATUS_DESIGNING,
             STATUS_AWAITING_APPROVAL,
+            STATUS_NEEDS_INPUT,
             STATUS_RUNNING,
             STATUS_COMPLETED,
             STATUS_FAILED,
@@ -332,6 +431,7 @@ class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
 class HarnessEnvironmentStatusCountsSerializer(serializers.Serializer):
     reading = serializers.IntegerField()
     awaiting_approval = serializers.IntegerField()
+    needs_input = serializers.IntegerField()
     building = serializers.IntegerField()
     running = serializers.IntegerField()
     completed = serializers.IntegerField()
@@ -1170,7 +1270,7 @@ class HarnessEnvironmentWorldSerializer(serializers.Serializer):
     stores = HarnessEnvironmentStoreSerializer(many=True)
     tables = HarnessEnvironmentWorldTableSerializer(many=True)
     total_rows = serializers.IntegerField(help_text="The seeded rows across `tables`.")
-    surface = serializers.DictField(
+    surface = HarnessEnvironmentSurfaceSummarySerializer(
         required=False,
         allow_null=True,
         help_text="Browser/desktop surface configuration when present.",
@@ -1241,12 +1341,68 @@ class HarnessEnvironmentSuggestedEvalSerializer(
     pass_threshold = serializers.FloatField(min_value=0, max_value=1)
 
 
+class HarnessEnvironmentBuildRetryRequestSerializer(serializers.Serializer):
+    """Optional options when retrying a stopped environment build."""
+
+    start_over = serializers.BooleanField(required=False, default=False)
+
+
 class HarnessEnvironmentBuildRetrySerializer(serializers.Serializer):
     """A stopped build queued again, and where it starts."""
 
     environment_id = serializers.UUIDField()
     state = serializers.CharField()
-    resume_from = serializers.ChoiceField(choices=("start", "checks"))
+    resume_from = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks")
+    )
+
+
+class HarnessEnvironmentBuildResumeRequestSerializer(serializers.Serializer):
+    """User-supplied inputs to validate and resume a paused or stopped build."""
+
+    secret_values = serializers.DictField(
+        child=serializers.CharField(allow_blank=True),
+        required=False,
+        default=dict,
+    )
+    env_values = serializers.DictField(
+        child=serializers.CharField(allow_blank=True),
+        required=False,
+        default=dict,
+    )
+    secret_files = serializers.DictField(
+        child=HarnessBuildSecretFileRefSerializer(),
+        required=False,
+        default=dict,
+    )
+    agent_config = serializers.DictField(
+        child=JsonValueField(),
+        required=False,
+        default=dict,
+    )
+    answers = serializers.DictField(
+        child=serializers.CharField(allow_blank=True),
+        required=False,
+        default=dict,
+    )
+    start_over = serializers.BooleanField(required=False, default=False)
+
+
+class HarnessEnvironmentBuildResumeResponseSerializer(serializers.Serializer):
+    """Result of validating inputs and resuming an environment build."""
+
+    environment_id = serializers.UUIDField()
+    state = serializers.CharField()
+    resume_from = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks")
+    )
+    new_agent_version_id = serializers.UUIDField(allow_null=True, required=False)
+    new_agent_version_number = serializers.IntegerField(allow_null=True, required=False)
+    probes = HarnessCredentialProbeResultSerializer(
+        many=True,
+        required=False,
+        default=list,
+    )
 
 
 class HarnessEnvironmentEvalRequirementSerializer(serializers.Serializer):
