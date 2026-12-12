@@ -3114,23 +3114,56 @@ class TestExecutor:
                 f"Cancelled {cancelled_calls} CallExecution records, {failed_cancellations} failed"
             )
 
-            # 3. Update TestExecution status, unless the run has finished meanwhile:
-            # its outcome and completion time stay as they are.
+            # 3. Update TestExecution status under row lock, unless the run has
+            # finished meanwhile, and clear any bulk rerun claim/workflow ID.
+            from simulate.services.call_rerun import BULK_RERUN_CLAIM_KEY
+
             now = timezone.now()
-            TestExecution.no_workspace_objects.filter(
-                id=test_execution_record.id
-            ).exclude(
-                status__in=[
-                    TestExecution.ExecutionStatus.COMPLETED,
-                    TestExecution.ExecutionStatus.FAILED,
-                    TestExecution.ExecutionStatus.CANCELLED,
-                ]
-            ).update(
-                status=TestExecution.ExecutionStatus.CANCELLED,
-                completed_at=now,
-                picked_up_by_executor=False,
-                updated_at=now,
-            )
+            with transaction.atomic():
+                locked_execution = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_record.id)
+                    .first()
+                )
+                if locked_execution is not None:
+                    exec_meta = (
+                        dict(locked_execution.execution_metadata)
+                        if isinstance(locked_execution.execution_metadata, dict)
+                        else {}
+                    )
+                    meta_changed = False
+                    if BULK_RERUN_CLAIM_KEY in exec_meta:
+                        exec_meta.pop(BULK_RERUN_CLAIM_KEY, None)
+                        meta_changed = True
+                    if "active_rerun_workflow_id" in exec_meta:
+                        exec_meta.pop("active_rerun_workflow_id", None)
+                        meta_changed = True
+
+                    if locked_execution.status not in (
+                        TestExecution.ExecutionStatus.COMPLETED,
+                        TestExecution.ExecutionStatus.FAILED,
+                        TestExecution.ExecutionStatus.CANCELLED,
+                    ):
+                        locked_execution.status = (
+                            TestExecution.ExecutionStatus.CANCELLED
+                        )
+                        locked_execution.completed_at = now
+                        locked_execution.picked_up_by_executor = False
+                        update_fields = [
+                            "status",
+                            "completed_at",
+                            "picked_up_by_executor",
+                            "updated_at",
+                        ]
+                        if meta_changed:
+                            locked_execution.execution_metadata = exec_meta
+                            update_fields.append("execution_metadata")
+                        locked_execution.save(update_fields=update_fields)
+                    elif meta_changed:
+                        locked_execution.execution_metadata = exec_meta
+                        locked_execution.save(
+                            update_fields=["execution_metadata", "updated_at"]
+                        )
             test_execution_record.refresh_from_db()
 
             logger.info(

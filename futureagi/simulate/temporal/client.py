@@ -219,18 +219,24 @@ def cancel_test_execution(test_execution_id: str) -> bool:
     return async_to_sync(_cancel_test_execution_async)(test_execution_id)
 
 
-def cancel_simulation_runner_workflow(test_execution_id: str) -> bool:
+def cancel_simulation_runner_workflow(
+    test_execution_id: str, *, max_retries: int = 3
+) -> bool:
     """Cancel the hosted runner workflow for a test execution."""
-    return async_to_sync(_cancel_simulation_runner_workflow_async)(test_execution_id)
+    return async_to_sync(_cancel_simulation_runner_workflow_async)(
+        test_execution_id, max_retries=max_retries
+    )
 
 
-async def _cancel_simulation_runner_workflow_async(test_execution_id: str) -> bool:
+async def _cancel_simulation_runner_workflow_async(
+    test_execution_id: str, *, max_retries: int = 3
+) -> bool:
     """Async implementation for cancelling a hosted runner workflow."""
     from tfc.temporal.common.client import get_client
 
     client = await get_client()
     workflow_id = f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}"
-    return await _cancel_with_retries(client, workflow_id)
+    return await _cancel_with_retries(client, workflow_id, max_retries=max_retries)
 
 
 async def _cancel_test_execution_async(test_execution_id: str) -> bool:
@@ -247,7 +253,12 @@ async def _cancel_test_execution_async(test_execution_id: str) -> bool:
     return await _cancel_with_retries(client, workflow_id)
 
 
-def cancel_workflow(workflow_id: str, cancel_signal: str | None = None) -> bool:
+def cancel_workflow(
+    workflow_id: str,
+    cancel_signal: str | None = None,
+    *,
+    max_retries: int = 3,
+) -> bool:
     """
     Cancel a Temporal workflow by its full workflow ID.
 
@@ -259,12 +270,18 @@ def cancel_workflow(workflow_id: str, cancel_signal: str | None = None) -> bool:
             handle.cancel(). This sets a flag in the workflow for immediate
             loop exit, while handle.cancel() raises CancelledError at the
             next await as a safety net.
+        max_retries: Maximum number of cancel attempts on transient RPC errors.
     """
-    return async_to_sync(_cancel_workflow_async)(workflow_id, cancel_signal)
+    return async_to_sync(_cancel_workflow_async)(
+        workflow_id, cancel_signal, max_retries=max_retries
+    )
 
 
 async def _cancel_workflow_async(
-    workflow_id: str, cancel_signal: str | None = None
+    workflow_id: str,
+    cancel_signal: str | None = None,
+    *,
+    max_retries: int = 3,
 ) -> bool:
     """Async implementation for cancelling any workflow by ID.
 
@@ -286,7 +303,7 @@ async def _cancel_workflow_async(
     #     except Exception:
     #         pass  # fall through to handle.cancel()
 
-    return await _cancel_with_retries(client, workflow_id)
+    return await _cancel_with_retries(client, workflow_id, max_retries=max_retries)
 
 
 async def _cancel_with_retries(client, workflow_id: str, max_retries: int = 3) -> bool:
@@ -347,6 +364,7 @@ def rerun_call_executions(
     workspace_id: str,
     eval_only: bool = False,
     active_workflow_id: str | None = None,
+    rerun_id: str | None = None,
 ) -> dict:
     """
     Rerun specific call executions via RerunCoordinatorWorkflow.
@@ -366,6 +384,7 @@ def rerun_call_executions(
         workspace_id: Workspace ID
         eval_only: If True, only rerun evaluations (no call execution)
         active_workflow_id: Optional workflow ID of active rerun to merge into
+        rerun_id: Optional caller-supplied rerun identifier for deterministic workflow IDs
 
     Returns:
         Dict with workflow_id, rerun_id, and rerun details.
@@ -378,6 +397,7 @@ def rerun_call_executions(
         workspace_id=workspace_id,
         eval_only=eval_only,
         active_workflow_id=active_workflow_id,
+        rerun_id=rerun_id,
     )
 
 
@@ -388,6 +408,7 @@ async def _rerun_call_executions_async(
     workspace_id: str,
     eval_only: bool = False,
     active_workflow_id: str | None = None,
+    rerun_id: str | None = None,
 ) -> dict:
     """
     Async implementation for rerunning call executions.
@@ -480,8 +501,7 @@ async def _rerun_call_executions_async(
             )
 
     # Start new rerun workflow
-    # Generate unique rerun_id using timestamp (milliseconds)
-    rerun_id = str(int(time.time() * 1000))
+    effective_rerun_id = rerun_id or str(int(time.time() * 1000))
 
     # Use different prefix for eval-only reruns for clarity
     prefix = (
@@ -489,7 +509,7 @@ async def _rerun_call_executions_async(
         if eval_only
         else RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
     )
-    workflow_id = f"{prefix}-{test_execution_id}-{rerun_id}"
+    workflow_id = f"{prefix}-{test_execution_id}-{effective_rerun_id}"
 
     logger.info(
         "starting_rerun_coordinator_workflow",
@@ -506,7 +526,7 @@ async def _rerun_call_executions_async(
             call_execution_ids=call_execution_ids,
             org_id=org_id,
             workspace_id=workspace_id,
-            rerun_id=rerun_id,
+            rerun_id=effective_rerun_id,
             eval_only=eval_only,
         ),
         id=workflow_id,
@@ -523,7 +543,7 @@ async def _rerun_call_executions_async(
 
     return {
         "workflow_id": workflow_id,
-        "rerun_id": rerun_id,
+        "rerun_id": effective_rerun_id,
         "successful": call_execution_ids,
         "failed": [],
         "total": len(call_execution_ids),
@@ -938,6 +958,28 @@ async def _hosted_harness_gateway_workflow_running_async(job_id: str) -> bool:
 
     client = await get_client()
     handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
+    try:
+        description = await handle.describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return False
+        raise
+    return description.status == WorkflowExecutionStatus.RUNNING
+
+
+def is_workflow_running(workflow_id: str) -> bool:
+    """Return True iff the Temporal workflow exists and is currently RUNNING."""
+    return async_to_sync(_is_workflow_running_async)(workflow_id)
+
+
+async def _is_workflow_running_async(workflow_id: str) -> bool:
+    from temporalio.client import WorkflowExecutionStatus
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(workflow_id)
     try:
         description = await handle.describe()
     except RPCError as exc:

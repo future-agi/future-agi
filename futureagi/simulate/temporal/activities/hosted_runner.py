@@ -360,7 +360,21 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
     status is driven by the ingestion + eval rollup (``monitor_test_execution_for_chat``),
     which we trigger here so it settles even if the last PATCH already fired.
     """
+    from django.db import transaction
+
     from simulate.models.test_execution import CallExecution, TestExecution
+    from simulate.services.call_rerun import (
+        BULK_RERUN_CLAIM_KEY,
+        NON_RERUNNABLE_EXECUTION_STATUSES,
+        current_activity_workflow_id,
+        is_finalizer_superseded,
+    )
+    from simulate.temporal.constants import SIMULATION_RUNNER_WORKFLOW_ID_PREFIX
+
+    caller_workflow_id = current_activity_workflow_id()
+    hosted_workflow_id = (
+        f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{input.test_execution_id}"
+    )
 
     if input.job_phase == "completed":
         from simulate.tasks.chat_sim import monitor_test_execution_for_chat
@@ -381,64 +395,160 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             )
             _record_status_reason(input.test_execution_id, None)
 
+        def _release_hosted_claim_locked() -> None:
+            with transaction.atomic():
+                locked = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=input.test_execution_id)
+                    .first()
+                )
+                if locked is None or is_finalizer_superseded(
+                    locked, caller_workflow_id
+                ):
+                    return
+                exec_meta = (
+                    dict(locked.execution_metadata)
+                    if isinstance(locked.execution_metadata, dict)
+                    else {}
+                )
+                meta_changed = False
+                claim = exec_meta.get(BULK_RERUN_CLAIM_KEY)
+                if isinstance(claim, dict) and (
+                    claim.get("workflow_id")
+                    in (None, "", hosted_workflow_id, caller_workflow_id)
+                    or locked.status not in NON_RERUNNABLE_EXECUTION_STATUSES
+                ):
+                    exec_meta.pop(BULK_RERUN_CLAIM_KEY, None)
+                    meta_changed = True
+                active_wf = exec_meta.get("active_rerun_workflow_id")
+                if active_wf in (hosted_workflow_id, caller_workflow_id):
+                    exec_meta.pop("active_rerun_workflow_id", None)
+                    meta_changed = True
+
+                update_fields = []
+                if meta_changed:
+                    locked.execution_metadata = exec_meta
+                    update_fields.append("execution_metadata")
+                if (
+                    locked.status not in NON_RERUNNABLE_EXECUTION_STATUSES
+                    and locked.picked_up_by_executor
+                ):
+                    locked.picked_up_by_executor = False
+                    update_fields.append("picked_up_by_executor")
+                if update_fields:
+                    locked.save(update_fields=[*update_fields, "updated_at"])
+
         await _run_db(_fail_unsettled_ongoing)
         await _run_db(monitor_test_execution_for_chat, input.test_execution_id)
+        await _run_db(_release_hosted_claim_locked)
         return "rolled_up"
 
     def _mark_terminal() -> str:
-        execution = TestExecution.no_workspace_objects.get(id=input.test_execution_id)
-        if input.job_phase == "cancelled":
-            execution.status = TestExecution.ExecutionStatus.CANCELLED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason or "stopped")
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
-            ).update(
-                status=CallExecution.CallStatus.CANCELLED,
-                completed_at=timezone.now(),
+        scoring = False
+        execution_id = input.test_execution_id
+        with transaction.atomic():
+            execution = TestExecution.no_workspace_objects.select_for_update().get(
+                id=input.test_execution_id
             )
-            return "cancelled"
-        # A run already scoring is not turned failed by a failed runner
-        # child: its finished calls are being graded, and the settle ends it.
-        scoring = execution.status == TestExecution.ExecutionStatus.EVALUATING
-        if execution.status not in (
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.CANCELLED,
-            TestExecution.ExecutionStatus.EVALUATING,
-        ):
-            execution.status = TestExecution.ExecutionStatus.FAILED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason)
-        if execution.status not in (
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.CANCELLED,
-        ):
-            # The child is gone, so no result can land on a call it left
-            # open. A scoring run can hold such calls too (an eval rerun of a
-            # finished call moves a run still in transport into scoring), and
-            # nothing would ever end the run while they stay open.
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
-            ).update(
-                status=CallExecution.CallStatus.FAILED,
-                completed_at=timezone.now(),
+            execution_id = execution.id
+            if is_finalizer_superseded(execution, caller_workflow_id):
+                return input.job_phase
+
+            exec_meta = (
+                dict(execution.execution_metadata)
+                if isinstance(execution.execution_metadata, dict)
+                else {}
             )
+            meta_changed = False
+            if BULK_RERUN_CLAIM_KEY in exec_meta:
+                exec_meta.pop(BULK_RERUN_CLAIM_KEY, None)
+                meta_changed = True
+            active_wf = exec_meta.get("active_rerun_workflow_id")
+            if active_wf and (
+                caller_workflow_id is None
+                or active_wf in (hosted_workflow_id, caller_workflow_id)
+            ):
+                exec_meta.pop("active_rerun_workflow_id", None)
+                meta_changed = True
+
+            if input.job_phase == "cancelled":
+                exec_meta[STATUS_REASON_KEY] = input.status_reason or "stopped"
+                execution.status = TestExecution.ExecutionStatus.CANCELLED
+                execution.picked_up_by_executor = False
+                execution.execution_metadata = exec_meta
+                execution.save(
+                    update_fields=[
+                        "status",
+                        "picked_up_by_executor",
+                        "execution_metadata",
+                        "updated_at",
+                    ]
+                )
+                CallExecution.objects.filter(
+                    test_execution=execution,
+                    status__in=[
+                        CallExecution.CallStatus.PENDING,
+                        CallExecution.CallStatus.ONGOING,
+                    ],
+                    deleted=False,
+                ).update(
+                    status=CallExecution.CallStatus.CANCELLED,
+                    completed_at=timezone.now(),
+                )
+                return "cancelled"
+
+            # A run already scoring is not turned failed by a failed runner
+            # child: its finished calls are being graded, and the settle ends it.
+            scoring = execution.status == TestExecution.ExecutionStatus.EVALUATING
+            if execution.status not in (
+                TestExecution.ExecutionStatus.COMPLETED,
+                TestExecution.ExecutionStatus.CANCELLED,
+                TestExecution.ExecutionStatus.EVALUATING,
+            ):
+                if input.status_reason:
+                    exec_meta[STATUS_REASON_KEY] = input.status_reason
+                else:
+                    exec_meta.pop(STATUS_REASON_KEY, None)
+                execution.status = TestExecution.ExecutionStatus.FAILED
+                execution.picked_up_by_executor = False
+                execution.execution_metadata = exec_meta
+                execution.save(
+                    update_fields=[
+                        "status",
+                        "picked_up_by_executor",
+                        "execution_metadata",
+                        "updated_at",
+                    ]
+                )
+            elif meta_changed:
+                execution.execution_metadata = exec_meta
+                execution.save(update_fields=["execution_metadata", "updated_at"])
+
+            if execution.status not in (
+                TestExecution.ExecutionStatus.COMPLETED,
+                TestExecution.ExecutionStatus.CANCELLED,
+            ):
+                # The child is gone, so no result can land on a call it left
+                # open. A scoring run can hold such calls too (an eval rerun of a
+                # finished call moves a run still in transport into scoring), and
+                # nothing would ever end the run while they stay open.
+                CallExecution.objects.filter(
+                    test_execution=execution,
+                    status__in=[
+                        CallExecution.CallStatus.PENDING,
+                        CallExecution.CallStatus.ONGOING,
+                    ],
+                    deleted=False,
+                ).update(
+                    status=CallExecution.CallStatus.FAILED,
+                    completed_at=timezone.now(),
+                )
         if scoring:
             from simulate.services.scoring_status import settle_run
 
             # Its scoring may be closed already, with those calls the only
             # thing still holding it.
-            settle_run(execution.id)
+            settle_run(execution_id)
         return "failed"
 
     return await _run_db(_mark_terminal)

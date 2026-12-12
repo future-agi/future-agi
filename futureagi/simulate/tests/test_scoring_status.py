@@ -3327,10 +3327,10 @@ def test_finalize_after_backstop_settle_queues_no_summary(
 def test_rerun_finalize_retried_after_a_failed_release_queues_no_summary(
     run_test, dispatch, monkeypatch
 ):
-    """Completing the run and releasing the rerun's claim are two writes. If
-    the release fails, Temporal runs the activity again, and that attempt
-    finds the run already completed and moves no row; the retry only repeats
-    the release. Neither attempt queues a summary."""
+    """Completing the run and releasing the rerun's claim land together in one
+    locked transaction. If saving fails mid-finalize, the transaction rolls back
+    cleanly and Temporal's retry completes and releases the run without queuing
+    a summary."""
     Status = TestExecution.ExecutionStatus
     run = _run(
         run_test,
@@ -3339,20 +3339,20 @@ def test_rerun_finalize_retried_after_a_failed_release_queues_no_summary(
         execution_metadata=dict(_RERUN_MARKER),
     )
     _call(run, metadata=dict(CLOSED))
-    real_asave = TestExecution.asave
+    real_save = TestExecution.save
     failed_once = []
 
-    async def _release_fails_once(self, *args, **kwargs):
+    def _release_fails_once(self, *args, **kwargs):
         if not failed_once:
             failed_once.append(True)
             raise RuntimeError("connection lost")
-        return await real_asave(self, *args, **kwargs)
+        return real_save(self, *args, **kwargs)
 
-    with patch.object(TestExecution, "asave", _release_fails_once):
+    with patch.object(TestExecution, "save", _release_fails_once):
         with pytest.raises(RuntimeError, match="connection lost"):
             _finalize("rerun", run, monkeypatch)
         run.refresh_from_db()
-        assert run.status == Status.COMPLETED
+        assert run.status == Status.EVALUATING
         assert run.picked_up_by_executor is True
 
         _finalize("rerun", run, monkeypatch)
