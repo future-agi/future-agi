@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import structlog
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from agentcc.models import AgentccAPIKey
 from agentcc.services.gateway_client import (
@@ -387,11 +388,31 @@ def sync_keys(org=None):
                     "allowed_providers": gk.get("providers") or [],
                     "metadata": gk.get("metadata") or {},
                     "metadata_enforcement": gk.get("metadata_enforcement") or "off",
+                    # The row records the key's expiry as the gateway holds it.
+                    "expires_at": _gateway_expires_at(gk),
                     "deleted": False,
                 },
             )
 
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _gateway_expires_at(gateway_key):
+    """The expiry a gateway key list entry carries, as a datetime, or None
+    when it has none."""
+    value = gateway_key.get("expires_at")
+    if not value:
+        return None
+    try:
+        parsed = parse_datetime(value)
+    except (TypeError, ValueError):
+        parsed = None
+    if parsed is None:
+        logger.warning(
+            "sync_keys_unreadable_expiry",
+            gateway_key_id=gateway_key.get("id", ""),
+        )
+    return parsed
 
 
 def _restore_missing_keys(client, org, gateway_key_ids):
