@@ -12,7 +12,11 @@ import {
   UNPRICED_TOOLTIP,
   formatDateTime,
 } from "../../utils/formatters";
-import { maskSensitiveConfig } from "../../hooks/useConfigPatch";
+import {
+  GUARDRAIL_SECRET_KEYS,
+  guardrailsWithPlaintextSecrets,
+  maskSensitiveConfig,
+} from "../../hooks/useConfigPatch";
 import { GatewayProvider } from "../../context/GatewayContext";
 import GatewayGuard from "../../components/GatewayGuard";
 import { orgModelPageId, orgServedRoutes } from "../../models/orgServed";
@@ -85,6 +89,32 @@ describe("OME-1850: Full Config masks partner guardrail secrets", () => {
     );
     expect(masked.guardrails.checks["aws-bedrock"].config.region).toBe(
       "us-east-1",
+    );
+  });
+
+  it("treats client_id as a guardrail secret for masking and encrypted org-config routing", () => {
+    expect(GUARDRAIL_SECRET_KEYS).toContain("client_id");
+
+    const crowdstrikePatch = {
+      rules: [
+        {
+          name: "crowdstrike-aidr",
+          config: {
+            client_id: "synthetic-crowdstrike-client-id",
+            client_secret: "synthetic-crowdstrike-client-secret",
+          },
+        },
+      ],
+    };
+
+    expect(guardrailsWithPlaintextSecrets(crowdstrikePatch, {})).toEqual([
+      "crowdstrike-aidr",
+    ]);
+
+    const masked = maskSensitiveConfig({ guardrails: crowdstrikePatch });
+    expect(masked.guardrails.rules[0].config.client_id).toBe("__encrypted__");
+    expect(masked.guardrails.rules[0].config.client_secret).toBe(
+      "__encrypted__",
     );
   });
 });

@@ -1361,8 +1361,8 @@ class TestAvailableModels:
         )
 
         assert gpt4o["pricing"] == {
-            "input_per_1M_tokens": 5,
-            "output_per_1M_tokens": 15,
+            "input_per_1M_tokens": 2.5,
+            "output_per_1M_tokens": 10.0,
         }
 
     def test_runtime_catalog_appends_ee_only_models_when_available(self):

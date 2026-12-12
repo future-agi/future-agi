@@ -48,6 +48,28 @@ def test_a_sub_goal_s_verdict_is_accepted_and_an_unknown_one_refused():
     assert HarnessSubGoalSerializer(data=_GOALS[3]).is_valid()
 
 
+def test_sub_goal_serializer_accepts_non_positive_cited_turn_and_truncates_reason():
+    for cited_turn in (0, -1, 1, 5, None):
+        serializer = HarnessSubGoalSerializer(
+            data={**_GOALS[0], "cited_turn": cited_turn}
+        )
+        assert serializer.is_valid(), serializer.errors
+
+    at_limit = HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 2000})
+    assert at_limit.is_valid(), at_limit.errors
+    assert at_limit.validated_data["reason"] == "r" * 2000
+
+    over_limit = HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 5000})
+    assert over_limit.is_valid(), over_limit.errors
+    assert over_limit.validated_data["reason"] == "r" * 2000
+
+    padded_over_limit = HarnessSubGoalSerializer(
+        data={**_GOALS[0], "reason": "a" * 1995 + " " * 10 + "b" * 100}
+    )
+    assert padded_over_limit.is_valid(), padded_over_limit.errors
+    assert padded_over_limit.validated_data["reason"] == "a" * 1995
+
+
 @pytest.mark.parametrize(
     "goal, result",
     [
@@ -262,10 +284,13 @@ _RUN4_RECEIPT = {
 }
 
 
-def _proofs_on_the_run_s_versions(monkeypatch, proofs):
+def _proofs_on_the_run_s_versions(monkeypatch, proofs, *, calls_seen=True):
     from types import SimpleNamespace
 
     from simulate.services import hosted_harness_ingestion as ingestion
+
+    # Whether the pair's readiness says a run sees the agent's tool calls (read from the database otherwise).
+    monkeypatch.setattr(ingestion, "calls_seen", lambda *a, **k: calls_seen)
 
     rows = SimpleNamespace(
         values_list=lambda *a, **k: SimpleNamespace(first=lambda: proofs)
@@ -405,6 +430,99 @@ def test_without_a_proof_or_with_the_agent_s_own_one_the_checks_read_as_the_rece
         monkeypatch, {"live-manager-negotiates-discount": proved}
     )
     assert unverified_checks(job, _RUN4_RECEIPT["scenario_key"]) == []
+
+
+@pytest.mark.parametrize(
+    ("reads", "unverified", "passed", "failed"),
+    [
+        # Reads the agent's calls alone: the run recorded them, so it is graded as the run graded it, either way.
+        (["tool_calls"], [], "passed", "failed"),
+        # Reads the world, alone or beside the calls: nothing showed the agent's own tools change the world the run
+        # reads, so it stays unverified and the trial has no score.
+        (["world_state"], ["crm_discount_applied"], "no_score", "no_score"),
+        (
+            ["tool_calls", "world_state"],
+            ["crm_discount_applied"],
+            "no_score",
+            "no_score",
+        ),
+        # The proof does not say what it reads.
+        (None, ["crm_discount_applied"], "no_score", "no_score"),
+    ],
+)
+def test_an_excused_check_is_graded_from_the_run_only_when_it_reads_the_agent_s_calls_alone(
+    monkeypatch, reads, unverified, passed, failed
+):
+    from simulate.services.hosted_harness_ingestion import (
+        graded_receipt,
+        unverified_checks,
+    )
+
+    # An agent that runs its tools in its own process: the proof could only assume them, and excused both checks.
+    proof = {
+        **_RUN4_PROOF,
+        "assumed": ["crm_lookup", "crm_update"],
+        "evidence": {
+            "crm_deal_lookup": ["tool_calls"],
+            **({"crm_discount_applied": reads} if reads else {}),
+        },
+    }
+    job = _proofs_on_the_run_s_versions(
+        monkeypatch, {"live-manager-negotiates-discount": proof}
+    )
+
+    found = unverified_checks(job, _RUN4_RECEIPT["scenario_key"])
+
+    assert found == unverified
+    held = {
+        **_RUN4_RECEIPT,
+        "status": "passed",
+        "sub_goals": [
+            {**one, "held": True, "verdict": "pass"}
+            for one in _RUN4_RECEIPT["sub_goals"]
+        ],
+    }
+    graded = graded_receipt(held, found)
+    assert receipt_outcome_status(graded) == passed
+    # The lookup reads the calls alone, so it counts in every case; the other only when it does too.
+    assert [one["name"] for one in _receipt_evaluations(graded)] == [
+        "crm_deal_lookup",
+        *(["crm_discount_applied"] if not unverified else []),
+    ]
+    # The run failed `crm_discount_applied`: the agent's failure only where the run could grade it.
+    assert receipt_outcome_status(graded_receipt(_RUN4_RECEIPT, found)) == failed
+
+
+def test_epoch_reads_the_same_unverified_checks_as_the_run(monkeypatch):
+    from simulate.services.hosted_harness_ingestion import (
+        unverified_checks,
+        unverified_checks_for_run,
+        unverified_checks_for_versions,
+    )
+
+    key = _RUN4_RECEIPT["scenario_key"]
+    proof = {**_RUN4_PROOF, "evidence": {"crm_deal_lookup": ["tool_calls"]}}
+    job = _proofs_on_the_run_s_versions(monkeypatch, {key: proof})
+
+    # The run grades the calls-only check, and Epoch's readers agree with it.
+    assert unverified_checks(job, key) == ["crm_discount_applied"]
+    assert unverified_checks_for_run(job, [key]) == {key: ["crm_discount_applied"]}
+    assert unverified_checks_for_versions(
+        job.suite_version_id, job.environment_version_id, [key]
+    ) == {key: ["crm_discount_applied"]}
+
+
+def test_a_calls_only_check_stays_unverified_when_the_run_cannot_see_the_calls(
+    monkeypatch,
+):
+    from simulate.services.hosted_harness_ingestion import unverified_checks
+
+    key = _RUN4_RECEIPT["scenario_key"]
+    proof = {**_RUN4_PROOF, "evidence": {"crm_deal_lookup": ["tool_calls"]}}
+    # The pair's readiness says the agent does not give the harness its tool calls.
+    job = _proofs_on_the_run_s_versions(monkeypatch, {key: proof}, calls_seen=False)
+
+    assert unverified_checks(job, key) == _RUN4_PROOF["excused"]
 
 
 def test_an_unverified_check_that_held_never_passes_the_trial(monkeypatch):

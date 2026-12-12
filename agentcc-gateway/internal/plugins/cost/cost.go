@@ -36,6 +36,10 @@ const (
 	// CostSourceCatalogue marks a cost priced from the model database.
 	CostSourceCatalogue = "catalogue"
 
+	// CostSourceCacheHit marks a response served from the gateway cache with
+	// no upstream call and zero incurred cost.
+	CostSourceCacheHit = "cache_hit"
+
 	// maxUnpricedWarnings bounds the warn-once set so a caller cycling through
 	// model names cannot grow it without limit.
 	maxUnpricedWarnings = 1024
@@ -134,6 +138,14 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	// Gateway cache hits make no upstream provider call, so incurred cost is
+	// always zero even when the cached response carries token usage.
+	if rc.Flags.CacheHit {
+		rc.Metadata["cost"] = "0.000000"
+		rc.Metadata["cost_source"] = CostSourceCacheHit
+		return pipeline.ResultContinue()
+	}
+
 	// Video tariffs are pinned independently of the chat model database.
 	switch rc.EndpointType {
 	case "video":
@@ -213,6 +225,34 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	case "image":
 		priceHint = imagePriceHint
 		cost, ok, billed = imageCost(db, model, rc)
+		if !ok && rc.ResolvedModel != "" && rc.Model != "" && rc.ResolvedModel != rc.Model {
+			altModel := db.PriceKey(rc.Model, rc.Provider, table)
+			if altCost, altOK, altBilled := imageCost(db, altModel, rc); altOK {
+				cost, ok, billed = altCost, altOK, altBilled
+			}
+		}
+		if vendor := p.reportedVendor(rc); vendor != "" && rc.ImageResponse != nil {
+			if extra := rc.ImageResponse.ReportedCostExtra(); len(extra) > 0 {
+				reported, unit, byok, reportedOK := readReportedCost(vendor, extra)
+				if reportedOK && reported > MaxReportedCostUSD {
+					p.warnReportedCeiling(rc, model, vendor, reported)
+					reportedOK = false
+				}
+				if byok {
+					rc.Metadata[MetadataIsBYOK] = "true"
+				}
+				if reportedOK {
+					catalogue, catalogueOK = cost, ok
+					cost, ok = reported, true
+					source = CostSourceProviderReported
+					rc.Metadata[MetadataReportedUnit] = unit
+					if reported == 0 && billed > 0 && catalogueOK && catalogue > 0 {
+						rc.Metadata[MetadataReportedZero] = "true"
+						p.warnReportedZero(rc, model, vendor)
+					}
+				}
+			}
+		}
 	case "transcription", "translation", "transcription_relay":
 		priceHint = audioPriceHint
 		if seconds, err := strconv.ParseFloat(rc.Metadata["audio_seconds"], 64); err == nil {

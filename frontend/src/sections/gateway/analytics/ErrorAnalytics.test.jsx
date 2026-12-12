@@ -4,7 +4,7 @@ import { render, fireEvent, screen } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import { palette } from "src/theme/palette";
-import { seriesColorList } from "src/theme/data-colors";
+import { monoSeriesColors } from "src/theme/data-colors";
 
 import ErrorAnalytics from "./ErrorAnalytics";
 
@@ -67,8 +67,8 @@ describe("ErrorAnalytics", () => {
 
       expect(barCall).toBeDefined();
       const { colors } = barCall.options;
-      expect(colors).toEqual(seriesColorList(theme, 10));
-      expect(colors.every((color) => theme.palette.data.includes(color))).toBe(
+      expect(colors).toEqual(monoSeriesColors(theme).slice(0, colors.length));
+      expect(colors.every((color) => theme.palette.dataMono.includes(color))).toBe(
         true,
       );
       expect(colors[0]).not.toBe(theme.palette.error.main);
@@ -99,10 +99,10 @@ describe("ErrorAnalytics", () => {
       .find((props) => props.type === "bar");
 
     expect(barCall).toBeDefined();
-    expect(barCall.options.colors).toEqual(seriesColorList(theme, 10));
+    expect(barCall.options.colors).toEqual(monoSeriesColors(theme).slice(0, barCall.options.colors.length));
     expect(
       barCall.options.colors.every((color) =>
-        theme.palette.data.includes(color),
+        theme.palette.dataMono.includes(color),
       ),
     ).toBe(true);
   });

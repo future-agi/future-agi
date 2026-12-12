@@ -30,7 +30,7 @@ describe("Saved filter persistence receipts", () => {
 
   it("returns usable in-memory views without pretending a failed save or delete persisted", () => {
     const original = saveView("Original", "model=original").views;
-    vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("Storage blocked");
     });
     const saved = saveView("Temporary", "provider=test", original);

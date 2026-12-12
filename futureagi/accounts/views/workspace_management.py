@@ -2280,7 +2280,9 @@ class ManageTeamView(APIView):
             # Handle organization name update
             org_display_name = validated_data.get("org_name")
             if org_display_name:
+                organization.name = org_display_name
                 organization.display_name = org_display_name
+                organization.name = org_display_name
                 # Subscription tracking requires ee — skip the lookup and report
                 # the org as unmanaged when absent.
                 if OrganizationSubscription is not None:

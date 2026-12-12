@@ -17,6 +17,7 @@ const CAMEL_TO_SNAKE = {
   maxCost: "max_cost",
   isError: "is_error",
   errorCategory: "error_category",
+  metadataError: "metadata_error",
   cacheHit: "cache_hit",
   guardrailTriggered: "guardrail_triggered",
   statusCode: "status_code",

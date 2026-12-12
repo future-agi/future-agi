@@ -16,7 +16,6 @@ vi.mock("react-apexcharts", () => ({
     return <div data-testid={`chart-${props.type}`} />;
   },
 }));
-vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 vi.mock("../hooks/useAnalyticsErrors", () => ({
   useAnalyticsErrors: () => ({
     data: {
@@ -36,8 +35,8 @@ vi.mock("../hooks/useAnalyticsErrors", () => ({
 
 const LIGHT_THEME = createTheme({ palette: palette("light"), typography });
 
-describe("OME-1803 (C0828): ErrorAnalytics breakdown bar palette", () => {
-  it("uses the design-system dataMono palette instead of legacy orange/blue/red ramps", () => {
+describe("ErrorAnalytics breakdown bar palette", () => {
+  it("uses the design-system dataMono palette instead of legacy mixed ramps", () => {
     charts.props.length = 0;
 
     render(
@@ -45,7 +44,6 @@ describe("OME-1803 (C0828): ErrorAnalytics breakdown bar palette", () => {
         <ErrorAnalytics
           start="2026-12-01T00:00:00Z"
           end="2026-12-10T00:00:00Z"
-          granularity="hour"
         />
       </ThemeProvider>,
     );

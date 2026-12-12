@@ -121,6 +121,8 @@ export const paths = {
           `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
+        adaptation: (jobId) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${jobId}?view=adaptation`,
         execution: (envId, testId, executionId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/runs/${testId}/${executionId}`,
         improvement: (envId, fixId) =>
@@ -209,6 +211,7 @@ export const paths = {
     },
     agents: `${ROOTS.DASHBOARD}/agents`,
     falconAI: `${ROOTS.DASHBOARD}/falcon-ai`,
+    // Agent workspace & infrastructure routes (registered when VITE_OMEGA_CONSOLE=1).
     studio: `${ROOTS.DASHBOARD}/studio`,
     deployments: {
       root: `${ROOTS.DASHBOARD}/deployments`,
@@ -235,6 +238,7 @@ export const paths = {
     console: {
       root: `${ROOTS.DASHBOARD}/console`,
     },
+    omegaLanding: `${ROOTS.DASHBOARD}/home`,
     hub: {
       root: `${ROOTS.DASHBOARD}/hub`,
     },

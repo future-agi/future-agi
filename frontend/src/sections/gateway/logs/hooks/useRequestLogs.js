@@ -18,6 +18,7 @@ const FILTER_KEY_MAP = {
   statusCodeMax: "max_status_code",
   isError: "is_error",
   errorCategory: "error_category",
+  metadataError: "metadata_error",
   cacheHit: "cache_hit",
   guardrailTriggered: "guardrail_triggered",
   userId: "user_id",
@@ -154,6 +155,7 @@ export function useRequestVolume(filters = {}, window = {}, options = {}) {
       return res.data?.result;
     },
     staleTime: 30000,
+    meta: { errorHandled: true },
     refetchOnWindowFocus: false,
     ...options,
   });
