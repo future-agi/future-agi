@@ -30,6 +30,7 @@ from simulate.temporal.types.activities import (
     SetupTestInput,
     SetupTestOutput,
 )
+from tfc.utils.base_model import workspace_scope_q
 
 
 @activity.defn(name="setup_test_execution")
@@ -67,12 +68,18 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
         test_execution.picked_up_by_executor = True
         await test_execution.asave(update_fields=["picked_up_by_executor"])
 
-        # Load scenarios
+        # Load scenarios scoped to the run test's organization and workspace
+        run_test = test_execution.run_test
         scenarios_data = []
         scenarios = Scenarios.objects.filter(
             id__in=input.scenario_ids,
+            organization_id=run_test.organization_id,
             deleted=False,
         ).select_related("dataset", "simulator_agent")
+        if run_test.workspace is not None:
+            scenarios = scenarios.filter(
+                workspace_scope_q(Scenarios, run_test.workspace)
+            )
 
         async for scenario in scenarios:
             scenario_dict = {
@@ -93,6 +100,7 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
                 row_ids = []
                 async for row in Row.objects.filter(
                     dataset_id=scenario.dataset_id,
+                    dataset__organization_id=run_test.organization_id,
                     deleted=False,
                 ).values_list("id", flat=True):
                     row_ids.append(str(row))
@@ -339,8 +347,17 @@ async def create_call_execution_records(
         ).aget(id=input.test_execution_id)
 
         # Use agent_version from test_execution directly
+        run_test = test_execution.run_test
         agent_version = test_execution.agent_version
         snapshot = agent_version.configuration_snapshot if agent_version else {}
+        scoped_scenarios = Scenarios.objects.filter(
+            organization_id=run_test.organization_id,
+            deleted=False,
+        )
+        if run_test.workspace is not None:
+            scoped_scenarios = scoped_scenarios.filter(
+                workspace_scope_q(Scenarios, run_test.workspace)
+            )
 
         call_ids = []
         total_to_create = sum(len(s.get("row_ids", [])) or 1 for s in input.scenarios)
@@ -350,10 +367,16 @@ async def create_call_execution_records(
             heartbeater.details = ("creating_records", 0, total_to_create)
 
             for scenario_data in input.scenarios:
-                scenario = await Scenarios.objects.select_related(
-                    "simulator_agent",
-                    "dataset",
-                ).aget(id=scenario_data["id"])
+                try:
+                    scenario = await scoped_scenarios.select_related(
+                        "simulator_agent",
+                        "dataset",
+                    ).aget(id=scenario_data["id"])
+                except Scenarios.DoesNotExist:
+                    activity.logger.warning(
+                        "Skipping scenario outside run test organization or workspace."
+                    )
+                    continue
 
                 simulator_agent = scenario.simulator_agent
                 base_prompt = simulator_agent.prompt if simulator_agent else ""
@@ -371,10 +394,20 @@ async def create_call_execution_records(
                         row_data = {}
                         if row_id:
                             try:
-                                await Row.objects.aget(id=row_id)
+                                if not scenario.dataset_id:
+                                    raise Row.DoesNotExist
+                                await Row.objects.aget(
+                                    id=row_id,
+                                    dataset_id=scenario.dataset_id,
+                                    dataset__organization_id=run_test.organization_id,
+                                    deleted=False,
+                                )
                                 # Fetch cells for this row to build row_data dict
                                 async for cell in (
-                                    Cell.objects.filter(row_id=row_id)
+                                    Cell.objects.filter(
+                                        row_id=row_id,
+                                        dataset_id=scenario.dataset_id,
+                                    )
                                     .select_related("column")
                                     .aiterator()
                                 ):

@@ -67,6 +67,7 @@ from simulate.utils.test_execution_utils import (
 )
 from simulate.utils.websocket_notifications import notify_simulation_update
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.storage_client import get_object_url, get_storage_client
 from tracer.models.observability_provider import ProviderChoices
 
@@ -1417,11 +1418,17 @@ def _build_expected_call_executions(
     test_executor = TestExecutor(initialize_voice_service=False)
     expected_calls: list[CallExecution] = []
 
+    scoped_scenarios = Scenarios.objects.select_related(
+        "simulator_agent", "dataset", "agent_definition"
+    ).filter(organization_id=run_test.organization_id, deleted=False)
+    if run_test.workspace is not None:
+        scoped_scenarios = scoped_scenarios.filter(
+            workspace_scope_q(Scenarios, run_test.workspace)
+        )
+
     for scenario_id in test_execution.scenario_ids:
         try:
-            scenario = Scenarios.objects.select_related(
-                "simulator_agent", "dataset", "agent_definition"
-            ).get(id=scenario_id, deleted=False)
+            scenario = scoped_scenarios.get(id=scenario_id)
         except Scenarios.DoesNotExist:
             logger.warning(
                 "livekit_batch_scenario_missing", scenario_id=str(scenario_id)

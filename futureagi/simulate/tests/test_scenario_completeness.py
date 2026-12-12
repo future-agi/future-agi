@@ -206,31 +206,41 @@ def test_cross_org_scenarios_are_not_leaked(
     # Caller passes the foreign UUID as if it were one of theirs.
     response = check_scenarios_incomplete([foreign.id], run_test)
 
-    # Gate scopes through run_test.scenarios → foreign UUID is not attached,
-    # so it's silently filtered. No leak, no false 400.
-    assert response is None
+    # Gate rejects unattached/foreign UUIDs with a uniform 400 and never leaks
+    # the foreign scenario's name or status.
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    details = response.data.get("details", {})
+    assert details.get("error") == "Invalid scenarios"
+    assert details.get("scenarios") == []
+    assert "ForeignSecret" not in str(response.data)
+    assert StatusType.RUNNING.value not in str(response.data)
 
 
-def test_unattached_scenarios_silently_ignored(
+def test_unattached_scenarios_rejected(
     db, run_test, organization, workspace, agent_definition, simulator_agent
 ):
-    """Scenario in the same org but NOT attached to this run_test should not
-    affect the gate."""
+    """Scenario in the same org but NOT attached to this run_test must be
+    rejected by the gate."""
     unattached = _scenario(
         organization,
         workspace,
         agent_definition,
         simulator_agent,
         name="Unattached",
-        status_=StatusType.RUNNING.value,
+        status_=StatusType.COMPLETED.value,
     )
 
     response = check_scenarios_incomplete([unattached.id], run_test)
 
-    assert response is None
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    details = response.data.get("details", {})
+    assert details.get("error") == "Invalid scenarios"
+    assert details.get("scenarios") == []
 
 
-def test_soft_deleted_scenarios_excluded(
+def test_soft_deleted_scenarios_rejected(
     db, run_test, organization, workspace, agent_definition, simulator_agent
 ):
     s = _scenario(
@@ -247,11 +257,17 @@ def test_soft_deleted_scenarios_excluded(
 
     response = check_scenarios_incomplete([s.id], run_test)
 
-    # Deleted scenario is filtered out; gate doesn't catch it. The executor
-    # downstream is responsible for rejecting deleted scenarios.
-    assert response is None
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    details = response.data.get("details", {})
+    assert details.get("error") == "Invalid scenarios"
+    assert details.get("scenarios") == []
 
 
-def test_nonexistent_uuids_silently_ignored(run_test):
+def test_nonexistent_uuids_rejected(run_test):
     response = check_scenarios_incomplete([uuid.uuid4()], run_test)
-    assert response is None
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    details = response.data.get("details", {})
+    assert details.get("error") == "Invalid scenarios"
+    assert details.get("scenarios") == []

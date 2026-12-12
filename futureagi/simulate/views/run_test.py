@@ -1215,13 +1215,28 @@ class RunTestExecutionView(APIView):
             requested_max_credits = request.validated_data.get("max_credits")
             # select_all = request.data.get("select_all", False)
 
-            # Get all available scenario IDs for this run test
+            # Get all available scenario IDs for this run test in caller scope.
             run_test_scenario_ids = list(
-                run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
+                run_test.scenarios.filter(
+                    run_test_workspace_filter(request),
+                    organization=user_organization,
+                    deleted=False,
+                ).values_list("id", flat=True)
             )
+            allowed_scenario_ids = {
+                str(scenario_id) for scenario_id in run_test_scenario_ids
+            }
 
             if scenario_ids:
-                final_scenario_ids = scenario_ids
+                requested_scenario_ids = [
+                    str(scenario_id) for scenario_id in scenario_ids
+                ]
+                if set(requested_scenario_ids) - allowed_scenario_ids:
+                    return self.gm.bad_request(
+                        "One or more selected scenarios are not attached to "
+                        "this run test."
+                    )
+                final_scenario_ids = requested_scenario_ids
             else:
                 final_scenario_ids = [
                     str(scenario_id) for scenario_id in run_test_scenario_ids
