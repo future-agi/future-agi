@@ -93,6 +93,10 @@ describe("enrichTurns", () => {
       computeCallMetrics(turns, { mediaConnectedOffsetMs: 12_000 })
         .timeToFirstWord,
     ).toBe(1.5);
+    expect(
+      computeCallMetrics(turns, { mediaConnectedOffsetMs: 15_000 })
+        .timeToFirstWord,
+    ).toBeNull();
     expect(computeCallMetrics(turns).timeToFirstWord).toBe(13.5);
     expect(
       computeCallMetrics(

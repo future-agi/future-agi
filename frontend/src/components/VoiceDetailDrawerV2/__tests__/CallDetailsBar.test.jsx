@@ -109,10 +109,42 @@ describe("CallDetailsBar", () => {
       screen.getByText(/Ended\s*:\s*Media link lost/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/provider_media_lost/)).not.toBeInTheDocument();
-    expect(screen.getByText("Retell: inactivity")).toBeInTheDocument();
+    expect(screen.getByText("Retell AI: inactivity")).toBeInTheDocument();
   });
 
-  it("omits the Retell line when provider_end_reason is absent", () => {
+  it("labels provider_end_reason with Vapi for Vapi calls and falls back to Provider when absent", () => {
+    const { rerender } = renderWithClient(
+      <CallDetailsBar
+        data={{
+          call_type: "voice",
+          status: "completed",
+          provider: "vapi",
+          ended_reason: "provider_disconnected",
+          provider_end_reason: "customer-ended-call",
+        }}
+        onAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Vapi: customer-ended-call")).toBeInTheDocument();
+    expect(screen.queryByText(/Retell/)).not.toBeInTheDocument();
+
+    rerender(
+      <CallDetailsBar
+        data={{
+          call_type: "voice",
+          status: "failed",
+          ended_reason: "provider_media_lost",
+          provider_end_reason: "user_hangup",
+        }}
+        onAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Provider: user_hangup")).toBeInTheDocument();
+  });
+
+  it("omits the provider end reason line when provider_end_reason is absent", () => {
     renderWithClient(
       <CallDetailsBar
         data={{
@@ -125,6 +157,7 @@ describe("CallDetailsBar", () => {
       />,
     );
 
-    expect(screen.queryByText(/^Retell:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Retell AI:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Provider:/)).not.toBeInTheDocument();
   });
 });

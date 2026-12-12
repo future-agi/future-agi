@@ -81,4 +81,17 @@ describe("CallAnalyticsView TTFW", () => {
     const ttfwLabel = screen.getByText("TTFW");
     expect(ttfwLabel.parentElement).toHaveTextContent("—");
   });
+
+  it("renders empty state when only mediaConnectedOffsetMs is present with an empty transcript", () => {
+    render(
+      <CallAnalyticsView
+        transcript={[]}
+        apiMetrics={{ mediaConnectedOffsetMs: 12_000 }}
+      />,
+    );
+
+    expect(
+      screen.getByText("No call analytics data available"),
+    ).toBeInTheDocument();
+  });
 });

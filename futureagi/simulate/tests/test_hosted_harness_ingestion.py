@@ -398,3 +398,57 @@ def test_voice_transcript_stores_and_clears_ttfw_and_media_connected_offset(
     )
     assert "media_connected_offset_ms" not in metadata
     assert "ttfw_ms" not in metadata
+
+
+def test_voice_transcript_keeps_zero_ttfw_and_rejects_negative_or_bool_timing(
+    organization, workspace
+) -> None:
+    from simulate.tests.test_harness_call_actors import _ingest
+
+    metadata: dict = {}
+    _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-zero",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "media_connected_offset_ms": 0,
+            "ttfw_ms": 0,
+            "messages": [{"role": "assistant", "content": "Hello."}],
+        },
+        metadata,
+    )
+    assert metadata["media_connected_offset_ms"] == 0
+    assert metadata["ttfw_ms"] == 0
+
+    # Negative TTFW indicates inconsistent clocks and is cleared rather than clamped to 0.
+    _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-negative",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "ttfw_ms": -50,
+            "messages": [{"role": "assistant", "content": "Hello."}],
+        },
+        metadata,
+    )
+    assert "ttfw_ms" not in metadata
+
+    # Booleans are not timing numbers and are ignored.
+    metadata["ttfw_ms"] = 500
+    metadata["media_connected_offset_ms"] = 1000
+    _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-bool",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "ttfw_ms": True,
+            "media_connected_offset_ms": False,
+            "messages": [{"role": "assistant", "content": "Hello."}],
+        },
+        metadata,
+    )
+    assert "ttfw_ms" not in metadata
+    assert "media_connected_offset_ms" not in metadata

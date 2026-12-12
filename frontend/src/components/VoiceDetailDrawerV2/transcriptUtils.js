@@ -336,13 +336,19 @@ export const computeCallMetrics = (
       Number(mediaConnectedOffsetMs) >= 0
         ? Number(mediaConnectedOffsetMs) / 1000
         : 0;
+    let firstAssistantStart = null;
     for (const t of turns) {
-      if (t.role === "assistant" && t.start != null) {
-        const candidate = Math.max(0, t.start - offsetSeconds);
-        if (ttfw == null || candidate < ttfw) {
-          ttfw = candidate;
-        }
+      if (
+        t.role === "assistant" &&
+        t.start != null &&
+        (firstAssistantStart == null || t.start < firstAssistantStart)
+      ) {
+        firstAssistantStart = t.start;
       }
+    }
+    if (firstAssistantStart != null) {
+      const candidate = firstAssistantStart - offsetSeconds;
+      ttfw = candidate >= 0 ? candidate : null;
     }
   }
 

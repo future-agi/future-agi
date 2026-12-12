@@ -3295,26 +3295,17 @@ def _ingest_hosted_transcript(
         CallTranscript.objects.filter(call_execution=call).delete()
         if rows:
             store_transcript(rows)
-        target_metadata = (
-            metadata
-            if metadata is not None
-            else (
-                call.call_metadata
-                if isinstance(getattr(call, "call_metadata", None), dict)
-                else None
-            )
-        )
-        if target_metadata is not None:
+        if metadata is not None:
             if media_connected_offset_ms is not None:
-                target_metadata["media_connected_offset_ms"] = max(
+                metadata["media_connected_offset_ms"] = max(
                     0, int(round(media_connected_offset_ms))
                 )
             else:
-                target_metadata.pop("media_connected_offset_ms", None)
-            if ttfw_ms is not None:
-                target_metadata["ttfw_ms"] = max(0, int(round(ttfw_ms)))
+                metadata.pop("media_connected_offset_ms", None)
+            if ttfw_ms is not None and ttfw_ms >= 0:
+                metadata["ttfw_ms"] = int(round(ttfw_ms))
             else:
-                target_metadata.pop("ttfw_ms", None)
+                metadata.pop("ttfw_ms", None)
         return _placed_world_actions(metadata, base_time)
     finally:
         if response is not None:

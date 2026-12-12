@@ -334,7 +334,7 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
         </Stack>
       )}
 
-      {/* Provider-reported end reason (e.g. Retell disconnection_reason) */}
+      {/* Provider-reported end reason (e.g. Retell disconnection_reason or Vapi endedReason) */}
       {providerEndReason && (
         <Box
           sx={{
@@ -344,7 +344,7 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
             lineHeight: "16px",
           }}
         >
-          {`Retell: ${providerEndReason}`}
+          {`${formatProviderLabel(data?.provider || data?.call_metadata?.provider) || "Provider"}: ${providerEndReason}`}
         </Box>
       )}
 

@@ -1623,11 +1623,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             meta = getattr(obj, "call_metadata", None)
         return meta if isinstance(meta, dict) else {}
 
-    @swagger_serializer_method(
-        serializer_or_field=serializers.IntegerField(allow_null=True)
-    )
-    def get_ttfw_ms(self, obj):
-        value = self._call_metadata_dict(obj).get("ttfw_ms")
+    def _metadata_ms(self, obj, key: str) -> int | None:
+        value = self._call_metadata_dict(obj).get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         return int(round(value))
@@ -1635,11 +1632,14 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(
         serializer_or_field=serializers.IntegerField(allow_null=True)
     )
+    def get_ttfw_ms(self, obj):
+        return self._metadata_ms(obj, "ttfw_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
     def get_media_connected_offset_ms(self, obj):
-        value = self._call_metadata_dict(obj).get("media_connected_offset_ms")
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        return int(round(value))
+        return self._metadata_ms(obj, "media_connected_offset_ms")
 
     @swagger_serializer_method(
         serializer_or_field=serializers.CharField(allow_null=True)
