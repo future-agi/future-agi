@@ -916,6 +916,10 @@ class SimulationEvaluator(Evaluator):
 
             refuse_decision_model(config.get("model"))
 
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
+
             # Some evals expect specific config keys
             try:
                 eval_instance = eval_class(**config)

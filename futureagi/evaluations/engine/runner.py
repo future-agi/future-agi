@@ -39,6 +39,11 @@ class EvalRequest:
     runtime_config: dict | None = None  # Per-run config overrides
     organization_id: str | None = None
     workspace_id: str | None = None
+    # The authenticated or recorded user the run acts as. An agent evaluator's
+    # tool scope is this user in the run's own organization and workspace, then
+    # the template's (its workspace only within the same organization); never
+    # the caller's config.
+    user_id: str | None = None
     version_number: int | None = None  # Specific template version
     use_working_copy: bool = (
         False  # Grade from live template row without resolving a version
@@ -169,6 +174,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         version_number=request.version_number,
         is_futureagi=is_futureagi,
         use_working_copy=request.use_working_copy,
+        actor_user_id=request.user_id,
         **resolved_version_kwargs,
     )
 

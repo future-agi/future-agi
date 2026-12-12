@@ -751,9 +751,13 @@ def create_eval_instance(
     is_futureagi=False,
     use_working_copy=False,
     resolved_version=_UNSET_VERSION,
+    actor_user_id=None,
 ):
     """
     Create an evaluator instance ready to call .run().
+
+    actor_user_id is the authenticated or recorded user the run acts as; an
+    agent evaluator's tool scope uses it and nothing from the caller's config.
 
     This is the single entry point for evaluator instantiation. It:
     1. Resolves the template version and applies the rollout switch
@@ -954,7 +958,15 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if eval_type_id == "DeterministicEvaluator":
+    if eval_type_id == "AgentEvaluator" and isinstance(config, dict):
+        # Tool scope: the acting user, in the run's own organization and
+        # workspace, then the template's (its workspace only within the same
+        # organization). Values in the caller's config never set the scope.
+        config["user_id"] = str(actor_user_id) if actor_user_id else None
+        config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+            effective_template, organization_id, workspace_id
+        )
+    elif eval_type_id == "DeterministicEvaluator":
         if config is None:
             config = {}
         template_org = getattr(effective_template, "organization", None)

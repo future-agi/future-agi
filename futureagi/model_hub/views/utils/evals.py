@@ -144,6 +144,7 @@ def _build_eval_setup(
     with_examples=True,
     use_working_copy=False,
     resolved_version=None,
+    actor_user_id=None,
 ):
     call_type = config.get("call_type", None)
     protect = False
@@ -192,6 +193,9 @@ def _build_eval_setup(
         workspace_id=workspace.id if workspace else None,
         use_working_copy=use_working_copy,
     )
+    # The authenticated user the agent evaluator's tools run as. Read by the
+    # evaluator's set-up below, so set first.
+    runner.actor_user_id = actor_user_id
     # Ground-truth and feedback examples join the evaluator's message. A caller
     # that measured that message before sending passes ``with_examples=False``,
     # so what it measured is what is sent.
@@ -350,6 +354,8 @@ def run_eval_func(
             with_examples=with_examples,
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
+            # The authenticated user the agent evaluator's tools run as.
+            actor_user_id=getattr(kwargs.get("user"), "id", None),
         )
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.

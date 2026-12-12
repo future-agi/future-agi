@@ -945,6 +945,7 @@ class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
     examples_from_feedback = True
+    actor_user_id: str | uuid.UUID | None = None
 
     def __init__(
         self,
@@ -3042,6 +3043,7 @@ class EvaluationRunner:
             "version_number": self.version_number,
             "is_futureagi": self.futureagi_eval,
             "use_working_copy": getattr(self, "use_working_copy", False),
+            "actor_user_id": self.actor_user_id,
         }
         if (
             build_from_version_enabled()
