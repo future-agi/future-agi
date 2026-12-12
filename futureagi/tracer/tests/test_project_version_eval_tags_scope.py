@@ -10,6 +10,7 @@ later-deleted own-project config) and the execution boundary
 
 import json
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.conf import settings
@@ -301,6 +302,74 @@ class TestProjectVersionEvalTagsWriteScope:
         project_version.refresh_from_db()
         assert project_version.project_id == project.id
 
+    def test_patch_name_succeeds_when_stored_eval_tag_has_non_uuid_id(
+        self, auth_client, project_version
+    ):
+        legacy_tag = _tag("not-a-uuid")
+        project_version.eval_tags = [legacy_tag]
+        project_version.save(update_fields=["eval_tags"])
+
+        response = auth_client.patch(
+            f"{VERSION_LIST_URL}{project_version.id}/",
+            {"name": "Renamed With Legacy Tag"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        project_version.refresh_from_db()
+        assert project_version.name == "Renamed With Legacy Tag"
+        assert project_version.eval_tags == [legacy_tag]
+
+    def test_patch_name_prunes_stored_json_string_deleted_own_project_config(
+        self, auth_client, project_version, custom_eval_config
+    ):
+        stale_tag = _tag(custom_eval_config.id)
+        project_version.eval_tags = json.dumps([stale_tag])
+        project_version.save(update_fields=["eval_tags"])
+        custom_eval_config.deleted = True
+        custom_eval_config.save(update_fields=["deleted"])
+
+        response = auth_client.patch(
+            f"{VERSION_LIST_URL}{project_version.id}/",
+            {"name": "Renamed With Legacy String Tag"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        project_version.refresh_from_db()
+        assert project_version.name == "Renamed With Legacy String Tag"
+        assert project_version.eval_tags == []
+
+    def test_patch_name_refuses_stored_active_config_from_other_project(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        project,
+        project_version,
+        eval_template,
+    ):
+        sibling_project = _make_sibling_project(organization, workspace, project)
+        sibling_config = CustomEvalConfig.objects.create(
+            name=f"sibling-config-{uuid.uuid4().hex[:8]}",
+            project=sibling_project,
+            eval_template=eval_template,
+            mapping={"input": "input", "output": "output"},
+        )
+        original_name = project_version.name
+        project_version.eval_tags = [_tag(sibling_config.id)]
+        project_version.save(update_fields=["eval_tags"])
+
+        response = auth_client.patch(
+            f"{VERSION_LIST_URL}{project_version.id}/",
+            {"name": "Renamed With Foreign Tag"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        project_version.refresh_from_db()
+        assert project_version.name == original_name
+
 
 class TestEvalRunnerProjectConfigScope:
     @pytest.fixture(autouse=True)
@@ -455,4 +524,65 @@ class TestEvalRunnerProjectConfigScope:
 
         assert not EvalLogger.all_objects.filter(
             observation_span=observation_span, custom_eval_config=other_config
+        ).exists()
+
+    def test_execute_evaluation_fails_closed_when_project_unknown(
+        self, monkeypatch, project, observation_span, custom_eval_config
+    ):
+        clear_workspace_context()
+        eval_calls = []
+        monkeypatch.setattr(
+            "evaluations.engine.run_eval",
+            lambda *args, **kwargs: eval_calls.append((args, kwargs)),
+        )
+        projectless_span = SimpleNamespace(
+            id=observation_span.id,
+            project=project,
+            project_id=None,
+        )
+
+        with pytest.raises(ValueError, match="Custom eval config not found"):
+            eval_module._execute_evaluation(
+                observation_span_id=observation_span.id,
+                custom_eval_config_id=custom_eval_config.id,
+                eval_task_id=None,
+                type=eval_module.EXPERIMENT,
+                run_params={"input": "hello", "output": "world"},
+                observation_span=projectless_span,
+                project_id=None,
+            )
+
+        assert eval_calls == []
+        assert not EvalLogger.all_objects.filter(
+            custom_eval_config=custom_eval_config
+        ).exists()
+
+    def test_execute_composite_on_span_fails_closed_when_project_unknown(
+        self, monkeypatch, project, observation_span, custom_eval_config
+    ):
+        clear_workspace_context()
+        composite_calls = []
+        monkeypatch.setattr(
+            "model_hub.utils.composite_execution.execute_composite_children_sync",
+            lambda *args, **kwargs: composite_calls.append((args, kwargs)),
+        )
+        projectless_span = SimpleNamespace(
+            id=observation_span.id,
+            project=project,
+            project_id=None,
+        )
+
+        with pytest.raises(ValueError, match="Span composite eval load failed"):
+            eval_module._execute_composite_on_span(
+                observation_span_id=observation_span.id,
+                custom_eval_config_id=custom_eval_config.id,
+                eval_task_id=None,
+                run_params={"input": "hello", "output": "world"},
+                observation_span=projectless_span,
+                project_id=None,
+            )
+
+        assert composite_calls == []
+        assert not EvalLogger.all_objects.filter(
+            custom_eval_config=custom_eval_config
         ).exists()

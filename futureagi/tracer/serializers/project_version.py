@@ -157,7 +157,14 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
                     )
                 entry_config_ids.append((entry, None))
                 continue
-            config_id = _parse_eval_tag_config_id(entry.get("custom_eval_config_id"))
+            raw_id = entry.get("custom_eval_config_id")
+            try:
+                config_id = _parse_eval_tag_config_id(raw_id)
+            except serializers.ValidationError:
+                if eval_tags_sent:
+                    raise
+                entry_config_ids.append((entry, None))
+                continue
             if config_id is not None:
                 referenced_ids.add(config_id)
             entry_config_ids.append((entry, config_id))

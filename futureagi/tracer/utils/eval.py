@@ -1466,9 +1466,7 @@ def _execute_composite_on_span(
                 deleted=False,
             )
         else:
-            custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                id=custom_eval_config_id, deleted=False
-            )
+            raise CustomEvalConfig.DoesNotExist()
     except EvalTelemetryReadError:
         raise
     except (ObservationSpan.DoesNotExist, CustomEvalConfig.DoesNotExist) as e:
@@ -1869,9 +1867,7 @@ def _execute_evaluation(
                 deleted=False,
             )
         else:
-            custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                id=custom_eval_config_id, deleted=False
-            )
+            raise CustomEvalConfig.DoesNotExist()
     except EvalTelemetryReadError:
         raise
     except ObservationSpan.DoesNotExist:
