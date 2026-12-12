@@ -63,12 +63,17 @@ const keyText = (failure, label, keysShown) => {
   return failureText(failure);
 };
 
+export const stillCheckingText = (label, checkStep) =>
+  `${label} is still being ${checkStep === "reading" ? "read" : "checked"}. This updates on its own.`;
+
 function versionFix(check, ctx) {
   const { versionId, version, newVersion, hasOtherVersion } = ctx;
   if (check.status === "in_progress") {
-    const verb = version?.checkStep === "reading" ? "read" : "checked";
     return {
-      text: `${version?.label ?? "This version"} is still being ${verb}. This updates on its own.`,
+      text: stillCheckingText(
+        version?.label ?? "This version",
+        version?.checkStep,
+      ),
       action: null,
     };
   }

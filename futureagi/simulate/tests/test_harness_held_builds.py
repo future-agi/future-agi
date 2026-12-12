@@ -59,10 +59,15 @@ def pending(agent, production):  # noqa: F811
         return _connect(agent, parent=production, commit="b")
 
 
+def _hold_requested(agent, version):  # noqa: F811
+    return {
+        **_creation(agent, agent_version_id=str(version.id)),
+        "hold_until_checked": True,
+    }
+
+
 def _held_build(client, workspace, agent, version):  # noqa: F811
-    job = _job(
-        _post(client, workspace, _creation(agent, agent_version_id=str(version.id)))
-    )
+    job = _job(_post(client, workspace, _hold_requested(agent, version)))
     assert job.state == HostedHarnessJob.State.RECEIVED
     assert job.current_stage == HOLD_STAGE
     return job
@@ -118,12 +123,32 @@ def test_a_build_naming_a_version_whose_check_already_failed_is_still_refused(
     fail(pending.id, code="credentials_rejected", message="Rejected", retryable=False)
     jobs = HostedHarnessJob.no_workspace_objects.count()
 
+    refused = _post(client, workspace, _hold_requested(agent, pending))
+
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+    assert refused.json()["error"] == "version_not_ready"
+    assert HostedHarnessJob.no_workspace_objects.count() == jobs
+    gates.start.assert_not_called()
+
+
+def test_a_build_naming_a_pending_version_without_asking_to_hold_is_refused(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+):
+    jobs = HostedHarnessJob.no_workspace_objects.count()
+
     refused = _post(
         client, workspace, _creation(agent, agent_version_id=str(pending.id))
     )
 
     assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
-    assert refused.json()["error"] == "version_not_ready"
+    body = refused.json()
+    assert body["error"] == "version_not_ready"
+    assert body["preflight_status"] == Status.PENDING
+    assert "nothing was built" in body["message"]
     assert HostedHarnessJob.no_workspace_objects.count() == jobs
     gates.start.assert_not_called()
 

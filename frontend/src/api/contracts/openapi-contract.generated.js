@@ -100141,6 +100141,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_selection: {
           $ref: "#/definitions/HarnessDesignSourceSelection",
         },
+        hold_until_checked: {
+          title: "Hold until checked",
+          description:
+            "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+          type: "boolean",
+        },
         schema_version: {
           title: "Schema version",
           type: "string",

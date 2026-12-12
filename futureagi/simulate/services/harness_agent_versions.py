@@ -51,7 +51,6 @@ from simulate.serializers.harness_job import (
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
     complete_connection,
-    configured_runtime,
     runtime_connection,
 )
 from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
@@ -4742,7 +4741,23 @@ def _named_version(
 def version_not_ready_message(runtime: HarnessAgentVersionRuntime) -> str:
     """Clear status-specific message when a version isn't ready for production or building."""
     if runtime.preflight_status == Status.PENDING:
-        return "This version is still being checked; wait a moment and try again."
+        from simulate.services.agent_version_steps import STEP_READING, check_step
+
+        version = getattr(runtime, "agent_version", None)
+        label = (
+            version.version_name or f"v{version.version_number}"
+            if version is not None
+            else "This version"
+        )
+        if check_step(runtime) == STEP_READING:
+            return (
+                f"{label} is still being read, so nothing was built. Build again"
+                " once the read finishes; it usually takes a few minutes."
+            )
+        return (
+            f"{label} is still being checked, so nothing was built. Build again"
+            " once the check passes."
+        )
     if runtime.preflight_status == Status.DISCARDED:
         return "This version was discarded and can't be used."
     from simulate.services.agent_version_steps import check_failure
@@ -4755,6 +4770,8 @@ def version_not_ready_message(runtime: HarnessAgentVersionRuntime) -> str:
 
 
 def _require_ready(runtime: HarnessAgentVersionRuntime | None) -> None:
+    from simulate.services.agent_version_steps import check_step
+
     if runtime is not None and runtime.preflight_status not in (
         Status.PASSED,
         Status.LEGACY,
@@ -4763,7 +4780,10 @@ def _require_ready(runtime: HarnessAgentVersionRuntime | None) -> None:
             "version_not_ready",
             version_not_ready_message(runtime),
             status_code=409,
-            details={"preflight_status": runtime.preflight_status},
+            details={
+                "preflight_status": runtime.preflight_status,
+                "check_step": check_step(runtime),
+            },
         )
 
 
@@ -4802,8 +4822,8 @@ def bind_version(
       check passed (or it is legacy); a version with no runtime row passes.
     - ``held``: as ``named``, and a check still pending passes too: the build is
       started only once it passes.
-    - ``reused``: any check status but failed or discarded, except a LiveKit or
-      phone version, whose check must have passed (or it is legacy).
+    - ``reused``: the version's check passed (or it is legacy); a version with no
+      runtime row passes. A version still being read or checked is refused.
     - ``environment``: a runtime row whose check passed (or is legacy).
 
     In ``named`` and ``reused``, a version whose legacy row lists credential names but
@@ -4839,13 +4859,7 @@ def bind_version(
         ):
             _require_ready(runtime)
     elif readiness == READY_REUSED:
-        if runtime is not None and (
-            runtime.preflight_status in (Status.FAILED, Status.DISCARDED)
-            or configured_runtime(runtime)
-        ):
-            # A LiveKit or phone build dispatches straight to the version's worker or
-            # number, so its check must have passed first, never still be pending.
-            _require_ready(runtime)
+        _require_ready(runtime)
     else:
         raise ValueError(f"unknown readiness {readiness!r}")
     names = names_without_values(runtime)
@@ -4914,10 +4928,9 @@ def _bind_connected_agent(
     matched (``version_id``), else the one the creation names (or the one its
     admission resolved), else production. The environment takes the version's source
     and credential names and writes nothing to the agent; it stays pinned unless the
-    creation asks to follow production. A reused agent whose check passed, is legacy,
-    or is still pending is bound, except a LiveKit or phone version, which is bound
-    only once its check passed (or it is legacy), and never when it has no stored
-    settings; failed or discarded versions are refused. A LiveKit or phone version
+    creation asks to follow production. A reused agent's version is bound only once
+    its check passed (or it is legacy): one still being read or checked, failed or
+    discarded is refused. A LiveKit or phone version
     with no stored settings is refused too, named or not and however its agent was
     made. Either way, a version whose legacy row lists credential names but holds no
     values of its own is refused. ``hold_row`` is False where the transaction may

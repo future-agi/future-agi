@@ -488,8 +488,22 @@ def test_a_creation_can_pin_a_specific_ready_version(
     assert pinned.agent_version_id == production.id
     assert pinned.payload["metadata"][POLICY_KEY] == "pinned"
 
+    not_ready = _post(
+        client, workspace, _creation(agent, agent_version_id=str(third.id))
+    )
+    assert not_ready.status_code == status.HTTP_409_CONFLICT, not_ready.content
+    assert not_ready.json()["error"] == "version_not_ready"
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+
     held = _job(
-        _post(client, workspace, _creation(agent, agent_version_id=str(third.id)))
+        _post(
+            client,
+            workspace,
+            {
+                **_creation(agent, agent_version_id=str(third.id)),
+                "hold_until_checked": True,
+            },
+        )
     )
     assert held.agent_version_id == third.id
     assert held.state == HostedHarnessJob.State.RECEIVED
@@ -2647,6 +2661,9 @@ def test_an_auto_livekit_build_naming_a_reused_repository_agents_draft_builds_no
     settings.HARNESS_AGENT_READING_ENABLED = True
     settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
     connected = _connected_from_agents_page(user, workspace)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=connected.version.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
     draft = connected.definition.create_version(
         description="Greet callers.", commit_message="v2", status="draft"
     )

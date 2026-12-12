@@ -692,7 +692,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     !rejectedKeys.length &&
     !sources.blocked;
 
-  const build = async (buildVersion) => {
+  const build = async (buildVersion, { holdUntilChecked = false } = {}) => {
     if (inFlight.current) return;
     inFlight.current = true;
     if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
@@ -708,6 +708,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           parallelism: DEFAULT_PARALLELISM,
           testFocus,
           sourceSelection: sources.selection,
+          holdUntilChecked,
         }),
         buildKey.current,
       );
@@ -740,7 +741,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     const savedId = data?.version?.id ?? data?.result?.version?.id;
     if (!savedId) return;
     buildKey.current = harnessIdempotencyKey();
-    build({ ...version, id: savedId });
+    build({ ...version, id: savedId }, { holdUntilChecked: true });
   };
 
   return (

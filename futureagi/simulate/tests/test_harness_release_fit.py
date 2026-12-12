@@ -993,6 +993,40 @@ class TestAdaptationReplay:
         assert secrets.count() == 1
         assert submit.started == [str(job.id), str(job.id)]
 
+    @pytest.mark.parametrize(
+        ("step", "words"),
+        [
+            ("reading", "v1 is still being read, so nothing was built"),
+            ("check", "v1 is still being checked, so nothing was built"),
+        ],
+    )
+    def test_a_version_still_being_read_or_checked_is_refused(
+        self, submit, organization, shopmate, step, words
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=shopmate,
+            agent_definition_id=shopmate.agent_definition_id,
+            organization=organization,
+            hash="sha256:" + "1" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            trigger="creation",
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+            preflight_report={"step": step},
+        )
+
+        for mode in ("review", "run"):
+            refused = submit(key=f"adapt-{mode}-{step}", mode=mode)
+
+            assert refused.status_code == 409, refused.content
+            assert refused.json()["error"] == "version_not_ready"
+            assert words in refused.json()["message"]
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        assert submit.started == []
+
     def test_versioning_gives_it_no_agent_and_its_composition_the_same_secrets(
         self, submit, organization, workspace, shopmate, retail, settings, monkeypatch
     ):

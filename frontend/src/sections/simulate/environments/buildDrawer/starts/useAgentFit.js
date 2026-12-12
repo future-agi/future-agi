@@ -4,8 +4,33 @@ import {
   useHarnessReleaseFit,
 } from "src/api/harness/releases";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
+import { stillCheckingText } from "src/sections/agent-playground/connected/detail/preflightFixes";
 
 // "Use with my agent"'s version pick and fit check, shared with an environment's Connect agent.
+
+const VERSION_CHECK_POLL_MS = 5000;
+
+const anyVersionPending = (data) =>
+  (data?.pages || []).some((page) =>
+    (page?.results || []).some((v) => v.preflight_status === "pending"),
+  );
+
+export const versionNotReadyText = (version) => {
+  if (!version) return null;
+  const label = version.version_name_display || `v${version.version_number}`;
+  if (version.preflight_status === "pending") {
+    return stillCheckingText(label, version.check_step);
+  }
+  if (version.preflight_status === "failed") {
+    const reason = (version.check_failure?.message || "")
+      .trim()
+      .replace(/\.$/, "");
+    return reason
+      ? `${label} failed its check: ${reason}. Fix it on the Agents page to use it here.`
+      : `${label} failed its check. Fix it on the Agents page to use it here.`;
+  }
+  return null;
+};
 
 /* The version adapted: the agent's active (production) version, else its latest. Versions come a
    page at a time, newest first, so pages are read until the active one is found. */
@@ -18,7 +43,11 @@ export function useAdaptedVersion(agentId) {
     refetch,
     hasNextPage,
     fetchNextPage,
-  } = useAgentDefinitionVersions({ selectedAgentId: agentId });
+  } = useAgentDefinitionVersions({
+    selectedAgentId: agentId,
+    refetchInterval: ({ state }) =>
+      anyVersionPending(state.data) ? VERSION_CHECK_POLL_MS : false,
+  });
   const rows = useMemo(
     () => (data?.pages || []).flatMap((p) => p?.results || []),
     [data],

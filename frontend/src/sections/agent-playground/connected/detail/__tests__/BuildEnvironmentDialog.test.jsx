@@ -1119,6 +1119,8 @@ describe("BuildEnvironmentDialog", () => {
     });
     expect(again.scenario_count).toBe(first.scenario_count);
     expect(again.source).toEqual(first.source);
+    expect(first).not.toHaveProperty("hold_until_checked");
+    expect(again.hold_until_checked).toBe(true);
     expect(againKey).not.toBe(firstKey);
     expect(againKey).toBe("key-saved");
     await waitFor(() => expect(onClose).toHaveBeenCalled());

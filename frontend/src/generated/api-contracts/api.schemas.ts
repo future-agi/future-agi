@@ -41285,6 +41285,8 @@ export interface HarnessJobCreateApi {
    */
   test_focus?: string;
   source_selection?: HarnessDesignSourceSelectionApi;
+  /** When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready. */
+  hold_until_checked?: boolean;
   schema_version?: HarnessJobCreateApiSchemaVersion;
   run_id?: string;
   source?: HarnessSourceApi;

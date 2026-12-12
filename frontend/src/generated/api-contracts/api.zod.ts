@@ -98835,6 +98835,12 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         ),
     })
     .optional(),
+  hold_until_checked: zod
+    .boolean()
+    .optional()
+    .describe(
+      "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+    ),
   schema_version: zod
     .enum(["futureagi.harness-job.v1"])
     .default(simulateApiHarnessJobsCreateBodySchemaVersionDefault),
