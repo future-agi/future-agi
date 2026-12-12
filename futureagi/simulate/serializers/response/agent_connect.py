@@ -36,6 +36,11 @@ class FoundAgentSerializer(serializers.Serializer):
         default=list,
     )
     estimates = FoundAgentEstimatesSerializer(read_only=True)
+    instrumentation = serializers.ChoiceField(
+        choices=("traceai", "opentelemetry", "none"),
+        read_only=True,
+        default="none",
+    )
     connected_agent_id = serializers.UUIDField(read_only=True, allow_null=True)
 
 

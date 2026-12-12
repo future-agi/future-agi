@@ -137240,6 +137240,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         estimates: {
           $ref: "#/definitions/FoundAgentEstimates",
         },
+        instrumentation: {
+          title: "Instrumentation",
+          type: "string",
+          enum: ["traceai", "opentelemetry", "none"],
+          readOnly: true,
+          default: "none",
+        },
         connected_agent_id: {
           title: "Connected agent id",
           type: "string",

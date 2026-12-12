@@ -245,6 +245,37 @@ class TestGitHubReuse:
         assert SCAN_CONTENT_KEY not in first.source
         assert SCAN_CONTENT_KEY not in again.source
 
+    def test_legacy_unversioned_github_key_is_bypassed_and_v2_reuses(
+        self, scanned, organization, workspace, user
+    ):
+        legacy = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            source={
+                **GITHUB,
+                SCAN_CONTENT_KEY: f"github:acme/agent:{COMMIT}:",
+            },
+            status=AgentScan.Status.FOUND,
+            report=REPORT,
+            started_at=timezone.now(),
+            finished_at=timezone.now(),
+        )
+
+        fresh, schedule = scanned(GITHUB)
+
+        schedule.assert_called_once_with(fresh.id)
+        assert fresh.id != legacy.id
+        assert fresh.status == AgentScan.Status.PENDING
+        assert fresh.source[SCAN_CONTENT_KEY].startswith("v2:github:")
+        _settled(fresh)
+
+        reused, schedule = scanned(GITHUB)
+
+        schedule.assert_not_called()
+        assert reused.status == AgentScan.Status.FOUND
+        assert reused.source[SCAN_CONTENT_KEY] == fresh.source[SCAN_CONTENT_KEY]
+
 
 class TestArchiveReuse:
     def test_the_same_files_saved_at_other_times_share_a_key(self, scanned, uploads):
@@ -300,6 +331,45 @@ class TestArchiveReuse:
 
         schedule.assert_called_once_with(again.id)
         assert SCAN_CONTENT_KEY not in again.source
+
+    def test_legacy_unversioned_archive_key_is_bypassed_and_v2_reuses(
+        self, scanned, uploads, organization, workspace, user
+    ):
+        import hashlib
+
+        first_id, second_id = str(uuid.uuid4()), str(uuid.uuid4())
+        content = b"export const ok = true;\n"
+        files = {"src/main.ts": content}
+        uploads[first_id] = _archive(files, mtime=1_700_000_000)
+        uploads[second_id] = _archive(files, mtime=1_800_000_000)
+        file_sha = hashlib.sha256(content).hexdigest()
+        legacy_digest = hashlib.sha256(f"src/main.ts:{file_sha}".encode()).hexdigest()
+        AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            source={
+                **_upload(first_id),
+                SCAN_CONTENT_KEY: f"archive:{legacy_digest}:",
+            },
+            status=AgentScan.Status.FOUND,
+            report=REPORT,
+            started_at=timezone.now(),
+            finished_at=timezone.now(),
+        )
+
+        fresh, schedule = scanned(_upload(first_id))
+
+        schedule.assert_called_once_with(fresh.id)
+        assert fresh.status == AgentScan.Status.PENDING
+        assert fresh.source[SCAN_CONTENT_KEY] == f"v2:archive:{legacy_digest}:"
+        _settled(fresh)
+
+        reused, schedule = scanned(_upload(second_id))
+
+        schedule.assert_not_called()
+        assert reused.status == AgentScan.Status.FOUND
+        assert reused.source[SCAN_CONTENT_KEY] == f"v2:archive:{legacy_digest}:"
 
 
 class TestJobDocument:

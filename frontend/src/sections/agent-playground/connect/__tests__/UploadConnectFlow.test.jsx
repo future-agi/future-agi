@@ -866,4 +866,47 @@ describe("UploadConnectFlow", () => {
     expect(follows(tracing, preflight)).toBe(true);
     expect(follows(preflight, footer)).toBe(true);
   });
+
+  it("renders LangGraph.js, 6 tools, AGENTCC env fields, and instrumented tracing copy while keeping manual fallback uninstrumented", () => {
+    startAt({
+      status: "found",
+      agents: [
+        {
+          name: "recruiting-screener-langchain",
+          subfolder: "",
+          entry: "src/main.ts",
+          framework: { name: "langgraph", version: null, label: null },
+          confidence: "high",
+          estimates: { tools: 6, prompt_files: 0 },
+          envNames: ["AGENTCC_MODEL", "AGENTCC_API_KEY", "AGENTCC_BASE_URL"],
+          requiredEnvNames: ["AGENTCC_API_KEY"],
+          instrumentation: "traceai",
+        },
+      ],
+    });
+
+    const card = screen.getByTestId("found-agent-recruiting-screener-langchain");
+    expect(card).toHaveTextContent("LangGraph.js");
+    expect(card).toHaveTextContent(
+      "about 6 tools · 0 prompt files · high confidence",
+    );
+
+    pick("recruiting-screener-langchain");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(screen.getByTestId("env-row-AGENTCC_MODEL")).toBeInTheDocument();
+    expect(screen.getByTestId("env-row-AGENTCC_API_KEY")).toBeInTheDocument();
+    expect(screen.getByTestId("env-row-AGENTCC_BASE_URL")).toBeInTheDocument();
+
+    const tracing = screen.getByTestId("connect-tracing-project-line");
+    expect(tracing).toHaveTextContent("Traces go to a new project");
+    expect(tracing).not.toHaveTextContent("Its code doesn't send traces yet");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
+    fireEvent.click(screen.getByText("Connect the uploaded folder anyway"));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+    expect(
+      screen.getByTestId("connect-tracing-project-line"),
+    ).toHaveTextContent("Its code doesn't send traces yet");
+  });
 });

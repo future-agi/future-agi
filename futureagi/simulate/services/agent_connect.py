@@ -279,6 +279,7 @@ def _require_reading() -> None:
 
 
 SCAN_CONTENT_KEY = "content_key"
+SCAN_CACHE_VERSION = "v2"
 SCAN_REUSE_DAYS = 7
 
 
@@ -303,7 +304,7 @@ def _scan_content_key(
         if not commit:
             return None
         repository = str(source.get("repository") or "").lower()
-        return f"github:{repository}:{commit}:{folder}"
+        return f"{SCAN_CACHE_VERSION}:github:{repository}:{commit}:{folder}"
     if source.get("kind") != "archive":
         return None
     import hashlib
@@ -326,7 +327,7 @@ def _scan_content_key(
         logger.info("agent_scan_content_key_unavailable")
         return None
     body = "\n".join(f"{path}:{sha}" for path, (sha, _) in sorted(digests.items()))
-    return f"archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
+    return f"{SCAN_CACHE_VERSION}:archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
 
 
 def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan | None:
