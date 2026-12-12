@@ -1027,11 +1027,28 @@ class WorkspaceMembershipView(APIView):
 
                 if existing_membership:
                     # Update role if different; the level is written with it
+                    old_role = existing_membership.role
+                    old_level = existing_membership.level
                     role_changed = existing_membership.role != stored_role
                     if role_changed or existing_membership.level != stored_level:
                         existing_membership.role = stored_role
                         existing_membership.level = stored_level
                         existing_membership.save()
+                        from accounts.models.audit_log import AuditAction, AuditScope
+                        from tfc.utils.audit import log_audit
+
+                        log_audit(
+                            organization=workspace.organization,
+                            action=AuditAction.WS_MEMBER_ROLE_UPDATED,
+                            scope=AuditScope.WORKSPACE,
+                            target_id=target_user.id,
+                            changes={
+                                "workspace_id": str(workspace.id),
+                                "role": {"old": old_role, "new": stored_role},
+                                "level": {"old": old_level, "new": stored_level},
+                            },
+                            actor=user,
+                        )
                     added_users.append(
                         {
                             "email": target_user.email,
@@ -1050,6 +1067,21 @@ class WorkspaceMembershipView(APIView):
                         role=stored_role,
                         level=stored_level,
                         invited_by=user,
+                    )
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=target_user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": stored_role,
+                            "level": stored_level,
+                        },
+                        actor=user,
                     )
                     added_users.append(
                         {

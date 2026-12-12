@@ -413,4 +413,90 @@ describe("BillingPageV2", () => {
       formatInvoiceLineDescription({ description: "Business Plan" }),
     ).toBe("Business Plan");
   });
+
+  it("renders two-plan proration transitions and clean empty state when invoice plan snapshot is null", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve(MOCK_BILLING);
+      if (url === "/usage/v2/invoices/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              invoices: [
+                {
+                  id: "inv-proration",
+                  period_start: "2026-04-01",
+                  period_end: "2026-04-30",
+                  plan: "business",
+                  plans: ["team", "business"],
+                  total: 145.0,
+                  status: "paid",
+                },
+                {
+                  id: "inv-null-plan",
+                  period_start: "2026-03-01",
+                  period_end: "2026-03-31",
+                  plan: null,
+                  plans: [],
+                  total: 25.0,
+                  status: "paid",
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url === "/usage/v2/invoices/inv-proration/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              id: "inv-proration",
+              plan: "business",
+              plans: ["team", "business"],
+              line_items: [
+                {
+                  line_type: "plan",
+                  description: "Unused time on Team",
+                  amount: -14.5,
+                },
+                {
+                  line_type: "plan",
+                  description: "Remaining time on Business",
+                  amount: 159.5,
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url.includes("notifications"))
+        return Promise.resolve(MOCK_NOTIFICATIONS);
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const { default: BillingPageV2, formatInvoicePlans } = await import(
+      "../BillingPage"
+    );
+    expect(formatInvoicePlans({ plan: null, plans: [] })).toBe("—");
+    expect(formatInvoicePlans({ plan: "business", plans: ["team", "business"] })).toBe(
+      "Team → Business",
+    );
+
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(
+      await screen.findByTestId("invoice-plan-inv-proration"),
+    ).toHaveTextContent("Team → Business");
+    expect(screen.getByTestId("invoice-plan-inv-null-plan")).toHaveTextContent(
+      "—",
+    );
+
+    fireEvent.click(screen.getByTestId("invoice-plan-inv-proration"));
+    expect(
+      await screen.findByTestId("invoice-proration-plans-inv-proration"),
+    ).toHaveTextContent("Plan transition: Team → Business");
+  });
 });

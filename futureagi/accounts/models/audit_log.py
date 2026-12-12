@@ -26,10 +26,17 @@ class AuditAction:
     WORKSPACE_DELETED = "workspace.deleted"
     PASSKEY_REGISTERED = "passkey.registered"
     PASSKEY_DELETED = "passkey.deleted"
+    TOTP_ENABLED = "two_factor.totp_enabled"
+    TOTP_DISABLED = "two_factor.totp_disabled"
+    RECOVERY_CODES_REGENERATED = "two_factor.recovery_codes_regenerated"
+    ORG_2FA_POLICY_UPDATED = "organization.two_factor_policy_updated"
     API_KEY_CREATED = "api_key.created"
     API_KEY_ENABLED = "api_key.enabled"
     API_KEY_DISABLED = "api_key.disabled"
     API_KEY_REVOKED = "api_key.revoked"
+    GATEWAY_KEY_CREATED = "gateway_api_key.created"
+    GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
+    GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),

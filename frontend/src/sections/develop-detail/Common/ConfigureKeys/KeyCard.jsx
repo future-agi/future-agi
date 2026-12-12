@@ -159,6 +159,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
+      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       setEditMode(false);
       hasClearedOnceRef.current = false;
@@ -175,6 +176,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
+      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       setEditMode(false);
       hasClearedOnceRef.current = false;

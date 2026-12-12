@@ -9827,6 +9827,11 @@ class GetProviderStatusView(APIView):
             # Format response with provider status
             provider_status = []
             for provider_id, display_name in providers:
+                if (
+                    provider_id == LiteLlmModelProvider.PALM.value
+                    and provider_id not in existing_keys_dict
+                ):
+                    continue
                 key_info = existing_keys_dict.get(provider_id, {})
                 provider_status.append(
                     {

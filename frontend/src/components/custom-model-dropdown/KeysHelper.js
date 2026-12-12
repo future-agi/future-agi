@@ -107,6 +107,8 @@ export const providerMatchesSearch = (provider, search = "") => {
   return texts.some((text) => providerSearchKey(text).includes(term));
 };
 
+export const DEPRECATED_PROVIDERS = ["palm"];
+
 export const filterAndSortProviders = (
   providers = [],
   type,
@@ -114,6 +116,10 @@ export const filterAndSortProviders = (
   sortFn,
 ) => {
   const filtered = providers.filter((p) => {
+    const providerId = String(p?.provider || "").toLowerCase();
+    if (DEPRECATED_PROVIDERS.includes(providerId) && !p?.hasKey && !p?.has_key) {
+      return false;
+    }
     const matchesSearch = providerMatchesSearch(p, search);
 
     if (type === "json") {
