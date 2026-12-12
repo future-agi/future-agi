@@ -31133,6 +31133,8 @@ export interface HarnessReleaseFitRowApi {
   /** @minLength 1 */
   agent: string;
   kind: HarnessReleaseFitRowApiKind;
+  /** Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility. */
+  missing_fields: string[];
 }
 
 export interface HarnessReleaseFitCaseApi {
@@ -31143,6 +31145,8 @@ export interface HarnessReleaseFitCaseApi {
 }
 
 export interface HarnessReleaseFitResponseApi {
+  /** A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded. */
+  requires_mapping_review: boolean;
   split_coverage: HarnessReleaseSplitCoverageApi;
   agent: HarnessReleaseFitAgentApi;
   agent_tools: HarnessReleaseFitToolApi[];

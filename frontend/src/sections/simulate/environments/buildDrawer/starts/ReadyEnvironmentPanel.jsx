@@ -655,7 +655,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     }
   };
 
-  const { verdict, none, measurable } =
+  const { verdict, none, measurable, requiresMappingReview } =
     fit && fitQuery.counted ? fitVerdict(fit) : {};
   // An agent with no tools of its own has nothing to pair when the world requires tools.
   // Locked public benchmarks bind canonical world tools directly on the backend, so zero-tool
@@ -697,7 +697,9 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
   const runTip = isLockedBenchmark
     ? ""
-    : none
+    : requiresMappingReview
+      ? "Required tool inputs are missing. Adapt to review the mapping, or change the pairing or agent before running."
+      : none
       ? "Nothing can be measured yet. Pair a world tool, or choose another world."
       : fewMeasurable
         ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
@@ -986,7 +988,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                     color="primary"
                     disabled={
                       waiting ||
-                      (!isLockedBenchmark && none) ||
+                      (!isLockedBenchmark && (none || requiresMappingReview)) ||
                       !canEdit ||
                       !canRun
                     }
@@ -996,7 +998,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                   >
                     {isLockedBenchmark
                       ? "Connect and run"
-                      : verdict === "partial"
+                      : !requiresMappingReview && verdict === "partial"
                         ? `Run the ${plural(measurable, "measurable case")}`
                         : "Run the same cases"}
                   </Button>

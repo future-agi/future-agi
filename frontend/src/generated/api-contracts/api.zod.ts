@@ -68234,6 +68234,11 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
     }),
   ),
   fit: zod.object({
+    requires_mapping_review: zod
+      .boolean()
+      .describe(
+        "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+      ),
     split_coverage: zod.object({
       train: zod.object({
         runnable: zod.number(),
@@ -68259,6 +68264,11 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
         world: zod.string().min(1),
         agent: zod.string().min(1),
         kind: zod.enum(["matched", "mapped", "missing"]),
+        missing_fields: zod
+          .array(zod.string().min(1))
+          .describe(
+            "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+          ),
       }),
     ),
     platform_actions: zod.array(
@@ -101970,6 +101980,11 @@ export const SimulateApiHarnessReleasesFitBody = zod.object({
 });
 
 export const SimulateApiHarnessReleasesFitResponse = zod.object({
+  requires_mapping_review: zod
+    .boolean()
+    .describe(
+      "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+    ),
   split_coverage: zod.object({
     train: zod.object({
       runnable: zod.number(),
@@ -101995,6 +102010,11 @@ export const SimulateApiHarnessReleasesFitResponse = zod.object({
       world: zod.string().min(1),
       agent: zod.string().min(1),
       kind: zod.enum(["matched", "mapped", "missing"]),
+      missing_fields: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+        ),
     }),
   ),
   platform_actions: zod.array(

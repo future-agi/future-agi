@@ -278,6 +278,21 @@ describe("Use with my agent", () => {
     );
   });
 
+  it("requires review instead of promising a partial run when required inputs are missing", () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: { ...FIT, requires_mapping_review: true },
+      isError: false,
+    });
+    render();
+    expect(run()).toBeDisabled();
+    expect(run()).toHaveTextContent("Run the same cases");
+    expect(
+      screen.getByRole("button", { name: "Adapt to my agent" }),
+    ).toBeEnabled();
+    expect(screen.getByText("Mapping needs review")).toBeVisible();
+    expect(screen.queryByText(/scenarios runnable/)).not.toBeInTheDocument();
+  });
+
   it("shows the matched pairs on request and counts a changed pairing again", () => {
     render();
 

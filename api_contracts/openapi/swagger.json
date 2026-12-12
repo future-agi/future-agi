@@ -210225,7 +210225,8 @@
             "required": [
                 "world",
                 "agent",
-                "kind"
+                "kind",
+                "missing_fields"
             ],
             "type": "object",
             "properties": {
@@ -210248,6 +210249,14 @@
                         "mapped",
                         "missing"
                     ]
+                },
+                "missing_fields": {
+                    "description": "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -210272,6 +210281,7 @@
         },
         "HarnessReleaseFitResponse": {
             "required": [
+                "requires_mapping_review",
                 "split_coverage",
                 "agent",
                 "agent_tools",
@@ -210282,6 +210292,11 @@
             ],
             "type": "object",
             "properties": {
+                "requires_mapping_review": {
+                    "title": "Requires mapping review",
+                    "description": "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+                    "type": "boolean"
+                },
                 "split_coverage": {
                     "$ref": "#/definitions/HarnessReleaseSplitCoverage"
                 },

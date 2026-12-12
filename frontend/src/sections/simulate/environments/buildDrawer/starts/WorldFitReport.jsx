@@ -270,7 +270,7 @@ export default function WorldFitReport({
   onOtherWorld,
 }) {
   const [showUnmeasured, setShowUnmeasured] = useState(false);
-  const { verdict } = fitVerdict(fit);
+  const { verdict, requiresMappingReview } = fitVerdict(fit);
   const rows = fit.rows || [];
   const hasRows = rows.length > 0;
   const matched = rows.filter((row) => row.agent);
@@ -348,20 +348,24 @@ export default function WorldFitReport({
             />
             <Typography sx={T13}>
               <Box component="span" sx={{ fontWeight: 600 }}>
-                {VERDICT[verdict].label}
+                {requiresMappingReview
+                  ? "Mapping needs review"
+                  : VERDICT[verdict].label}
               </Box>
-              {verdict === "ready"
-                ? `: all ${cases(fit.total)} can be measured with ${agentName}.`
-                : verdict === "partial"
-                  ? `: ${fit.unmeasured.length} of ${cases(fit.total)} can't be measured. They stay listed, never dropped.`
-                  : matched.length
-                    ? `: no case has every tool it needs paired. Pair more below, or choose another world.`
-                    : `: ${agentName} has none of this world's tools. Pair one below, or choose another world.`}
+              {requiresMappingReview
+                ? ": required tool inputs are missing. Review or change the mapping before running."
+                : verdict === "ready"
+                  ? `: all ${cases(fit.total)} can be measured with ${agentName}.`
+                  : verdict === "partial"
+                    ? `: ${fit.unmeasured.length} of ${cases(fit.total)} can't be measured. They stay listed, never dropped.`
+                    : matched.length
+                      ? `: no case has every tool it needs paired. Pair more below, or choose another world.`
+                      : `: ${agentName} has none of this world's tools. Pair one below, or choose another world.`}
             </Typography>
           </>
         )}
       </Stack>
-      {!counting && fit.split_coverage && (
+      {!counting && !requiresMappingReview && fit.split_coverage && (
         <Typography sx={T13}>
           {`${fit.split_coverage.train.runnable}/${fit.split_coverage.train.total} Train · ${fit.split_coverage.test.runnable}/${fit.split_coverage.test.total} Test scenarios runnable. Direct runs include both splits.`}
         </Typography>
@@ -372,6 +376,19 @@ export default function WorldFitReport({
             A case can only be graded if your agent has the tool it needs. Pair
             each world tool with yours.
           </Typography>
+
+      {!counting &&
+        fit.rows
+          .filter((row) => row.agent && row.missing_fields?.length)
+          .map((row) => (
+            <Typography
+              key={row.world}
+              sx={{ ...T12, color: "status.warning.fg" }}
+            >
+              {`${row.agent} is missing fields needed by some cases for ${row.world}: ${row.missing_fields.join(", ")}. Adapt to review how these inputs are supplied, or change the pairing or agent. Failed cases cannot be excluded from a run.`}
+            </Typography>
+          ))}
+
 
           <Stack spacing={1.5}>
             <ToolGroup
