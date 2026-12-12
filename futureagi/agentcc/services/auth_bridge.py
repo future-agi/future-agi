@@ -337,8 +337,7 @@ def retire_key(api_key):
     The gateway answers first, so a deleted key stops authenticating at once.
     A gateway that does not hold the key (404, or a replica that did not hold it
     and recorded its revocation for every replica) counts as revoked; any other
-    gateway error
-    raises ``GatewayClientError`` and leaves the key as it was.
+    gateway error raises ``GatewayClientError`` and leaves the key as it was.
     """
     if api_key.gateway_key_id:
         _revoke_for_retirement(get_gateway_client(), api_key)
@@ -355,9 +354,8 @@ def retire_workspace_keys(workspace):
 
     A gateway that does not hold a key (404, or a replica that did not hold it
     and recorded its revocation for every replica) counts as revoked. Any other
-    gateway error
-    raises ``GatewayClientError`` at that key: the keys revoked before it stay
-    revoked, and it and the ones after it are left as they were.
+    gateway error raises ``GatewayClientError`` at that key: the keys revoked
+    before it stay revoked, and it and the ones after it are left as they were.
     Returns how many keys were revoked.
     """
     keys = AgentccAPIKey.no_workspace_objects.filter(

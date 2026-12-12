@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -101,5 +104,45 @@ func TestRevokeOfAHeldKeyNeverTombstonesByID(t *testing.T) {
 	}
 	if len(pub.tombstoned) != 0 {
 		t.Errorf("a held key was tombstoned by ID: %v", pub.tombstoned)
+	}
+}
+
+// End to end with the real broadcaster: the replica answering DELETE does not
+// hold a minted key, another replica does. After the DELETE the other replica
+// refuses the key at its next credential check.
+func TestRevokeOfAnUnheldKeyRefusesItOnTheReplicaThatHoldsIt(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR required")
+	}
+	client, err := redisstate.NewClient(redisstate.Config{Address: addr, Timeout: time.Second})
+	if err != nil {
+		t.Fatal("synthetic Redis not ready")
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	suffix := fmt.Sprintf("%024x", time.Now().UnixNano())[:24]
+	id, raw := "key_"+suffix, "synthetic-unheld-e2e-"+suffix
+	t.Cleanup(func() { _ = client.Redis().SRem(context.Background(), "agentcc:key:revoked", id).Err() })
+	broadcaster := redisstate.NewKeyRevocationBroadcaster(client)
+
+	holder := auth.NewKeyStore(config.AuthConfig{}, true)
+	meta := map[string]string{"org_id": "synthetic-org", "user_id": "01234567-89ab-4cde-8fab-0123456789ab"}
+	if holder.LoadFromHashes([]auth.SyncedKey{{ID: id, KeyHash: auth.HashKey(raw), Metadata: meta}}) != 1 {
+		t.Fatal("holder fixture did not load")
+	}
+	holder.SetRevocationIdentityCheck(broadcaster.CheckCredentialRevocation)
+	if holder.Authenticate(raw) == nil {
+		t.Fatal("positive control denied before the DELETE")
+	}
+
+	answering := NewKeyHandlers(auth.NewKeyStore(config.AuthConfig{}, true), "synthetic-unheld-admin")
+	answering.SetRevocationPublisher(broadcaster)
+	status, code := revokeCode(t, answering, id)
+
+	if status != http.StatusServiceUnavailable || code != "key_not_held_tombstoned" {
+		t.Fatalf("unheld revoke answered %d %q, want 503 key_not_held_tombstoned", status, code)
+	}
+	if holder.Authenticate(raw) != nil {
+		t.Error("the replica that holds the key still accepts it after the DELETE")
 	}
 }
