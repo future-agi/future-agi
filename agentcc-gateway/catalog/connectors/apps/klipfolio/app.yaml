@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "klipfolio"
+version: "1.0.0"
+name: "Klipfolio"
+description: "Real-time KPI dashboards, Klip visualizations, and PowerMetrics metric catalog."
+vendor:
+  name: "Klipfolio"
+  domains:
+    - "klipfolio.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "kpi-dashboards"
+  - "bi"
+  - "metrics"
+tags:
+  - "klipfolio"
+  - "powermetrics"
+  - "klips"
+  - "kpi"
+docsUrl: "https://apidocs.klipfolio.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.klipfolio.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

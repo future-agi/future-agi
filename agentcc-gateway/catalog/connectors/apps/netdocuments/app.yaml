@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "netdocuments"
+version: "1.0.0"
+name: "NetDocuments"
+description: "Cloud-native legal document management system with matter cabinets, versioning, and DLP governance."
+vendor:
+  name: "NetDocuments"
+  domains:
+    - "netdocuments.com"
+    - "netvoyage.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-dms"
+  - "documents"
+  - "governance"
+tags:
+  - "netdocuments"
+  - "cabinets"
+  - "workspaces"
+  - "legal-hold"
+docsUrl: "https://netdocuments.com/api-documentation/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://netdocuments.com/api-documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

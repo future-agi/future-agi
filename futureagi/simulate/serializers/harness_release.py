@@ -15,6 +15,7 @@ from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
     HarnessAgentSerializer,
+    is_valid_hosted_agent_model,
 )
 from simulate.serializers.harness_source_review import (
     HarnessDesignSourceSelectionSerializer,
@@ -257,13 +258,24 @@ class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
         return attrs
 
 
+class _HostedAgentModelField(serializers.ChoiceField):
+    """Accepts curated hosted models as well as self-hosted gateway model IDs."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            cleaned = data.strip()
+            if is_valid_hosted_agent_model(cleaned):
+                return cleaned
+        self.fail("invalid_choice", input=data)
+
+
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):
     """Our own agent on a release suite (contract §6.4): its spec and the suite it runs on."""
 
     suite_id = serializers.UUIDField()
     name = serializers.CharField(max_length=255)
     instructions = serializers.CharField(max_length=65536)
-    model = serializers.ChoiceField(choices=HOSTED_AGENT_MODELS)
+    model = _HostedAgentModelField(choices=HOSTED_AGENT_MODELS)
     idempotency_key = serializers.CharField(max_length=255)
     parallelism = _parallelism_field()
 

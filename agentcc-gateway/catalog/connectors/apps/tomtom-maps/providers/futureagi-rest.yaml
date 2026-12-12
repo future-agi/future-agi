@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "tomtom-maps"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tomtom-maps/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "TomTom API key"
+      help: "API credential from your TomTom developer settings."
+      helpUrl: "https://developer.tomtom.com/documentation"
+  verify:
+    tool: "list_tt_fences"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.tomtom.com/documentation"
+    format: "openapi-3"
+    sha256: "4ef21af1c75deab447f9a856a41eac08d8c26f4281b38837a88f5f4ec09f924a"
+    licence: "Vendor API specification at tomtom.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.tomtom.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

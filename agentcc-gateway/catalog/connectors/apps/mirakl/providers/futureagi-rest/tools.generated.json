@@ -1,0 +1,730 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.mirakl.com/",
+    "sha256": "aeb1f1a9c46ab5664a2003f481cc7aafd6836aa91b5e81ab62bae5354b82d0da"
+  },
+  "tools": [
+    {
+      "name": "list_mirakl_offers",
+      "title": "List Mirakl mirakl offers",
+      "description": "Retrieve a paginated list of mirakl offers from Mirakl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mirakl offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mirakl_offer",
+      "title": "Get Mirakl mirakl offer",
+      "description": "Fetch full details for one Mirakl mirakl offer by offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Mirakl mirakl offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mirakl_offer",
+      "title": "Create Mirakl mirakl offer",
+      "description": "Create a new mirakl offer record in Mirakl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_sku": {
+            "type": "string",
+            "description": "Seller SKU"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Catalog EAN/SKU"
+          },
+          "price": {
+            "type": "number",
+            "description": "Offer unit price"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Available units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "shop_sku",
+          "product_id",
+          "price",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mirakl_offer",
+      "title": "Update Mirakl mirakl offer",
+      "description": "Update fields on an existing Mirakl mirakl offer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Mirakl mirakl offer identifier"
+          },
+          "shop_sku": {
+            "type": "string",
+            "description": "Seller SKU"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Catalog EAN/SKU"
+          },
+          "price": {
+            "type": "number",
+            "description": "Offer unit price"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Available units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mirakl_offer",
+      "title": "Delete Mirakl mirakl offer",
+      "description": "Permanently delete a mirakl offer from Mirakl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Mirakl mirakl offer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mirakl_orders",
+      "title": "List Mirakl mirakl orders",
+      "description": "Retrieve a paginated list of mirakl orders from Mirakl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mirakl orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mirakl_order",
+      "title": "Get Mirakl mirakl order",
+      "description": "Fetch full details for one Mirakl mirakl order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Mirakl mirakl order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mirakl_orders",
+      "title": "Search Mirakl mirakl orders",
+      "description": "Search and filter Mirakl mirakl orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for mirakl orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mirakl_order",
+      "title": "Update Mirakl mirakl order",
+      "description": "Update fields on an existing Mirakl mirakl order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Mirakl mirakl order identifier"
+          },
+          "order_state_codes": {
+            "type": "string",
+            "description": "WAITING_ACCEPTANCE or SHIPPING"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mirakl_shops",
+      "title": "List Mirakl mirakl shops",
+      "description": "Retrieve a paginated list of mirakl shops from Mirakl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/shops"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mirakl shops per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mirakl_shop",
+      "title": "Get Mirakl mirakl shop",
+      "description": "Fetch full details for one Mirakl mirakl shop by shop_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/shops/{shop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Mirakl mirakl shop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mirakl_shop",
+      "title": "Create Mirakl mirakl shop",
+      "description": "Create a new mirakl shop record in Mirakl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/shops"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_name": {
+            "type": "string",
+            "description": "Third-party seller shop name"
+          },
+          "currency_iso_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "shop_name",
+          "currency_iso_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mirakl_shop",
+      "title": "Update Mirakl mirakl shop",
+      "description": "Update fields on an existing Mirakl mirakl shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/shops/{shop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "string",
+            "description": "Mirakl mirakl shop identifier"
+          },
+          "shop_name": {
+            "type": "string",
+            "description": "Third-party seller shop name"
+          },
+          "currency_iso_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_order_incidents",
+      "title": "List Mirakl order incidents",
+      "description": "Retrieve a paginated list of order incidents from Mirakl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders/{order_id}/lines/{line_id}/open_incident"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "description": "Mirakl line id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Mirakl order id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum order incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "line_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_order_incident",
+      "title": "Get Mirakl order incident",
+      "description": "Fetch full details for one Mirakl order incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders/{order_id}/lines/{line_id}/open_incident/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "description": "Mirakl line id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Mirakl order id parameter"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Mirakl order incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "line_id",
+          "order_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_order_incident",
+      "title": "Create Mirakl order incident",
+      "description": "Create a new order incident record in Mirakl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/orders/{order_id}/lines/{line_id}/open_incident"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "description": "Mirakl line id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Mirakl order id parameter"
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Marketplace dispute reason code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "line_id",
+          "order_id",
+          "reason_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_order_incident",
+      "title": "Delete Mirakl order incident",
+      "description": "Permanently delete a order incident from Mirakl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/orders/{order_id}/lines/{line_id}/open_incident/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "description": "Mirakl line id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Mirakl order id parameter"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Mirakl order incident identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "line_id",
+          "order_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_mirakl_order_lines",
+      "title": "Accept or refuse Mirakl order lines",
+      "description": "Accept or decline seller fulfillment for incoming Mirakl marketplace order lines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/orders/{order_id}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "order_lines": {
+            "type": "array",
+            "description": "Line acceptance decisions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "order_id",
+          "order_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_mirakl_order_shipped",
+      "title": "Confirm Mirakl order shipment",
+      "description": "Submit carrier code and tracking URL to transition a Mirakl order to Shipped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/orders/{order_id}/ship"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirakl.net",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "scratchpad"
+version: "1.0.0"
+name: "Scratchpad"
+description: "AI sales workspace accelerating CRM updates, pipeline inspection, and MEDDPICC deal hygiene."
+vendor:
+  name: "Scratchpad"
+  domains:
+    - "scratchpad.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-workspace"
+  - "crm-hygiene"
+  - "revops"
+tags:
+  - "salesforce-ux"
+  - "deal-inspection"
+  - "notes"
+  - "sales"
+docsUrl: "https://docs.scratchpad.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.scratchpad.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

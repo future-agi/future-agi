@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "bandwidth"
+version: "1.0.0"
+name: "Bandwidth"
+description: "Tier-1 carrier voice, SMS/MMS, 10DLC messaging, and E911 emergency calling APIs."
+vendor:
+  name: "Bandwidth"
+  domains:
+    - "bandwidth.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "carrier-api"
+  - "voice-sms"
+  - "telecom"
+tags:
+  - "sip"
+  - "e911"
+  - "carrier"
+docsUrl: "https://dev.bandwidth.com/apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.bandwidth.com/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

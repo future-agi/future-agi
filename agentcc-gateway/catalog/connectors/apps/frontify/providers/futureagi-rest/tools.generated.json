@@ -1,0 +1,661 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.frontify.com/",
+    "sha256": "6aa264c7d259ce9ed0fdb240826b3f1ff1eb92091f8f32c3d9bfadd49dbeee84"
+  },
+  "tools": [
+    {
+      "name": "list_brand_portals",
+      "title": "List Frontify brand portals",
+      "description": "Retrieve a paginated list of brand portals from Frontify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/brands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brand portals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brand_portal",
+      "title": "Get Frontify brand portal",
+      "description": "Fetch full details for one Frontify brand portal by brand_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/brands/{brand_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand portal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_brand_portal",
+      "title": "Update Frontify brand portal",
+      "description": "Update fields on an existing Frontify brand portal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/brands/{brand_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand portal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Frontify brand title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guideline_docs",
+      "title": "List Frontify guideline docs",
+      "description": "Retrieve a paginated list of guideline docs from Frontify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/brands/{brand_id}/guidelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guideline docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guideline_doc",
+      "title": "Get Frontify guideline doc",
+      "description": "Fetch full details for one Frontify guideline doc by guideline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/brands/{brand_id}/guidelines/{guideline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "guideline_id": {
+            "type": "string",
+            "description": "Frontify guideline doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id",
+          "guideline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guideline_doc",
+      "title": "Create Frontify guideline doc",
+      "description": "Create a new guideline doc record in Frontify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/brands/{brand_id}/guidelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Brand guideline document title"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public or internal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guideline_doc",
+      "title": "Update Frontify guideline doc",
+      "description": "Update fields on an existing Frontify guideline doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/brands/{brand_id}/guidelines/{guideline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "guideline_id": {
+            "type": "string",
+            "description": "Frontify guideline doc identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Brand guideline document title"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public or internal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id",
+          "guideline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_guideline_doc",
+      "title": "Delete Frontify guideline doc",
+      "description": "Permanently delete a guideline doc from Frontify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/brands/{brand_id}/guidelines/{guideline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "guideline_id": {
+            "type": "string",
+            "description": "Frontify guideline doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id",
+          "guideline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_design_libraries",
+      "title": "List Frontify design libraries",
+      "description": "Retrieve a paginated list of design libraries from Frontify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/brands/{brand_id}/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum design libraries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_design_library",
+      "title": "Get Frontify design library",
+      "description": "Fetch full details for one Frontify design library by library_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/brands/{brand_id}/libraries/{library_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "library_id": {
+            "type": "string",
+            "description": "Frontify design library identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id",
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_design_library",
+      "title": "Create Frontify design library",
+      "description": "Create a new design library record in Frontify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/brands/{brand_id}/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Media, logo, or icon library name"
+          },
+          "library_type": {
+            "type": "string",
+            "description": "media, logo, or icon"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id",
+          "name",
+          "library_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_design_library",
+      "title": "Delete Frontify design library",
+      "description": "Permanently delete a design library from Frontify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/brands/{brand_id}/libraries/{library_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Frontify brand ID"
+          },
+          "library_id": {
+            "type": "string",
+            "description": "Frontify design library identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "brand_id",
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_creative_exports",
+      "title": "List Frontify creative exports",
+      "description": "Retrieve a paginated list of creative exports from Frontify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/{template_id}/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Frontify creative template ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum creative exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_creative_export",
+      "title": "Get Frontify creative export",
+      "description": "Fetch full details for one Frontify creative export by export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/{template_id}/exports/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Frontify creative template ID"
+          },
+          "export_id": {
+            "type": "string",
+            "description": "Frontify creative export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "template_id",
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_creative_export",
+      "title": "Create Frontify creative export",
+      "description": "Create a new creative export record in Frontify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/templates/{template_id}/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Frontify creative template ID"
+          },
+          "format": {
+            "type": "string",
+            "description": "pdf, png, or jpg output format"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Template text/image substitutions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "template_id",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_frontify_assets",
+      "title": "Search Frontify brand assets",
+      "description": "Search across brand libraries by metadata, license status, and color.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Keyword search term"
+          },
+          "brand_id": {
+            "type": "string",
+            "description": "Restrict to brand ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_guideline_revision",
+      "title": "Publish Frontify guideline",
+      "description": "Publish draft guideline pages live to external brand partners.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/guidelines/{guideline_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guideline_id": {
+            "type": "string",
+            "description": "Guideline document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.frontify.com",
+        "required": [
+          "guideline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

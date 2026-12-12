@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "netdata-cloud"
+version: "1.0.0"
+name: "Netdata Cloud"
+description: "Query Netdata Cloud per-second infrastructure metrics, War Rooms, nodes, and health alerts."
+vendor:
+  name: "Netdata"
+  domains:
+    - "netdata.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "infrastructure-monitoring"
+  - "real-time-metrics"
+  - "observability"
+tags:
+  - "netdata"
+  - "per-second"
+  - "rooms"
+  - "nodes"
+docsUrl: "https://learn.netdata.cloud/docs/netdata-cloud/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.netdata.cloud/docs/netdata-cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

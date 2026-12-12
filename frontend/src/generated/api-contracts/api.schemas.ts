@@ -26900,10 +26900,24 @@ export type StoredModelSourceApi = {
   line: number | null;
 } | null;
 
+export interface StoredToolBindingEntryApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  binding: string;
+  path: string | null;
+  line: number | null;
+}
+
+export type StoredToolBindingApi = {
+  tools: StoredToolBindingEntryApi[];
+} | null;
+
 export interface StoredExtensionApi {
   framework: StoredFrameworkApi;
   source: StoredSourceEchoApi;
   model_source: StoredModelSourceApi | null;
+  tool_binding: StoredToolBindingApi | null;
 }
 
 export interface StoredAgentApi {
@@ -45600,6 +45614,10 @@ export interface CallExecutionDetailApi {
   readonly csat_score?: string;
   readonly processing_skipped?: string;
   readonly processing_skip_reason?: string;
+  readonly ttfw_ms?: number;
+  readonly media_connected_offset_ms?: number;
+  /** @minLength 1 */
+  readonly provider_end_reason?: string;
   readonly rerun_snapshots?: string;
   readonly is_snapshot?: string;
   readonly snapshot_timestamp?: string;
@@ -48643,6 +48661,10 @@ export interface CallExecutionV3DetailResponseApi {
   readonly csat_score?: string;
   readonly processing_skipped?: string;
   readonly processing_skip_reason?: string;
+  readonly ttfw_ms?: number;
+  readonly media_connected_offset_ms?: number;
+  /** @minLength 1 */
+  readonly provider_end_reason?: string;
   readonly rerun_snapshots?: string;
   readonly is_snapshot?: string;
   readonly snapshot_timestamp?: string;

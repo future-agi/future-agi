@@ -83001,6 +83001,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
         rerun_snapshots: {
           title: "Rerun snapshots",
           type: "string",
@@ -83622,6 +83641,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Processing skip reason",
           type: "string",
           readOnly: true,
+        },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
         },
         rerun_snapshots: {
           title: "Rerun snapshots",
@@ -212460,7 +212498,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     StoredExtension: {
-      required: ["framework", "source", "model_source"],
+      required: ["framework", "source", "model_source", "tool_binding"],
       type: "object",
       properties: {
         framework: {
@@ -212471,6 +212509,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         model_source: {
           $ref: "#/definitions/StoredModelSource",
+        },
+        tool_binding: {
+          $ref: "#/definitions/StoredToolBinding",
         },
       },
     },
@@ -220572,6 +220613,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    StoredToolBinding: {
+      required: ["tools"],
+      type: "object",
+      properties: {
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/StoredToolBindingEntry",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
     StoredToolEndpoint: {
       required: ["url"],
       type: "object",
@@ -221750,6 +221804,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    StoredToolBindingEntry: {
+      required: ["name", "binding", "path", "line"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        binding: {
+          title: "Binding",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",

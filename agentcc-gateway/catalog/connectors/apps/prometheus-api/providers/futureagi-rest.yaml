@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "prometheus-api"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/prometheus-api/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Prometheus API key"
+      help: "API credential from your Prometheus developer settings."
+      helpUrl: "https://prometheus.io/docs/prometheus/latest/querying/api/"
+    - in: "header"
+      name: "X-Prometheus-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "prometheus.io"
+      hostMatch: "self_hosted"
+      placeholder: "https://prometheus.your-company.com"
+      label: "Prometheus server URL"
+      help: "Your self-hosted Prometheus server URL, e.g. https://prometheus.your-company.com."
+      helpUrl: "https://prometheus.io/docs/prometheus/latest/querying/api/"
+  verify:
+    tool: "list_prom_targets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://prometheus.io/docs/prometheus/latest/querying/api/"
+    format: "openapi-3"
+    sha256: "b66b7706f091a3d8bb3bd8b20635e318fd8c6c4b0070077b959e9ba8d0d81637"
+    licence: "Vendor API specification at prometheus.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://prometheus.io/docs/prometheus/latest/querying/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

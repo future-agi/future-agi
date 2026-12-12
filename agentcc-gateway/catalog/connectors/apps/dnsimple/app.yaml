@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dnsimple"
+version: "1.0.0"
+name: "DNSimple"
+description: "Automate DNSimple domain registrations, DNS zone records, Let's Encrypt certificates, and vanity NS."
+vendor:
+  name: "DNSimple"
+  domains:
+    - "dnsimple.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "dns"
+  - "domains"
+  - "ssl"
+tags:
+  - "dnsimple"
+  - "dns"
+  - "registrar"
+  - "certificates"
+docsUrl: "https://developer.dnsimple.com/v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dnsimple.com/v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

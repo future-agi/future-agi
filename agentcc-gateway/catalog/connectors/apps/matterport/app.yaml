@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "matterport"
+version: "1.0.0"
+name: "Matterport"
+description: "Access 3D property digital twins, E57 LiDAR point clouds, schematic floorplans, and Mattertags."
+vendor:
+  name: "CoStar Matterport"
+  domains:
+    - "matterport.com"
+    - "github.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "real-estate"
+  - "digital-twins"
+  - "scanning-3d"
+tags:
+  - "matterport"
+  - "lidar"
+  - "floorplans"
+  - "mattertags"
+docsUrl: "https://matterport.github.io/showcase-sdk/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://matterport.github.io/showcase-sdk/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

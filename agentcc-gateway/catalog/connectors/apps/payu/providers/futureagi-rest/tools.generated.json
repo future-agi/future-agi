@@ -1,0 +1,606 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.payu.com/europe/docs/get-started/integration-overview/",
+    "sha256": "a05f54df6b6bafc2290dc61b606075fe10f7cc07193691e4fd667a48b45db5ef"
+  },
+  "tools": [
+    {
+      "name": "list_payu_orders",
+      "title": "List PayU payu orders",
+      "description": "Retrieve a paginated list of payu orders from PayU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/PENDING/COMPLETED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payu orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payu_order",
+      "title": "Get PayU payu order",
+      "description": "Fetch full details for one PayU payu order by payu_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/orders/{payu_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/PENDING/COMPLETED"
+          },
+          "payu_order_id": {
+            "type": "string",
+            "description": "PayU payu order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "payu_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payu_order",
+      "title": "Create PayU payu order",
+      "description": "Create a new payu order record in PayU.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2_1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/PENDING/COMPLETED"
+          },
+          "description": {
+            "type": "string",
+            "description": "Order summary"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "PLN/EUR/COP/INR"
+          },
+          "total_amount": {
+            "type": "integer",
+            "description": "Amount in minor units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "description",
+          "currency_code",
+          "total_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_payu_order",
+      "title": "Delete PayU payu order",
+      "description": "Permanently delete a payu order from PayU.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2_1/orders/{payu_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/PENDING/COMPLETED"
+          },
+          "payu_order_id": {
+            "type": "string",
+            "description": "PayU payu order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "payu_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payu_refunds",
+      "title": "List PayU payu refunds",
+      "description": "Retrieve a paginated list of payu refunds from PayU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payu refunds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payu_refund",
+      "title": "Get PayU payu refund",
+      "description": "Fetch full details for one PayU payu refund by payu_refund_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/refunds/{payu_refund_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payu_refund_id": {
+            "type": "string",
+            "description": "PayU payu refund identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "payu_refund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payu_refund",
+      "title": "Create PayU payu refund",
+      "description": "Create a new payu refund record in PayU.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2_1/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "PayU order ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Refund reason"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Refund minor units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "order_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_payu_refund",
+      "title": "Update PayU payu refund",
+      "description": "Update fields on an existing PayU payu refund.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2_1/refunds/{payu_refund_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payu_refund_id": {
+            "type": "string",
+            "description": "PayU payu refund identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "PayU order ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Refund reason"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Refund minor units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "payu_refund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payu_card_tokens",
+      "title": "List PayU payu card tokens",
+      "description": "Retrieve a paginated list of payu card tokens from PayU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payu card tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payu_card_token",
+      "title": "Get PayU payu card token",
+      "description": "Fetch full details for one PayU payu card token by payu_card_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/tokens/{payu_card_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or EXPIRED"
+          },
+          "payu_card_token_id": {
+            "type": "string",
+            "description": "PayU payu card token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "payu_card_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_payu_card_token",
+      "title": "Delete PayU payu card token",
+      "description": "Permanently delete a payu card token from PayU.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2_1/tokens/{payu_card_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or EXPIRED"
+          },
+          "payu_card_token_id": {
+            "type": "string",
+            "description": "PayU payu card token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "payu_card_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payu_payouts",
+      "title": "List PayU payu payouts",
+      "description": "Retrieve a paginated list of payu payouts from PayU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "WAITING/REALIZED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payu payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payu_payout",
+      "title": "Get PayU payu payout",
+      "description": "Fetch full details for one PayU payu payout by payu_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/payouts/{payu_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "WAITING/REALIZED"
+          },
+          "payu_payout_id": {
+            "type": "string",
+            "description": "PayU payu payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "payu_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_payu_payouts",
+      "title": "Search PayU payu payouts",
+      "description": "Search and filter PayU payu payouts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/payouts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "WAITING/REALIZED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for payu payouts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_payu_order",
+      "title": "Capture PayU Authorized Order",
+      "description": "Confirm capture on a waiting PayU card authorization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v2_1/orders/{order_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "PayU order ID"
+          },
+          "order_status": {
+            "type": "string",
+            "description": "COMPLETED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com",
+        "required": [
+          "order_id",
+          "order_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payu_methods",
+      "title": "Retrieve PayU Payment Methods",
+      "description": "Fetch enabled BLIK, bank transfer, and card methods for a POS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2_1/paymethods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lang": {
+            "type": "string",
+            "description": "Locale code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.payu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

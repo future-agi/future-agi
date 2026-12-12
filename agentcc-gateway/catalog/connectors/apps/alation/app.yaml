@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "alation"
+version: "1.0.0"
+name: "Alation"
+description: "Enterprise data intelligence platform with catalog curation, policies, and lineage."
+vendor:
+  name: "Alation"
+  domains:
+    - "alation.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-catalog"
+  - "data-governance"
+  - "data-intelligence"
+tags:
+  - "alation"
+  - "catalog"
+  - "stewardship"
+  - "lineage"
+docsUrl: "https://developer.alation.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.alation.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

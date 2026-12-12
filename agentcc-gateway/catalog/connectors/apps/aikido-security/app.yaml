@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aikido-security"
+version: "1.0.0"
+name: "Aikido Security"
+description: "Developer-focused all-in-one AppSec platform unifying SAST, SCA, secrets, DAST, and cloud posture."
+vendor:
+  name: "Aikido Security"
+  domains:
+    - "aikido.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "appsec"
+  - "aspm"
+  - "security"
+tags:
+  - "aikido"
+  - "sast"
+  - "sca"
+  - "dast"
+  - "devsecops"
+docsUrl: "https://apidocs.aikido.dev/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.aikido.dev/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

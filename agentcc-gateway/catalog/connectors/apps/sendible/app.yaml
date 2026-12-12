@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sendible"
+version: "1.0.0"
+name: "Sendible"
+description: "Agency social media management platform with client dashboards, Smart Queues, and approvals."
+vendor:
+  name: "Sendible"
+  domains:
+    - "sendible.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "agency-social"
+  - "social-publishing"
+  - "social-media"
+tags:
+  - "agencies"
+  - "smart-queues"
+  - "approvals"
+  - "publishing"
+docsUrl: "https://developers.sendible.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.sendible.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

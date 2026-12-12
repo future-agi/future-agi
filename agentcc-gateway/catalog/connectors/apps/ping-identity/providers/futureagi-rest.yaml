@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ping-identity"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ping-identity/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "PingOne API key"
+      help: "API credential from your PingOne developer settings."
+      helpUrl: "https://apidocs.pingidentity.com/pingone/platform/v1/api/"
+  verify:
+    tool: "list_pingone_populations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.pingidentity.com/pingone/platform/v1/api/"
+    format: "openapi-3"
+    sha256: "679a263e849954870661b027202204fa2ced293abcfd859a3ba70cde5871afce"
+    licence: "Vendor API specification at pingidentity.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.pingidentity.com/pingone/platform/v1/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

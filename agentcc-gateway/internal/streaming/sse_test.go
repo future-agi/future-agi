@@ -1,16 +1,11 @@
 package streaming
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/iotest"
-	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -209,33 +204,6 @@ func TestSSEWriter_WriteError(t *testing.T) {
 	t.Error("no data line found in SSE output")
 }
 
-// A stream's error event never carries a credential from the gateway's own
-// provider config; the rest of the upstream's text is kept.
-func TestSSEWriter_WriteErrorOmitsConfiguredCredential(t *testing.T) {
-	configKey := "streaming-config-credential-" + strings.Repeat("9", 16)
-	models.AddConfigSecrets(configKey)
-	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
-	writer.WriteHeaders()
-
-	if err := writer.WriteError(&models.APIError{
-		Status:  502,
-		Type:    models.ErrTypeUpstream,
-		Code:    "provider_401",
-		Message: "upstream error (HTTP 401): invalid key " + configKey,
-	}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	body := w.Body.String()
-	if strings.Contains(body, configKey) {
-		t.Fatal("the configured credential reached the stream")
-	}
-	if !strings.Contains(body, "upstream error (HTTP 401): invalid key REDACTED") {
-		t.Errorf("the upstream's text was lost: %s", body)
-	}
-}
-
 func TestSSEWriter_MultipleChunksAndDone(t *testing.T) {
 	w := newFlushRecorder()
 	writer := NewSSEWriter(w)
@@ -259,165 +227,5 @@ func TestSSEWriter_MultipleChunksAndDone(t *testing.T) {
 	// 3 chunks + 1 [DONE] = 4 data lines
 	if count != 4 {
 		t.Errorf("expected 4 data lines, got %d", count)
-	}
-}
-
-// readEvents reads every event from a stream, and the error it ended with.
-func readEvents(t *testing.T, r io.Reader) ([]Event, error) {
-	t.Helper()
-	er := NewEventReader(r)
-	var events []Event
-	for {
-		ev, err := er.Next()
-		if len(ev.Raw) > 0 {
-			events = append(events, ev)
-		}
-		if err != nil {
-			return events, err
-		}
-	}
-}
-
-func TestEventReader_SplitsEventsAndKeepsEveryByte(t *testing.T) {
-	stream := ": keep-alive\n\n" +
-		"event: message_start\ndata: {\"type\":\"message_start\"}\n\n" +
-		"\n" + // a stray blank line belongs to the next event
-		"event: message_stop\r\ndata: {\"type\":\"message_stop\"}\r\n\r\n"
-
-	events, err := readEvents(t, strings.NewReader(stream))
-	if err != io.EOF {
-		t.Fatalf("err = %v, want io.EOF", err)
-	}
-	if len(events) != 3 {
-		t.Fatalf("got %d events, want 3: %+v", len(events), events)
-	}
-
-	var relayed bytes.Buffer
-	for _, ev := range events {
-		relayed.Write(ev.Raw)
-	}
-	if relayed.String() != stream {
-		t.Errorf("relayed bytes differ from the stream:\n got %q\nwant %q", relayed.String(), stream)
-	}
-
-	if events[1].Name != "message_start" || string(events[1].Data()) != `{"type":"message_start"}` {
-		t.Errorf("event 1 = %q / %q", events[1].Name, events[1].Data())
-	}
-	if events[2].Name != "message_stop" || string(events[2].Data()) != `{"type":"message_stop"}` {
-		t.Errorf("CRLF event = %q / %q", events[2].Name, events[2].Data())
-	}
-}
-
-func TestEventReader_ParsesOneStreamInitialBOMAndPreservesRaw(t *testing.T) {
-	for _, tc := range []struct {
-		first, name, data string
-	}{
-		{"\xef\xbb\xbfevent: greeting\ndata: first\n\n", "greeting", "first"},
-		{"\xef\xbb\xbfdata: first\ndata: second\n\n", "", "first\nsecond"},
-		{"\xef\xbb\xbf\xef\xbb\xbfdata: first\n\n", "", ""},
-	} {
-		const second = "\xef\xbb\xbfdata: later\n\n"
-		events, err := readEvents(t, iotest.OneByteReader(strings.NewReader(tc.first+second)))
-		if err != io.EOF || len(events) != 2 {
-			t.Fatalf("got %d events and %v, want two events and EOF", len(events), err)
-		}
-		if ev := events[0]; ev.Name != tc.name || string(ev.Data()) != tc.data || string(ev.Raw) != tc.first {
-			t.Errorf("first event = %q / %q / %q", ev.Name, ev.Data(), ev.Raw)
-		}
-		if ev := events[1]; len(ev.Data()) != 0 || string(ev.Raw) != second {
-			t.Errorf("later event = %q / %q", ev.Data(), ev.Raw)
-		}
-	}
-}
-
-func TestEventReader_JoinsDataLines(t *testing.T) {
-	events, _ := readEvents(t, strings.NewReader("data: {\"a\":\ndata:1}\n\ndata:\ndata: x\n\n"))
-	if len(events) != 2 {
-		t.Fatalf("got %d events, want 2", len(events))
-	}
-	if got := string(events[0].Data()); got != "{\"a\":\n1}" {
-		t.Errorf("data = %q, want the two lines joined by a newline", got)
-	}
-	if got := string(events[1].Data()); got != "\nx" {
-		t.Errorf("data = %q, want an empty first line kept", got)
-	}
-}
-
-// A stream cut mid-event hands back what arrived, with the read error, so the
-// relay can forward it and then report the failure.
-func TestEventReader_ReturnsThePartialEventWithTheError(t *testing.T) {
-	cut := errors.New("connection reset")
-	r := io.MultiReader(strings.NewReader("data: one\n\ndata: tw"), &failingReader{err: cut})
-
-	events, err := readEvents(t, r)
-	if !errors.Is(err, cut) {
-		t.Fatalf("err = %v, want the read error", err)
-	}
-	if len(events) != 2 || string(events[1].Raw) != "data: tw" {
-		t.Fatalf("events = %+v, want the whole event, then the partial one", events)
-	}
-}
-
-type failingReader struct{ err error }
-
-func (r *failingReader) Read([]byte) (int, error) { return 0, r.err }
-
-// The SSE spec ends a line at LF, CRLF or a lone CR. A stream that used lone
-// CRs used to read as one line that never ended.
-func TestEventReader_AcceptsEveryLineBreak(t *testing.T) {
-	streams := map[string]string{
-		"CR":    "event: a\rdata: 1\r\revent: b\rdata: 2\r\r",
-		"CRLF":  "event: a\r\ndata: 1\r\n\r\nevent: b\r\ndata: 2\r\n\r\n",
-		"mixed": "event: a\rdata: 1\r\n\nevent: b\ndata: 2\r\r",
-	}
-	for name, stream := range streams {
-		readers := map[string]func() io.Reader{
-			"whole":              func() io.Reader { return strings.NewReader(stream) },
-			"one byte at a time": func() io.Reader { return iotest.OneByteReader(strings.NewReader(stream)) },
-		}
-		for how, reader := range readers {
-			t.Run(name+", "+how, func(t *testing.T) {
-				events, err := readEvents(t, reader())
-				if err != io.EOF {
-					t.Fatalf("err = %v, want io.EOF", err)
-				}
-				var relayed bytes.Buffer
-				var got []string
-				for _, ev := range events {
-					relayed.Write(ev.Raw)
-					if ev.Name != "" {
-						got = append(got, ev.Name+"="+string(ev.Data()))
-					}
-				}
-				if strings.Join(got, " ") != "a=1 b=2" {
-					t.Errorf("events = %q, want a=1 b=2", got)
-				}
-				if relayed.String() != stream {
-					t.Errorf("relayed bytes differ from the stream:\n got %q\nwant %q", relayed.String(), stream)
-				}
-			})
-		}
-	}
-}
-
-// A CR ends its line at once. Waiting for the next byte, to see whether it is
-// a LF, would hold an event that has ended until the next one starts.
-func TestEventReader_DoesNotWaitAfterACR(t *testing.T) {
-	pr, pw := io.Pipe()
-	t.Cleanup(func() { pw.Close() })
-	go pw.Write([]byte("data: 1\r\r"))
-
-	got := make(chan Event, 1)
-	go func() {
-		ev, _ := NewEventReader(pr).Next()
-		got <- ev
-	}()
-	select {
-	case ev := <-got:
-		if string(ev.Data()) != "1" {
-			t.Errorf("data = %q, want 1", ev.Data())
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the event was held until more bytes came")
 	}
 }

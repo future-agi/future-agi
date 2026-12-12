@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "duffel-flights"
+version: "1.0.0"
+name: "Duffel"
+description: "Shop NDC airline fares, issue instant e-tickets, manage bags/changes, and book hotels via Duffel."
+vendor:
+  name: "Duffel"
+  domains:
+    - "duffel.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "travel"
+  - "flights"
+  - "ndc"
+tags:
+  - "duffel"
+  - "ndc"
+  - "airlines"
+  - "stays"
+docsUrl: "https://duffel.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://duffel.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "holistics"
+version: "1.0.0"
+name: "Holistics"
+description: "Analytics-as-code BI platform with AML semantic modeling and scheduled reports."
+vendor:
+  name: "Holistics Software"
+  domains:
+    - "holistics.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "analytics-as-code"
+  - "semantic-layer"
+tags:
+  - "holistics"
+  - "aml"
+  - "bi"
+  - "dashboards"
+docsUrl: "https://docs.holistics.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.holistics.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
