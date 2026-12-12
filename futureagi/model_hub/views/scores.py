@@ -788,7 +788,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 setattr(score, field_name, request.validated_data[field_name])
                 update_fields.append(field_name)
         score.save(update_fields=[*update_fields, "updated_at"])
-        return Response(ScoreSerializer(score).data)
+        gate = ScoreRecordingGate.for_request(request)
+        return Response(gate.serve_score(score, ScoreSerializer(score).data))
 
     @validated_request(
         request_serializer=UpdateScoreSerializer,

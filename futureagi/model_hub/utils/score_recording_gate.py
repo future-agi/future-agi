@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
+from clickhouse_connect.driver.exceptions import DatabaseError, OperationalError
 from clickhouse_driver.errors import Error as ClickHouseError
 from django.db.utils import ProgrammingError
 
@@ -298,6 +299,8 @@ class ScoreRecordingGate:
                         )
                 except (
                     ClickHouseError,
+                    DatabaseError,
+                    OperationalError,
                     OSError,
                     ReadDeadlineExceeded,
                     RuntimeError,
@@ -325,6 +328,8 @@ class ScoreRecordingGate:
                     )
             except (
                 ClickHouseError,
+                DatabaseError,
+                OperationalError,
                 OSError,
                 ReadDeadlineExceeded,
                 RuntimeError,
@@ -362,6 +367,8 @@ class ScoreRecordingGate:
                     )
             except (
                 ClickHouseError,
+                DatabaseError,
+                OperationalError,
                 OSError,
                 ReadDeadlineExceeded,
                 RuntimeError,
@@ -663,6 +670,13 @@ class ScoreRecordingGate:
 
     def serve_text(self, target: ScoreTarget, text: Any) -> Any:
         return self.serve_value(target, text)
+
+    def serve_queue_fields(self, item: Any, payload: dict, *fields: str) -> None:
+        """Apply one recording decision to the free-text fields of a response."""
+        target = self.target_for_queue_item(item)
+        for name in fields:
+            if name in payload:
+                payload[name] = self.serve_value(target, payload[name])
 
     def serve_serialized_score(
         self, target: ScoreTarget, serialized: Mapping[str, Any]

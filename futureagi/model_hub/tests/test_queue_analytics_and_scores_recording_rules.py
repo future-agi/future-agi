@@ -19,6 +19,7 @@ import json
 import uuid
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError, OperationalError
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -630,6 +631,123 @@ def test_call_execution_scores_apply_recording_rules_on_analytics_and_scores(
             assert "Call review" in text
             assert "Call note" in text
             assert "Call prior" in text
+
+
+@pytest.mark.parametrize("level", ["traces", "full"])
+@pytest.mark.parametrize(
+    "route", ["annotations", "review", "patch", "put", "export", "csv", "for-source"]
+)
+def test_queue_score_surfaces_follow_call_recording_level(
+    user, organization, workspace, level, route
+):
+    queue = _make_queue(organization, workspace, user, "CallScore")
+    label = _make_text_label(organization, workspace, "Comment")
+    AnnotationQueueLabel.objects.create(queue=queue, label=label, order=1)
+    call = linked_call(organization, workspace, level)
+    source = QueueItemSourceType.CALL_EXECUTION.value
+    item = QueueItem.objects.create(
+        queue=queue,
+        source_type=source,
+        call_execution=call,
+        organization=organization,
+        workspace=workspace,
+        status=QueueItemStatus.PENDING.value,
+        review_notes=f"Review {TRACE_NOTE_URL}",
+    )
+    other = User.objects.create_user(
+        email=f"review-{uuid.uuid4().hex}@example.test",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    QueueItemNote.objects.create(
+        queue_item=item,
+        annotator=other,
+        notes=f"Other note {ITEM_NOTE_URL}",
+        organization=organization,
+        workspace=workspace,
+    )
+    score = Score.objects.create(
+        queue_item=item,
+        source_type=source,
+        call_execution=call,
+        label=label,
+        annotator=user,
+        value={"text": f"Comment {RECORDING_URL}"},
+        notes=f"Score note {SCORE_NOTE_URL}",
+        organization=organization,
+        workspace=workspace,
+    )
+    client = _jwt_client(user, organization, workspace)
+    item_url = f"{QUEUE_URL}{queue.id}/items/{item.id}/"
+    expected = [SCORE_NOTE_URL]
+    if route == "annotations":
+        response = client.get(f"{item_url}annotations/")
+    elif route == "review":
+        response = client.get(f"{item_url}annotate-detail/", {"view_mode": "review"})
+        expected.extend([ITEM_NOTE_URL, TRACE_NOTE_URL])
+    elif route in ("patch", "put"):
+        response = getattr(client, route)(
+            f"{SCORE_URL}{score.id}/",
+            {"value": score.value, "notes": score.notes},
+            format="json",
+        )
+    elif route in ("export", "csv"):
+        fmt = "csv" if route == "csv" else "json"
+        response = client.get(f"{QUEUE_URL}{queue.id}/export/", {"export_format": fmt})
+        expected.append(TRACE_NOTE_URL)
+    else:
+        response = client.get(
+            f"{QUEUE_URL}for-source/",
+            {"source_type": source, "source_id": str(call.id)},
+        )
+        expected.append(ITEM_NOTE_URL)
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.content.decode()
+    assert "Score note" in body
+    for url in expected:
+        assert (url in body) == (level == "full")
+    score.refresh_from_db()
+    assert SCORE_NOTE_URL in score.notes
+
+
+@pytest.mark.parametrize("failure", [DatabaseError, OperationalError])
+def test_missing_span_scope_withholds_scores_on_reader_error(
+    user, organization, workspace, monkeypatch, failure
+):
+    project = _make_project(organization=organization, workspace=workspace)
+    queue = _make_queue(organization, workspace, user, "UnavailableScope")
+    label = _make_text_label(organization, workspace, "Score")
+    AnnotationQueueLabel.objects.create(queue=queue, label=label, order=1)
+    _, _, score = _seed_trace_or_span_entry(
+        kind="span",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        project=project,
+        queue=queue,
+        label=label,
+        value={"text": f"Unavailable {RECORDING_URL}"},
+        omit_denormalized=True,
+    )
+    reader = _LeanScopeReader([])
+    reads = []
+
+    def unavailable(*args, **kwargs):
+        reads.append(True)
+        raise failure("scope unavailable")
+
+    monkeypatch.setattr(reader, "scope_by_ids", unavailable)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    client = _jwt_client(user, organization, workspace)
+    paths = [SCORE_URL, f"{SCORE_URL}{score.id}/", f"{QUEUE_URL}{queue.id}/analytics/"]
+    for path in paths:
+        reads.clear()
+        response = client.get(path)
+        assert response.status_code == status.HTTP_200_OK
+        assert reads
+        assert "Unavailable" in response.content.decode()
+        assert RECORDING_URL not in response.content.decode()
 
 
 def test_call_execution_lookup_unavailable_fails_closed(

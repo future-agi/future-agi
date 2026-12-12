@@ -3692,6 +3692,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         # The evidence of the traces the items name is read once, not per item.
         recording_gate = SourceRecordingGate()
         recording_gate.prime(items_list, ch_source_cache)
+        call_gate = ScoreRecordingGate.for_request(request)
+        call_gate.prime_targets(
+            call_gate.target_for_queue_item(item)
+            for item in items_list
+            if item.source_type == QueueItemSourceType.CALL_EXECUTION.value
+        )
 
         result = []
         for item in items_list:
@@ -3736,6 +3742,18 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "source": content,
                 }
             )
+            if item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
+                # Both the CSV and JSON renderers consume this same projection.
+                call_gate.serve_queue_fields(
+                    item,
+                    result[-1],
+                    "annotations",
+                    "annotation_metrics",
+                    "review",
+                    "item_notes",
+                    "evals",
+                    "source",
+                )
 
         fmt = query_params.get("export_format") or "json"
         if fmt == "csv":
@@ -4685,6 +4703,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             .order_by("queue__name", "order")
         )
 
+        score_gate = ScoreRecordingGate.for_request(request)
+        score_gate.prime_targets(
+            score_gate.target_for_queue_item(item) for item in items
+        )
+
         # Helper to build labels list and existing scores for a queue
         def _build_queue_entry(
             queue,
@@ -4789,7 +4812,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     and note.created_by_user_id != request.user.pk
                 )
 
-            return {
+            entry = {
                 "queue": {
                     "id": str(queue.id),
                     "name": queue.name,
@@ -4815,6 +4838,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "span_notes": span_notes,
                 "span_notes_source_id": span_notes_lookup_id,
             }
+            score_gate.serve_queue_fields(
+                item,
+                entry,
+                "existing_scores",
+                "existing_label_notes",
+                "existing_notes",
+                "span_notes",
+            )
+            return entry
 
         # Group by queue and include labels + source info
         results = []
@@ -6890,6 +6922,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "Item details are temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        score_gate = ScoreRecordingGate.for_request(request)
+        score_gate.serve_queue_fields(
+            item, payload, "annotations", "existing_notes", "span_notes"
+        )
+        score_gate.serve_queue_fields(item, payload["item"], "review_notes")
         return self._gm.success_response(payload)
 
     @validated_request(
@@ -7111,13 +7148,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         except QueueItem.DoesNotExist:
             return self._gm.not_found("Queue item not found.")
 
-        annotations = (
+        annotations = list(
             _scores_for_queue_item(item)
             .select_related("annotator", "label")
             .order_by("-created_at")
         )
         serializer = ScoreSerializer(annotations, many=True)
-        return self._gm.success_response(serializer.data)
+        gate = ScoreRecordingGate.for_request(request)
+        served = gate.serve_scores(annotations, list(serializer.data))
+        return self._gm.success_response(served)
 
     def _discussion_item_and_role(self, request, queue_id, pk):
         try:
