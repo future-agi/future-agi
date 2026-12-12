@@ -1494,6 +1494,11 @@ def _user_exclusively_in_org(user, organization) -> bool:
     Multi-org users persist and clear queue-scoped ``QueueItemNote`` rows
     without overwriting or deleting the unscoped legacy ``SpanNotes`` mirror
     keyed on ``(span_id, user)``.
+
+    Every membership row in another organization counts, including removed,
+    inactive and not-yet-accepted ones: ``SpanNotes`` has no organization
+    column, so a user who belongs, or belonged, to any other organization is
+    not mirrored.
     """
     user_id = getattr(user, "pk", None)
     org_id = getattr(organization, "pk", None) or organization
@@ -1530,6 +1535,10 @@ def _proven_org_span_notes(
     on foreign or multi-org authors). When *workspace* is given, non-admin
     authors with workspace memberships must be exclusively compatible with
     *workspace*.
+
+    Legacy notes are shown only when their author belongs, or belonged, to
+    the caller's organization alone: membership rows in other organizations
+    count whether they are active, removed or still waiting on an invite.
     """
     org_id = getattr(organization, "pk", None) or organization
     if not span_id or org_id is None:
