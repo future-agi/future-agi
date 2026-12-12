@@ -3164,25 +3164,40 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 template,
             )
 
+            raw_metadata = eval_responses.get("metadata")
+            parsed_metadata = {}
+            if isinstance(raw_metadata, str):
+                try:
+                    loaded_metadata = json.loads(raw_metadata)
+                    if isinstance(loaded_metadata, dict):
+                        parsed_metadata = loaded_metadata
+                except ValueError:
+                    parsed_metadata = {}
+            elif isinstance(raw_metadata, dict):
+                parsed_metadata = raw_metadata
+
+            usage_meta = parsed_metadata.get("usage")
+            if isinstance(usage_meta, dict) and "total_tokens" in usage_meta:
+                token_count = usage_meta["total_tokens"]
+            else:
+                token_count = parsed_metadata.get("token_count", 0)
+
+            cost_meta = parsed_metadata.get("cost")
+            result_meta = {
+                "response_time_ms": eval_responses.get("runtime", 0),
+                "reason": eval_responses.get("reason", ""),
+                "failure": False,  # Default to False if no error
+                "token_count": token_count,
+            }
+            if cost_meta is not None:
+                result_meta["cost"] = cost_meta
+
             # Prepare result data
             result_data = {
                 "output": eval_responses.get("output", None),
                 "value": value,
                 "status": StatusType.COMPLETED.value,
-                "meta": {
-                    "response_time_ms": eval_responses.get("runtime", 0),
-                    "reason": eval_responses.get("reason", ""),
-                    "failure": False,  # Default to False if no error
-                    "token_count": (
-                        json.loads(eval_responses.get("metadata"))["usage"][
-                            "total_tokens"
-                        ]
-                        if isinstance(eval_responses.get("metadata"), str)
-                        else (eval_responses.get("metadata") or {}).get(
-                            "token_count", 0
-                        )
-                    ),
-                },
+                "meta": result_meta,
             }
 
             # Use atomic update to prevent race conditions
