@@ -24992,24 +24992,55 @@ export const modelHubAnnotationQueuesPartialUpdate = async (
   );
 };
 
-export type modelHubAnnotationQueuesDeleteResponse204 = {
-  data: void;
-  status: 204;
+export type modelHubAnnotationQueuesDeleteResponse200 = {
+  data: QueueStatusResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
 };
 
 export type modelHubAnnotationQueuesDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubAnnotationQueuesDeleteResponseSuccess =
-  modelHubAnnotationQueuesDeleteResponse204 & {
+  modelHubAnnotationQueuesDeleteResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type modelHubAnnotationQueuesDeleteResponseError =
-  modelHubAnnotationQueuesDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubAnnotationQueuesDeleteResponseError = (
+  | modelHubAnnotationQueuesDeleteResponse400
+  | modelHubAnnotationQueuesDeleteResponse403
+  | modelHubAnnotationQueuesDeleteResponse404
+  | modelHubAnnotationQueuesDeleteResponse409
+  | modelHubAnnotationQueuesDeleteResponse500
+  | modelHubAnnotationQueuesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type modelHubAnnotationQueuesDeleteResponse =
   | modelHubAnnotationQueuesDeleteResponseSuccess

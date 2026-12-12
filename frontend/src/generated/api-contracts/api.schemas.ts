@@ -7533,6 +7533,11 @@ export interface QueueDefaultResponseApi {
   result: QueueDefaultResultApi;
 }
 
+export interface QueueStatusResponseApi {
+  status?: boolean;
+  result: AnnotationQueueApi;
+}
+
 export interface QueueLabelRequestApi {
   label_id: string;
   required?: boolean;
@@ -7779,11 +7784,6 @@ export interface QueueRemoveMemberResponseApi {
 
 export interface EmptyRequestApi {
   [key: string]: unknown;
-}
-
-export interface QueueStatusResponseApi {
-  status?: boolean;
-  result: AnnotationQueueApi;
 }
 
 export type QueueStatusRequestApiStatus =
