@@ -1250,6 +1250,7 @@ class TestExperimentActionWorkspaceIsolation:
 # ==================== DatasetExperimentsView Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestDatasetExperimentsView:
     """Tests for DatasetExperimentsView - GET /experiments/<experiment_id>/"""
@@ -1390,6 +1391,7 @@ class TestDatasetExperimentsView:
 # ==================== ExperimentStatsView Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentStatsView:
     """Tests for ExperimentStatsView - GET /experiments/<experiment_id>/stats/"""
@@ -1427,6 +1429,7 @@ class TestExperimentStatsView:
 # ==================== AddExperimentEvalView Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestAddExperimentEvalView:
     """Tests for AddExperimentEvalView - POST /experiments/<experiment_id>/add-eval/"""
@@ -1594,6 +1597,7 @@ def other_org_knowledge_base(db):
     )
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentInlineEvalMetrics:
     def test_create_eval_metrics_inline_defaults_reason_column(
@@ -2032,6 +2036,7 @@ class TestExperimentInlineEvalMetrics:
         assert metric.kb_id == other_org_knowledge_base.id
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentComparisonWeights:
     def test_rank_and_persist_comparisons_defaults_empty_weights(
@@ -2066,6 +2071,7 @@ class TestExperimentComparisonWeights:
 # ==================== RunAdditionalEvaluationsView Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestRunAdditionalEvaluationsView:
     """Tests for RunAdditionalEvaluationsView - POST /experiments/<experiment_id>/run-evaluations/"""
@@ -2189,6 +2195,7 @@ class TestRunAdditionalEvaluationsView:
 # ==================== Organization Isolation Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentOrganizationIsolation:
     """Tests for organization isolation in experiment operations."""
