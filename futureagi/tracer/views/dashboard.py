@@ -293,10 +293,17 @@ def _invalid_metric_combination_cause(
 
 
 def _dashboard_api_read_unavailable(exc: Exception) -> bool:
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
     return (
         getattr(exc, "error_code", None) == "read_budget_exceeded"
         or is_read_budget_error(exc)
         or is_clickhouse_query_error(exc)
+        # A trajectory filter that cannot be answered exactly (refused, or
+        # failed closed on an unreadable item) is the same typed 503.
+        or isinstance(exc, TrajectoryHydrationUnavailable)
     )
 
 

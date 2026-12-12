@@ -30,9 +30,17 @@ from tracer.models.trace_error_analysis_task import (
 )
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+    require_full_content,
+)
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
+
+# The consumer named when a span's full content cannot be read.
+TRACE_ERROR_ANALYSIS_CONSUMER = "trace_error_analysis"
 
 
 class TraceErrorAnalysisDB:
@@ -80,9 +88,18 @@ class TraceErrorAnalysisDB:
 
         ``project_id`` is the trace's verified project: the same trace id can
         exist in another project or organization.
+
+        The spans feed the trace error-analysis LLM (its execution tree, the
+        judge's read and search tools): a span whose full input or output
+        could not be read raises ``TrajectoryContentUnavailable`` rather than
+        hand the agent a preview as content.
         """
         with get_reader() as reader:
-            return reader.list_by_trace(str(trace_id), project_id=str(project_id))
+            spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
+        checked: list[CHSpan] = require_full_content(
+            spans, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
+        )
+        return checked
 
     def get_or_create_error_pattern(
         self,
@@ -292,7 +309,14 @@ class TraceErrorAnalysisDB:
                 return []
             with get_reader() as reader:
                 spans = reader.list_by_trace(trace_id, project_id=str(project_id))
-            return [s for s in spans if (s.status or "").upper() == "ERROR"]
+            errors = [s for s in spans if (s.status or "").upper() == "ERROR"]
+            checked: list[CHSpan] = require_full_content(
+                errors, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
+            )
+            return checked
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A trace whose content cannot be read is not "no error spans".
+            raise
         except Exception as e:
             logger.exception(f"Error in get_error_spans_for_trace: {str(e)}")
             return []

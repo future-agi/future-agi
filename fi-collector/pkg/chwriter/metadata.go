@@ -99,6 +99,99 @@ func (w *Writer) TableColumns(ctx context.Context, table string) (map[string]str
 	return out, nil
 }
 
+// The gate reads column definitions through the Writer, which therefore never
+// leaves it with the weaker types-only comparison.
+var (
+	_ trajectory.DefinitionProber = (*Writer)(nil)
+	_ trajectory.ClusterProber    = (*Writer)(nil)
+)
+
+// TableColumnDefinitions returns name -> (type, default_kind,
+// default_expression) for every column of table in the writer's database,
+// read from system.columns with readonly=1, as the backend's read-state probe
+// reads them. A table that does not exist, or that the writer's user cannot
+// see, returns an empty map.
+func (w *Writer) TableColumnDefinitions(ctx context.Context, table string) (map[string]trajectory.ColumnDefinition, error) {
+	rows, err := w.metadata(ctx, table,
+		`SELECT name, type, default_kind, default_expression FROM system.columns WHERE database = {db:String} AND table = {table:String} ORDER BY position FORMAT JSONEachRow`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]trajectory.ColumnDefinition, len(rows))
+	for _, row := range rows {
+		if name, def := columnDefinition(row); name != "" {
+			out[name] = def
+		}
+	}
+	return out, nil
+}
+
+// ClusterTableColumnDefinitions returns, keyed by each replica's hostName(),
+// name -> definition for the columns of table in the writer's database on
+// every replica of cluster, as the backend's read-state probe reads them with
+// FI_TRAJECTORY_READ_PROBE_CLUSTER. The replicas are the union of the hosts
+// clusterAllReplicas(cluster, system.one) reports and the hosts that report
+// columns; a replica with no column of table (the table is missing there)
+// has an empty map. A cluster that reports no host is an error, even when
+// column rows came back.
+//
+// clusterAllReplicas is a table function, which ClickHouse refuses under
+// readonly=1, so these two queries run with readonly=2 (still no writes and
+// no DDL). The writer's user needs the REMOTE and CREATE TEMPORARY TABLE
+// grants. An unreachable replica fails the query (skip_unavailable_shards is
+// left off), which the gate treats as a failed check.
+func (w *Writer) ClusterTableColumnDefinitions(ctx context.Context, cluster, table string) (map[string]map[string]trajectory.ColumnDefinition, error) {
+	params := url.Values{"param_cluster": {cluster}, "readonly": {"2"}}
+	hostRows, err := w.metadataWith(ctx, table, params,
+		`SELECT DISTINCT hostName() AS host FROM clusterAllReplicas({cluster:String}, system.one) FORMAT JSONEachRow`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]trajectory.ColumnDefinition, len(hostRows))
+	for _, row := range hostRows {
+		host, ok := row["host"].(string)
+		if !ok {
+			return nil, fmt.Errorf("chwriter: cluster host list for %s has a row without a host", table)
+		}
+		out[host] = map[string]trajectory.ColumnDefinition{}
+	}
+	hosts := len(out)
+	colRows, err := w.metadataWith(ctx, table, params,
+		`SELECT hostName() AS host, name, type, default_kind, default_expression FROM clusterAllReplicas({cluster:String}, system.columns) WHERE database = {db:String} AND table = {table:String} ORDER BY host, position FORMAT JSONEachRow`)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range colRows {
+		host, ok := row["host"].(string)
+		if !ok {
+			return nil, fmt.Errorf("chwriter: cluster columns of %s have a row without a host", table)
+		}
+		defs := out[host]
+		if defs == nil {
+			defs = map[string]trajectory.ColumnDefinition{}
+			out[host] = defs
+		}
+		if name, def := columnDefinition(row); name != "" {
+			defs[name] = def
+		}
+	}
+	if hosts == 0 {
+		return nil, fmt.Errorf("chwriter: cluster %s reported no replicas", strconv.Quote(cluster))
+	}
+	return out, nil
+}
+
+// columnDefinition reads one system.columns row (name, type, default_kind,
+// default_expression); a missing or null field reads as "".
+func columnDefinition(row map[string]any) (string, trajectory.ColumnDefinition) {
+	name, _ := row["name"].(string)
+	var def trajectory.ColumnDefinition
+	def.Type, _ = row["type"].(string)
+	def.DefaultKind, _ = row["default_kind"].(string)
+	def.DefaultExpression, _ = row["default_expression"].(string)
+	return name, def
+}
+
 // TableTopology returns table's engine from system.tables and, for a
 // Replicated engine, its replica counts from system.replicas. Plain tables
 // never read replication metadata.
@@ -144,6 +237,12 @@ func jsonInt(v any) int {
 // bound as parameters, on the writer's endpoint and credentials. Errors never
 // include the URL or credentials.
 func (w *Writer) metadata(ctx context.Context, table, query string) ([]map[string]any, error) {
+	return w.metadataWith(ctx, table, nil, query)
+}
+
+// metadataWith is metadata with extra URL parameters (bound query parameters
+// or settings), which replace the defaults of the same name.
+func (w *Writer) metadataWith(ctx context.Context, table string, extra url.Values, query string) ([]map[string]any, error) {
 	u, err := url.Parse(w.cfg.URL)
 	if err != nil {
 		return nil, errors.New("chwriter: URL cannot be parsed")
@@ -161,6 +260,9 @@ func (w *Writer) metadata(ctx context.Context, table, query string) ([]map[strin
 	q.Set("max_result_bytes", strconv.Itoa(metadataResponseLimit))
 	q.Set("result_overflow_mode", "throw")
 	q.Set("output_format_json_quote_64bit_integers", "0")
+	for k, vs := range extra {
+		q[k] = append([]string(nil), vs...)
+	}
 	u.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(query))
 	if err != nil {
@@ -183,7 +285,7 @@ func (w *Writer) metadata(ctx context.Context, table, query string) ([]map[strin
 		return nil, fmt.Errorf("chwriter: metadata response for %s incomplete or oversized", table)
 	}
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-ClickHouse-Exception-Code") != "" {
-		return nil, fmt.Errorf("chwriter: metadata query for %s not confirmed (check SELECT on system.columns, system.tables, system.replicas): %w", table, newStatusError(resp, body))
+		return nil, fmt.Errorf("chwriter: metadata query for %s not confirmed (check SELECT on system.columns, system.tables, system.replicas, and REMOTE with a gate cluster): %w", table, newStatusError(resp, body))
 	}
 	var rows []map[string]any
 	scanner := bufio.NewScanner(bytes.NewReader(body))

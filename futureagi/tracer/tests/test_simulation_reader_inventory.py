@@ -586,6 +586,28 @@ _LEGACY_PAGE_STATEMENT = filed(
     PROJECT_SET,
     why="legacy page statement for the project ids of the list view",
 )
+_TRAJECTORY_CANARY_REPORT = filed(
+    NOT_A_USER_READ,
+    why=(
+        "hourly trajectory canary report (schedule and operator command): "
+        "SELECT-only counts and samples of the canary projects; no view"
+    ),
+)
+_TRAJECTORY_PREFLIGHT = filed(
+    NOT_A_USER_READ,
+    why=(
+        "trajectory_store_preflight operator command checks the spans table's "
+        "engine, parts, mutations, disk and columns before the 040 apply"
+    ),
+)
+_TRAJECTORY_PROJECT_AUDIT = filed(
+    NOT_A_USER_READ,
+    why=(
+        "the report-only trajectory_audit --project operator command reads the "
+        "spans, items and traces of the one project it is given; SELECT only, "
+        "counts only, no view"
+    ),
+)
 _MIGRATION_PARITY_CHECK = filed(
     NOT_A_USER_READ,
     why=(
@@ -605,13 +627,6 @@ _MONITOR_STATEMENT = filed(
 _NO_LIVE_CALLER_ERROR_ANALYSIS = filed(
     NOT_A_USER_READ,
     why=("no live caller: its package exports the builder and nothing imports it"),
-)
-_NO_LIVE_CALLER_SESSION_ANALYTICS = filed(
-    NOT_A_USER_READ,
-    why=(
-        "no live caller: its package exports the first-generation builder and "
-        "nothing imports it; the live session reads use SessionAnalyticsQueryBuilderV2"
-    ),
 )
 _NO_LIVE_CALLER_TRACE_GRAPH = filed(
     NOT_A_USER_READ,
@@ -1186,11 +1201,20 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.filter_value_reads": {
         "_latest_span_value_cte": _FILTER_VALUE_PICKER,
         "_latest_voice_value_cte": _FILTER_VALUE_PICKER,
-        "read_session_message_filter_values": filed(
+        "_session_message_values_sql": filed(
             PROJECT_SET,
             why=(
-                "session message filter values, run for the project ids the view "
-                "passes in"
+                "session message filter values (read_session_message_filter_values), "
+                "run for the project ids the view passes in"
+            ),
+        ),
+        "_pointer_session_message_values_sql": filed(
+            PROJECT_SET,
+            why=(
+                "the same session message filter values while the trajectory "
+                "store is readable: the logical text in a compacted scope, or "
+                "the guarded stored input where the item gate finds none, for "
+                "the same project"
             ),
         ),
     },
@@ -1432,20 +1456,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
-    },
-    "tracer.services.clickhouse.query_builders.session_analytics": {
-        (
-            "SessionAnalyticsQueryBuilder.build_first_last_message_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_session_metrics_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_session_navigation_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_user_stats_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
     },
     "tracer.services.clickhouse.query_builders.session_list": {
         "SessionListQueryBuilder._bounded_eval_membership_ctes": filed(
@@ -1693,8 +1703,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
         "list_attributes_for_trace": _READS_THE_IDS_IT_IS_GIVEN,
         "scoped_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
-        "span_id_by_provider_log_id": _READS_THE_IDS_IT_IS_GIVEN,
-        "spans_by_eval_attribute_call_execution_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "trace_ids_with_simulator_call_execution_id": _READS_THE_IDS_IT_IS_GIVEN,
     },
     "tracer.services.clickhouse.trace_project_scope": {
@@ -2033,6 +2041,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "roots_by_session_ids picked them); the project only narrows it"
             ),
         ),
+        "CHSpanReader._activity_with_pointers": filed(
+            BY_ID_ALONE,
+            why=(
+                "activity_by_trace_ids while the trajectory store is readable: "
+                "the same steps of the traces it is given, with compacted steps' "
+                "media counted from their items; the project only narrows it"
+            ),
+        ),
         "CHSpanReader.distinct_end_users_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.distinct_session_ids_with_filters": filed(
             ROW_DRIVEN,
@@ -2042,18 +2058,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.EvalTask",
         ),
-        "CHSpanReader.export_fields_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.first_span_by_type": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.get": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.has_root_spans_of_type": _DEAD_SPAN_READER,
-        "CHSpanReader.ids_by_project": _PROJECT_WIDE_READ,
+        "CHSpanReader.ids_by_project": filed(
+            PROJECT_SET,
+            ROW_DRIVEN,
+            why=(
+                "project-wide id read for the project it is given: the dataset "
+                "view's project, and the custom eval config view's span ids of "
+                "one project version, for the project of that version row"
+            ),
+            row="tracer.ProjectVersion",
+        ),
         "CHSpanReader.list_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_parent": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_project": filed(
             ROW_DRIVEN,
             why=(
-                "lists every span of one experiment project version for the custom "
-                "eval config view, for the project of that version row"
+                "lists every span of one experiment project version, for the "
+                "project of that version row (the custom eval config view now "
+                "reads only their ids, through ids_by_project)"
             ),
             row="tracer.ProjectVersion",
         ),
@@ -2081,6 +2106,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.TraceScanConfig",
         ),
         "CHSpanReader.roots_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.scalar_metrics_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
@@ -2108,6 +2134,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the caller supplies the where clause"
             ),
         ),
+        "_export_select_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of export_fields_by_ids, which reads the span ids it is "
+                "given; the caller supplies the where clause, and a project or "
+                "organization only narrows it"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.trace_detail_reads": {
         "TraceDetailReadBuilder.build_annotation_query": filed(
@@ -2133,6 +2167,66 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "id it is given; the project only narrows it"
             ),
             table="trace_sessions",
+        ),
+    },
+    "tracer.services.clickhouse.v2.trajectory_lifecycle": {
+        "_audit_bucket": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the report-only trajectory_audit command samples recent span "
+                "pointers across all projects; SELECT only, counts only, no view"
+            ),
+        ),
+        "_PROJECT_ITEM_COUNTS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_ITEM_KEYS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_ITEM_LOOKUP": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_SPAN_COUNTS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_TRACE_COUNTS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_WINDOW_REFS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_WINDOWS": _TRAJECTORY_PROJECT_AUDIT,
+    },
+    "tracer.services.clickhouse.v2.trajectory_canary": {
+        "encoding_counts": _TRAJECTORY_CANARY_REPORT,
+        "hydration_queries": _TRAJECTORY_CANARY_REPORT,
+        "hydration_sample": _TRAJECTORY_CANARY_REPORT,
+        "replica_delay": _TRAJECTORY_CANARY_REPORT,
+        "unresolved_refs": _TRAJECTORY_CANARY_REPORT,
+    },
+    "tracer.services.clickhouse.v2.trajectory_preflight": {
+        "_columns_by_host": _TRAJECTORY_PREFLIGHT,
+        "check_free_disk": _TRAJECTORY_PREFLIGHT,
+        "check_items_engine": _TRAJECTORY_PREFLIGHT,
+        "check_no_spans_mutations": _TRAJECTORY_PREFLIGHT,
+        "check_spans_engine": _TRAJECTORY_PREFLIGHT,
+        "check_version": _TRAJECTORY_PREFLIGHT,
+        "spans_mutation_ids": _TRAJECTORY_PREFLIGHT,
+        "spans_parts": _TRAJECTORY_PREFLIGHT,
+    },
+    "tracer.services.clickhouse.v2.trajectory_sql": {
+        "_compacted_envelopes_sql": filed(
+            PROJECT_SET,
+            why=(
+                "the logical-content relation a content filter embeds reads the "
+                "compacted span templates of the filter compiler's own project "
+                "predicate (project_sql), which the list builders take from a "
+                "project manager"
+            ),
+        ),
+        "logical_content_relation_sql": filed(
+            PROJECT_SET,
+            why=(
+                "rebuilds compacted span content for a content filter, under the "
+                "filter compiler's own project predicate (project_sql) on spans "
+                "and trajectory_items alike"
+            ),
+        ),
+        "_referenced_items_sql": filed(
+            PROJECT_SET,
+            why=(
+                "lists the item hashes the compacted spans of the same project "
+                "predicate (project_sql) reference, to bound the items read of "
+                "the logical-content relation"
+            ),
         ),
     },
     "tracer.services.clickhouse.v2.validate": {
@@ -3062,6 +3156,9 @@ BY_ID_WITHOUT_AN_ID = {
     "tracer.services.clickhouse.v2.span_reader:_dedup_sql": (
         "wraps reads that name their ids in the where clause the caller passes"
     ),
+    "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
+        "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "
         "identity_query returned for the trace ids it was given"
@@ -3092,6 +3189,12 @@ def operator_tooling(module):
         or module.startswith("ee.cloud.internal.scripts.")
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
+        # The report-only trajectory_audit command; no request imports it.
+        or module == "tracer.services.clickhouse.v2.trajectory_lifecycle"
+        # The hourly trajectory canary report and the 040 preflight: an
+        # operator command and a schedule; no request imports them.
+        or module == "tracer.services.clickhouse.v2.trajectory_canary"
+        or module == "tracer.services.clickhouse.v2.trajectory_preflight"
         # Benchmarks, run by hand against a disposable test database.
         or module.startswith("tracer.benchmarks.")
     )
@@ -3110,9 +3213,6 @@ EXPORT_ONLY = {
         {"tracer/services/clickhouse/query_builders/__init__.py"}
     ),
     "ErrorAnalysisQueryBuilder": frozenset(
-        {"tracer/services/clickhouse/query_builders/__init__.py"}
-    ),
-    "SessionAnalyticsQueryBuilder": frozenset(
         {"tracer/services/clickhouse/query_builders/__init__.py"}
     ),
 }

@@ -159,6 +159,10 @@ from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import 
     session_trace_evidence_query,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.filter_attestation import (
     applied_filter_attestation,
@@ -500,6 +504,32 @@ def _bounded_session_graph_request(view_method):
     # continues to execute the validated wrapper copied above.
     wrapped.__wrapped__ = getattr(view_method, "__wrapped__", view_method)
     return wrapped
+
+
+def _refuse_inexact_session_message_filter(*, project_id, filters):
+    """Refuse a first/last-message text filter the session graph cannot
+    answer exactly, before any chart is read or scheduled.
+
+    The exact session statement refuses the same filter when it is built
+    (``exact_graph_reads._session_having_clause``, with the same two checks
+    as here): the first and last messages are aggregated from each root's
+    stored input, which holds only a preview on a compacted side. System
+    charts are computed by a background worker, which cannot pass that
+    refusal back to this request. Checking here gives every chart type the
+    same typed refusal, which the global handler answers with a 503 and no
+    Retry-After (under the kill switch, the retryable kill-switch refusal),
+    instead of a chart that waits on a refresh that cannot succeed.
+    """
+    from tracer.services.clickhouse.exact_graph_reads import (
+        _session_message_content_filtered,
+    )
+
+    if not _session_message_content_filtered(filters):
+        return
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    if trajectory_sql.require_logical_reads_for(project_id):
+        raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
 
 
 def _session_list_cursor_order_for_partial_page(*, rows, bounded_page, cursor_state):
@@ -1366,6 +1396,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 },
                 status=drf_status.HTTP_504_GATEWAY_TIMEOUT,
             )
+        except TrajectoryHydrationUnavailable as e:
+            logger.warning(
+                "trace_session_trajectory_hydration_unavailable",
+                session_id=str(self.kwargs.get("pk")),
+                error_code=e.code,
+            )
+            return self._gm.custom_error_response(
+                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Session details are temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as e:
             logger.exception(
                 "trace_session_retrieve_failed",
@@ -1449,14 +1490,25 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             "user_id": user_id_label,
         }
 
-        # Get paginated trace data from CH
-        trace_query, trace_params = build_session_detail_traces_query(
-            project_id,
-            session_group_ids,
-            limit=page_size + 1,
-            offset=page_start,
-            total_traces=agg.get("total_traces"),
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            hydrate_span_dicts,
+            read_state_snapshot,
         )
+
+        # Get paginated trace data from CH. One read state for the traces SQL
+        # and its hydration below: a second read could differ (a READY from
+        # the fallback probe or a true flag is not latched), and a NOT_READY
+        # at hydration time would serve the previews of rows read with
+        # pointers. A probe failure raises TrajectoryHydrationUnavailable
+        # (503 in retrieve()).
+        with read_state_snapshot() as read_state:
+            trace_query, trace_params = build_session_detail_traces_query(
+                project_id,
+                session_group_ids,
+                limit=page_size + 1,
+                offset=page_start,
+                total_traces=agg.get("total_traces"),
+            )
         trace_result = analytics.execute_ch_query(
             trace_query,
             trace_params,
@@ -1467,12 +1519,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         traces_data = trace_result.data[:page_size]
 
         if traces_data:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                hydrate_span_dicts,
-                is_trajectory_store_read_enabled,
-            )
-
-            if is_trajectory_store_read_enabled():
+            # The state the traces query above was built under. An items
+            # failure raises TrajectoryHydrationUnavailable (503 in retrieve()).
+            if read_state.projects_pointers:
                 hydrate_span_dicts(
                     traces_data,
                     lambda traj_sql, traj_params: list(
@@ -1486,7 +1535,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         or []
                     ),
                     project_id_fallback=project_id,
+                    state=read_state,
+                    surface="session_detail",
                 )
+                for row in traces_data:
+                    # Projected only so hydration can tell replica lag from a
+                    # lost item; not part of the response.
+                    row.pop("created_at", None)
 
         if not traces_data:
             next_session_id, previous_session_id = get_session_navigation(
@@ -1564,6 +1619,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     if marker is not None:
                         eval_map[key] = {"type": "status", **marker}
 
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            CONTENT_UNAVAILABLE_KEY,
+            content_unavailable_sides,
+        )
+
         response = []
         for trace_row in traces_data:
             trace_id_str = trace_row["trace_id"]
@@ -1571,6 +1631,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 "trace_id": trace_id_str,
                 "input": trace_row.get("input"),
                 "output": trace_row.get("output"),
+                **(
+                    {CONTENT_UNAVAILABLE_KEY: unavailable}
+                    if (unavailable := content_unavailable_sides(trace_row))
+                    else {}
+                ),
                 "system_metrics": {
                     "total_latency_ms": trace_row.get("root_latency_ms", 0),
                     "user_id": user_id_label,
@@ -1986,6 +2051,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
+            _refuse_inexact_session_message_filter(
+                project_id=project_id, filters=filters
+            )
             try:
                 graph = fetch_session_graph_ch(
                     analytics=V2AnalyticsQueryService(),
@@ -2087,6 +2155,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+            # The global handler answers these with 503 (and Retry-After for a
+            # retryable hydration refusal); never fold them into a 500.
+            raise
         except Exception as exc:
             bounded_retryable = isinstance(exc, BoundedGraphReadError) and (
                 exc.error_code in SESSION_GRAPH_RETRYABLE_ERROR_CODES or exc.retryable
@@ -2613,6 +2685,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Session filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+            # The global handler answers these with 503 (and Retry-After for a
+            # retryable hydration refusal); never fold them into a 500.
+            raise
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):
                 session_logger.warning(
@@ -3523,17 +3599,34 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         read_deadline = read_deadline or ReadDeadline.start(
             SESSION_LIST_WALL_DEADLINE_MS
         )
-        selection = self._select_session_page(
-            request,
-            project_id,
-            project,
-            analytics,
-            validated_data,
-            org_project_ids,
-            bookmark_filter,
-            read_deadline,
-            export,
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            lazy_read_state_snapshot,
+            trajectory_read_state,
         )
+
+        # One read state for the whole page: the page selection, the page
+        # hydration SQL and the content hydration of its rows below. The
+        # builder decides once, under the state it first sees, whether the
+        # current-fact relation (stored previews, no refs) may answer; a
+        # selection under NOT_READY followed by a hydration build under READY
+        # would read those previews as content with no refs to resolve. A
+        # second read could differ (a READY from the fallback probe or a true
+        # flag is not latched; a NOT_READY with an items table lasts 1 s).
+        # The state is read when first needed, so a page that needs none
+        # (no candidates, no state-dependent source choice) probes nothing.
+        with lazy_read_state_snapshot() as page_read_state:
+            selection = self._select_session_page(
+                request,
+                project_id,
+                project,
+                analytics,
+                validated_data,
+                org_project_ids,
+                bookmark_filter,
+                read_deadline,
+                export,
+            )
         if not isinstance(selection, SessionPageSelection):
             return selection
         builder = selection.builder
@@ -3559,10 +3652,16 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         # enrichment, never selector plus independent per-query allowances.
         hydration_query = ""
         hydration_params: dict = {}
+        hydration_read_state = TrajectoryReadState.NOT_READY
         if candidate_ids:
-            hydration_query, hydration_params = builder.build_page_hydration_query(
-                candidate_ids
-            )
+            # The state the page was selected under, never a second read; read
+            # here when nothing earlier needed it. Its rows are hydrated under
+            # the same state below.
+            with lazy_read_state_snapshot(page_read_state):
+                hydration_query, hydration_params = builder.build_page_hydration_query(
+                    candidate_ids
+                )
+                hydration_read_state = trajectory_read_state()
 
         # Get total count — skip the expensive count query when we can infer
         # the total from the Phase 1 result size.
@@ -3571,7 +3670,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         if candidate_total_count is None:
             # An out-of-range page has no row to carry count() OVER(). Run the
             # identity-only exact counter, never the historical raw aggregate.
-            count_query, count_params = builder.build_candidate_count_query()
+            with lazy_read_state_snapshot(page_read_state):
+                count_query, count_params = builder.build_candidate_count_query()
 
         curated_project_ids = org_project_ids or ([project_id] if project_id else None)
 
@@ -3682,6 +3782,40 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         hydration_rows = list(
             hydration_result.data if hydration_result is not None else []
         )
+        messages_unavailable: dict[str, list[str]] = {}
+        if hydration_rows:
+            from tracer.services.clickhouse.v2.query_builders.session_list import (
+                SESSION_MESSAGES_UNAVAILABLE_KEY,
+                hydrate_session_page_rows,
+            )
+            from tracer.services.clickhouse.v2.trajectory_refs import (
+                analytics_items_query,
+            )
+
+            # A page read with content refs (only while the store is
+            # readable) has its first/last messages and compacted roots'
+            # attributes hydrated here; a dev page has no refs and is left
+            # as it is. The state is the one the hydration SQL was built
+            # under, never a new read. An items failure raises
+            # TrajectoryHydrationUnavailable (503).
+            read_state = hydration_read_state
+            if read_state.projects_pointers:
+                hydrate_session_page_rows(
+                    hydration_rows,
+                    analytics_items_query(
+                        analytics,
+                        timeout_ms=lambda: read_deadline.remaining_ms(
+                            SESSION_LIST_ENRICHMENT_TIMEOUT_MS
+                        ),
+                    ),
+                    state=read_state,
+                    surface="session_csv" if export else "session_list",
+                    csv=bool(export),
+                )
+                for row in hydration_rows:
+                    sides = row.pop(SESSION_MESSAGES_UNAVAILABLE_KEY, None)
+                    if sides:
+                        messages_unavailable[str(row.get("session_id", ""))] = sides
         metrics_by_id = {str(row.get("session_id", "")): row for row in hydration_rows}
         # Preserve the candidate selector's deterministic order rather than
         # depending on GROUP BY output order from the hydration query.
@@ -3762,6 +3896,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     code="service_unavailable",
                 )
             entry["project_id"] = entry_project_id
+            if session_id in messages_unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry["content_unavailable"] = messages_unavailable[session_id]
             entry["session_name"] = name_map.get(session_id)
             entry["created_at"] = entry.get("start_time")
             end_user = end_user_map.get(session_id, {})
@@ -4198,12 +4335,38 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             project = _project_queryset_for_request(request).get(id=project_id)
 
             result = response.data.get("result", {})
+            rows = result.get("table")
+            # A message cell whose full content could not be read holds only
+            # its stored preview: in the CSV it carries the fixed marker. This
+            # is done here rather than with ``export=True``, which would also
+            # turn a truncated bounded page (disclosed in-band below) into a
+            # 503 and drop the cursor read.
+            from tracer.services.clickhouse.v2.query_builders.session_list import (
+                SESSION_MESSAGE_COLUMNS,
+            )
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                CONTENT_UNAVAILABLE_KEY,
+                CSV_UNAVAILABLE_PREFIX,
+            )
+
+            for row in rows or ():
+                for column in row.get(CONTENT_UNAVAILABLE_KEY) or ():
+                    if column not in SESSION_MESSAGE_COLUMNS:
+                        continue
+                    value = row.get(column)
+                    text = value if isinstance(value, str) else str(value or "")
+                    if not text.startswith(CSV_UNAVAILABLE_PREFIX):
+                        row[column] = CSV_UNAVAILABLE_PREFIX + text
             return bounded_page_csv_response(
-                rows=result.get("table"),
+                rows=rows,
                 metadata=result.get("metadata"),
                 filename=f"{project.name or 'project'}_sessions.csv",
             )
 
+        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+            # The session list leaves these to the global handler (503, with
+            # Retry-After only when retrying can help); so does its export.
+            raise
         except Exception as exc:
             logger.exception(
                 "session_export_failed",

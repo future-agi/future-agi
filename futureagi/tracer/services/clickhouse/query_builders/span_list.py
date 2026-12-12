@@ -391,7 +391,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         """Whether the latest-state bounded reader can represent this request."""
 
         try:
-            partition_span_filter_plans(self.filters)
+            partition_span_filter_plans(
+                self.filters, project_ids=self.project_ids or self.project_id
+            )
         except (TypeError, ValueError):
             return False
         # An unfiltered/time-only custom sort or legacy remapped end-user read
@@ -404,7 +406,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         ) and not self._active_non_time_filters():
             return False
         return (
-            supports_span_filters(self.filters)
+            supports_span_filters(
+                self.filters, project_ids=self.project_ids or self.project_id
+            )
             and self.bounded_filter_degraded_error_code() is None
         )
 
@@ -440,7 +444,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         # so fail closed instead of widening back to a broad filtered scan.
         if not self._active_non_time_filters():
             return None
-        if not supports_span_filters(self.filters):
+        if not supports_span_filters(
+            self.filters, project_ids=self.project_ids or self.project_id
+        ):
             return (
                 "unsupported_filter_shape"
                 if targets_span_filter_domain(self.filters)
@@ -743,7 +749,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         return True
 
     def _filter_anchor_plans(self) -> list[Any]:
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         error_status_plan = self._selective_error_status_anchor_plan()
         candidates = [
             (index, plan)
@@ -766,7 +774,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
     def _graph_key_witness_plans(self) -> list[Any]:
         """Return all positive Map keys required by one matching span."""
 
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         candidates = [
             (index, plan)
             for index, plan in enumerate(plans)
@@ -841,7 +851,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 and normalized_values
                 and normalized_values <= {"ERROR", "ERRORED", "FAILED"}
             ):
-                item_plans, residual = partition_span_filter_plans([item])
+                item_plans, residual = partition_span_filter_plans(
+                    [item], project_ids=self.project_ids or self.project_id
+                )
                 if residual or len(item_plans) != 1:
                     return None
                 plan = item_plans[0]
@@ -933,7 +945,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         negative/null predicate.
         """
 
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         return bool(self._active_non_time_filters()) and not any(
             self._plan_uses_selective_graph_anchor(plan) for plan in plans
         )
@@ -941,7 +955,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
     def _unindexed_positive_micro_seed_plan(self) -> Any | None:
         """Return one positive call-type JSON plan safe for raw micro-seeding."""
 
-        plans, residual_filters = partition_span_filter_plans(self.filters)
+        plans, residual_filters = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         active_filters = self._active_non_time_filters()
         if residual_filters or len(plans) != len(active_filters):
             return None
@@ -1220,7 +1236,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             raise ValueError("span seed slice must stay inside the request window")
         self.params.update({"start_date": request_start, "end_date": request_end})
 
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         # Ordered list seeds may use indexed scalar leaves as a safe superset,
         # but graph-mode temporal samples retain only genuinely selective
         # leaves. A common text/boolean Map key can make even a five-minute
@@ -1504,7 +1522,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             BaseQueryBuilder.is_datetime_filter(item) for item in self.filters
         )
         scope_to_request_window = not candidate_full_state or has_explicit_time_filter
-        plans, residual_filters = partition_span_filter_plans(self.filters)
+        plans, residual_filters = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         params: dict[str, Any] = {
             **self.params,
             "candidate_span_ids": span_ids,

@@ -3,15 +3,20 @@
 from unittest.mock import patch
 
 import pytest
+from structlog.testing import capture_logs
 
+from tracer.services.clickhouse import span_attribute_lookups
 from tracer.services.clickhouse.span_attribute_lookups import (
+    TraceAttributesUnavailable,
     aggregate_attribute_over_traces,
     list_attribute_keys_for_traces,
     list_attributes_for_trace,
     scoped_trace_ids,
-    span_id_by_provider_log_id,
-    spans_by_eval_attribute_call_execution_ids,
     trace_ids_with_simulator_call_execution_id,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
 )
 
 
@@ -141,8 +146,72 @@ class TestListAttributeKeysForTraces:
         assert result[0].count == 5
 
 
-class TestFormerRawExecuteLookups:
-    def test_simulator_trace_lookup_uses_input_bounded_guarded_read(self, mock_ch):
+class TestListAttributesForTrace:
+    def test_project_scoped(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        list_attributes_for_trace("proj-1", "t1")
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        assert "project_id = %(pid)s" in query
+        assert params == {"pid": "proj-1", "trace_id": "t1"}
+
+    def test_reads_the_newest_live_version_of_each_span(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        list_attributes_for_trace("proj-1", "t1")
+        query = mock_ch.execute_read.call_args[0][0]
+        assert "argMax(attrs_string, _version)" in query
+        assert "argMax(is_deleted, _version) AS latest_deleted" in query
+        assert "WHERE latest_deleted = 0" in query
+
+    def test_missing_trace_reads_nothing(self, mock_ch):
+        # A missing project raises: TestTraceKeyedReadsArePinnedToAProject.
+        assert list_attributes_for_trace("proj-1", "") == []
+        assert list_attributes_for_trace("proj-1", None) == []
+        mock_ch.execute_read.assert_not_called()
+
+    def test_returns_trace_attributes(self, mock_ch):
+        mock_ch.execute_read.return_value = (
+            [("region", "string", ["eu", "us"]), ("retries", "number", ["2"])],
+            [],
+            5,
+        )
+        result = list_attributes_for_trace("proj-1", "t1")
+        assert [(a.key, a.type, a.values) for a in result] == [
+            ("region", "string", ["eu", "us"]),
+            ("retries", "number", ["2"]),
+        ]
+        assert_guarded_read(mock_ch, max_result_rows=100_000)
+
+    def test_a_failed_read_raises_a_typed_error_and_logs_it(self, mock_ch):
+        # An empty list would read as a trace that carries no attributes.
+        mock_ch.execute_read.side_effect = RuntimeError("Code: 241")
+        with capture_logs() as logs, pytest.raises(TraceAttributesUnavailable) as err:
+            list_attributes_for_trace("proj-1", "t1")
+
+        assert err.value.code == "trace_attributes_read_failed"
+        assert isinstance(err.value.__cause__, RuntimeError)
+        (logged,) = [
+            log for log in logs if log["event"] == "ch_trace_attributes_lookup_failed"
+        ]
+        assert logged["log_level"] == "error"
+        assert logged["error_code"] == "trace_attributes_read_failed"
+
+    @pytest.mark.parametrize(
+        "refusal",
+        [
+            TrajectoryHydrationUnavailable("items_not_yet_visible"),
+            TrajectoryContentUnavailable(surface="cluster_rca"),
+        ],
+        ids=["hydration_unavailable", "content_unavailable"],
+    )
+    def test_a_trajectory_refusal_keeps_its_type(self, mock_ch, refusal):
+        mock_ch.execute_read.side_effect = refusal
+        with pytest.raises(type(refusal)) as err:
+            list_attributes_for_trace("proj-1", "t1")
+        assert err.value is refusal
+
+
+class TestSimulatorTraceLookup:
+    def test_uses_input_bounded_guarded_read(self, mock_ch):
         mock_ch.execute_read.return_value = ([("t1",), ("t2",)], [], 3)
 
         result = trace_ids_with_simulator_call_execution_id("proj-1", ["t1", "t2"])
@@ -151,27 +220,47 @@ class TestFormerRawExecuteLookups:
         assert_guarded_read(mock_ch, max_result_rows=2)
         mock_ch.execute.assert_not_called()
 
-    def test_eval_attribute_lookup_uses_guarded_read(self, mock_ch):
-        mock_ch.execute_read.return_value = (
-            [("s1", "t1", "call-1", '{"ok": true}')],
-            [],
-            4,
+    def test_reads_v2_columns_in_the_given_project(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        trace_ids_with_simulator_call_execution_id("proj-1", ["t1"])
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        assert "span_attributes_raw" not in query
+        assert "JSONExtractRaw(attributes_extra, %(key)s)" in query
+        assert "project_id = %(pid)s" in query
+        assert "argMax(is_deleted, _version) AS latest_deleted" in query
+        assert params == {
+            "key": "fi.simulator.call_execution_id",
+            "pid": "proj-1",
+            "trace_ids": ("t1",),
+        }
+
+    def test_without_a_trace_reads_nothing(self, mock_ch):
+        # A missing project raises: TestTraceKeyedReadsArePinnedToAProject.
+        result = trace_ids_with_simulator_call_execution_id("proj-1", [])
+        assert result == set()
+        mock_ch.execute_read.assert_not_called()
+
+    def test_a_failed_read_raises(self, mock_ch):
+        mock_ch.execute_read.side_effect = RuntimeError("Code: 47")
+        with pytest.raises(RuntimeError):
+            trace_ids_with_simulator_call_execution_id("proj-1", ["t1"])
+
+    def test_large_id_sets_are_read_in_bounded_batches(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        trace_ids_with_simulator_call_execution_id(
+            "proj-1", [f"t{i}" for i in range(2_501)]
         )
+        calls = mock_ch.execute_read.call_args_list
+        assert [len(c.args[1]["trace_ids"]) for c in calls] == [2_500, 1]
+        assert [c.kwargs["settings"]["max_result_rows"] for c in calls] == [2_500, 1]
 
-        result = spans_by_eval_attribute_call_execution_ids(["call-1"])
 
-        assert result["call-1"][0]["id"] == "s1"
-        assert_guarded_read(mock_ch, max_result_rows=100_000)
-        mock_ch.execute.assert_not_called()
-
-    def test_provider_log_lookup_uses_single_row_guarded_read(self, mock_ch):
-        mock_ch.execute_read.return_value = ([("span-1",)], [], 2)
-
-        result = span_id_by_provider_log_id("project-1", "openai", "log-1")
-
-        assert result == "span-1"
-        assert_guarded_read(mock_ch, max_result_rows=1)
-        mock_ch.execute.assert_not_called()
+def test_the_v1_column_lookups_are_gone():
+    # They read columns the v2 spans table does not have and had no live caller.
+    assert not hasattr(span_attribute_lookups, "span_id_by_provider_log_id")
+    assert not hasattr(
+        span_attribute_lookups, "spans_by_eval_attribute_call_execution_ids"
+    )
 
 
 _TRACE_KEYED_READS = [
@@ -194,9 +283,12 @@ class TestTraceKeyedReadsArePinnedToAProject:
         list_attributes_for_trace("proj-2", "t1")
 
         query, params = mock_ch.execute_read.call_args[0][:2]
+        # The one read of spans is pinned to the project and trace.
+        assert query.count("FROM spans") == 1
+        assert "WHERE project_id = %(pid)s AND trace_id = %(trace_id)s" in query
         # One per typed Map branch (string / number / bool).
-        assert query.count("project_id = %(pid)s AND is_deleted = 0") == 3
-        assert query.count("toString(trace_id) = %(trace_id)s") == 3
+        assert query.count("FROM latest") == 3
+        assert query.count("WHERE latest_deleted = 0") == 3
         assert params == {"pid": "proj-2", "trace_id": "t1"}
 
     def test_simulator_lookup_is_pinned_to_the_project(self, mock_ch):
@@ -206,8 +298,12 @@ class TestTraceKeyedReadsArePinnedToAProject:
 
         query, params = mock_ch.execute_read.call_args[0][:2]
         assert "project_id = %(pid)s" in query
-        assert "is_deleted = 0" in query
-        assert params == {"pid": "proj-2", "trace_ids": ["t1"]}
+        assert "WHERE latest_deleted = 0" in query
+        assert params == {
+            "key": "fi.simulator.call_execution_id",
+            "pid": "proj-2",
+            "trace_ids": ("t1",),
+        }
 
     @pytest.mark.parametrize("missing", [None, "", "  "])
     @pytest.mark.parametrize(

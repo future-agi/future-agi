@@ -487,11 +487,13 @@ def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[d
     # The has-key check used to run as a Django Exists() subquery against
     # ``span_attributes`` (PG JSONB). The 77 GB GIN that backed it was
     # dropped (see migration 0074); the lookup now goes to ClickHouse which
-    # has the same data shredded into ``span_attr_str`` maps.
+    # has the same data in its typed attribute maps.
     traces = list(trace_query.values("id", "input", "output", "project_id"))
     if not traces:
         return {}
 
+    # Pinned to the traces' own projects: the same trace id can exist in
+    # another project. Rows without a project read nothing.
     simulator_trace_ids = _simulator_trace_ids(traces)
 
     return {
@@ -630,7 +632,8 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
 
     # The has-key check used to run as a Django Exists() subquery against
     # ``span_attributes`` (PG JSONB). Now sourced from ClickHouse — see
-    # migration 0074 / span_attribute_lookups.
+    # migration 0074 / span_attribute_lookups. Pinned to the same projects
+    # as the root-span read; rows without a project read nothing.
     simulator_trace_ids = _simulator_trace_ids(traces)
 
     sessions_map: dict[str, list[dict]] = {}

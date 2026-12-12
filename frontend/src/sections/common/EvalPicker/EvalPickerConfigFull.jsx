@@ -295,6 +295,8 @@ const EvalPickerConfigFull = ({
   // Derived
   const evalType =
     normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
+  // The evaluator the template runs. Empty when unknown.
+  const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
@@ -2216,6 +2218,8 @@ const EvalPickerConfigFull = ({
                     hasDataInjection={hasDataInjection}
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -2275,6 +2279,8 @@ const EvalPickerConfigFull = ({
                     onReadinessChange={handleReadinessChange}
                     taskMapping
                     allowCustomFieldPath
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -2309,6 +2315,7 @@ const EvalPickerConfigFull = ({
                     evalName={evalName || ""}
                     instructions={evalType === "code" ? "" : instructions}
                     evalType={evalType}
+                    evalTypeId={evalTypeId}
                     isSystemEval={isSystemEval}
                     requiredKeys={variables}
                     showVersions={!(isSystemEval && evalType === "code")}

@@ -264,7 +264,9 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             ) != "custom_attribute" or not isinstance(canonical_filter, dict):
                 continue
             try:
-                plans = compile_span_filter_plans([canonical_filter])
+                plans = compile_span_filter_plans(
+                    [canonical_filter], project_ids=self.project_ids
+                )
             except (UnsupportedFilterShapeError, ValueError):
                 continue
             if plans and plans[0].raw_graph_value_witness_predicate:
@@ -614,7 +616,9 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             if not isinstance(canonical_filter, dict):
                 continue
             try:
-                predicate, _ = compile_span_attribute_row_predicate(canonical_filter)
+                predicate, _ = compile_span_attribute_row_predicate(
+                    canonical_filter, project_ids=self.project_ids
+                )
             except (UnsupportedFilterShapeError, ValueError):
                 return True
             if _EXACT_REPLAY_OVERFLOW_TOKEN in predicate:
@@ -834,7 +838,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         exact_filters = []
         for index, item in enumerate(scalar_filters):
             predicate, filter_params = compile_span_attribute_row_predicate(
-                item["canonical_filter"], index=index
+                item["canonical_filter"], index=index, project_ids=self.project_ids
             )
             params.update(filter_params)
             exact_filters.append(

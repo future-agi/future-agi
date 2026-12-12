@@ -116,6 +116,49 @@ RULES: list[tuple[str, dict]] = [
         },
     ),
     ("agentccGateway.redis.db", {"type": "integer", "minimum": 0}),
+    # YAML 1.1 reads a bare off / on as a boolean: accept both forms.
+    (
+        "fiCollector.trajectory.dedupMode",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["off", "canary", "on"]},
+            ]
+        },
+    ),
+    # Unset (empty) is not the same as false: false is the billing kill switch.
+    (
+        "fiCollector.trajectory.billDedupedBytes",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["", "true", "false"]},
+            ]
+        },
+    ),
+    # A Go duration (time.ParseDuration); the collector checks 1h..48h.
+    (
+        "fiCollector.trajectory.maxReuseAge",
+        {"type": "string", "pattern": "^([0-9]+([.][0-9]*)?(ns|us|µs|μs|ms|s|m|h))*$"},
+    ),
+    (
+        "fiCollector.trajectory.canaryProjects",
+        {"type": "string", "pattern": "^[0-9A-Fa-f, -]*$"},
+    ),
+    # Empty (unset) is the release default, readers off; auto is the probe.
+    (
+        "backend.trajectoryStore.readMode",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["", "auto", "true", "false"]},
+            ]
+        },
+    ),
+    (
+        "backend.trajectoryStore.canaryReportProjects",
+        {"type": "string", "pattern": "^[0-9A-Fa-f, -]*$"},
+    ),
     (
         "worker.queues",
         {

@@ -1578,6 +1578,46 @@ def _extract_input_output(content):
     return _to_cell_str(content.get("input")), _to_cell_str(content.get("output"))
 
 
+def _content_unavailable_sides(content):
+    """The sides (``input`` / ``output``) of a resolved source whose full
+    content could not be read: their values are only the stored preview."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+    )
+
+    if not isinstance(content, dict):
+        return []
+    return [
+        side
+        for side in content.get(CONTENT_UNAVAILABLE_KEY) or ()
+        if side in ("input", "output")
+    ]
+
+
+def _mark_unavailable_export_content(content):
+    """Prefix each side listed in ``content_unavailable`` with the fixed
+    marker, so an exported preview never reads as the full content. Sources
+    without the marker (inline spans, non-tracer sources) are returned as is."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CSV_UNAVAILABLE_PREFIX,
+    )
+
+    sides = _content_unavailable_sides(content)
+    if not sides:
+        return content
+    marked = dict(content)
+    for side in sides:
+        value = marked.get(side)
+        text = (
+            value
+            if isinstance(value, str)
+            else ("" if value is None else json.dumps(value, default=str))
+        )
+        if not text.startswith(CSV_UNAVAILABLE_PREFIX):
+            marked[side] = CSV_UNAVAILABLE_PREFIX + text
+    return marked
+
+
 def _first_existing(content, *keys):
     for key in keys:
         if content.get(key) is not None:
@@ -3686,7 +3726,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
-        ch_source_cache = CollectorSourceCache.for_items(items_list)
+        # Trajectory content not readable yet fails the export (503) instead
+        # of exporting the items as deleted; any other ClickHouse error keeps
+        # the fail-open read (those items export as deleted).
+        ch_source_cache = CollectorSourceCache.for_items(items_list, caller="export")
         cell_cache = dataset_cells_by_row(items_list)
         # The evidence of the traces the items name is read once, not per item.
         recording_gate = SourceRecordingGate()
@@ -3732,7 +3775,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "annotations": annotations,
                     "annotation_metrics": _annotation_metrics_for_scores(scores),
                     "evals": evals,
-                    "source": content,
+                    # A side that is only the stored preview is exported
+                    # marked, never as if it were the full content.
+                    "source": _mark_unavailable_export_content(content),
                 }
             )
 
@@ -3980,16 +4025,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "Either dataset_id or dataset_name is required."
             )
 
-        if dataset_id:
-            try:
-                dataset = Dataset.objects.get(
-                    pk=dataset_id,
-                    organization=request.organization,
-                    deleted=False,
-                )
-            except Dataset.DoesNotExist:
-                return self._gm.not_found("Dataset not found.")
-
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
         # dropped tracer tables would 500).
@@ -4008,13 +4043,27 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if status_filter:
             items_qs = items_qs.filter(status=status_filter)
         items_list = list(items_qs.order_by("order", "created_at"))
-        ch_source_cache = CollectorSourceCache.for_items(items_list)
+        # Read the sources before any dataset is created or written: trajectory
+        # content not readable yet fails the export visibly (503), never as
+        # blank rows or an empty new dataset. Any other ClickHouse error keeps
+        # the fail-open read (those items export as deleted).
+        ch_source_cache = CollectorSourceCache.for_items(items_list, caller="export")
         cell_cache = dataset_cells_by_row(items_list)
         # The dataset and its columns are written before the items are read, so
         # an item whose recording verdict is not reached is exported withheld
         # rather than stopping the export half way.
         recording_gate = SourceRecordingGate(unavailable="withhold")
         recording_gate.prime(items_list, ch_source_cache)
+
+        if dataset_id:
+            try:
+                dataset = Dataset.objects.get(
+                    pk=dataset_id,
+                    organization=request.organization,
+                    deleted=False,
+                )
+            except Dataset.DoesNotExist:
+                return self._gm.not_found("Dataset not found.")
 
         export_field_defs = _build_annotation_queue_export_fields(
             queue, sample_items=items_list[:100], recording_gate=recording_gate
@@ -4119,16 +4168,42 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue_label_ids = list(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
         )
-        scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
-        item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
-        eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
-        for i, item in enumerate(items_list):
+        # A source whose input or output is only the stored preview would land
+        # in the dataset as that preview: its row is refused (never a silent
+        # preview), as the trace-to-dataset task does, and the other rows are
+        # still created. ``rows_created`` counts only the rows written;
+        # ``rows_refused`` / ``refused_item_ids`` report the refused items.
+        contents_by_item = {}
+        refused_item_ids = []
+        for item in items_list:
             content = resolve_source_content(
                 item,
                 ch_cache=ch_source_cache,
                 cell_cache=cell_cache,
                 recording_gate=recording_gate,
             )
+            if _content_unavailable_sides(content):
+                refused_item_ids.append(str(item.id))
+                continue
+            contents_by_item[item.id] = content
+        if refused_item_ids:
+            logger.error(
+                "annotation_queue_export_content_unavailable",
+                queue_id=str(queue.id),
+                dataset_id=str(dataset.id),
+                count=len(refused_item_ids),
+                item_ids=refused_item_ids[:10],
+                surface="annotation_queue_export_to_dataset",
+            )
+            items_list = [item for item in items_list if item.id in contents_by_item]
+
+        scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
+        item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
+        eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
+        for i, item in enumerate(items_list):
+            # Read once above, through the recording gate, to refuse the items
+            # whose content is only the stored preview.
+            content = contents_by_item[item.id]
             # The scores' notes and values, the item notes and the review notes
             # quote what the annotator read, as eval text does: written as the
             # item's content is.
@@ -4225,6 +4300,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "dataset_name": dataset.name,
                 "rows_created": len(rows_to_create),
                 "columns": [mapping["column"] for mapping in column_mapping],
+                # Items whose input or output was only a stored preview
+                # (full content unavailable): no row was written for them.
+                "rows_refused": len(refused_item_ids),
+                "refused_item_ids": refused_item_ids,
             }
         )
 

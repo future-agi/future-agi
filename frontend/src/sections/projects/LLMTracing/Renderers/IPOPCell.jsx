@@ -2,11 +2,30 @@ import PropTypes from "prop-types";
 import React, { memo, useMemo } from "react";
 import _ from "lodash";
 import { RenderJSONString } from "../../../../components/custom-json-viewer/CustomJsonViewer";
+import ContentUnavailableChip from "../../../../components/traceDetailDrawer/ContentUnavailableChip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import { safeParse } from "../../../../utils/utils";
+
+// The row side (`input` / `output`) this cell shows, when the row lists it in
+// `content_unavailable`; else null. The cell's value is then only a stored
+// preview and must not be shown as the content.
+const getUnavailableSide = ({ colDef, data }) => {
+  const side = colDef?.context?.sourceColumn?.id ?? colDef?.field;
+  return isSideUnavailable(data, side) ? side : null;
+};
 
 // Custom comparison function - compare normalized string values
 // Since valueGetter normalizes objects to JSON strings, we can do simple string comparison
 const arePropsEqual = (prevProps, nextProps) => {
+  // A recycled cell can keep the same preview text while its row's
+  // content_unavailable marker changes, so compare the marker first.
+  if (
+    getUnavailableSide(prevProps) !== getUnavailableSide(nextProps) ||
+    prevProps.subject !== nextProps.subject
+  ) {
+    return false;
+  }
+
   // Handle null/undefined cases
   if (prevProps.value === nextProps.value) return true;
   if (prevProps.value == null || nextProps.value == null) return false;
@@ -23,7 +42,9 @@ const arePropsEqual = (prevProps, nextProps) => {
   return _.isEqual(prevProps.value, nextProps.value);
 };
 
-const IPOPCell = memo(({ value }) => {
+const IPOPCell = memo(({ value, data, colDef, subject }) => {
+  const unavailableSide = getUnavailableSide({ colDef, data });
+
   // valueGetter normalizes objects to JSON strings, so we need to parse them back
   // This ensures stable comparison in AG Grid (strings are compared instead of object references)
   const parsedValue = useMemo(() => {
@@ -54,6 +75,20 @@ const IPOPCell = memo(({ value }) => {
     return parsedValue;
   }, [isObject, parsedValue]);
 
+  // The value of an unavailable side is only a preview: show the marker
+  // instead, even when that preview is empty.
+  if (unavailableSide) {
+    return (
+      <div className="ipop-cell">
+        <ContentUnavailableChip
+          sides={[unavailableSide]}
+          subject={subject}
+          previewShown={false}
+        />
+      </div>
+    );
+  }
+
   // Early return for null/undefined
   if (parsedValue === null || parsedValue === undefined) {
     return <div className="ipop-cell">-</div>;
@@ -66,6 +101,9 @@ IPOPCell.displayName = "IPOPCell";
 
 IPOPCell.propTypes = {
   value: PropTypes.any,
+  data: PropTypes.object,
+  colDef: PropTypes.object,
+  subject: PropTypes.string,
 };
 
 export default IPOPCell;

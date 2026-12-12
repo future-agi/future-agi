@@ -12,6 +12,7 @@ import {
   parseTraceObserveListResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import type {
   ObserveKind,
   ObserveSelection as PanelSelection,
@@ -419,11 +420,19 @@ const oneLine = (text: string | null) =>
 const isError = (status: unknown) =>
   typeof status === "string" && /error|fail/i.test(status);
 
+// A session whose first message could not be read in full holds only its
+// stored, shortened preview there, so the preview never titles it: its name
+// does, else its id.
+const sessionTitle = (row: Row) =>
+  isSideUnavailable(row, "first_message")
+    ? (str(row.session_name) ?? String(row.session_id ?? row.id))
+    : (oneLine(str(row.first_message)) ?? str(row.session_name) ?? "");
+
 export const toObserveRow = (kind: ObserveKind, row: Row): ObserveRow => {
   if (kind === "session")
     return {
       id: String(row.session_id ?? row.id),
-      title: oneLine(str(row.first_message)) ?? str(row.session_name) ?? "",
+      title: sessionTitle(row),
       startedAt: str(row.start_time),
       // Session durations come in seconds.
       durationMs:

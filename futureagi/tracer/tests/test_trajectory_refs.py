@@ -1,0 +1,847 @@
+"""Content refs and prefix hydration (RD-8, RD-9, RD-12), without ClickHouse.
+
+``trajectory_refs`` turns a content ref selected in place of a side's text
+back into the text, fully or as a prefix. These cases pin the decoding by
+shape, the fail-closed vocabulary, that a prefix reads only the items it
+needs, and that every surface the store now reaches keeps the dev SQL while
+the read state is NOT_READY.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from tracer.services.clickhouse.v2 import trajectory_hydration as th
+from tracer.services.clickhouse.v2 import trajectory_refs, trajectory_sql
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
+    TrajectoryReadState,
+    payload_checksum,
+    pinned_read_state,
+)
+
+pytestmark = pytest.mark.unit
+
+PROJECT = "7d000000-0000-4000-8000-000000000001"
+SCOPE = "7d5e0000-0000-4000-8000-000000000001"
+OLD = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    th.reset_read_state_cache()
+    trajectory_sql.reset_compacted_scope_cache()
+    yield
+    th.reset_read_state_cache()
+    trajectory_sql.reset_compacted_scope_cache()
+
+
+def _conversation(messages):
+    """``{"messages":[m0,m1,...]}`` with the char range of each message."""
+    text = '{"messages":['
+    cuts = []
+    for index, message in enumerate(messages):
+        encoded = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        if index:
+            text += ","
+        start = len(text)
+        text += encoded
+        cuts.append((start, len(text)))
+    return text + "]}", cuts
+
+
+def _compact(text, cuts, *, project_scoped=()):
+    """The ref of a compacted input side and the items it points at."""
+    gaps, hashes, items = [], [], {}
+    pos = 0
+    for index, (start, end) in enumerate(cuts):
+        gaps.append(text[pos:start])
+        content = text[start:end]
+        digest = payload_checksum(content)
+        scope = th.PROJECT_SCOPE_ID if index in project_scoped else SCOPE
+        hashes.append(("p:" + digest) if index in project_scoped else digest)
+        items[(PROJECT, scope, digest)] = content
+        pos = end
+    gaps.append(text[pos:])
+    template = {
+        "g": gaps,
+        "r": "m" * len(cuts),
+        "il": len(text),
+        "x": payload_checksum(text),
+    }
+    envelope = json.dumps({"v": 2, "in": template})
+    ref = ("[preview]", PROJECT, "items_v1", envelope, SCOPE, hashes, [], OLD)
+    return ref, items
+
+
+class _Items:
+    """An items query callback over a dict, counting the queries and pairs."""
+
+    def __init__(self, items):
+        self.items = dict(items)
+        self.queries = 0
+        self.pairs: list[tuple[str, str]] = []
+
+    def __call__(self, sql, params):
+        self.queries += 1
+        project = params["traj_project_id"]
+        out = []
+        for scope, item_hash in set(params["traj_pairs"]):
+            self.pairs.append((scope, item_hash))
+            content = self.items.get((project, scope, item_hash))
+            if content is not None:
+                out.append(
+                    {"scope_id": scope, "item_hash": item_hash, "content": content}
+                )
+        return out
+
+
+MESSAGES = [
+    {"role": "system", "content": "You are a careful planner."},
+    {"role": "user", "content": "needle-early: first question"},
+    {"role": "assistant", "content": "first reply"},
+    {"role": "user", "content": "what is the weather é"},
+]
+
+
+def test_content_ref_sql_is_one_tuple_of_text_and_pointers():
+    sql = trajectory_refs.content_ref_sql("input", "s")
+    assert sql == (
+        "tuple(s.input, toString(s.project_id), s.payload_encoding, "
+        "s.payload_envelope, s.item_scope_id, s.input_item_hashes, "
+        "s.tool_def_hashes, s.created_at)"
+    )
+    out = trajectory_refs.content_ref_sql("output")
+    assert "output_item_hashes, emptyArrayString()" in out
+    with pytest.raises(ValueError):
+        trajectory_refs.content_ref_sql("attributes_extra")
+
+
+def test_plain_values_and_inline_refs_issue_no_items_query():
+    items = _Items({})
+    inline_ref = ("full text", PROJECT, "inline", "", "", [], [], OLD)
+    out = trajectory_refs.hydrate_refs(
+        ["plain", inline_ref, None],
+        column="input",
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="test",
+    )
+    assert [o.text for o in out] == ["plain", "full text", None]
+    assert {o.state for o in out} == {th.CONTENT_INLINE}
+    assert items.queries == 0
+
+
+def test_hydrate_refs_rebuilds_the_exact_side_with_project_scoped_items():
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts, project_scoped={0})
+    (out,) = trajectory_refs.hydrate_refs(
+        [ref],
+        column="input",
+        query_fn=_Items(stored),
+        state=TrajectoryReadState.READY,
+        surface="test",
+    )
+    assert out.text == text and out.state == th.CONTENT_HYDRATED
+
+
+def test_hydrate_refs_missing_item_keeps_the_preview_marked_missing():
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts)
+    stored.pop(next(iter(stored)))
+    (out,) = trajectory_refs.hydrate_refs(
+        [ref],
+        column="input",
+        query_fn=_Items(stored),
+        state=TrajectoryReadState.READY,
+        surface="test",
+    )
+    assert out.missing and out.text == "[preview]"
+
+
+def test_hydrate_refs_under_the_kill_switch_reads_nothing():
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts)
+    items = _Items(stored)
+    (out,) = trajectory_refs.hydrate_refs(
+        [ref],
+        column="input",
+        query_fn=items,
+        state=TrajectoryReadState.KILLED,
+        surface="test",
+    )
+    assert out.missing and items.queries == 0
+
+
+@pytest.mark.parametrize(
+    "unit", [trajectory_refs.UNIT_CHARS, trajectory_refs.UNIT_BYTES]
+)
+@pytest.mark.parametrize("limit", [0, 5, 14, 40, 75, 10_000])
+def test_prefix_equals_the_cut_of_the_full_text(unit, limit):
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts, project_scoped={0})
+    (out,) = trajectory_refs.hydrate_ref_prefixes(
+        [ref],
+        column="input",
+        limit=limit,
+        unit=unit,
+        query_fn=_Items(stored),
+        state=TrajectoryReadState.READY,
+        surface="test",
+        first_batch=1,
+    )
+    assert out.text == trajectory_refs.cut_prefix(text, limit, unit)
+    assert out.state == th.CONTENT_HYDRATED
+
+
+def test_byte_prefix_through_a_code_point_is_bytes_as_the_driver_returns():
+    text = "aé"
+    assert trajectory_refs.cut_prefix(text, 2, trajectory_refs.UNIT_BYTES) == b"a\xc3"
+    assert trajectory_refs.cut_prefix(text, 3, trajectory_refs.UNIT_BYTES) == "aé"
+    assert trajectory_refs.cut_prefix(text, 1, trajectory_refs.UNIT_CHARS) == "a"
+
+
+def test_prefix_reads_only_the_leading_items_it_needs():
+    messages = [{"role": "user", "content": f"turn {i} " + "x" * 50} for i in range(40)]
+    text, cuts = _conversation(messages)
+    ref, stored = _compact(text, cuts)
+    items = _Items(stored)
+    (out,) = trajectory_refs.hydrate_ref_prefixes(
+        [ref],
+        column="input",
+        limit=100,
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="test",
+    )
+    assert out.text == text[:100]
+    # The first batch of 8 slots covers 100 chars: one query, 8 pairs, not 40.
+    assert items.queries == 1 and len(items.pairs) == 8
+
+
+def test_prefix_extends_the_batch_until_the_prefix_is_complete():
+    messages = [{"role": "user", "content": f"turn {i}"} for i in range(28)]
+    text, cuts = _conversation(messages)
+    ref, stored = _compact(text, cuts)
+    items = _Items(stored)
+    (out,) = trajectory_refs.hydrate_ref_prefixes(
+        [ref],
+        column="input",
+        limit=len(text),
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="test",
+        first_batch=4,
+    )
+    assert out.text == text
+    # 4, then 8, then 16: three reads, every slot read once.
+    assert items.queries == 3 and len(items.pairs) == 28
+
+
+def test_prefix_rejects_an_item_that_does_not_match_its_hash():
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts)
+    first = next(iter(stored))
+    stored[first] = stored[first].replace("planner", "plotter")
+    (out,) = trajectory_refs.hydrate_ref_prefixes(
+        [ref],
+        column="input",
+        limit=10_000,
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=_Items(stored),
+        state=TrajectoryReadState.READY,
+        surface="test",
+    )
+    assert out.missing and out.text == "[preview]"
+
+
+def test_prefix_of_old_span_with_missing_item_is_missing_fresh_one_retries():
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts)
+    stored.pop(next(iter(stored)))
+    (old,) = trajectory_refs.hydrate_ref_prefixes(
+        [ref],
+        column="input",
+        limit=10_000,
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=_Items(stored),
+        state=TrajectoryReadState.READY,
+        surface="test",
+    )
+    assert old.missing
+    fresh = (*ref[:7], datetime.now(UTC) - timedelta(seconds=5))
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        trajectory_refs.hydrate_ref_prefixes(
+            [fresh],
+            column="input",
+            limit=10_000,
+            unit=trajectory_refs.UNIT_CHARS,
+            query_fn=_Items(stored),
+            state=TrajectoryReadState.READY,
+            surface="test",
+        )
+    assert caught.value.code == "items_not_yet_visible"
+
+
+def test_prefix_of_a_complete_side_checks_the_envelope_checksum():
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts)
+    envelope = json.loads(ref[3])
+    envelope["in"]["g"][-1] = "]} "
+    tampered = (ref[0], ref[1], ref[2], json.dumps(envelope), *ref[4:])
+    (out,) = trajectory_refs.hydrate_ref_prefixes(
+        [tampered],
+        column="input",
+        limit=10_000,
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=_Items(stored),
+        state=TrajectoryReadState.READY,
+        surface="test",
+    )
+    assert out.missing
+
+
+# --------------------------------------------------------------------------- #
+# Trace list: first LLM pointers are hydrated with the roots and stripped
+# --------------------------------------------------------------------------- #
+def test_trace_content_rows_hydrate_first_llm_and_strip_pointers():
+    from tracer.services.clickhouse.v2.query_builders import trace_list
+
+    text, cuts = _conversation(MESSAGES)
+    ref, stored = _compact(text, cuts)
+    row = {
+        "project_id": PROJECT,
+        "trace_id": "t1",
+        "input": "",
+        "output": "",
+        "payload_encoding": "inline",
+        "trace_rollup_present": 1,
+        "first_llm_input": "[preview]",
+        "first_llm_output": "answer",
+        "first_llm_span_id": "llm-1",
+        "first_llm_payload_encoding": "items_v1",
+        "first_llm_payload_envelope": ref[3],
+        "first_llm_item_scope_id": SCOPE,
+        "first_llm_input_item_hashes": ref[5],
+        "first_llm_output_item_hashes": [],
+        "first_llm_tool_def_hashes": [],
+        "first_llm_created_at": OLD,
+    }
+    trace_list.hydrate_trace_content_rows(
+        [row], _Items(stored), state=TrajectoryReadState.READY, surface="test"
+    )
+    assert not set(trace_list.FIRST_LLM_POINTER_COLUMNS) & set(row)
+    assert row["first_llm_input"] == text and row["first_llm_output"] == "answer"
+    page = {"input": "", "output": ""}
+    trace_list.apply_trace_rollup(page, row)
+    assert page["input"] == text
+    assert page[th.CONTENT_STATE_KEY] == {"input": "hydrated", "output": "inline"}
+
+
+def test_trace_rollup_without_pointer_state_is_unchanged():
+    from tracer.services.clickhouse.v2.query_builders import trace_list
+
+    page = {"input": "", "output": ""}
+    trace_list.apply_trace_rollup(
+        page,
+        {
+            "trace_rollup_present": 1,
+            "first_llm_input": "in",
+            "first_llm_output": "out",
+        },
+    )
+    assert page == {"input": "in", "output": "out"}
+
+
+# --------------------------------------------------------------------------- #
+# Session list: current facts are never read in a compacted scope
+# --------------------------------------------------------------------------- #
+def _session_builder():
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    builder = SessionListQueryBuilderV2(
+        project_id=PROJECT, filters=[], page_number=0, page_size=25
+    )
+    builder._current_facts = SimpleNamespace(permits=lambda _project: True)
+    return builder
+
+
+@pytest.mark.parametrize(
+    ("state", "compacted", "expected"),
+    [
+        (TrajectoryReadState.NOT_READY, True, True),
+        (TrajectoryReadState.READY, False, True),
+        (TrajectoryReadState.READY, True, False),
+        (TrajectoryReadState.KILLED, True, False),
+    ],
+)
+def test_current_facts_skip_a_compacted_scope(state, compacted, expected):
+    builder = _session_builder()
+    with (
+        pinned_read_state(state),
+        trajectory_sql.pinned_compacted_scope(compacted),
+    ):
+        assert builder._current_facts_available() is expected
+        assert builder._page_message_refs() is (
+            state.projects_pointers and not expected
+        )
+    # Decided once per builder: a later state change does not switch source.
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(not compacted),
+    ):
+        assert builder._current_facts_available() is expected
+
+
+def _session_page_sql(state):
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    with pinned_read_state(state), trajectory_sql.pinned_compacted_scope(True):
+        builder = SessionListQueryBuilderV2(
+            project_id=PROJECT, filters=[], page_number=0, page_size=25
+        )
+        return builder.build_page_hydration_query([SCOPE])[0]
+
+
+def test_session_page_hydration_keeps_the_dev_sql_while_not_ready():
+    dev = _session_page_sql(TrajectoryReadState.NOT_READY)
+    assert "argMax(tuple(input), _version).1 AS latest_input" in dev
+    assert "argMax(tuple(input), _version).1 AS message_input" in dev
+    assert "if(root_page.root_first_message != ''" in dev
+    assert "if(root_page.root_last_message != ''" in dev
+    for name in (*th.TRAJECTORY_SPAN_COLUMNS, "session_attribute_ref_list"):
+        assert name not in dev
+    ready = _session_page_sql(TrajectoryReadState.READY)
+    assert "tupleElement(root_page.root_first_message, 1) != ''" in ready
+    assert "session_attribute_ref_list" in ready and "payload_envelope" in ready
+
+
+def test_session_navigation_keeps_the_dev_sql_while_not_ready():
+    from tracer.services.clickhouse.v2.query_builders.session_analytics import (
+        SessionAnalyticsQueryBuilderV2,
+    )
+
+    def build(state):
+        with pinned_read_state(state):
+            return SessionAnalyticsQueryBuilderV2(
+                project_id=PROJECT, filters=[]
+            ).build_session_navigation_query()[0]
+
+    dev = build(TrajectoryReadState.NOT_READY)
+    assert "argMax(tuple(input), _version).1 AS latest_input" in dev
+    assert "payload_envelope" not in dev
+    assert "payload_envelope" in build(TrajectoryReadState.READY)
+
+
+def test_navigation_hydrates_only_when_a_filter_or_sort_reads_a_message(monkeypatch):
+    from tracer.utils import session as session_utils
+
+    calls = []
+    monkeypatch.setattr(
+        trajectory_refs,
+        "hydrate_refs",
+        lambda values, **kw: (
+            calls.append(values)
+            or [trajectory_refs.SideText("full", th.CONTENT_HYDRATED) for _ in values]
+        ),
+    )
+    ref = ("[preview]", PROJECT, "items_v1", "{}", SCOPE, [], [], OLD)
+    deadline = SimpleNamespace(remaining_ms=lambda: 1000)
+    rows = [{"first_message": ref, "last_message": "plain"}]
+    with pinned_read_state(TrajectoryReadState.READY):
+        session_utils._hydrate_navigation_messages(
+            rows, object(), filters=[], sort_params=[], deadline=deadline
+        )
+    assert rows == [{"first_message": "[preview]", "last_message": "plain"}]
+    assert not calls
+    rows = [{"first_message": ref, "last_message": "plain"}]
+    with pinned_read_state(TrajectoryReadState.READY):
+        session_utils._hydrate_navigation_messages(
+            rows,
+            object(),
+            filters=[],
+            sort_params=[{"column_id": "first_message", "direction": "asc"}],
+            deadline=deadline,
+        )
+    assert rows[0]["first_message"] == "full" and len(calls) == 1
+
+
+def test_navigation_reading_no_message_keeps_the_dev_sql_while_ready():
+    """A navigation whose filters and sorts read no message selects no ref:
+    nothing reads its messages, so READY emits exactly the dev SQL."""
+    from tracer.services.clickhouse.v2.query_builders.session_analytics import (
+        SessionAnalyticsQueryBuilderV2,
+    )
+
+    def build(state, **kwargs):
+        with pinned_read_state(state):
+            return SessionAnalyticsQueryBuilderV2(
+                project_id=PROJECT, filters=[]
+            ).build_session_navigation_query(**kwargs)[0]
+
+    dev = build(TrajectoryReadState.NOT_READY)
+    assert build(TrajectoryReadState.READY, message_refs=False) == dev
+    assert build(TrajectoryReadState.NOT_READY, message_refs=False) == dev
+    assert "payload_envelope" in build(TrajectoryReadState.READY)
+
+
+def test_navigation_passes_whether_it_reads_a_message_to_the_builder(monkeypatch):
+    from tracer.services.clickhouse.v2.query_builders import session_analytics
+    from tracer.utils import session as session_utils
+
+    seen = []
+
+    def build(self, *, message_refs=True):
+        seen.append(message_refs)
+        return "SELECT 1", {}
+
+    monkeypatch.setattr(
+        session_analytics.SessionAnalyticsQueryBuilderV2,
+        "build_session_navigation_query",
+        build,
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: SimpleNamespace(
+            execute_ch_query=lambda *a, **k: SimpleNamespace(data=[])
+        ),
+    )
+    for sort_params, expected in (
+        ([], False),
+        ([{"column_id": "last_message", "direction": "desc"}], True),
+    ):
+        assert (
+            session_utils._try_session_navigation_ch(
+                None,
+                PROJECT,
+                "s1",
+                {"filters": [], "sort_params": sort_params},
+            )
+            is None
+        )
+        assert seen[-1] is expected
+
+
+def test_navigation_over_the_item_bound_reads_no_item(monkeypatch):
+    """Rebuilding every session's messages above the bound would spend the
+    navigation's deadline: it reads no item and reports that it did not."""
+    from tracer.utils import session as session_utils
+
+    calls = []
+    monkeypatch.setattr(
+        trajectory_refs,
+        "hydrate_refs",
+        lambda values, **kw: (
+            calls.append(values)
+            or [trajectory_refs.SideText("full", th.CONTENT_HYDRATED) for _ in values]
+        ),
+    )
+    monkeypatch.setattr(session_utils, "NAVIGATION_MAX_ITEMS_QUERIES", 1)
+    monkeypatch.setattr(th, "_MAX_PAIRS_PER_QUERY", 3)
+
+    def ref(*hashes, encoding="items_v1"):
+        return ("[preview]", PROJECT, encoding, "{}", SCOPE, list(hashes), [], OLD)
+
+    deadline = SimpleNamespace(remaining_ms=lambda: 1000)
+    sort = [{"column_id": "first_message", "direction": "asc"}]
+    # Shared items count once; inline refs read none.
+    rows = [
+        {"first_message": ref("a", "b"), "last_message": ref("b", "c")},
+        {"first_message": ref("x", "y", "z", encoding="inline"), "last_message": ""},
+    ]
+    with pinned_read_state(TrajectoryReadState.READY):
+        assert session_utils._hydrate_navigation_messages(
+            rows, object(), filters=[], sort_params=sort, deadline=deadline
+        )
+    assert len(calls) == 1 and rows[0]["first_message"] == "full"
+    rows = [
+        {"first_message": ref("a", "b"), "last_message": ref("c", "d")},
+    ]
+    with pinned_read_state(TrajectoryReadState.READY):
+        assert not session_utils._hydrate_navigation_messages(
+            rows, object(), filters=[], sort_params=sort, deadline=deadline
+        )
+    assert len(calls) == 1
+
+
+def test_trace_content_replay_keeps_the_dev_sql_while_not_ready():
+    from tracer.services.clickhouse.v2.query_builders.trace_list import (
+        FIRST_LLM_POINTER_COLUMNS,
+        TraceListQueryBuilderV2,
+    )
+
+    identity = (
+        PROJECT,
+        "t1",
+        "s1",
+        1_763_640_000_000_000,
+        "llm",
+        "svc",
+        1_763_640_000_000_000,
+        1,
+    )
+
+    def build(state):
+        with pinned_read_state(state):
+            return TraceListQueryBuilderV2(
+                project_id=PROJECT, filters=[]
+            ).build_content_query(
+                ["t1"],
+                root_identities=[identity],
+                include_trace_rollup=True,
+                include_trajectory=True,
+            )[0]
+
+    dev = build(TrajectoryReadState.NOT_READY)
+    assert "argMax(tuple(input, output), _version) AS latest_content" in dev
+    for name in (*th.TRAJECTORY_SPAN_COLUMNS, *FIRST_LLM_POINTER_COLUMNS):
+        assert name not in dev
+    ready = build(TrajectoryReadState.READY)
+    assert all(name in ready for name in FIRST_LLM_POINTER_COLUMNS)
+
+
+def test_instant_eval_facet_sql_keeps_the_dev_sql_while_not_ready():
+    from tracer.services import instant_eval_rows
+
+    for row_type in ("sessions", "traces", "spans"):
+        with pinned_read_state(TrajectoryReadState.NOT_READY):
+            assert (
+                instant_eval_rows._facet_sql(row_type)
+                is (instant_eval_rows._FACET_SQL[row_type])
+            )
+        with pinned_read_state(TrajectoryReadState.READY):
+            ready = instant_eval_rows._facet_sql(row_type)
+        assert "payload_envelope" in ready
+        assert ready.count("substring(if(attrs_string['input.value'] != ''") == 1
+
+
+class _CapturingAnalytics:
+    def __init__(self):
+        self.sql: list[str] = []
+
+    def execute_ch_query(self, sql, params=None, timeout_ms=None, settings=None):
+        self.sql.append(sql)
+        return SimpleNamespace(data=[], columns=[])
+
+
+def test_session_message_picker_guards_the_dev_sql_outside_a_compacted_scope():
+    from tracer.services.clickhouse.filter_value_reads import (
+        read_session_message_filter_values,
+    )
+
+    guard = trajectory_sql.inline_scope_guard_text_sql(
+        trajectory_sql.INPUT_SIDE, "session_message_rows"
+    )
+    marker = f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}'"
+    retry_marker = f"'{trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE}'"
+    written = "tupleElement(tupleElement(session_message, 1), 4) AS created_at"
+    for state, compacted, shape in (
+        (TrajectoryReadState.NOT_READY, True, "dev"),
+        (TrajectoryReadState.READY, False, "guarded"),
+        (TrajectoryReadState.KILLED, False, "guarded"),
+        (TrajectoryReadState.READY, True, "logical"),
+    ):
+        analytics = _CapturingAnalytics()
+        with (
+            pinned_read_state(state),
+            trajectory_sql.pinned_compacted_scope(compacted),
+        ):
+            read_session_message_filter_values(
+                analytics, project_id=PROJECT, message_position="first"
+            )
+        (sql,) = analytics.sql
+        assert ("payload_envelope" in sql) is (shape != "dev")
+        assert ("argMax(tuple(input), _version).1 AS latest_input" in sql) is (
+            shape == "dev"
+        )
+        assert ("trajectory_items" in sql) is (shape == "logical")
+        # Outside a compacted scope the stored input is the value, guarded on
+        # the chosen message only: a compacted one fails the read.
+        assert (f"SELECT {guard} AS val" in sql) is (shape == "guarded")
+        assert (marker in sql) is (shape != "dev")
+        # The chosen message carries its write time: one written within the
+        # fresh window fails with the retryable marker (replica lag).
+        assert (written in sql) is (shape != "dev")
+        assert (retry_marker in sql) is (shape != "dev")
+    analytics = _CapturingAnalytics()
+    with (
+        pinned_read_state(TrajectoryReadState.KILLED),
+        trajectory_sql.pinned_compacted_scope(True),
+        pytest.raises(TrajectoryHydrationUnavailable),
+    ):
+        read_session_message_filter_values(
+            analytics, project_id=PROJECT, message_position="first"
+        )
+
+
+def test_rca_search_keeps_the_dev_sql_outside_a_compacted_scope(monkeypatch):
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    seen: list[str] = []
+
+    def capture(query, params):
+        seen.append(query)
+        return []
+
+    monkeypatch.setattr(cluster_rca_spans, "_execute_read", capture)
+    monkeypatch.setattr(cluster_rca_spans, "_execute_read_raising", capture)
+    for state, compacted, logical in (
+        (TrajectoryReadState.NOT_READY, True, False),
+        (TrajectoryReadState.READY, False, False),
+        (TrajectoryReadState.READY, True, True),
+    ):
+        seen.clear()
+        with (
+            pinned_read_state(state),
+            trajectory_sql.pinned_compacted_scope(compacted),
+        ):
+            cluster_rca_spans.search_spans_in_traces(PROJECT, ["t1"], "needle")
+            cluster_rca_spans.search_trace_ids(PROJECT, ["t1"], "needle")
+        assert len(seen) == 2
+        for sql in seen:
+            assert ("rca_traces" in sql) is logical
+            assert ("toString(trace_id) IN %(tids)s" in sql) is (not logical)
+
+
+def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    class _Marker(Exception):
+        code = trajectory_sql.THROW_IF_ERROR_CODE
+
+    def fail(query, params):
+        raise _Marker(
+            "Code: 395. DB::Exception: "
+            f"{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}: while executing"
+        )
+
+    monkeypatch.setattr(cluster_rca_spans, "_execute_read_raising", fail)
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(True),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        cluster_rca_spans.search_trace_ids(PROJECT, ["t1"], "needle")
+    assert caught.value.code == "logical_content_unavailable"
+
+
+def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
+    side = trajectory_sql.INPUT_SIDE
+    base = trajectory_sql.logical_content_relation_sql(
+        side, project_sql="project_id = %(p)s"
+    )
+    scoped = trajectory_sql.logical_content_relation_sql(
+        side, project_sql="project_id = %(p)s", span_scope_sql="trace_id IN %(t)s"
+    )
+    assert scoped.count("AND (trace_id IN %(t)s)") == 2
+    assert scoped.replace("\n              AND (trace_id IN %(t)s)", "") == base
+    with pytest.raises(ValueError):
+        trajectory_sql.logical_text_predicate(
+            side,
+            lambda e: f"{e} = 'x'",
+            project_sql="project_id = %(p)s",
+            span_scope_sql="trace_id IN %(t)s",
+        )
+
+
+def test_rca_logical_search_failure_is_unavailable_not_no_matches(monkeypatch):
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    def fail(query, params):
+        raise RuntimeError("Code: 159. Timeout exceeded")
+
+    monkeypatch.setattr(cluster_rca_spans, "_execute_read_raising", fail)
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(True),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        cluster_rca_spans.search_trace_ids(PROJECT, ["t1"], "needle")
+    assert caught.value.code == "rca_logical_search_failed"
+    assert caught.value.retryable
+
+
+@pytest.mark.parametrize("compacted", [True, False])
+@pytest.mark.parametrize(
+    ("marker", "code"),
+    sorted(trajectory_sql.LOGICAL_CONTENT_ERROR_CODES.items()),
+)
+def test_rca_search_raises_the_query_service_typed_error_unchanged(
+    monkeypatch, marker, code, compacted
+):
+    """Through the real query service a marker failure arrives already typed.
+
+    Both searches raise it with its own code, on the logical path (a
+    compacted scope) and on the guarded dev path (a scope the item gate
+    found without items), never as "no matches": content that is gone is
+    not retryable, content not yet visible is retried after 5 s. The
+    failure is reported once, by the query service.
+    """
+    from clickhouse_driver.errors import ServerException
+
+    from tracer.services.clickhouse import cluster_rca_spans
+    from tracer.services.clickhouse.query_service import AnalyticsQueryService
+
+    sent: list[str] = []
+
+    class _Client:
+        server_enforced_readonly = False
+        server_profile_locked = False
+
+        def execute_read_with_progress(self, query, *_args, **_kwargs):
+            sent.append(query)
+            # What ClickHouse answers when a throwIf marker fires.
+            raise ServerException(f"{marker}: while executing throwIf", code=395)
+
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        th,
+        "_report_content_unavailable",
+        lambda reason, **kw: reports.append((reason, kw["surface"])),
+    )
+    monkeypatch.setattr(
+        cluster_rca_spans, "_analytics", AnalyticsQueryService(ch_client=_Client())
+    )
+    retryable = marker == trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE
+    for search in (
+        cluster_rca_spans.search_spans_in_traces,
+        cluster_rca_spans.search_trace_ids,
+    ):
+        sent.clear()
+        reports.clear()
+        with (
+            pinned_read_state(TrajectoryReadState.READY),
+            trajectory_sql.pinned_compacted_scope(compacted),
+            pytest.raises(TrajectoryHydrationUnavailable) as caught,
+        ):
+            search(PROJECT, ["t1"], "needle")
+        (sql,) = sent
+        assert ("rca_traces" in sql) is compacted
+        assert caught.value.code == code
+        assert caught.value.retryable is retryable
+        assert caught.value.retry_after_s == (5 if retryable else None)
+        assert reports == [(code, "analytics_query")]
+
+
+def test_rebinding_current_facts_rechooses_content_refs():
+    from tracer.services.clickhouse.v2.query_builders import session_list
+
+    builder = _session_builder()
+    builder._current_facts = None
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        assert builder._page_message_refs() is True
+        builder.bind_current_facts(None)
+        assert "refs" not in session_list._TRAJECTORY_DECISIONS.get(builder, {})

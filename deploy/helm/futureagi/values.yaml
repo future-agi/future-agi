@@ -338,7 +338,7 @@ clickhouse:
   mode: external
   # -- [CH_DATABASE, CH25_DATABASE] database of traces and analytics.
   database: default
-  # -- [CH_USERNAME] needs CREATE on the database; the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user.
+  # -- [CH_USERNAME] needs CREATE on the database and ALTER on its `spans` table (on an existing install the bootstrap adds the trajectory store's columns to it); the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user.
   user: default
   # -- [CH_PASSWORD]. External: may be empty. Bundled: empty generates one.
   password: ""
@@ -570,6 +570,14 @@ backend:
     accessLog: false
   # -- Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs).
   collectStatic: true
+  # Trajectory store readers and canary report. Rendered on every Python process (API, workers, bootstrap job), so they all read the same way; the defaults render nothing.
+  trajectoryStore:
+    # -- [FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty).
+    readMode: ""
+    # -- [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only.
+    probeCluster: ""
+    # -- [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`.
+    canaryReportProjects: ""
   service:
     # -- Service type of the API.
     type: ClusterIP
@@ -826,6 +834,18 @@ fiCollector:
   grpcMaxRecvMiB: 0
   # -- [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap.
   maxConnections: 0
+  # Trajectory store: content-addressed dedup of multi-turn traces. Everything here is off by default and then renders nothing. This release's collector refuses to start with dedup on (it ships dormant), so the chart refuses any `dedupMode` other than off; the enable steps are in docs/CH25_MIGRATION.md ("Trajectory store rollout"). A collector with dedup on also needs the gate key (`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open`, a one-shot operator process) before it writes pointer rows. Its /healthz `trajectory` section (only while dedup is on) carries `extracted_spans`, `inline_fallback_spans`, `items_insert_failures`, `seen.redis_ops`, `seen.redis_errors`, `gate`, `go_memory_total_bytes` and `dead_letter_bytes`, which `manage.py trajectory_canary_report` reads (by hand, also as a one-shot operator process: it keeps its last scrape in Redis); its logs carry the events `trajectory_items_fallback_inline`, `trajectory_dedup_inline_due_to_gate`, `trajectory_seen_redis_error` and `trajectory_dedup_gate_open`.
+  trajectory:
+    # -- [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`.
+    dedupMode: "off"
+    # -- [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used).
+    canaryProjects: ""
+    # -- [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing).
+    billDedupedBytes: ""
+    # -- [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h.
+    maxReuseAge: ""
+    # -- With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true.
+    acceptCollectorRedisMetering: false
   # -- Resources of each collector pod.
   resources:
     requests: { cpu: 100m, memory: 128Mi }

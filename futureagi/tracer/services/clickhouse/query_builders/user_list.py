@@ -806,7 +806,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
             # This is an existing Users raw-attribute leaf, not a trace native alias.
             config["col_type"] = "SPAN_ATTRIBUTE"
             try:
-                plans = compile_trace_filter_plans([{**item, "filter_config": config}])
+                plans = compile_trace_filter_plans(
+                    [{**item, "filter_config": config}],
+                    project_ids=self.project_ids or self.project_id,
+                )
             except (TypeError, ValueError):
                 continue
             if len(plans) != 1:

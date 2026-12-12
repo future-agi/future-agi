@@ -38,6 +38,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 - [Configuring LLM providers](#configuring-llm-providers)
 - [Email](#email)
 - [Upgrading](#upgrading)
+  - [Upgrading to this release](#upgrading-to-this-release)
   - [Automatic updates (opt-in)](#automatic-updates-opt-in)
 - [Backups](#backups)
 - [Troubleshooting](#troubleshooting)
@@ -1141,7 +1142,9 @@ The first update pins the version keys of an install that followed `:latest`;
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
-jobs), rollback and exit codes.
+jobs), rollback and exit codes. A rollback puts back the previous versions,
+not the previous data: to go back to a release before v1.60, see
+[Upgrading to this release](#upgrading-to-this-release).
 
 > **Upgrading from a release where `docker-compose.yml` was the Distributed
 > stack.** The root `docker-compose.yml` is now Standalone, and the old
@@ -1226,8 +1229,59 @@ docker compose up -d
 
 Downtime is about the time the app (or backend) takes to restart. To roll
 back, set the bumped variable(s) to the previous tag and re-run the same two
-commands. To pin an exact image digest, use a `docker-compose.override.yml`,
-never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
+commands (once this release has run, a tag before v1.60 also needs a restore
+from backup: see [Upgrading to this release](#upgrading-to-this-release)). To
+pin an exact image
+digest, use a `docker-compose.override.yml`, never `FUTURE_AGI_VERSION`; see
+[Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
+
+### Upgrading to this release
+
+This release adds the trajectory item store to the ClickHouse schema and keeps
+it off. If you change no setting, the upgrade does the following:
+
+- **Schema.** The native ClickHouse bootstrap adds an empty `trajectory_items`
+  table and six columns to `spans` (`input_item_hashes`, `output_item_hashes`,
+  `tool_def_hashes`, `item_scope_id`, `payload_encoding`, `payload_envelope`).
+  Every column has a constant default, so this changes metadata only: no part
+  of `spans` is rewritten, no mutation is queued, and it takes about a second
+  at any table size. Existing spans read as before.
+- **Who applies it.** Standalone, Distributed (Compose) and Helm (in the
+  pre-upgrade bootstrap Job) apply it automatically when this release starts.
+  The production Compose overlay only inspects: its
+  `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
+  pending and boot waits until you apply it once by hand with
+  `--phase native --apply`. See "Upgrading an existing install: the trajectory
+  store columns" in
+  [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
+- **Your own ClickHouse.** With an external ClickHouse, the user the bootstrap
+  connects as needs CREATE on the database and ALTER on `spans` (at least
+  `CREATE TABLE` and `ALTER ADD COLUMN`), for example
+  `GRANT CREATE TABLE ON <database>.* TO <user>` and
+  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the
+  bootstrap stops with an error and the new release does not start.
+- **Nothing uses the store.** Readers stay off while
+  `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
+  `backend.trajectoryStore.readMode` empty, its default; remove a
+  `readMode: auto` your values file copied from an earlier chart). No span
+  points into
+  `trajectory_items`, and nothing reads or writes its rows.
+- **Deduplication cannot be turned on.** The collector refuses to start when
+  `FI_TRAJECTORY_DEDUP_MODE` is anything other than `off`, when
+  `FI_TRAJECTORY_DEDUP_PROJECTS` (or the collector config's canary project
+  list) names a project, or when `FI_COMPACT_SPAN_ATTRS` or
+  `FI_BILL_DEDUPED_BYTES` is set to a true value (`true`, `1`, `yes` or
+  `on`); a false value is accepted for both. Leave them unset.
+- **Rolling back.** v1.60 and later releases accept `spans` with all six
+  columns and ignore `trajectory_items`, so you can roll back to them as
+  usual. Releases before v1.60 do not support the new columns (their schema
+  check refuses them): going back to one of them needs the backup taken
+  before the upgrade restored (see [Backups](#backups)); changing the version
+  keys, `./bin/update rollback` or `helm rollback` alone is not enough. Every
+  earlier release refuses
+  a partial set of the six columns, so if the upgrade was interrupted, let
+  this release's bootstrap finish (on the production overlay, run the same
+  `--apply` again until nothing is pending) before you roll back.
 
 ### Automatic updates (opt-in)
 
@@ -1365,6 +1419,117 @@ copies. See ClickHouse's
 Distributed's MinIO can be mirrored to any S3 endpoint with `mc mirror`. In
 Standalone the stored files live in the `app-data` volume; back that volume up
 alongside Postgres.
+
+### Trajectory item store: backup, restore and retention
+
+In this release the store is never in use: the `trajectory_items` table is
+empty, no span points into it, and the collector refuses to start with
+`FI_TRAJECTORY_DEDUP_MODE` other than `off` (see
+[Upgrading to this release](#upgrading-to-this-release)). Back the table up
+with the rest of ClickHouse as usual. The procedure below applies from the
+release that lets you turn deduplication on.
+
+When the trajectory item store is in use (ClickHouse schema `040` applied and
+the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
+pointers into the `trajectory_items` table instead of its full input and
+output. The two tables must be backed up and restored together, and the
+collectors' Redis "seen" sets must be cleared after a restore.
+
+Back up and restore:
+
+1. Stop the collectors.
+2. Back up `spans` first, then `trajectory_items`
+   (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so
+   the items backup holds everything the spans backup points at.
+3. Restore both tables.
+4. Run `trajectory_seen_reset` as a one-off operator process, like the
+   harness backfill above:
+   `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
+   (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
+   It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
+   collector reuses an item the restore removed. It prints counts only. Seen
+   sets are a cache: the reset removes no stored item, and collectors write
+   each active item once more.
+5. Start the collectors.
+6. Run `python manage.py trajectory_audit --since <backup time>` and expect
+   `"violations": 0`.
+7. Re-apply span soft deletes made after the backup time.
+
+Standalone needs no step 4 on its own: its Redis keeps nothing on disk and the
+updater restores only with the app container stopped, so the collector starts
+with an empty seen store. Distributed runs Redis with `appendonly yes` and
+needs the reset.
+
+Retention. Trajectory items are never deleted. Deleting a trace, session or
+project soft-deletes its spans: the rows stay in `spans` with
+`is_deleted = 1` and can be restored, so the items they point at stay in
+`trajectory_items` too. Readers reach items only through spans that are not
+deleted. No scheduled job or management command removes or rewrites rows of
+`trajectory_items`, so its storage grows with the content collectors store.
+
+Reference audit. `python manage.py trajectory_audit [--since <ISO time>]` is
+report-only: it sends SELECT statements only, opens no Redis connection and
+changes no data. It samples recent spans that use item pointers (the last two
+days by default) and prints counts of referenced items that are missing
+(dangling pointers) or whose newest copy is older than the collector's
+72-hour reuse bound allows. It exits non-zero when it finds either. On
+replicated ClickHouse it reads every replica, through `FI_TRAJECTORY_CH_CLUSTER`
+or the one single-shard cluster whose hosts match the replicas, and it refuses
+on a topology it cannot read that way.
+
+Project audit. `python manage.py trajectory_audit --project <project uuid>
+[--max-spans N]` audits the full history of one project instead of a sample.
+It reads every day of `start_time` that holds a span of the project, newest
+first, with the same missing and over-age checks, and counts the project's
+span, item and trace rows on every replica (every stored row version counts).
+Every statement is a SELECT that filters on the project and runs with
+`readonly = 2` and `log_queries = 0` under statement time, memory and read
+limits, and the whole run stops after one hour. It never reads Postgres, so it
+also works for a project whose Postgres row is gone; it opens no Redis
+connection and writes no file. `--max-spans N` (default 20,000,000) is the
+number of span rows it reads before it stops as `partial`. `--since` cannot be
+combined with `--project`. The audit only reads: there is no deletion mode, no
+`--execute` option, and nothing in the command removes, rewrites or masks a
+row. A production run reads one customer's project, so treat it as a gated
+read: get the approval your process requires for reading customer data before
+you start it.
+
+It prints one JSON line of counts. The project id, scope ids, item hashes and
+ClickHouse error text never appear in the output, and the ClickHouse driver's
+loggers stay at WARNING while it runs. The keys:
+
+- `mode` (`project`), `status`, `complete` (`true` when every day was read)
+  and `elapsed_s`, plus `reason` when the status is `refused` or `error`.
+- `replicas`, `windows_total` and `windows_read` (days of `start_time`).
+- `span_rows_max_replica`, `span_rows_min_replica`,
+  `items_v1_rows_max_replica` and `deleted_rows_max_replica`: the project's
+  span rows per replica.
+- `reference_keys`, `missing`, `stale` and `violations` (`missing` plus
+  `stale`).
+- `missing_unsettled`: referenced items not found whose every reference that
+  day comes from a span created less than 15 minutes before the run started.
+  Their items may still be replicating, as readers also assume, so they are
+  not violations. Run the audit again later to check them.
+- `item_rows_max_replica`, `item_keys` and `trace_rows_max_replica` (`null`
+  when there is no `traces` table).
+
+An `absent` result prints only `mode` and `status`, and a `refused` result
+adds `reason`.
+
+Exit codes: 0 for `ok` (every day read and no violation, whatever
+`missing_unsettled` is) or `absent` (the item store is not installed); 1 for
+`violations` (also when the run stopped early: see `complete`); 2 for
+`refused` (a topology it cannot read, or invalid arguments such as a value
+that is not a UUID); 3 for `partial` (`--max-spans`, the per-day key limit or
+the one-hour budget was reached first, with no violation found); 4 for `error`
+(a ClickHouse error or limit, given only as a reason code).
+
+Replaying collector dead-letter spans. If the collector could not insert a
+span batch it writes it to its dead-letter file; the items those spans point
+at were stored already and are never deleted, so the file can be replayed
+into `spans` at any time. After the replay, run
+`python manage.py trajectory_audit --since <failure time>` and expect
+`"violations": 0`.
 
 ---
 

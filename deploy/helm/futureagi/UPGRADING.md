@@ -51,6 +51,30 @@ replace such an override with `:PORT` or remove it to use the default; otherwise
 do not upgrade with this chart. `HEALTHCHECK_URL` is for the standalone Docker
 image check and does not configure Kubernetes probes.
 
+### The trajectory store schema
+
+This release adds the trajectory store's ClickHouse schema, and the pre-upgrade
+bootstrap job applies it automatically as the named upgrade
+`native:040_trajectory_store`: a new, empty `trajectory_items` table and six
+columns on `spans` with constant defaults. Adding the columns is metadata-only:
+existing parts are not rewritten and no mutation is queued. An interrupted job
+resumes on the next run from the columns already added.
+
+- An external ClickHouse user (`clickhouse.user`) needs CREATE on the database
+  and ALTER on `spans`, for example
+  `GRANT CREATE TABLE ON <database>.* TO <user>` and
+  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the job
+  fails, and the upgrade stops before any Deployment is rolled.
+- The store stays off. Readers stay off (`backend.trajectoryStore.readMode`
+  empty, the default), and the chart refuses any `fiCollector.trajectory.dedupMode`
+  other than `off`, because this release's collector refuses it at startup.
+  Dedup cannot be turned on in this release; it arrives with the next one.
+- Rolling back: releases from v1.60.0 accept all six columns and ignore the new
+  table, once the job has finished (they refuse a partial set). Releases before
+  v1.60.0 refuse a `spans` table with these columns, and `helm rollback` does not
+  remove them, so going back to one of those needs the pre-upgrade ClickHouse
+  backup restored.
+
 ## Prepare a signed release without changing the cluster
 
 From a trusted checkout of this repository, use Python 3.9+ with PyYAML, Helm 4,

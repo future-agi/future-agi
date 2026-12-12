@@ -14,7 +14,8 @@ import json
 import uuid
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.test import override_settings
@@ -55,6 +56,11 @@ from tracer.selectors.observe_evidence import (
     SourceEvidence,
     ToolCall,
     Turn,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_INLINE,
+    CONTENT_MISSING,
+    TrajectoryHydrationUnavailable,
 )
 
 from .test_hosted_harness_channels import _payload
@@ -720,6 +726,89 @@ class TestRefusals:
         response = _start(member, environment, project, {SESSION: _evidence()})
 
         assert response.status_code == status.HTTP_201_CREATED, response.data
+
+
+# What a compacted root span holds for a side whose full content could not be
+# read: only the stored preview.
+STORED_PREVIEW = "stored preview of the reply"
+
+
+def _root_span(output_unread=False):
+    """The session's root span as the span reader hands it back; with
+    ``output_unread`` its output is only the stored preview."""
+    return SimpleNamespace(
+        trace_id=str(uuid.uuid4()),
+        trace_session_id=SESSION,
+        observation_type="chain",
+        start_time=T0,
+        end_time=T0 + timedelta(seconds=3),
+        input="Where is my refund?",
+        output=STORED_PREVIEW if output_unread else "Refund issued.",
+        attrs_string={},
+        attrs_number={},
+        attrs_bool={},
+        attributes_extra="",
+        content_state=(
+            CONTENT_INLINE,
+            CONTENT_MISSING if output_unread else CONTENT_INLINE,
+        ),
+    )
+
+
+def _read_by(roots=(), error=None):
+    """Observe read for real, through a stand-in span reader that returns
+    ``roots`` or raises ``error``."""
+    reader = MagicMock()
+    reader.__enter__ = MagicMock(return_value=reader)
+    reader.__exit__ = MagicMock(return_value=False)
+    if error is not None:
+        reader.roots_by_session_ids.side_effect = error
+    else:
+        reader.roots_by_session_ids.return_value = list(roots)
+    reader.activity_by_trace_ids.return_value = []
+    reader.trace_ids_for_span_ids.return_value = {}
+    return patch("tracer.services.clickhouse.v2.get_reader", return_value=reader)
+
+
+class TestPreviewContent:
+    """No import is made from a stored preview: Observe is read for real here,
+    only the span reader under it is a stand-in."""
+
+    def test_a_root_read_only_as_its_preview_is_never_imported(
+        self, client, environment, project
+    ):
+        with _read_by([_root_span(output_unread=True)]):
+            response = _create(client, environment, project, ids=(SESSION,))
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        (case,) = response.json()["cases"]
+        assert case["transcript"]["status"] == "unreadable"
+        assert case["transcript"]["turns"] == []
+        assert STORED_PREVIEW not in json.dumps(response.json())
+        # Nobody can tell whether it changed: a preview is never fingerprinted.
+        assert EvidenceImportCase.objects.get(id=case["id"]).digest == ""
+
+    def test_the_same_root_read_in_full_is_imported(self, client, environment, project):
+        with _read_by([_root_span()]):
+            response = _create(client, environment, project, ids=(SESSION,))
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        (case,) = response.json()["cases"]
+        assert case["transcript"]["status"] == "present"
+        assert [t["text"] for t in case["transcript"]["turns"]] == [
+            "Where is my refund?",
+            "Refund issued.",
+        ]
+
+    def test_items_not_readable_yet_refuse_the_import(
+        self, client, environment, project
+    ):
+        error = TrajectoryHydrationUnavailable("items_not_yet_visible")
+        with _read_by(error=error):
+            response = _create(client, environment, project, ids=(SESSION,))
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert not EvidenceImport.no_workspace_objects.exists()
 
 
 def test_an_environment_only_organization_imports_through_its_environment(

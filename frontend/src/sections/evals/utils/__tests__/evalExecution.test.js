@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildAutoCtx,
   buildCompositeCtx,
+  contentUnavailableContextMessage,
+  contentUnavailableRunMessage,
   executeEvalForRow,
+  findUnavailableMappedVariables,
+  findUnavailableWholeContextSides,
   normalizeRowType,
   resolveMappingFromRow,
 } from "../evalExecution";
@@ -211,6 +215,7 @@ describe("executeEvalForRow — single eval", () => {
       model: "turing_large",
       error_localizer: false,
       config: { mapping: { question: "hi" } },
+      mapping_paths: { question: "input.value" },
       span_context: { ...VERIFIED_SPAN, input: { value: "hi" } },
     });
     expect(result).toMatchObject({
@@ -423,5 +428,595 @@ describe("executeEvalForRow — rate limit", () => {
       mapping: {},
     });
     expect(result).toMatchObject({ ok: false, errorMessage: limit });
+  });
+});
+
+describe("content_unavailable mapped values", () => {
+  const traceDetail = {
+    name: "root",
+    input: "root input preview",
+    output: "root output full",
+    content_unavailable: ["input"],
+    spans: [
+      {
+        name: "llm",
+        input: "child input full",
+        output: "child output preview",
+        content_unavailable: ["output"],
+      },
+    ],
+  };
+  const traceMapping = {
+    q: "input",
+    a: "output",
+    childIn: "spans.0.input",
+    childOut: "spans.0.output",
+    label: "name",
+  };
+
+  it("blocks exactly the variables read from a marked side", () => {
+    expect(findUnavailableMappedVariables(traceMapping, traceDetail)).toEqual([
+      "q",
+      "childOut",
+    ]);
+  });
+
+  it("reads span_attributes values against the span's sides, except mime_type", () => {
+    const detail = {
+      content_unavailable: ["input"],
+      span_attributes: {
+        "input.value": "attr input preview",
+        "input.mime_type": "text/plain",
+        "llm.model_name": "gpt-4o",
+      },
+    };
+    expect(
+      findUnavailableMappedVariables(
+        {
+          q: "input.value",
+          mime: "input.mime_type",
+          model: "llm.model_name",
+          legacy: "span_attributes.input.value",
+        },
+        detail,
+      ),
+    ).toEqual(["q", "legacy"]);
+  });
+
+  it("blocks nothing on an unmarked row and resolves the same values as before", () => {
+    const unmarked = {
+      name: "root",
+      input: "root input preview",
+      output: "root output full",
+      spans: [
+        {
+          name: "llm",
+          input: "child input full",
+          output: "child output preview",
+        },
+      ],
+    };
+    const expected = {
+      q: "root input preview",
+      a: "root output full",
+      childIn: "child input full",
+      childOut: "child output preview",
+      label: "root",
+    };
+    expect(findUnavailableMappedVariables(traceMapping, unmarked)).toEqual([]);
+    expect(resolveMappingFromRow(traceMapping, unmarked)).toEqual(expected);
+    expect(resolveMappingFromRow(traceMapping, traceDetail)).toEqual(expected);
+  });
+
+  it("reads a voice call's bare paths against its root span's marker", () => {
+    const voiceDetail = {
+      input: "call input preview",
+      output: "call output full",
+      observation_span: [
+        {
+          span_id: "root",
+          parent_span_id: null,
+          observation_type: "conversation",
+          input: "call input preview",
+          output: "call output full",
+          content_unavailable: ["input"],
+        },
+        {
+          span_id: "turn-1",
+          parent_span_id: "root",
+          observation_type: "llm",
+          input: "turn input preview",
+          output: "turn output full",
+          content_unavailable: ["input"],
+        },
+      ],
+    };
+    expect(
+      findUnavailableMappedVariables(
+        {
+          q: "input",
+          a: "output",
+          turnIn: "observation_span.1.input",
+          turnOut: "observation_span.1.output",
+        },
+        voiceDetail,
+      ),
+    ).toEqual(["q", "turnIn"]);
+  });
+
+  const collectionDetail = (marked) => ({
+    name: "root",
+    spans: [
+      {
+        name: "llm",
+        input: "span input",
+        output: "span output",
+        ...(marked ? { content_unavailable: ["output"] } : {}),
+      },
+    ],
+    observation_span: [
+      {
+        span_id: "root",
+        observation_type: "conversation",
+        input: "call input",
+        output: "call output",
+      },
+      {
+        span_id: "turn-1",
+        parent_span_id: "root",
+        input: "turn input",
+        output: "turn output",
+        ...(marked ? { content_unavailable: ["input"] } : {}),
+      },
+    ],
+  });
+
+  it.each(["spans.0", "spans", "observation_span.1", "observation_span"])(
+    "mapping the whole %s reads every marked side it holds",
+    (path) => {
+      expect(
+        findUnavailableMappedVariables({ whole: path }, collectionDetail(true)),
+      ).toEqual(["whole"]);
+      expect(
+        findUnavailableMappedVariables(
+          { whole: path },
+          collectionDetail(false),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it("reads only the span a whole-span path addresses", () => {
+    const detail = {
+      spans: [
+        {
+          name: "marked",
+          input: "a",
+          output: "b preview",
+          content_unavailable: ["output"],
+        },
+        { name: "full", input: "c", output: "d" },
+      ],
+      observation_span: [
+        {
+          span_id: "root",
+          observation_type: "conversation",
+          input: "e",
+          output: "f",
+        },
+        {
+          span_id: "turn-1",
+          parent_span_id: "root",
+          input: "g preview",
+          output: "h",
+          content_unavailable: ["input"],
+        },
+      ],
+    };
+    expect(
+      findUnavailableMappedVariables(
+        { one: "spans.1", root: "observation_span.0" },
+        detail,
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses a Trace run mapped to a whole marked span without posting", async () => {
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1" },
+      rowType: "Trace",
+      currentRow: { trace_id: "t1" },
+      spanDetail: traceDetail,
+      mapping: { span: "spans.0" },
+    });
+    expect(result).toEqual({
+      ok: false,
+      isComposite: false,
+      contentUnavailable: true,
+      errorMessage: contentUnavailableRunMessage(["span"]),
+    });
+    expect(POST).not.toHaveBeenCalled();
+  });
+
+  it("blocks a row-field fallback only when the row marks that side", () => {
+    const rowFields = [{ key: "input", colId: "input", raw: "row preview" }];
+    expect(
+      findUnavailableMappedVariables({ q: "input" }, {}, rowFields, {
+        content_unavailable: ["input"],
+      }),
+    ).toEqual(["q"]);
+    expect(
+      findUnavailableMappedVariables({ q: "input" }, {}, rowFields, {
+        content_unavailable: ["output"],
+      }),
+    ).toEqual([]);
+    expect(
+      findUnavailableMappedVariables({ q: "input" }, {}, rowFields, {}),
+    ).toEqual([]);
+  });
+
+  it.each(["eval", "composite"])(
+    "refuses a %s Trace run mapped to a marked side without posting",
+    async (templateType) => {
+      const result = await executeEvalForRow({
+        evalItem: { template_id: "tpl-1", template_type: templateType },
+        rowType: "Trace",
+        currentRow: { trace_id: "t1" },
+        spanDetail: traceDetail,
+        mapping: { question: "input" },
+      });
+      expect(result).toEqual({
+        ok: false,
+        isComposite: templateType === "composite",
+        contentUnavailable: true,
+        errorMessage: contentUnavailableRunMessage(["question"]),
+      });
+      expect(result.errorMessage).toContain("question");
+      expect(POST).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses a VoiceCall run mapped to a marked turn's output", async () => {
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1" },
+      rowType: "VoiceCall",
+      currentRow: { trace_id: "t1" },
+      spanDetail: {
+        input: "call input full",
+        output: "call output full",
+        observation_span: [
+          {
+            span_id: "root",
+            observation_type: "conversation",
+            input: "call input full",
+            output: "call output full",
+          },
+          {
+            span_id: "turn-1",
+            parent_span_id: "root",
+            input: "turn input full",
+            output: "turn output preview",
+            content_unavailable: ["output"],
+          },
+        ],
+      },
+      mapping: { answer: "observation_span.1.output" },
+    });
+    expect(result).toEqual({
+      ok: false,
+      isComposite: false,
+      contentUnavailable: true,
+      errorMessage: contentUnavailableRunMessage(["answer"]),
+    });
+    expect(POST).not.toHaveBeenCalled();
+  });
+
+  it("posts a full side of a row whose other side is marked", async () => {
+    POST.mockResolvedValueOnce({
+      data: { status: true, result: { score: 1 } },
+    });
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1" },
+      rowType: "Trace",
+      currentRow: { trace_id: "t1" },
+      spanDetail: traceDetail,
+      mapping: { answer: "output" },
+    });
+    expect(POST).toHaveBeenCalledTimes(1);
+    expect(POST).toHaveBeenCalledWith("/model-hub/eval-playground/", {
+      template_id: "tpl-1",
+      model: "turing_large",
+      error_localizer: false,
+      config: { mapping: { answer: "root output full" } },
+      mapping_paths: { answer: "output" },
+      trace_id: "t1",
+    });
+    expect(result).toMatchObject({ ok: true, isComposite: false });
+  });
+
+  it("posts mapping_paths with the full span_context of a marked Span row", async () => {
+    POST.mockResolvedValueOnce({
+      data: { status: true, result: { score: 1 } },
+    });
+    const spanDetail = {
+      ...VERIFIED_SPAN,
+      input: "span input preview",
+      output: "span output full",
+      content_unavailable: ["input"],
+    };
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1" },
+      rowType: "Span",
+      currentRow: { ...VERIFIED_SPAN },
+      spanDetail,
+      mapping: { answer: "output" },
+    });
+    expect(POST).toHaveBeenCalledWith("/model-hub/eval-playground/", {
+      template_id: "tpl-1",
+      model: "turing_large",
+      error_localizer: false,
+      config: { mapping: { answer: "span output full" } },
+      mapping_paths: { answer: "output" },
+      span_context: spanDetail,
+    });
+    expect(result).toMatchObject({ ok: true, isComposite: false });
+  });
+
+  it("sends a composite run's mapping_paths in its config", async () => {
+    POST.mockResolvedValueOnce({
+      data: {
+        status: true,
+        result: { aggregation_enabled: false, summary: "" },
+      },
+    });
+    const mapping = { answer: "output", childIn: "spans.0.input" };
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-c", template_type: "composite" },
+      rowType: "Trace",
+      currentRow: { trace_id: "t1" },
+      spanDetail: traceDetail,
+      mapping,
+    });
+    expect(POST).toHaveBeenCalledWith(
+      "/model-hub/eval-templates/tpl-c/composite/execute/",
+      {
+        mapping: { answer: "root output full", childIn: "child input full" },
+        model: "turing_large",
+        error_localizer: false,
+        config: {
+          mapping_paths: { answer: "output", childIn: "spans.0.input" },
+        },
+        trace_context: { trace_id: "t1" },
+      },
+    );
+    expect(result).toMatchObject({ ok: true, isComposite: true });
+    expect(mapping).toEqual({ answer: "output", childIn: "spans.0.input" });
+  });
+});
+
+describe("agent and custom code evals read a Span row's context whole", () => {
+  const markedSpan = {
+    ...VERIFIED_SPAN,
+    input: "span input preview",
+    output: "span output full",
+    content_unavailable: ["input"],
+  };
+
+  it.each([
+    ["AgentEvaluator", "agent"],
+    ["CustomCodeEval", "code"],
+    ["", "agent"],
+    [undefined, "Agent"],
+  ])(
+    "id %p with type %p reads the posted span's marked sides",
+    (evalTypeId, evalType) => {
+      expect(
+        findUnavailableWholeContextSides({
+          evalTypeId,
+          evalType,
+          rowType: "Span",
+          spanDetail: markedSpan,
+        }),
+      ).toEqual(["input"]);
+      expect(
+        findUnavailableWholeContextSides({
+          evalTypeId,
+          evalType,
+          rowType: "spans",
+          spanDetail: {
+            ...VERIFIED_SPAN,
+            input: "span input full",
+            output: "span output preview",
+            content_unavailable: ["output"],
+          },
+        }),
+      ).toEqual(["output"]);
+    },
+  );
+
+  it("never reads the list row", () => {
+    expect(
+      findUnavailableWholeContextSides({
+        evalTypeId: "AgentEvaluator",
+        evalType: "agent",
+        rowType: "Span",
+        spanDetail: {
+          ...VERIFIED_SPAN,
+          input: "span input full",
+          output: "span output full",
+        },
+        currentRow: {
+          ...VERIFIED_SPAN,
+          content_unavailable: ["input", "output"],
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it.each(["llm", "composite", "", null, undefined])(
+    "type %p without an id keeps the per-variable rule",
+    (evalType) => {
+      expect(
+        findUnavailableWholeContextSides({
+          evalType,
+          rowType: "Span",
+          spanDetail: markedSpan,
+        }),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["Contains", "code"],
+    ["Regex", "code"],
+    ["CustomPromptEvaluator", "agent"],
+  ])(
+    "id %p (type %p) keeps the per-variable rule",
+    (evalTypeId, evalType) => {
+      expect(
+        findUnavailableWholeContextSides({
+          evalTypeId,
+          evalType,
+          rowType: "Span",
+          spanDetail: markedSpan,
+        }),
+      ).toEqual([]);
+    },
+  );
+
+  it("leaves a code eval without its id to the server", () => {
+    expect(
+      findUnavailableWholeContextSides({
+        evalType: "code",
+        rowType: "Span",
+        spanDetail: markedSpan,
+      }),
+    ).toEqual([]);
+  });
+
+  it("does not apply the whole-span rule to a Trace row", () => {
+    expect(
+      findUnavailableWholeContextSides({
+        evalTypeId: "AgentEvaluator",
+        evalType: "agent",
+        rowType: "Trace",
+        spanDetail: markedSpan,
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["evalType agent", { evalType: "agent" }],
+    [
+      "eval_type_id CustomCodeEval",
+      { eval_type: "code", eval_type_id: "CustomCodeEval" },
+    ],
+    [
+      "evalTemplate config CustomCodeEval",
+      {
+        evalTemplate: {
+          evalType: "code",
+          config: { eval_type_id: "CustomCodeEval" },
+        },
+      },
+    ],
+  ])(
+    "refuses a marked Span run for %s even when mapped to the full side",
+    async (_label, shape) => {
+      const result = await executeEvalForRow({
+        evalItem: { template_id: "tpl-1", ...shape },
+        rowType: "Span",
+        currentRow: { ...VERIFIED_SPAN },
+        spanDetail: markedSpan,
+        mapping: { answer: "output" },
+      });
+      expect(result).toEqual({
+        ok: false,
+        isComposite: false,
+        contentUnavailable: true,
+        errorMessage: contentUnavailableContextMessage(["input"]),
+      });
+      expect(POST).not.toHaveBeenCalled();
+    },
+  );
+
+  it("posts an agent run on a full Span row", async () => {
+    POST.mockResolvedValueOnce({
+      data: { status: true, result: { score: 1 } },
+    });
+    const result = await executeEvalForRow({
+      evalItem: {
+        template_id: "tpl-1",
+        evalType: "agent",
+        evalTypeId: "AgentEvaluator",
+      },
+      rowType: "Span",
+      currentRow: { ...VERIFIED_SPAN },
+      spanDetail: {
+        ...VERIFIED_SPAN,
+        input: "span input full",
+        output: "span output full",
+      },
+      mapping: { answer: "output" },
+    });
+    expect(POST).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ ok: true, isComposite: false });
+  });
+
+  it("posts a built-in Contains code eval on a marked Span row mapped to the full side", async () => {
+    POST.mockResolvedValueOnce({
+      data: { status: true, result: { score: 1 } },
+    });
+    const result = await executeEvalForRow({
+      evalItem: {
+        template_id: "tpl-1",
+        eval_type: "code",
+        eval_type_id: "Contains",
+      },
+      rowType: "Span",
+      currentRow: { ...VERIFIED_SPAN },
+      spanDetail: markedSpan,
+      mapping: { answer: "output" },
+    });
+    expect(POST).toHaveBeenCalledTimes(1);
+    expect(POST).toHaveBeenCalledWith(
+      "/model-hub/eval-playground/",
+      expect.objectContaining({
+        config: { mapping: { answer: "span output full" } },
+        mapping_paths: { answer: "output" },
+        span_context: markedSpan,
+      }),
+    );
+    expect(result).toMatchObject({ ok: true, isComposite: false });
+  });
+
+  it("posts a composite on a marked Span row (its children are checked by the server)", async () => {
+    POST.mockResolvedValueOnce({
+      data: {
+        status: true,
+        result: { aggregation_enabled: false, summary: "" },
+      },
+    });
+    const result = await executeEvalForRow({
+      evalItem: {
+        template_id: "tpl-c",
+        template_type: "composite",
+        evalType: "agent",
+      },
+      rowType: "Span",
+      currentRow: { ...VERIFIED_SPAN },
+      spanDetail: markedSpan,
+      mapping: { answer: "output" },
+    });
+    expect(POST).toHaveBeenCalledTimes(1);
+    expect(POST).toHaveBeenCalledWith(
+      "/model-hub/eval-templates/tpl-c/composite/execute/",
+      expect.objectContaining({
+        mapping: { answer: "span output full" },
+        config: { mapping_paths: { answer: "output" } },
+        span_context: markedSpan,
+      }),
+    );
+    expect(result).toMatchObject({ ok: true, isComposite: true });
   });
 });

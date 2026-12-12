@@ -44,6 +44,9 @@ from tracer.tasks.external_eval import (
     process_external_evals,
 )
 
+# Trajectory store canary report (hourly schedule; read-only)
+from tracer.tasks.trajectory_canary import trajectory_canary_report
+
 __all__ = [
     # Error Analysis
     "analyze_single_trace",
@@ -62,4 +65,5 @@ __all__ = [
     "compute_derived_metric",
     "dispatch_derived_metrics",
     "refresh_derived_metric_project",
+    "trajectory_canary_report",
 ]

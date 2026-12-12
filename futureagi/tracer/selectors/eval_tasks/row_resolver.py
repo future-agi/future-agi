@@ -337,8 +337,13 @@ class _BoundedHistoricalResult:
 
 def _trace_any_span_filter_descriptors(
     ui_filters: list[dict[str, Any]],
+    *,
+    project_id: str | None = None,
 ) -> tuple[tuple[str, str], ...]:
-    """Return ``(column_id, col_type)`` in classifier witness order."""
+    """Return ``(column_id, col_type)`` in classifier witness order.
+
+    ``project_id`` is the task's project: the compiler uses it to decide
+    whether a JSON filter on a promoted content key must refuse."""
 
     from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
         compile_trace_filter_plans,
@@ -352,7 +357,7 @@ def _trace_any_span_filter_descriptors(
         try:
             # The compiler itself skips native windows. A raw attribute with
             # the same name still occupies a classifier witness ordinal.
-            plans = compile_trace_filter_plans([item])
+            plans = compile_trace_filter_plans([item], project_ids=project_id)
         except (TypeError, ValueError):
             continue
         for plan in plans:
@@ -374,7 +379,7 @@ def _trace_filter_witnesses_from_rows(
     ui_filters: list[dict[str, Any]],
     project_id: str,
 ) -> tuple[TraceFilterWitness, ...]:
-    descriptors = _trace_any_span_filter_descriptors(ui_filters)
+    descriptors = _trace_any_span_filter_descriptors(ui_filters, project_id=project_id)
     witnesses: list[TraceFilterWitness] = []
     seen: set[tuple[str, int]] = set()
     for row in rows:
@@ -416,7 +421,7 @@ def _validated_trace_filter_witnesses(
     """Return a complete exact witness matrix or fail the buffered selection."""
 
     buffered_rows = list(rows)
-    descriptors = _trace_any_span_filter_descriptors(ui_filters)
+    descriptors = _trace_any_span_filter_descriptors(ui_filters, project_id=project_id)
     if not descriptors or not buffered_rows:
         return ()
     trace_ids = [str(row.get("trace_id") or "") for row in buffered_rows]
@@ -488,7 +493,7 @@ def _replay_historical_trace_filter_witnesses(
     fails closed rather than targeting a stale span in the evaluation mapping.
     """
 
-    descriptors = _trace_any_span_filter_descriptors(ui_filters)
+    descriptors = _trace_any_span_filter_descriptors(ui_filters, project_id=project_id)
     if not rows or not descriptors:
         return rows
 
@@ -1178,7 +1183,7 @@ def _resolve_bounded_historical_span_ids(
     trace_any_span_witnesses = bool(
         row_type == RowType.TRACES
         and include_trace_filter_witnesses
-        and _trace_any_span_filter_descriptors(ui_filters)
+        and _trace_any_span_filter_descriptors(ui_filters, project_id=str(project_id))
     )
     trace_witness_required = trace_any_span_witnesses
     builder_kwargs: dict[str, Any] = {

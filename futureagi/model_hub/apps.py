@@ -35,6 +35,14 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "rl_ready_roster",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
+        # Trajectory store checks (tracer/management/commands). Neither writes
+        # Postgres, ClickHouse or Redis.
+        # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
+        # writes only the --snapshot file the operator names.
+        "trajectory_store_preflight",
+        # SELECT-only (trajectory_lifecycle); opens no Redis connection and
+        # writes no file.
+        "trajectory_audit",
     }
 )
 
@@ -73,6 +81,15 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "erase_metric_data",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
+        # Trajectory store operations on the collectors' Redis: the gate sets or
+        # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
+        # reset sets traj:epoch and unlinks every traj:seen:* key.
+        "trajectory_store_gate",
+        "trajectory_seen_reset",
+        # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
+        # collector scrape in Redis (SET traj:canary:collectors with a TTL),
+        # and it posts alerts to Slack.
+        "trajectory_canary_report",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:

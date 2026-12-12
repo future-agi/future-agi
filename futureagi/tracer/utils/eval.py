@@ -260,6 +260,36 @@ def _report_eval_failure(error):
     _log_failure_class("evaluation_run_failed", error)
 
 
+def _deferred_input_error(error):
+    """The retryable error that ends a run whose inputs could not be read yet,
+    or None when the run records its error as before.
+
+    A trajectory refusal that can clear (``TrajectoryHydrationUnavailable``
+    whose ``retryable`` is True: replica lag, a failed items read or schema
+    probe, the read kill switch), raised while the eval-task engine builds
+    one entry's inputs, becomes ``EvalTelemetryReadError``. ``run_entry``
+    re-raises that error, so the run-entry activity's bounded retry policy
+    runs the entry again instead of recording an ERRORED result that is
+    never re-run. A refusal that cannot clear, content that is gone
+    (``TrajectoryContentUnavailable``), any other error, and every run
+    outside the engine (nothing retries it there) keep the ERRORED result.
+    """
+    from tracer.services.clickhouse.v2.eval_loader import EvalTelemetryReadError
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+    from tracer.services.eval_tasks.entries import in_engine_write_mode
+
+    if not isinstance(error, TrajectoryHydrationUnavailable) or not error.retryable:
+        return None
+    if not in_engine_write_mode():
+        return None
+    logger.warning("eval_input_not_readable_yet", code=error.code)
+    return EvalTelemetryReadError(
+        f"Evaluation input could not be read yet ({error.code}); the entry is retried."
+    )
+
+
 def _with_fit_warnings(run_warnings, result):
     """Add the Ground Truth warning when the judge sent none of its examples.
 
@@ -540,8 +570,16 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
     ``anchor_span_id`` is set by the span handler to pin the originating
     span — null for trace-level evals. Aggregate query failures fall back
     to empty values rather than raising; the eval continues without the
-    optional context fields.
+    optional context fields. A span read that trajectory content refused
+    (``TrajectoryHydrationUnavailable``, ``TrajectoryContentUnavailable``)
+    is raised instead: an empty context would describe a trace with no
+    spans, and the evaluator would judge it.
     """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
+
     try:
         # Read from CH 25.3 (was ObservationSpan.objects.filter(trace=trace,
         # deleted=False).aggregate(...) + .order_by("start_time").values(...)).
@@ -592,6 +630,8 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
                 }
                 for s in _ch_spans[:200]
             ]
+    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+        raise
     except Exception:
         _agg, _spans = {}, []
 
@@ -712,10 +752,18 @@ def build_session_context(session) -> dict | None:
     Same shape the playground produces (model_hub/views/separate_evals.py),
     so the agent gets a consistent payload regardless of which surface
     triggered the eval. Returns None on lookup/aggregation failure rather
-    than raising — the eval continues without the optional context.
+    than raising — the eval continues without the optional context. A span
+    read that trajectory content refused (``TrajectoryHydrationUnavailable``,
+    ``TrajectoryContentUnavailable``) is raised instead: an evaluator that
+    asked for the session context never runs without it.
     """
     if session is None:
         return None
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
+
     try:
         from tracer.models.trace import Trace
         from tracer.services.clickhouse.query_builders.trace_usage import (
@@ -981,6 +1029,8 @@ def build_session_context(session) -> dict | None:
             "duration_seconds": duration,
             "traces": trace_summaries,
         }
+    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+        raise
     except Exception as e:  # noqa: BLE001 - best-effort context; class logged only
         logger.warning(
             "build_session_context_failed",
@@ -1972,34 +2022,43 @@ def _execute_evaluation(
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
 
-    # --- Build context for data_injection support ---
-    _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
-    if _di["span_context"]:
-        _eval_inputs["span_context"] = build_span_context(observation_span)
-    if _di["trace_context"]:
-        # Span-handler trace_context stays minimal — the agent already has
-        # span_context for the originating span; trace-level aggregates are
-        # only built when the eval is at trace/session level.
-        _eval_inputs["trace_context"] = {
-            "id": str(observation_span.trace_id),
-            "span_id": str(observation_span.id),
-        }
-    if _di["session_context"]:
-        # Trace.session is nullable (orphan traces aren't bound to a
-        # session) — when missing, skip the kwarg entirely so the agent
-        # sees no session_context at all rather than partial / null data.
-        _session = getattr(getattr(observation_span, "trace", None), "session", None)
-        _session_ctx = build_session_context(_session) if _session else None
-        if _session_ctx is not None:
-            _eval_inputs["session_context"] = _session_ctx
-
-    # --- Run eval via unified engine ---
+    _inputs_built = False
     try:
+        # --- Build context for data_injection support ---
+        # Inside the try: a context that cannot be read (span content that
+        # trajectory hydration refused) ends this run through the handler
+        # below, which also closes the API call log row. The run is retried
+        # when the eval-task engine runs it and the refusal can clear
+        # (``_deferred_input_error``); otherwise it records an error.
+        _eval_inputs = dict(gt_params)
+        _di = _di_normalize(
+            (custom_eval_config.config or {})
+            .get("run_config", {})
+            .get("data_injection", {})
+        )
+        if _di["span_context"]:
+            _eval_inputs["span_context"] = build_span_context(observation_span)
+        if _di["trace_context"]:
+            # Span-handler trace_context stays minimal — the agent already has
+            # span_context for the originating span; trace-level aggregates are
+            # only built when the eval is at trace/session level.
+            _eval_inputs["trace_context"] = {
+                "id": str(observation_span.trace_id),
+                "span_id": str(observation_span.id),
+            }
+        if _di["session_context"]:
+            # Trace.session is nullable (orphan traces aren't bound to a
+            # session) — when missing, skip the kwarg entirely so the agent
+            # sees no session_context at all rather than partial / null data.
+            _session = getattr(
+                getattr(observation_span, "trace", None), "session", None
+            )
+            _session_ctx = build_session_context(_session) if _session else None
+            if _session_ctx is not None:
+                _eval_inputs["session_context"] = _session_ctx
+        _inputs_built = True
+
+        # --- Run eval via unified engine ---
         result = run_eval(
             EvalRequest(
                 eval_template=eval_model,
@@ -2086,7 +2145,9 @@ def _execute_evaluation(
         }
 
     except Exception as e:
-        _report_eval_failure(e)
+        deferred = None if _inputs_built else _deferred_input_error(e)
+        if deferred is None:
+            _report_eval_failure(e)
         error_message = _run_failure_text(e)
         try:
             if api_call_log_row is not None:
@@ -2099,6 +2160,8 @@ def _execute_evaluation(
                 api_call_log_row.save()
         except Exception:
             pass
+        if deferred is not None:
+            raise deferred from e
         logger_kwargs = {
             "trace": observation_span.trace,
             "observation_span": observation_span,
@@ -4289,33 +4352,40 @@ def _execute_evaluation_for_trace(
     except Exception as _ctx_err:
         logger.warning("Failed to set workspace context for trace eval: %s", _ctx_err)
 
-    # --- Build context for data_injection support (trace-scoped) ---
-    # Mirrors the span-level _execute_evaluation block. At trace level, the
-    # entity being evaluated is the Trace itself (anchored on a span):
-    #   trace_context   → trace identity + name. Agents drill into spans
-    #                     via the explore_trace tool using these IDs.
-    #   session_context → walk trace.session (nullable for orphan traces);
-    #                     build full session aggregate when present.
-    #   span_context    → the anchor_span data, same shape as the span-level
-    #                     handler. Useful when the eval is conceptually
-    #                     trace-scoped but the anchor span has rich detail.
-    _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
-    if _di["trace_context"]:
-        _eval_inputs["trace_context"] = build_trace_context(trace)
-    if _di["session_context"]:
-        _session = getattr(trace, "session", None)
-        _session_ctx = build_session_context(_session) if _session else None
-        if _session_ctx is not None:
-            _eval_inputs["session_context"] = _session_ctx
-    if _di["span_context"]:
-        _eval_inputs["span_context"] = build_span_context(anchor_span)
-
+    _inputs_built = False
     try:
+        # --- Build context for data_injection support (trace-scoped) ---
+        # Mirrors the span-level _execute_evaluation block. At trace level, the
+        # entity being evaluated is the Trace itself (anchored on a span):
+        #   trace_context   → trace identity + name. Agents drill into spans
+        #                     via the explore_trace tool using these IDs.
+        #   session_context → walk trace.session (nullable for orphan traces);
+        #                     build full session aggregate when present.
+        #   span_context    → the anchor_span data, same shape as the span-level
+        #                     handler. Useful when the eval is conceptually
+        #                     trace-scoped but the anchor span has rich detail.
+        # Inside the try: a context that cannot be read (span content that
+        # trajectory hydration refused) ends this run through the handler
+        # below, which also closes the API call log row. The run is retried
+        # when the eval-task engine runs it and the refusal can clear
+        # (``_deferred_input_error``); otherwise it records an error.
+        _eval_inputs = dict(gt_params)
+        _di = _di_normalize(
+            (custom_eval_config.config or {})
+            .get("run_config", {})
+            .get("data_injection", {})
+        )
+        if _di["trace_context"]:
+            _eval_inputs["trace_context"] = build_trace_context(trace)
+        if _di["session_context"]:
+            _session = getattr(trace, "session", None)
+            _session_ctx = build_session_context(_session) if _session else None
+            if _session_ctx is not None:
+                _eval_inputs["session_context"] = _session_ctx
+        if _di["span_context"]:
+            _eval_inputs["span_context"] = build_span_context(anchor_span)
+        _inputs_built = True
+
         result = run_eval(
             EvalRequest(
                 eval_template=eval_template,
@@ -4396,7 +4466,9 @@ def _execute_evaluation_for_trace(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        _report_eval_failure(e)
+        deferred = None if _inputs_built else _deferred_input_error(e)
+        if deferred is None:
+            _report_eval_failure(e)
         error_message = _run_failure_text(e)
         try:
             if api_call_log_row is not None:
@@ -4409,6 +4481,8 @@ def _execute_evaluation_for_trace(
                 api_call_log_row.save()
         except Exception:
             pass
+        if deferred is not None:
+            raise deferred from e
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
@@ -4557,29 +4631,37 @@ def _execute_evaluation_for_session(
     except Exception as _ctx_err:
         logger.warning("Failed to set workspace context for session eval: %s", _ctx_err)
 
-    # --- Build context for data_injection support (session-scoped) ---
-    # Mirrors the span-level _execute_evaluation block. At session level, the
-    # entity being evaluated is the TraceSession, so:
-    #   session_context → full session aggregate (traces, span/error counts,
-    #                     tokens, cost, time range — via build_session_context)
-    #   trace_context   → not applicable at session-level (no single focal
-    #                     trace; the session has many). We omit to avoid
-    #                     committing to an ambiguous "first trace" semantic.
-    #                     Agents can drill into individual traces via the
-    #                     session_context.traces[] summaries + explore_trace.
-    #   span_context    → not applicable at session-level.
-    _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
-    if _di["session_context"]:
-        _session_ctx = build_session_context(trace_session)
-        if _session_ctx is not None:
-            _eval_inputs["session_context"] = _session_ctx
-
+    _inputs_built = False
     try:
+        # --- Build context for data_injection support (session-scoped) ---
+        # Mirrors the span-level _execute_evaluation block. At session level,
+        # the entity being evaluated is the TraceSession, so:
+        #   session_context → full session aggregate (traces, span/error
+        #                     counts, tokens, cost, time range — via
+        #                     build_session_context)
+        #   trace_context   → not applicable at session-level (no single focal
+        #                     trace; the session has many). We omit to avoid
+        #                     committing to an ambiguous "first trace" semantic.
+        #                     Agents can drill into individual traces via the
+        #                     session_context.traces[] summaries + explore_trace.
+        #   span_context    → not applicable at session-level.
+        # Inside the try: a context that cannot be read (span content that
+        # trajectory hydration refused) ends this run through the handler
+        # below, which also closes the API call log row. The run is retried
+        # when the eval-task engine runs it and the refusal can clear
+        # (``_deferred_input_error``); otherwise it records an error.
+        _eval_inputs = dict(gt_params)
+        _di = _di_normalize(
+            (custom_eval_config.config or {})
+            .get("run_config", {})
+            .get("data_injection", {})
+        )
+        if _di["session_context"]:
+            _session_ctx = build_session_context(trace_session)
+            if _session_ctx is not None:
+                _eval_inputs["session_context"] = _session_ctx
+        _inputs_built = True
+
         result = run_eval(
             EvalRequest(
                 eval_template=eval_template,
@@ -4665,7 +4747,9 @@ def _execute_evaluation_for_session(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        _report_eval_failure(e)
+        deferred = None if _inputs_built else _deferred_input_error(e)
+        if deferred is None:
+            _report_eval_failure(e)
         error_message = _run_failure_text(e)
         try:
             if api_call_log_row is not None:
@@ -4678,6 +4762,8 @@ def _execute_evaluation_for_session(
                 api_call_log_row.save()
         except Exception:
             pass
+        if deferred is not None:
+            raise deferred from e
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,

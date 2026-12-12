@@ -21,6 +21,7 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
 )
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+EVAL_CONFIG_ID = "22222222-2222-4222-8222-222222222222"
 
 
 def _raise(exc):
@@ -361,7 +362,9 @@ def test_observe_list_boundaries_return_typed_sanitized_cursor_400(
     assert "BadSignature" not in str(response.data)
 
 
-def _graph_call(monkeypatch, view_kind, outcome, *, allow_sampled=False):
+def _graph_call(
+    monkeypatch, view_kind, outcome, *, allow_sampled=False, metric_type="SYSTEM_METRIC"
+):
     if view_kind == "trace":
         from tracer.views import trace as graph_view
 
@@ -405,7 +408,15 @@ def _graph_call(monkeypatch, view_kind, outcome, *, allow_sampled=False):
         if isinstance(outcome, BaseException)
         else lambda **_kwargs: outcome
     )
-    monkeypatch.setattr(graph_view, "fetch_system_metric_graph_ch", graph_fetch)
+    if metric_type == "EVAL":
+        config_manager = MagicMock()
+        config_manager.filter.return_value.exists.return_value = True
+        monkeypatch.setattr(graph_view.CustomEvalConfig, "objects", config_manager)
+        monkeypatch.setattr(graph_view, "fetch_eval_graph_ch", graph_fetch)
+        req_data_config = {"id": EVAL_CONFIG_ID, "type": "EVAL"}
+    else:
+        monkeypatch.setattr(graph_view, "fetch_system_metric_graph_ch", graph_fetch)
+        req_data_config = {"id": "latency", "type": "SYSTEM_METRIC"}
     request = SimpleNamespace(
         validated_query_data={"allow_sampled": allow_sampled},
         validated_data={
@@ -413,7 +424,7 @@ def _graph_call(monkeypatch, view_kind, outcome, *, allow_sampled=False):
             "filters": [],
             "property": "average",
             "interval": "day",
-            "req_data_config": {"id": "latency", "type": "SYSTEM_METRIC"},
+            "req_data_config": req_data_config,
         },
     )
     view = view_cls()
@@ -1121,3 +1132,260 @@ def test_session_eval_logs_returns_sanitized_500_for_query_defects(monkeypatch, 
     response, _analytics, _v2_factory = _session_eval_logs_call(monkeypatch, exc)
 
     _assert_sanitized_500(response)
+
+
+# Trajectory reads that cannot be answered exactly: a retryable hydration
+# refusal, the kill switch, a refusal that will not change, and content that
+# is gone. Only the retryable ones are answered with Retry-After.
+_TRAJECTORY_REFUSALS = pytest.mark.parametrize(
+    ("code", "retry_after"),
+    [
+        ("items_not_yet_visible", "5"),
+        ("kill_switch", "30"),
+        ("logical_content_unavailable", None),
+        (None, None),
+    ],
+    ids=["not-yet-visible", "kill-switch", "refused", "content-gone"],
+)
+
+
+def _trajectory_error(code):
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
+
+    if code is None:
+        return TrajectoryContentUnavailable(surface="view_boundary")
+    return TrajectoryHydrationUnavailable(code)
+
+
+def _assert_global_trajectory_503(call, code, retry_after):
+    """``call(error)`` leaves the trajectory error to the global handler
+    (accounts.authentication.custom_exception_handler), which answers 503,
+    with Retry-After and a request to retry only when retrying can help."""
+    from accounts.authentication import custom_exception_handler
+
+    error = _trajectory_error(code)
+    with pytest.raises(type(error)) as caught:
+        call(error)
+    assert caught.value is error
+
+    response = custom_exception_handler(caught.value, context={})
+    assert response.status_code == 503
+    assert response.headers.get("Retry-After") == retry_after
+    assert ("Please retry" in str(response.data)) is (retry_after is not None)
+
+
+@pytest.mark.unit
+@_TRAJECTORY_REFUSALS
+def test_observe_span_list_leaves_trajectory_errors_to_the_global_handler(
+    monkeypatch, code, retry_after
+):
+    """A content filter refused on the narrow list path, or a page whose
+    content cannot be read, is not the generic "could not be loaded" 500."""
+
+    def call(error):
+        return _span_list_call(monkeypatch, error)
+
+    _assert_global_trajectory_503(call, code, retry_after)
+
+
+@pytest.mark.unit
+@_TRAJECTORY_REFUSALS
+def test_version_span_list_leaves_trajectory_errors_to_the_global_handler(
+    monkeypatch, code, retry_after
+):
+    """The version span list answers a trajectory refusal like the observe
+    span list: a refusal that will not change is never told to retry, and
+    content that is gone is not the generic "could not be loaded" 400."""
+
+    def call(error):
+        return _span_version_list_call(monkeypatch, error)
+
+    _assert_global_trajectory_503(call, code, retry_after)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("view_kind", ["trace", "span"])
+@pytest.mark.parametrize("metric_type", ["SYSTEM_METRIC", "EVAL"])
+@_TRAJECTORY_REFUSALS
+def test_graph_boundaries_leave_trajectory_errors_to_the_global_handler(
+    monkeypatch, view_kind, metric_type, code, retry_after
+):
+    """An Input/Output text filter the exact graph refuses, the kill switch,
+    or content that cannot be read reaches the global handler from the
+    system and the eval graphs alike, never the generic 500."""
+
+    def call(error):
+        return _graph_call(monkeypatch, view_kind, error, metric_type=metric_type)
+
+    _assert_global_trajectory_503(call, code, retry_after)
+
+
+def _users_list_call(monkeypatch, exc):
+    from tracer.services.users_list_manager import UsersListManager
+    from tracer.views import trace as trace_view
+
+    project_scope = MagicMock()
+    project_scope.values_list.return_value = [(PROJECT_ID, "Project")]
+    monkeypatch.setattr(
+        trace_view, "_project_queryset_for_request", lambda _request: project_scope
+    )
+    monkeypatch.setattr(UsersListManager, "list_payload", _raise(exc))
+    organization = SimpleNamespace(id="org-1")
+    request = SimpleNamespace(
+        query_params={},
+        validated_query_data={"project_id": PROJECT_ID, "filters": []},
+        # The view refuses a request without the organization authentication
+        # resolved (403) before it reads anything.
+        organization=organization,
+        user=SimpleNamespace(organization=organization),
+    )
+    view = trace_view.UsersView()
+    view.request = request
+    return unwrap(trace_view.UsersView.get)(view, request)
+
+
+@pytest.mark.unit
+@_TRAJECTORY_REFUSALS
+def test_users_list_leaves_trajectory_errors_to_the_global_handler(
+    monkeypatch, code, retry_after
+):
+    """A filter on a promoted content key, or user rows whose content cannot
+    be read, is not the generic "User data could not be loaded" 500."""
+
+    def call(error):
+        return _users_list_call(monkeypatch, error)
+
+    _assert_global_trajectory_503(call, code, retry_after)
+
+
+def _session_graph_call(monkeypatch, fetch, *, filters=(), metric_type="SYSTEM_METRIC"):
+    from tracer.views import trace_session as session_view
+
+    project_scope = MagicMock()
+    project_scope.get.return_value = SimpleNamespace(
+        trace_type="observe", organization_id="org-1"
+    )
+    monkeypatch.setattr(
+        session_view, "_project_queryset_for_request", lambda _request: project_scope
+    )
+    config_manager = MagicMock()
+    config_manager.filter.return_value.exists.return_value = True
+    monkeypatch.setattr(session_view.CustomEvalConfig, "objects", config_manager)
+    monkeypatch.setattr(session_view, "V2AnalyticsQueryService", MagicMock)
+    monkeypatch.setattr(
+        session_view, "graph_action_postgres_budget", lambda _deadline: nullcontext()
+    )
+    monkeypatch.setattr(session_view, "fetch_session_graph_ch", fetch)
+    metric_id = {
+        "SYSTEM_METRIC": "session_count",
+        "EVAL": EVAL_CONFIG_ID,
+        "ANNOTATION": "33333333-3333-4333-8333-333333333333",
+    }[metric_type]
+    request = SimpleNamespace(
+        validated_query_data={},
+        validated_data={
+            "project_id": PROJECT_ID,
+            "filters": list(filters),
+            "interval": "day",
+            "req_data_config": {"id": metric_id, "type": metric_type},
+        },
+    )
+    view = session_view.TraceSessionView()
+    view.request = request
+    return unwrap(session_view.TraceSessionView.get_session_graph_data)(view, request)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("metric_type", ["SYSTEM_METRIC", "EVAL", "ANNOTATION"])
+@_TRAJECTORY_REFUSALS
+def test_session_graph_leaves_trajectory_errors_to_the_global_handler(
+    monkeypatch, metric_type, code, retry_after
+):
+    """A refusal raised while a session chart is read (a message filter over
+    compacted content, the kill switch, content that cannot be read) is not
+    the generic "could not be loaded" 500."""
+
+    def call(error):
+        return _session_graph_call(monkeypatch, _raise(error), metric_type=metric_type)
+
+    _assert_global_trajectory_503(call, code, retry_after)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("column", ["first_message", "last_message"])
+def test_session_system_chart_refuses_a_message_filter_before_reading(
+    monkeypatch, column
+):
+    """A system chart is computed by a background worker, which cannot pass
+    the message-filter refusal back to the request. The view refuses up front
+    with the typed error the exact statement raises, which the global handler
+    answers with 503 and no Retry-After, instead of a pending chart and a
+    503 that asks the caller to retry."""
+    from accounts.authentication import custom_exception_handler
+    from tracer.services.clickhouse.v2 import trajectory_sql
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    fetch = MagicMock(
+        return_value={
+            "metric_name": "session_count",
+            "data": [],
+            "query_complete": False,
+            "query_status": "pending",
+            "query_sampled": False,
+        }
+    )
+    message_filter = {
+        "column_id": column,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "contains",
+            "filter_value": "refund",
+        },
+    }
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(True),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        _session_graph_call(monkeypatch, fetch, filters=[message_filter])
+
+    assert caught.value.code == "logical_session_message_unsupported"
+    assert caught.value.retryable is False
+    fetch.assert_not_called()
+    response = custom_exception_handler(caught.value, context={})
+    assert response.status_code == 503
+    assert response.data["code"] == "trace_content_unsupported"
+    assert response.headers.get("Retry-After") is None
+
+
+def _session_export_call(monkeypatch, exc):
+    from tracer.views import trace_session as session_view
+
+    monkeypatch.setattr(session_view.TraceSessionView, "list_sessions", _raise(exc))
+    request = SimpleNamespace(validated_query_data={"project_id": PROJECT_ID})
+    view = session_view.TraceSessionView()
+    view.request = request
+    export = unwrap(session_view.TraceSessionView.get_trace_session_export_data)
+    return export(view, request)
+
+
+@pytest.mark.unit
+@_TRAJECTORY_REFUSALS
+def test_session_export_leaves_trajectory_errors_to_the_global_handler(
+    monkeypatch, code, retry_after
+):
+    """The session list leaves these errors to the global handler, and so
+    does its CSV export, instead of "Sessions could not be exported" (500)."""
+
+    def call(error):
+        return _session_export_call(monkeypatch, error)
+
+    _assert_global_trajectory_503(call, code, retry_after)

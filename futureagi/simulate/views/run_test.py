@@ -1,6 +1,5 @@
 import copy
 import csv
-import json
 import math
 import os
 import re
@@ -288,9 +287,6 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.replay_session import ReplaySession, ReplaySessionStep
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.span_attribute_lookups import (
-    spans_by_eval_attribute_call_execution_ids,
-)
 from tracer.services.simulation_investigation import (
     SimulationInvestigationConflict,
     debug_failures_refusal,
@@ -4314,13 +4310,7 @@ class CallExecutionDetailView(APIView):
                 },
             )
 
-            # Attach trace_details (trace_id, parent_span_id, attributes,
-            # simulated_sessions) so the voice drawer's Attributes tab has
-            # data to render. The serializer itself can't populate this
-            # without an extra ObservationSpan query per instance, so we
-            # add it here in the detail view where a one-row lookup is cheap.
             response_data = dict(serializer.data)
-            # add_trace_details_to_call_executions([response_data])
 
             # Shape parity with the observe drawer: when a trace is linked,
             # also return the full serialized observation spans array. The
@@ -8990,109 +8980,3 @@ class RunNewEvalsOnTestExecutionView(APIView):
             return self._gm.internal_server_error_response(
                 f"Failed to run new evaluations on test executions: {str(e)}"
             )
-
-
-def add_trace_details_to_call_executions(call_executions):
-    """Add trace details to call executions"""
-
-    call_executions_dict = {}
-    call_execution_ids = []
-
-    for call_execution in call_executions:
-        if call_execution.get("id", None):
-            call_execution_ids.append(str(call_execution.get("id")))
-            call_executions_dict[str(call_execution.get("id"))] = call_execution
-
-    # ObservationSpan.eval_attributes is a *flat* JSON dict. The call execution id is stored under a dotted key:
-    # "fi.simulator.call_execution_id" (snake_case; FE sees camelCase due to middleware).
-    #
-    # The PG GIN that previously backed this lookup
-    # (``tracer_obse_eval_attr_gin``) was dropped in migration 0074. The
-    # equivalent containment check now goes to ClickHouse, which has the
-    # same data and is much cheaper for this access pattern.
-    spans_by_call_exec = spans_by_eval_attribute_call_execution_ids(call_execution_ids)
-
-    # Collect trace IDs and build trace_details
-    trace_ids = set()
-    trace_details_map = {}
-
-    for call_exec_id, spans in spans_by_call_exec.items():
-        if not spans or call_exec_id not in call_executions_dict:
-            continue
-        # Use the first span returned for each call_execution_id (the
-        # original PG version also took whichever row came first).
-        span = spans[0]
-        try:
-            eval_attrs = (
-                json.loads(span["eval_attributes"])
-                if span.get("eval_attributes")
-                else {}
-            )
-        except (TypeError, ValueError):
-            eval_attrs = {}
-        trace_id_str = span["trace_id"]
-        trace_ids.add(trace_id_str)
-        trace_details_map[call_exec_id] = {
-            "trace_id": trace_id_str,
-            "parent_span_id": span["id"],
-            "attributes": eval_attrs,
-            "_trace_id_uuid": trace_id_str,  # Keep for mapping below
-        }
-
-    # Bulk fetch session IDs for all traces
-    if trace_ids:
-        trace_to_session = {}
-        traces_with_sessions = Trace.objects.filter(
-            id__in=trace_ids,
-            session__isnull=False,
-        ).values_list("id", "session_id")
-
-        for trace_id, session_id in traces_with_sessions:
-            # ``trace_id`` is a UUID from PG; the CH lookup gave us strings.
-            # Key on str to match what's stored in ``_trace_id_uuid`` below.
-            trace_to_session[str(trace_id)] = str(session_id)
-
-        # Add sessions to trace_details (as list for consistency with serializer format)
-        for _call_exec_id, trace_details in trace_details_map.items():
-            trace_id_uuid = trace_details["_trace_id_uuid"]
-            if trace_id_uuid in trace_to_session:
-                trace_details["simulated_sessions"] = [trace_to_session[trace_id_uuid]]
-            else:
-                trace_details["simulated_sessions"] = []
-            # Remove temporary UUID key
-            del trace_details["_trace_id_uuid"]
-    else:
-        # No trace_ids found, ensure all trace_details have sessions key
-        for trace_details in trace_details_map.values():
-            trace_details["simulated_sessions"] = []
-            del trace_details["_trace_id_uuid"]
-
-    # Add trace_details to call_executions_dict
-    for call_exec_id, trace_details in trace_details_map.items():
-        call_executions_dict[call_exec_id]["trace_details"] = trace_details
-
-    # Add dataset session_id (from Row.metadata) to grouped/flattened call executions.
-    # We only do one Row query for the whole page to avoid N+1.
-    row_ids = set()
-    for call_execution in call_executions_dict.values():
-        call_metadata = call_execution.get("call_metadata") or {}
-        row_id = call_execution.get("row_id") or call_metadata.get("row_id")
-        if row_id:
-            row_ids.add(str(row_id))
-
-    row_session_id_map = {}
-    if row_ids:
-        for row_id, metadata in Row.all_objects.filter(id__in=row_ids).values_list(
-            "id", "metadata"
-        ):
-            if isinstance(metadata, dict) and "session_id" in metadata:
-                row_session_id_map[str(row_id)] = metadata.get("session_id")
-
-    for call_execution in call_executions_dict.values():
-        call_metadata = call_execution.get("call_metadata") or {}
-        row_id = call_execution.get("row_id") or call_metadata.get("row_id")
-        call_execution["session_id"] = (
-            row_session_id_map.get(str(row_id)) if row_id else None
-        )
-
-    return list(call_executions_dict.values())

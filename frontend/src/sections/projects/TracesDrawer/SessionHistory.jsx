@@ -20,6 +20,7 @@ const SessionHistory = ({
       AI: trace.output,
       systemMetrics: trace.system_metrics,
       evaluationMetrics: trace.evals_metrics,
+      contentUnavailable: trace.content_unavailable,
       traceData: { traceId: trace.trace_id },
     })) || [];
 
@@ -49,6 +50,7 @@ const SessionHistory = ({
             ai={interaction.AI}
             systemMetrics={interaction.systemMetrics}
             evaluationMetrics={interaction.evaluationMetrics}
+            contentUnavailable={interaction.contentUnavailable}
             activeSessionId={activeSessionId}
             onTraceClick={onTraceClick}
           />

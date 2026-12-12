@@ -254,6 +254,10 @@ def _activity(reader, project_id: str, roots) -> dict[str, list[dict]] | None:
             trace_ids,
             project_id=project_id,
             media_patterns=_NO_MEDIA,
+            # No compacted step is read for media it cannot match, so an
+            # item missing on a step that is not shown leaves the calls
+            # readable.
+            count_media=False,
             # Read past the cut, so a value the cut would split is seen whole.
             field_chars=TOOL_FIELD_CHARS + STRADDLE_CHARS,
             error_chars=TOOL_ERROR_CHARS + STRADDLE_CHARS,
@@ -287,6 +291,12 @@ def _evidence(
             if not found and child_fallback:
                 found = list(child_fallback.get(str(root.trace_id), ()))
         turns.extend(found)
+    if source_kind != "call" and _session_content_unavailable(
+        [root for root in roots if root.observation_type != "conversation"]
+    ):
+        # A turn would be a preview, not what was said: no turn is
+        # kept, and the transcript reads as unreadable.
+        turns, unreadable = [], True
     calls, calls_truncated = _tool_calls(roots, activity)
     return SourceEvidence(
         source_id=source_id,
@@ -353,11 +363,17 @@ def _child_turn_fallback(
             if str(s.observation_type or "").lower() in ("agent", "chain")
         ]
         turns = _session_turns(agent_spans) if agent_spans else []
+        used = agent_spans
         if not turns:
             llm_spans = [
                 s for s in children if str(s.observation_type or "").lower() == "llm"
             ]
             turns = _session_turns(llm_spans)
+            used = llm_spans
+        if turns and _session_content_unavailable(used):
+            # A turn read from a child whose full content could not be read
+            # would be its stored preview: the trace keeps no child turn.
+            continue
         if turns:
             extracted[trace_id] = turns
     return extracted
@@ -368,6 +384,37 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
     if len(turns) <= keep:
         return tuple(turns)
     return tuple(turns[: keep - keep // 2] + turns[len(turns) - keep // 2 :])
+
+
+OBSERVE_EVIDENCE_CONSUMER = "observe_evidence"
+
+
+def _session_content_unavailable(roots: list[CHSpan]) -> bool:
+    """Whether a text session's turns would be read from a preview: a root
+    side whose full content could not be read and that no exact attribute
+    (``input.value`` / ``output.value``, which ``_session_turns`` prefers)
+    replaces."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    for root in roots:
+        attrs = root.attrs_string or {}
+        used = [
+            side
+            for side, key in (("input", "input.value"), ("output", "output.value"))
+            if not attrs.get(key)
+        ]
+        try:
+            require_full_content(root, consumer=OBSERVE_EVIDENCE_CONSUMER, sides=used)
+        except TrajectoryContentUnavailable:
+            logger.warning(
+                "observe_evidence_transcript_content_unavailable",
+                trace_id=str(root.trace_id),
+            )
+            return True
+    return False
 
 
 def _session_turns(roots: list[CHSpan]) -> list[Turn]:

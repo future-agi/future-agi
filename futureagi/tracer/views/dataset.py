@@ -30,6 +30,10 @@ from tracer.serializers.dataset import (
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
@@ -183,6 +187,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception(f"Error in creating dataset observe:  {str(e)}")
             return self._gm.bad_request(f"Error creating the dataset observe {str(e)}")
 
+        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+            raise  # 503 (Retry-After when retryable) from the global handler
+
         except Exception as e:
             logger.exception(f"Error in creating dataset observe:  {str(e)}")
             return self._gm.internal_server_error_response(
@@ -313,6 +320,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except (ValidationError, ValueError) as e:
             logger.exception(f"Error in adding to existing dataset:  {str(e)}")
             return self._gm.bad_request(f"Error adding to existing dataset {str(e)}")
+
+        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+            raise  # 503 (Retry-After when retryable) from the global handler
 
         except Exception as e:
             logger.exception(f"Error in adding to existing dataset: {str(e)}")

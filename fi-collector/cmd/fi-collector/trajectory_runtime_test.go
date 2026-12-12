@@ -6,14 +6,19 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	redisserver "github.com/alicebob/miniredis/v2/server"
+	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
+	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
@@ -207,6 +212,70 @@ func TestTrajectoryOptionsDormantBuildsNothing(t *testing.T) {
 	}
 }
 
+// TestGateConfigWiresClusterAndDefinitionProber: FI_TRAJECTORY_GATE_CLUSTER
+// (or gate_cluster) reaches GateConfig.Cluster, and the writer the gate probes
+// through reports column defaults and reads every replica, so the production
+// gate never takes the types-only comparison or the cluster_probe_unsupported
+// refusal.
+func TestGateConfigWiresClusterAndDefinitionProber(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	w, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", Table: "spans_local",
+		DeadLetterFile: filepath.Join(t.TempDir(), "dead.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	defer rdb.Close()
+
+	cfg, err := trajectory.ConfigFromEnv(trajectory.Config{}, func(k string) string {
+		return map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on", "FI_TRAJECTORY_GATE_CLUSTER": " fi_cluster "}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateCfg := gateConfigFor(log, cfg, w, rdb)
+	if gateCfg.Cluster != "fi_cluster" || gateCfg.SpansTable != "spans_local" || gateCfg.Redis == nil {
+		t.Fatalf("gate config: cluster %q, spans table %q, redis %v", gateCfg.Cluster, gateCfg.SpansTable, gateCfg.Redis)
+	}
+	if gateCfg.ItemsInsertTimeout != trajectory.DefaultItemsInsertTimeout {
+		t.Fatalf("items insert timeout %s", gateCfg.ItemsInsertTimeout)
+	}
+	if _, ok := gateCfg.Prober.(trajectory.DefinitionProber); !ok {
+		t.Fatal("the gate's prober must report column defaults (DefinitionProber)")
+	}
+	if _, ok := gateCfg.Prober.(trajectory.ClusterProber); !ok {
+		t.Fatal("the gate's prober must read every replica (ClusterProber)")
+	}
+
+	// Without the setting the gate checks the writer's endpoint only.
+	cfg, err = trajectory.ConfigFromEnv(trajectory.Config{}, func(k string) string {
+		return map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on"}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := gateConfigFor(log, cfg, w, rdb).Cluster; c != "" {
+		t.Fatalf("cluster %q without FI_TRAJECTORY_GATE_CLUSTER", c)
+	}
+
+	// The YAML key works too, and the env replaces it.
+	var yamlCfg trajectory.Config
+	if err := yaml.Unmarshal([]byte("dedup_mode: \"on\"\ngate_cluster: yaml_cluster\n"), &yamlCfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = trajectory.ConfigFromEnv(yamlCfg, noEnv)
+	if err != nil || gateConfigFor(log, cfg, w, rdb).Cluster != "yaml_cluster" {
+		t.Fatalf("gate_cluster from YAML: %q %v", cfg.GateCluster, err)
+	}
+	cfg, err = trajectory.ConfigFromEnv(yamlCfg, func(k string) string {
+		return map[string]string{"FI_TRAJECTORY_GATE_CLUSTER": "env_cluster"}[k]
+	})
+	if err != nil || gateConfigFor(log, cfg, w, rdb).Cluster != "env_cluster" {
+		t.Fatalf("FI_TRAJECTORY_GATE_CLUSTER must replace gate_cluster: %q %v", cfg.GateCluster, err)
+	}
+}
+
 // TestShippedCollectorYAMLTrajectoryDefaults: the shipped config leaves dedup
 // off and the billing flag unset, so turning dedup on later bills stored
 // bytes unless an operator sets the kill switch explicitly.
@@ -228,9 +297,121 @@ func TestShippedCollectorYAMLTrajectoryDefaults(t *testing.T) {
 	if cfg.Trajectory.CompactSpanAttrs || cfg.Trajectory.Normalize().Active() {
 		t.Fatal("the shipped config must keep trajectory dedup off")
 	}
+	if cfg.Trajectory.SeenRedisMaxMB != 0 {
+		t.Fatalf("seen_redis_max_mb must be 0 in the shipped config (got %d): by default only the fraction of Redis maxmemory bounds the shared seen store's reservations", cfg.Trajectory.SeenRedisMaxMB)
+	}
 	n := cfg.Trajectory.Normalize()
 	if n.ItemsMaxRetries != trajectory.DefaultItemsMaxRetries || n.ItemsInsertTimeout != trajectory.DefaultItemsInsertTimeout ||
 		n.MaxReuseAge != trajectory.DefaultMaxReuseAge || !n.SeenRedisEnabled() {
 		t.Fatalf("shipped knobs differ from the defaults: %+v", n)
+	}
+}
+
+func TestTrajectoryOptionsRedisBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, cap, policy, refused string
+		maxmemory                  int
+	}{
+		{name: "unbounded", cap: "0", policy: "noeviction", refused: "redis_maxmemory_unset"},
+		{name: "fraction only", cap: "0", policy: "noeviction", maxmemory: 128 << 20},
+		{name: "absolute only", cap: "64", policy: "noeviction"},
+		{name: "allkeys", cap: "0", policy: "allkeys-lru", maxmemory: 128 << 20, refused: "redis_allkeys_eviction"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			if err := mr.Server().Register("CONFIG", func(peer *redisserver.Peer, _ string, args []string) {
+				if len(args) != 2 || args[0] != "get" || args[1] != "maxmemory*" {
+					peer.WriteError("ERR unexpected CONFIG command")
+					return
+				}
+				peer.WriteStrings([]string{"maxmemory", strconv.Itoa(tc.maxmemory), "maxmemory-policy", tc.policy})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			defer rdb.Close()
+			cfg, err := trajectory.ConfigFromEnv(trajectory.Config{Mode: trajectory.ModeOn, SeenRedisMaxMB: 99}, func(key string) string {
+				if key == "FI_TRAJECTORY_SEEN_REDIS_MAX_MB" {
+					return tc.cap
+				}
+				return ""
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			logs := &guardedBuffer{}
+			log := slog.New(slog.NewJSONHandler(logs, nil))
+			opts := trajectoryOptions(ctx, log, cfg, nil, rdb, nil)
+			if tc.refused == "" {
+				if len(opts) != 2 {
+					t.Fatalf("expected to wire dedup, got %d options: %s", len(opts), logs.String())
+				}
+			} else if len(opts) != 0 || !strings.Contains(logs.String(), tc.refused) {
+				t.Fatalf("expected dedup to stay off with reason %q, got %d options: %s", tc.refused, len(opts), logs.String())
+			}
+		})
+	}
+}
+
+// Even retry-friendly URL settings on the shipping auth client cannot turn a
+// failed INFO into admission. Only a new refresh may observe recovery.
+func TestSeenPolicyShippingClient(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb, err := newRedisClient("redis://"+mr.Addr()+"/0?max_retries=5&read_timeout=5s", "", noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdb.Close()
+	var probes atomic.Int64
+	release := make(chan struct{})
+	mr.Server().SetPreHook(func(p *redisserver.Peer, cmd string, _ ...string) bool {
+		if !strings.EqualFold(cmd, "INFO") {
+			return false
+		}
+		switch probes.Add(1) {
+		case 1:
+			p.WriteError("LOADING synthetic temporary failure")
+			return true
+		case 2:
+			select {
+			case <-release:
+			case <-time.After(time.Second):
+			}
+		}
+		p.WriteBulk("used_memory:1\r\nmaxmemory:67108864\r\nmaxmemory_policy:noeviction\r\n")
+		return true
+	})
+	now := time.Now()
+	s := trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{Now: func() time.Time { return now }})
+	items := []trajectory.Item{{ProjectID: "probe-project", ScopeID: "session", ItemHash: strings.Repeat("a", 64)}}
+	stamp := trajectory.SeenStamp{Committer: trajectory.SeenCommitterToken("trace")}
+	ctx := context.Background()
+	s.Commit(ctx, items, stamp)
+	if probes.Load() != 1 || s.Stats().BudgetSkips != 1 {
+		t.Fatalf("failed probe retried/admitted: calls=%d stats=%+v", probes.Load(), s.Stats())
+	}
+	now = now.Add(time.Minute)
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	start := time.Now()
+	s.Commit(short, items, stamp)
+	elapsed := time.Since(start)
+	cancel()
+	close(release)
+	if elapsed > 400*time.Millisecond || probes.Load() != 2 || s.Stats().BudgetSkips != 2 {
+		t.Fatalf("short socket deadline elapsed=%v calls=%d stats=%+v", elapsed, probes.Load(), s.Stats())
+	}
+	other := trajectory.NewSeenStoreFor(trajectory.Config{}, rdb)
+	if d := other.Check(ctx, items, trajectory.SeenCommitterToken("remote")).Decisions; len(d) != 1 || d[0].Class != trajectory.SeenNew {
+		t.Fatalf("unusable sample admitted: %v", d)
+	}
+	now = now.Add(time.Minute)
+	s.Commit(ctx, items, stamp)
+	if probes.Load() != 3 || s.Stats().BudgetSkips != 2 {
+		t.Fatalf("fresh refresh failed: calls=%d stats=%+v", probes.Load(), s.Stats())
+	}
+	if d := trajectory.NewSeenStoreFor(trajectory.Config{}, rdb).Check(ctx, items, trajectory.SeenCommitterToken("remote")).Decisions; len(d) != 1 || d[0].Class != trajectory.SeenReuseOther {
+		t.Fatalf("fresh response did not restore remote reuse: %v", d)
 	}
 }

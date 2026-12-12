@@ -755,7 +755,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                     == "SPAN_ATTRIBUTE"
                 ):
                     attributes.append(item)
-            plans, _ = partition_span_filter_plans(attributes)
+            plans, _ = partition_span_filter_plans(
+                attributes, project_ids=self.project_ids or self.project_id
+            )
         except (TypeError, ValueError):
             return None  # A graph-only shape retains its existing exact route.
         candidates = [

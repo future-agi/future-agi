@@ -65,6 +65,9 @@ from tracer.services.analysis_retention import (
 
 logger = structlog.get_logger(__name__)
 
+# The reason a unit is skipped when a root's full content could not be read.
+CONTENT_UNAVAILABLE_ERROR = "Full trace content is unavailable."
+
 MAX_SAMPLE = 1000
 EXTRACT_WORKERS = 8
 # An insights-agent/v2 read-units call reads at most eight units; a batch's
@@ -430,7 +433,11 @@ def prepare(run_id: str) -> list[int]:
     source_times = []
     for unit in units:
         text = loaded.get(unit.unit_id)
-        if text is None or not (v2 or text.content.strip()):
+        if text is not None and getattr(text, "content_unavailable", False):
+            # Never read from a preview: the unit is skipped and says why.
+            unit.status = "skipped"
+            unit.error = CONTENT_UNAVAILABLE_ERROR
+        elif text is None or not (v2 or text.content.strip()):
             unit.status = "skipped"
             unit.error = "No readable input or output."
         else:

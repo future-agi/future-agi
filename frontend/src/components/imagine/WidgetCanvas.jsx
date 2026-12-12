@@ -2,6 +2,7 @@ import React, { useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
 import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
@@ -137,6 +138,16 @@ export default function WidgetCanvas({
               },
             }}
           >
+            {/* The widget read a side that holds only a preview; its config
+                shows the unavailable value in its place, never the preview. */}
+            {widget.contentUnavailable?.length > 0 && (
+              <Box sx={{ flexShrink: 0, px: 1.5, pt: 1 }}>
+                <ContentUnavailableChip
+                  sides={widget.contentUnavailable}
+                  previewShown={false}
+                />
+              </Box>
+            )}
             <WidgetRenderer
               widget={widget}
               traceData={traceData}

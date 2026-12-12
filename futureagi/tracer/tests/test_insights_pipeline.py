@@ -528,6 +528,49 @@ def test_a_v2_unit_keeps_its_conversation_to_show(report, user, monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_unit_whose_content_is_unavailable_is_skipped_with_its_reason(
+    report, user, monkeypatch
+):
+    """A root whose full trajectory content could not be read (its items are
+    lost, or the kill switch is on) is never read from its preview: even a
+    v2 unit, which is otherwise read with nothing to show, is skipped and
+    says why."""
+
+    def load_units(unit, project_id, unit_ids, since, until, **_options):
+        return {
+            unit_ids[0]: UnitText(
+                unit_id=unit_ids[0],
+                content="User: hi\nAssistant: hello",
+                time=datetime(2026, 10, 2, tzinfo=UTC),
+            ),
+            unit_ids[1]: UnitText(unit_id=unit_ids[1], content_unavailable=True),
+        }
+
+    monkeypatch.setattr(pipeline, "load_units", load_units)
+    run = pipeline.create_run(
+        config=report,
+        scope={"window": WINDOW, "preset": "Custom"},
+        population=[{"id": "read-0"}, {"id": "gone-0"}],
+        sample_size=10,
+        user=user,
+    )
+    run.settings = {
+        **run.settings,
+        "engine": {"kind": "omega", "contract": agent.CONTRACT_V2},
+    }
+    run.save(update_fields=["settings"])
+
+    ready = pipeline.prepare(str(run.id))
+
+    units = units_of(run)
+    assert len(ready) == 1
+    assert units["read-0"].status == "pending"
+    assert units["gone-0"].status == "skipped"
+    assert units["gone-0"].error == pipeline.CONTENT_UNAVAILABLE_ERROR
+    assert units["gone-0"].content == ""
+
+
+@pytest.mark.django_db(transaction=True)
 def test_a_retried_finish_does_not_write_or_charge_the_report_twice(
     report, user, model, loaded, monkeypatch
 ):

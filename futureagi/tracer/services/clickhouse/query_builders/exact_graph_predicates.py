@@ -622,6 +622,31 @@ def _compile_end_user_filter(
     return membership, True, params
 
 
+def _refuse_logical_content_predicate(predicate: str) -> None:
+    """Refuse a text filter over compacted trace content with a typed error.
+
+    While the trajectory store is readable, an Input/Output text filter in a
+    project scope with compacted rows compiles to the logical-content
+    predicate, which rebuilds each compacted side from its own ``spans``
+    read. That read cannot join this single-scan plan, and the request keeps
+    failing the same way until the data or the code changes. The refusal is
+    therefore a non-retryable ``TrajectoryHydrationUnavailable``, which the
+    global handler answers with 503 and no Retry-After, not an invalid
+    filter configuration. ``predicate`` is one that needs a second ``spans``
+    read; of those only the logical-content predicate carries the marker, so
+    any other one returns and keeps the caller's invalid-filter error.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        LOGICAL_CONTENT_UNAVAILABLE,
+    )
+
+    if LOGICAL_CONTENT_UNAVAILABLE in predicate:
+        raise TrajectoryHydrationUnavailable("logical_graph_filter_unsupported")
+
+
 def compile_exact_graph_row_predicates(
     filters: list[dict[str, Any]],
     *,
@@ -836,6 +861,7 @@ def compile_exact_graph_row_predicates(
             predicate, predicate_params = compile_span_attribute_row_predicate(
                 item,
                 index=filter_index,
+                project_ids=project_id,
             )
             predicate = rewrite_v1_sql_to_v2(predicate)
             builder = None
@@ -864,6 +890,7 @@ def compile_exact_graph_row_predicates(
         if _OUTER_SOURCE_SENTINEL in predicate or _SPANS_SOURCE_PATTERN.search(
             predicate
         ):
+            _refuse_logical_content_predicate(predicate)
             raise UnsupportedFilterShapeError(
                 f"graph filter {column_id!r} requires another spans read"
             )

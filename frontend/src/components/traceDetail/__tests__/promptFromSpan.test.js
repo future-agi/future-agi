@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   normalizeMessagesFromSpan,
   extractModelFromSpan,
@@ -6,6 +6,9 @@ import {
   extractParamsFromSpan,
   extractResponseFormatFromSpan,
   buildPromptConfigFromSpan,
+  canSeedPromptFromSpan,
+  PROMPT_SEED_UNAVAILABLE_MESSAGE,
+  PromptSeedUnavailableError,
 } from "../promptFromSpan";
 
 describe("normalizeMessagesFromSpan", () => {
@@ -529,5 +532,105 @@ describe("buildPromptConfigFromSpan", () => {
     const { messages } = buildPromptConfigFromSpan(span);
     const userMsg = messages.find((m) => m.role === "user");
     expect(userMsg.content[0].text).toBe("1 plus 1 is 11");
+  });
+});
+
+// A span marked content_unavailable carries only a shortened preview of that
+// side; a preview input must never seed a prompt in the workbench.
+describe("prompt seeding from a span marked content_unavailable", () => {
+  const seedSpan = (extra = {}) => ({
+    input: "Weather in Mum",
+    span_attributes: {
+      "input.value": "Weather in Mum",
+      "gen_ai.input.messages.0.message.role": "user",
+      "gen_ai.input.messages.0.message.content": "Weather in Mum",
+      "gen_ai.request.model": "gpt-4o",
+    },
+    ...extra,
+  });
+
+  it("refuses to seed from a preview input", () => {
+    const span = seedSpan({ content_unavailable: ["input"] });
+
+    expect(canSeedPromptFromSpan(span)).toBe(false);
+    expect(() => buildPromptConfigFromSpan(span)).toThrow(
+      PromptSeedUnavailableError,
+    );
+    expect(() => buildPromptConfigFromSpan(span)).toThrow(
+      PROMPT_SEED_UNAVAILABLE_MESSAGE,
+    );
+  });
+
+  it("throws a named error before reading any attribute", () => {
+    const readAttrs = vi.fn(() => ({ "gen_ai.request.model": "gpt-4o" }));
+    const span = { content_unavailable: ["input"], input: "Weather in Mum" };
+    Object.defineProperty(span, "span_attributes", { get: readAttrs });
+
+    let thrown;
+    try {
+      buildPromptConfigFromSpan(span);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(PromptSeedUnavailableError);
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown.name).toBe("PromptSeedUnavailableError");
+    expect(thrown.message).toBe(PROMPT_SEED_UNAVAILABLE_MESSAGE);
+    expect(readAttrs).not.toHaveBeenCalled();
+  });
+
+  it("still seeds from the input when only the output is marked", () => {
+    const span = seedSpan({ content_unavailable: ["output"] });
+
+    expect(canSeedPromptFromSpan(span)).toBe(true);
+    const { messages, model } = buildPromptConfigFromSpan(span);
+    const userMsg = messages.find((m) => m.role === "user");
+    expect(userMsg.content[0].text).toBe("Weather in Mum");
+    expect(model).toBe("gpt-4o");
+  });
+
+  it("seeds as before when the span has no marker", () => {
+    const span = seedSpan();
+
+    expect(canSeedPromptFromSpan(span)).toBe(true);
+    const { messages, model } = buildPromptConfigFromSpan(span);
+    expect(messages).toEqual([
+      { role: "system", content: [{ type: "text", text: "" }] },
+      { role: "user", content: [{ type: "text", text: "Weather in Mum" }] },
+    ]);
+    expect(model).toBe("gpt-4o");
+  });
+
+  it.each([
+    ["null", null],
+    ["undefined", undefined],
+    ["a string", "input"],
+    ["an object", {}],
+    ["unknown side names", ["bogus"]],
+  ])("allows seeding when the marker is %s", (_label, marker) => {
+    const span = seedSpan({ content_unavailable: marker });
+
+    expect(canSeedPromptFromSpan(span)).toBe(true);
+    expect(buildPromptConfigFromSpan(span).messages).toHaveLength(2);
+  });
+
+  it("allows seeding when there is no span", () => {
+    expect(canSeedPromptFromSpan(null)).toBe(true);
+    expect(canSeedPromptFromSpan(undefined)).toBe(true);
+  });
+
+  it("refuses when both input and output are marked", () => {
+    const span = seedSpan({ content_unavailable: ["input", "output"] });
+
+    expect(canSeedPromptFromSpan(span)).toBe(false);
+    expect(() => buildPromptConfigFromSpan(span)).toThrow(
+      PromptSeedUnavailableError,
+    );
+  });
+
+  it("explains why the workbench cannot open", () => {
+    expect(PROMPT_SEED_UNAVAILABLE_MESSAGE).toBe(
+      "The full input of this span could not be loaded, so it can't open in the prompt workbench. Retry in a moment.",
+    );
   });
 });

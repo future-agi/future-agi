@@ -55,6 +55,10 @@ from tracer.serializers.monitor import (
     UserAlertMonitorPreviewGraphSerializer,
     UserAlertMonitorSerializer,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
 from tracer.utils.monitor_graphs import (
@@ -887,6 +891,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A monitor filter over trace content that cannot be answered
+            # exactly: the global handler answers the typed 503 (with
+            # Retry-After only when retrying can help), never a 500.
+            raise
         except Exception as e:
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
@@ -959,6 +968,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The same typed 503 as the preview graph.
+            raise
         except Exception as e:
             # CH/query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)

@@ -115,6 +115,22 @@ class SamplingQuery:
         return None
 
     def attribute(self, item: dict) -> tuple[str, str]:
+        if item.get("source", "span") == "span":
+            from tracer.services.clickhouse.v2.trajectory_sql import (
+                refuse_promoted_attribute_sql,
+            )
+
+            # A promoted content key left attributes_extra on items_v1 rows
+            # and the sentinels are not span data: no exact SQL while the
+            # trajectory store is readable. This runs before the overflow
+            # resolve below, which also reads attributes_extra, so neither
+            # attribute semantics can answer a promoted key from the JSON.
+            task = getattr(self, "task", None)
+            refuse_promoted_attribute_sql(
+                item["key"],
+                surface="eval_task_sampling",
+                project_ids=getattr(task, "project_id", None),
+            )
         if self._span_attrs is not None and item.get("source", "span") == "span":
             return self._span_attrs.resolve(item["key"])
         key = self.bind(item["key"])

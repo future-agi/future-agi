@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,11 +30,23 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 )
 
+// newMiniRedisSeenStore supplies the INFO memory sample that miniredis lacks
+// while keeping the Redis seen-key reads and writes real within the fixture.
+func newMiniRedisSeenStore(rdb *redis.Client, capacity int) *trajectory.SeenStore {
+	return trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{
+		LRUSize: capacity, MaxReuseAge: time.Hour, ProjectMaxReuseAge: time.Hour,
+		MemoryProbe: func(context.Context) (int64, int64, error) { return 1 << 20, 128 << 20, nil },
+	})
+}
+
 type recordedCHInsert struct {
 	Table string
 	Rows  []map[string]any
 	// RawQuery is the request's URL query string, byte for byte.
 	RawQuery string
+	// Body is the request body, byte for byte (Rows decodes numbers as
+	// float64, which cannot tell nanosecond _version values apart).
+	Body []byte
 }
 
 // fakeTrajectoryCH is a ClickHouse HTTP double: it records inserts, answers
@@ -57,6 +70,14 @@ type fakeTrajectoryCH struct {
 	// failInlineSpans answers every spans insert without
 	// input_format_skip_unknown_fields=0 with HTTP 500.
 	failInlineSpans bool
+	// failStrictSpans answers every spans insert with
+	// input_format_skip_unknown_fields=0 with HTTP 500 (not a schema
+	// refusal), so the writer dead-letters the pointer batch.
+	failStrictSpans bool
+	// failStrictSpansWith, when set, answers a spans insert with
+	// input_format_skip_unknown_fields=0 whose body contains it with HTTP
+	// 500, as failStrictSpans does for every such insert.
+	failStrictSpansWith string
 }
 
 func (f *fakeTrajectoryCH) handler() http.Handler {
@@ -89,6 +110,7 @@ func (f *fakeTrajectoryCH) handler() http.Handler {
 		strictErr := ""
 		if table == "spans" && r.URL.Query().Get("input_format_skip_unknown_fields") == "0" {
 			strictErr = f.strictSpansError
+			fail = fail || f.failStrictSpans || (f.failStrictSpansWith != "" && bytes.Contains(body, []byte(f.failStrictSpansWith)))
 		} else if table == "spans" && f.failInlineSpans {
 			fail = true
 		}
@@ -109,7 +131,7 @@ func (f *fakeTrajectoryCH) handler() http.Handler {
 			}
 		}
 		f.mu.Lock()
-		f.inserts = append(f.inserts, recordedCHInsert{Table: table, Rows: rows, RawQuery: r.URL.RawQuery})
+		f.inserts = append(f.inserts, recordedCHInsert{Table: table, Rows: rows, RawQuery: r.URL.RawQuery, Body: body})
 		f.mu.Unlock()
 		if strictErr != "" {
 			w.Header().Set("X-ClickHouse-Exception-Code", "117")
@@ -138,7 +160,10 @@ func (f *fakeTrajectoryCH) answerMetadata(w http.ResponseWriter, r *http.Request
 		}
 		for _, col := range contract {
 			if !f.missingColumns[col.Name] {
-				_ = enc.Encode(map[string]string{"name": col.Name, "type": col.Type})
+				// The writer reads defaults (DefinitionProber): answer the 040
+				// defaults, as ClickHouse does after 040.
+				_ = enc.Encode(map[string]string{"name": col.Name, "type": col.Type,
+					"default_kind": col.DefaultKind, "default_expression": col.DefaultExpression})
 			}
 		}
 	case strings.Contains(sql, "system.tables"):
@@ -221,6 +246,13 @@ func (f *fakeTrajectoryCH) snapshot() []recordedCHInsert {
 	return out
 }
 
+// makeAgentHTTPReq builds one agent turn: an LLM span of a session, exported
+// on its own. Each (traceByte, spanByte) pair is its own trace, as each turn
+// of an agent session is its own trace (and its own usage event key); the
+// same pair again is an identical re-poll. The span has a parent, as an LLM
+// call inside an agent trace does, so it is not the root whose input/output
+// is also copied into the curated traces table (a root earns no storage
+// credit; see TestConvertRootSpanCuratedCopyNotCredited).
 func makeAgentHTTPReq(t *testing.T, projectID, orgID, sessionID string, traceByte, spanByte byte, msgs []map[string]any, reply string) []byte {
 	t.Helper()
 	td := ptrace.NewTraces()
@@ -234,12 +266,14 @@ func makeAgentHTTPReq(t *testing.T, projectID, orgID, sessionID string, traceByt
 	sp := ss.Spans().AppendEmpty()
 	var tid [16]byte
 	tid[0] = traceByte
+	tid[1] = spanByte
 	tid[15] = 0x11
 	var sid [8]byte
 	sid[0] = spanByte
 	sid[7] = 0x22
 	sp.SetTraceID(pcommon.TraceID(tid))
 	sp.SetSpanID(pcommon.SpanID(sid))
+	sp.SetParentSpanID(pcommon.SpanID([8]byte{0xa0, 7: spanByte}))
 	sp.SetName("llm.turn")
 	now := time.Now().UTC()
 	sp.SetStartTimestamp(pcommon.NewTimestampFromTime(now))
@@ -300,7 +334,7 @@ func TestServerTrajectoryItemFirstAndFallback(t *testing.T) {
 	defer rdb.Close()
 
 	cfg := trajectory.Config{Mode: trajectory.ModeOn, PreviewMaxBytes: 128}.Normalize()
-	seen := trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)
+	seen := newMiniRedisSeenStore(rdb, 10_000)
 	clock := newTestClock()
 	gate := newTestGate(t, writer, rdb, clock, nil, true)
 	srv := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, NoopUsageEmitter{}, NoopMetering{},
@@ -453,10 +487,10 @@ func TestServerCrossPodDedupBillingShadowAndLive(t *testing.T) {
 			clock := newTestClock()
 			// Two completely separate collector pods sharing ONLY Redis!
 			podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 			podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 			// Turn 10 lands on Pod A and commits durably to ClickHouse.
@@ -556,10 +590,10 @@ func TestServerUncommittedItemsNotReusedAndFallbackBillsRawBytes(t *testing.T) {
 
 	clock := newTestClock()
 	podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 	podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 	msgs := []map[string]any{
@@ -646,9 +680,11 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	f.srv.usage = usage
 	t.Cleanup(usage.Close)
 
-	// Hold the worker on the first healthy XADD so the server drain must fill
-	// and then wait for the 1,024-entry queue. On the old nonblocking path it
-	// finishes early and counts the excess dedup usage as drops.
+	// Hold the first healthy XADD. The drain's deferred storage usage is one
+	// usage job; with no usage worker running it is emitted on the drain
+	// itself (dispatchUsage), so the drain waits for healthy Redis instead of
+	// dropping usage. The job is larger than the buffered request-path queue
+	// (1,024 entries), which an earlier drain path filled and then dropped.
 	started, release := make(chan struct{}), make(chan struct{})
 	var first, releaseOnce sync.Once
 	releaseWorker := func() { releaseOnce.Do(func() { close(release) }) }
@@ -670,9 +706,11 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	f.srv.pendUsage = make([]*pendingUsage, count)
 	for i := range f.srv.pendUsage {
 		f.srv.pendUsage[i] = &pendingUsage{
+			kind:  usageDeferred,
 			orgID: orgID, traceCount: 1, spanCount: 1, rawBytes: 100,
-			dedupKey: fmt.Sprintf("drain-%d", i),
-			report:   trajectory.UsageReport{RawBytes: 100, OrigExtractedBytes: 100, NewItemBytes: 90, DedupApplied: true},
+			dedupKey:   fmt.Sprintf("drain-%d", i),
+			report:     trajectory.UsageReport{RawBytes: 100, OrigExtractedBytes: 100, NewItemBytes: 90, DedupApplied: true},
+			acceptedAt: time.Now().UTC(),
 		}
 	}
 	f.srv.pendMu.Unlock()
@@ -682,19 +720,13 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
-		t.Fatal("healthy Redis worker did not begin the first XADD")
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for usage.UsageSnapshot().Queued < authUsageQueueSize && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if got := usage.UsageSnapshot().Queued; got != authUsageQueueSize {
-		t.Fatal("usage queue did not fill; drain pressure was not exercised")
+		t.Fatal("the drain's usage job did not begin the first XADD")
 	}
 
-	// An unrelated inline-ingest emission must not need the exclusive lock held
-	// by the parked drain. It may be dropped because the queue is full, but it
-	// must return promptly while the dedup drain remains blocked on capacity.
+	// An unrelated inline-ingest emission must not wait for the parked drain:
+	// it is queued on the buffered request-path worker, which the drain's
+	// usage job does not use, and it must return promptly while the drain is
+	// still waiting for Redis.
 	inlineDone := make(chan struct{})
 	go func() {
 		usage.EmitIngestion(orgID, 1, 1, 100, "inline")
@@ -713,7 +745,7 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	select {
 	case <-drainDone:
 		releaseWorker()
-		t.Fatal("dedup drain finished while its worker pipeline remained blocked")
+		t.Fatal("dedup drain finished while its usage write remained blocked")
 	default:
 	}
 	releaseWorker()
@@ -723,11 +755,17 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 		t.Fatal("server drain did not finish after healthy Redis resumed")
 	}
 	usage.Close()
-	if got := usage.UsageSnapshot(); got.Dropped != 1 || got.Failed != 0 || got.Written != count {
-		t.Fatalf("usage snapshot=%+v, want written=%d failed=0 and only the inline overflow dropped", got, count)
+	// Every deferred record was written by the drain's job, none failed.
+	if got := f.srv.UsageStats(); got.Jobs != 1 || got.Records != count || got.RecordsFailed != 0 {
+		t.Fatalf("server usage stats=%+v, want one job with %d records and none failed", got, count)
 	}
-	if got, err := f.rdb.XLen(context.Background(), "usage:events").Result(); err != nil || got != count {
-		t.Fatalf("stream length=%d err=%v, want %d", got, err, count)
+	// The request-path queue no longer carries the drain's usage, so the
+	// inline emission is not an overflow: it is written, nothing is dropped.
+	if got := usage.UsageSnapshot(); got.Dropped != 0 || got.Failed != 0 || got.Written != 1 {
+		t.Fatalf("usage snapshot=%+v, want only the inline event written, failed=0 dropped=0", got)
+	}
+	if got, err := f.rdb.XLen(context.Background(), "usage:events").Result(); err != nil || got != count+1 {
+		t.Fatalf("stream length=%d err=%v, want %d", got, err, count+1)
 	}
 }
 
@@ -790,7 +828,7 @@ func newTrajFixture(t *testing.T, cfg trajectory.Config, ch *fakeTrajectoryCH, w
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))
 	f.gate = newTestGate(t, f.writer, f.rdb, f.clock, log, wantOpen)
 	f.srv = New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, f.writer, nil, NoopUsageEmitter{}, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(f.rdb, 10_000, time.Hour, time.Hour)), WithTrajectoryGate(f.gate))
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(f.rdb, 10_000)), WithTrajectoryGate(f.gate))
 	return f
 }
 
@@ -813,21 +851,16 @@ func insertsInto(inserts []recordedCHInsert, table string) []recordedCHInsert {
 	return out
 }
 
-// requireNoPointerKeys checks rows carry no pointer column. With
-// convertedClosed (the gate was closed at conversion) it also checks no
-// compaction sentinel was written. A row restored inline at drain time keeps
-// its sentinel: undoing conversion-time compaction is not part of
-// RestoreInline yet.
-func requireNoPointerKeys(t *testing.T, rows []map[string]any, convertedClosed bool) {
+// requireNoPointerKeys checks rows carry no pointer column and no
+// compaction sentinel: a row converted with the gate closed was never
+// compacted, and a row restored inline at drain time is the dedup-off row.
+func requireNoPointerKeys(t *testing.T, rows []map[string]any) {
 	t.Helper()
 	for _, row := range rows {
 		for _, col := range trajectory.SpansPointerColumns {
 			if _, ok := row[col.Name]; ok {
 				t.Fatalf("row carries pointer column %s: %v", col.Name, row[col.Name])
 			}
-		}
-		if !convertedClosed {
-			continue
 		}
 		for k := range row["attributes_extra"].(map[string]any) {
 			if strings.HasPrefix(k, "__fi_promoted_") {
@@ -837,13 +870,23 @@ func requireNoPointerKeys(t *testing.T, rows []map[string]any, convertedClosed b
 	}
 }
 
-// recordingTrajUsage records which emission path each request took.
+// recordingTrajUsage records which emission path each request took. It is a
+// StorageUsageEmitter, so deduplicated storage requests reach
+// EmitStorageBatch. It honours claims as the real emitter does, within one
+// instance: a record with a Claim is first only for an event key no earlier
+// written record claimed.
 type recordingTrajUsage struct {
 	mu     sync.Mutex
 	legacy int
-	dedup  []bool // billDeduped per dedup event
+	dedup  []bool // deduped_storage per storage event
 	raw    []int64
 	stored []int64
+	recs   []auth.StorageUsageRecord
+	first  []bool // FirstBilled per storage event
+	// claimed holds the event keys claimed so far.
+	claimed map[string]bool
+	// fail makes EmitStorageBatch report every record as not written.
+	fail bool
 }
 
 func (u *recordingTrajUsage) EmitIngestion(string, int, int, int64, string) {
@@ -852,12 +895,31 @@ func (u *recordingTrajUsage) EmitIngestion(string, int, int, int64, string) {
 	u.legacy++
 }
 
-func (u *recordingTrajUsage) EmitIngestionDedup(_ string, _, _ int, raw, stored, _, _ int64, _, _ int, bill bool, _ string) {
+func (u *recordingTrajUsage) EmitStorageBatch(_ context.Context, recs []auth.StorageUsageRecord) []auth.StorageEmitResult {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.dedup = append(u.dedup, bill)
-	u.raw = append(u.raw, raw)
-	u.stored = append(u.stored, stored)
+	out := make([]auth.StorageEmitResult, len(recs))
+	for i, r := range recs {
+		if u.fail {
+			out[i].Err = fmt.Errorf("simulated XADD failure")
+			continue
+		}
+		u.dedup = append(u.dedup, r.Properties.BillingBasis == auth.BasisDedupedStorage)
+		u.raw = append(u.raw, r.Properties.RawBytes)
+		u.stored = append(u.stored, r.Properties.StoredBytes)
+		u.recs = append(u.recs, r)
+		first := true
+		if r.Claim != nil {
+			if u.claimed == nil {
+				u.claimed = map[string]bool{}
+			}
+			first = !u.claimed[r.DedupKey]
+			u.claimed[r.DedupKey] = true
+		}
+		u.first = append(u.first, first)
+		out[i].FirstBilled = first
+	}
+	return out
 }
 
 func (u *recordingTrajUsage) counts() (legacy, dedup int) {
@@ -887,7 +949,7 @@ func TestServerDedupInactiveUntilSchemaReady(t *testing.T) {
 	if len(spans) != 1 {
 		t.Fatalf("spans inserts %d", len(spans))
 	}
-	requireNoPointerKeys(t, spans[0].Rows, true)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if strings.Contains(spans[0].RawQuery, "input_format_skip_unknown_fields") {
 		t.Fatal("an inline batch must use dev's insert URL")
 	}
@@ -935,7 +997,7 @@ func TestDrainRestoresInlineWhenGateFlipsMissing(t *testing.T) {
 		t.Fatal("closed gate at drain: no items insert")
 	}
 	spans := insertsInto(inserts, "spans")
-	requireNoPointerKeys(t, spans[0].Rows, false)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if !strings.Contains(spans[0].Rows[0]["input"].(string), "Question 1") {
 		t.Fatal("the full input must be restored")
 	}
@@ -980,7 +1042,7 @@ func TestItemsV1BatchUnknownColumnClosesGate(t *testing.T) {
 	if len(resent) != 2 {
 		t.Fatalf("both projects' rows must be resent, got %d", len(resent))
 	}
-	requireNoPointerKeys(t, resent, false)
+	requireNoPointerKeys(t, resent)
 	var gotDedup, gotOther bool
 	for _, row := range resent {
 		in, _ := row["input"].(string)
@@ -1021,9 +1083,86 @@ func TestItemsV1BatchUnknownColumnClosesGate(t *testing.T) {
 	postTrajOTLP(t, f.srv, trajTestOID, trajTestPID, agentTurn(t, 2))
 	f.srv.drainNow(context.Background())
 	spans = insertsInto(ch.snapshot(), "spans")
-	requireNoPointerKeys(t, spans[0].Rows, true)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if strings.Contains(spans[0].RawQuery, "input_format_skip_unknown_fields") {
 		t.Fatal("inline batches must use dev's URL")
+	}
+}
+
+// TestItemsV1BatchResendBumpsVersion: the refused pointer batch may still have
+// been stored by an attempt whose answer was lost, so the inline resend of a
+// pointer row carries _version one higher than the pointer row and can never
+// tie with a stored pointer twin. A row of a project without dedup is resent
+// with its own _version.
+func TestItemsV1BatchResendBumpsVersion(t *testing.T) {
+	const otherPID = "22222222-2222-4222-8222-222222222222"
+	ch := &fakeTrajectoryCH{strictSpansError: "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: payload_envelope: (at row 1)"}
+	f := newTrajFixture(t, trajectory.Config{Mode: trajectory.ModeCanary, CanaryProjectList: []string{trajTestPID}}, ch, true)
+	postTrajOTLP(t, f.srv, trajTestOID, trajTestPID, agentTurn(t, 1))
+	otherMsgs := []map[string]any{{"role": "user", "content": "Other project question " + strings.Repeat("o", 300)}}
+	postTrajOTLP(t, f.srv, trajTestOID, otherPID, makeAgentHTTPReq(t, otherPID, trajTestOID, "sess-other", 0x41, 1, otherMsgs, "Other reply"))
+	f.srv.drainNow(context.Background())
+	spans := insertsInto(ch.snapshot(), "spans")
+	if len(spans) != 2 {
+		t.Fatalf("want the refused strict insert and one inline resend, got %d spans inserts", len(spans))
+	}
+	type sent struct {
+		version  uint64
+		encoding string
+	}
+	decode := func(body []byte) map[string]sent {
+		t.Helper()
+		out := map[string]sent{}
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		for dec.More() {
+			var row map[string]any
+			if err := dec.Decode(&row); err != nil {
+				t.Fatal(err)
+			}
+			num, ok := row["_version"].(json.Number)
+			if !ok {
+				t.Fatalf("row without a numeric _version: %v", row["_version"])
+			}
+			v, err := strconv.ParseUint(num.String(), 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, _ := row["project_id"].(string)
+			id, _ := row["id"].(string)
+			enc, _ := row["payload_encoding"].(string)
+			out[pid+"/"+id] = sent{version: v, encoding: enc}
+		}
+		return out
+	}
+	refused, resent := decode(spans[0].Body), decode(spans[1].Body)
+	if len(refused) != 2 || len(resent) != 2 {
+		t.Fatalf("want both projects' rows in each insert, got %d refused and %d resent", len(refused), len(resent))
+	}
+	var sawPointer, sawPlain bool
+	for key, first := range refused {
+		again, ok := resent[key]
+		if !ok {
+			t.Fatalf("row %s was not resent", key)
+		}
+		if again.encoding == trajectory.EncodingItemsV1 {
+			t.Fatalf("row %s was resent with pointers", key)
+		}
+		switch {
+		case first.encoding == trajectory.EncodingItemsV1:
+			sawPointer = true
+			if again.version != first.version+1 {
+				t.Fatalf("pointer row %s resent with _version %d, want %d (one above the refused pointer row)", key, again.version, first.version+1)
+			}
+		default:
+			sawPlain = true
+			if again.version != first.version {
+				t.Fatalf("row %s without dedup resent with _version %d, want its own %d", key, again.version, first.version)
+			}
+		}
+	}
+	if !sawPointer || !sawPlain {
+		t.Fatalf("want one pointer row and one plain row in the refused batch (pointer %v, plain %v)", sawPointer, sawPlain)
 	}
 }
 
@@ -1054,7 +1193,7 @@ func TestItemsV1BatchRefusedResendFailureDeadLettersInline(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("dead-lettered rows %d, want the span once (not the refused pointer row too)", len(rows))
 	}
-	requireNoPointerKeys(t, rows, false)
+	requireNoPointerKeys(t, rows)
 	if in, _ := rows[0]["input"].(string); !strings.Contains(in, "Question 1 "+strings.Repeat("q", 300)) {
 		t.Fatal("the dead-lettered row must carry the full input")
 	}
@@ -1110,6 +1249,124 @@ func TestRefusedResendFailureLogsItsReason(t *testing.T) {
 	}
 }
 
+// TestUnconfirmedSpanRowBillsDrainRaw: a span row the writer neither stored
+// nor dead-lettered bills its drain raw. The dead-letter path is a directory,
+// so the writer cannot open the file: the row is lost (RowsLost) and
+// DeadLetterRow never sees it, so the pointer-row dead-letter count stays 0.
+// The insert fails with 500, not a schema refusal, so nothing is held or
+// resent, and the items insert succeeds. Only the drain's rule that any
+// unconfirmed span row bills the drain raw sets the fallback: without it the
+// lost turn would bill deduped_storage, below raw. The control drain, with
+// every row stored, bills below raw with the dedup discount. When one of two
+// rows of a drain is lost, both requests bill raw, the stored one too: the
+// rule is per drain and fails toward charging the raw amount.
+func TestUnconfirmedSpanRowBillsDrainRaw(t *testing.T) {
+	const (
+		otherPID = "33333333-3333-4333-8333-333333333333"
+		otherOID = "44444444-4444-4444-8444-444444444444"
+	)
+	type session struct {
+		oid, pid string
+		turn     func(t *testing.T, turn int) []byte
+	}
+	own := session{oid: trajTestOID, pid: trajTestPID, turn: attrsTurn}
+	other := session{oid: otherOID, pid: otherPID, turn: func(t *testing.T, turn int) []byte {
+		msgs := []map[string]any{{"role": "system", "content": "Other system prompt " + strings.Repeat("policy ", 120)}}
+		for i := 1; i <= turn; i++ {
+			msgs = append(msgs, map[string]any{"role": "user", "content": fmt.Sprintf("Other question %d %s", i, strings.Repeat("o", 300))})
+		}
+		return makeAgentHTTPReq(t, otherPID, otherOID, "sess-other", 0x50, byte(0x20+turn), msgs, fmt.Sprintf("Other reply %d", turn))
+	}}
+	for _, tc := range []struct {
+		name     string
+		sessions []session
+		failPID  string
+		wantLost uint64
+	}{
+		{name: "all rows confirmed", sessions: []session{own, other}},
+		{name: "row lost", sessions: []session{own}, failPID: trajTestPID, wantLost: 1},
+		// The failing row is the drain's last: a failed insert before it
+		// would dead-letter (here: lose) the rest of the batch unsent.
+		{name: "one of two rows lost", sessions: []session{own, other}, failPID: otherPID, wantLost: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := &fakeTrajectoryCH{}
+			f := newTrajFixture(t, trajectory.Config{Mode: trajectory.ModeOn}, ch, true)
+			// One insert per row, one at a time, so one row of a drain can
+			// fail while the row before it is stored.
+			f.writer.SetMaxInsertBytes(1)
+			f.writer.SetMaxConcurrentInserts(1)
+			// A directory cannot be opened as the dead-letter file: a row
+			// the writer gives up on is lost, never dead-lettered.
+			if err := os.Mkdir(f.dlq, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			usage := &recordingTrajUsage{}
+			f.srv.usage = usage
+			// Turns 1 and 2 are stored, so turn 3 reuses their items.
+			for turn := 1; turn <= 2; turn++ {
+				for _, s := range tc.sessions {
+					postTrajOTLP(t, f.srv, s.oid, s.pid, s.turn(t, turn))
+				}
+				f.srv.drainNow(context.Background())
+			}
+			if s := f.writer.Snapshot(); s.RowsLost != 0 || s.RowsDeadLettered != 0 {
+				t.Fatalf("fixture: turns 1 and 2 must be stored: %+v", s)
+			}
+			usage.mu.Lock()
+			before := len(usage.recs)
+			usage.mu.Unlock()
+
+			ch.mu.Lock()
+			ch.failStrictSpansWith = tc.failPID
+			ch.mu.Unlock()
+			ch.reset()
+			for _, s := range tc.sessions {
+				postTrajOTLP(t, f.srv, s.oid, s.pid, s.turn(t, 3))
+			}
+			f.srv.drainNow(context.Background())
+
+			if s := f.writer.Snapshot(); s.RowsLost != tc.wantLost || s.RowsDeadLettered != 0 {
+				t.Fatalf("turn 3: rows lost %d, dead-lettered %d; want %d lost, none dead-lettered", s.RowsLost, s.RowsDeadLettered, tc.wantLost)
+			}
+			var stored, want []string
+			for _, ins := range insertsInto(ch.snapshot(), "spans") {
+				for _, row := range ins.Rows {
+					pid, _ := row["project_id"].(string)
+					stored = append(stored, pid)
+				}
+			}
+			for _, s := range tc.sessions {
+				if s.pid != tc.failPID {
+					want = append(want, s.pid)
+				}
+			}
+			if strings.Join(stored, ",") != strings.Join(want, ",") {
+				t.Fatalf("turn 3 spans stored for projects %v, want %v", stored, want)
+			}
+
+			usage.mu.Lock()
+			defer usage.mu.Unlock()
+			recs := usage.recs[before:]
+			if usage.legacy != 0 || len(recs) != len(tc.sessions) {
+				t.Fatalf("turn 3 storage events %d (legacy %d), want %d", len(recs), usage.legacy, len(tc.sessions))
+			}
+			for i, rec := range recs {
+				p := rec.Properties
+				if tc.wantLost == 0 {
+					if p.BillingBasis != auth.BasisDedupedStorage || p.Amount() >= p.RawBytes || p.DedupSavedBytes <= 0 {
+						t.Errorf("control: turn 3 request %d must bill below raw with the dedup discount: %+v", i, p)
+					}
+					continue
+				}
+				if p.BillingBasis != auth.BasisRawFallback || p.Amount() != p.RawBytes || p.StoredBytes != p.RawBytes || p.DedupSavedBytes != 0 {
+					t.Errorf("turn 3 request %d of a drain with a lost row must bill raw: %+v", i, p)
+				}
+			}
+		})
+	}
+}
+
 // TestDrainItemsFailureUsesOneShortBudget: trajectory_items gets
 // items_max_retries+1 = 2 attempts per drain (not the spans writer's 6), with
 // the quorum settings on its URL, then the drain falls back inline.
@@ -1122,7 +1379,7 @@ func TestDrainItemsFailureUsesOneShortBudget(t *testing.T) {
 		t.Fatalf("trajectory_items attempts %d, want 2", attempts)
 	}
 	spans := insertsInto(ch.snapshot(), "spans")
-	requireNoPointerKeys(t, spans[0].Rows, false)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if !strings.Contains(f.logs.String(), `"event":"trajectory_items_fallback_inline"`) {
 		t.Fatal("fallback not logged")
 	}
@@ -1165,7 +1422,7 @@ func TestTrajectoryBreakerSkipsExtractionAfterFailure(t *testing.T) {
 	if _, attempts := ch.counts(); attempts != 0 {
 		t.Fatal("no items POST while the breaker is open")
 	}
-	requireNoPointerKeys(t, insertsInto(inserts, "spans")[0].Rows, true)
+	requireNoPointerKeys(t, insertsInto(inserts, "spans")[0].Rows)
 
 	ch.reset()
 	f.clock.Advance(2 * time.Second)
@@ -1217,7 +1474,7 @@ func TestBillFlagAloneEmitsLegacyEvent(t *testing.T) {
 	for name, opts := range map[string][]Option{
 		"bill flag, dedup off": {WithTrajectory(trajectory.Config{BillDedupedBytes: boolPtr(true)}, nil)},
 		"bill flag, dedup on, gate closed": {
-			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, trajectory.NewSeenStore(rdb, 100, time.Hour, time.Hour)),
+			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, newMiniRedisSeenStore(rdb, 100)),
 			WithTrajectoryGate(closedGate),
 		},
 		"dedup on, no gate": {WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn}, nil)},

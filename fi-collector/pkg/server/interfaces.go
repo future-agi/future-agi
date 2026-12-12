@@ -12,33 +12,43 @@ type UsageEmitter interface {
 	EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string)
 }
 
-// DedupUsageEmitter is an optional extension implemented by *auth.UsageEmitter
-// when trajectory dedup or dedup-aware storage billing is active. Kept optional
-// so existing UsageEmitter test doubles continue to compile unchanged.
-type DedupUsageEmitter interface {
+// StorageUsageEmitter is implemented by *auth.UsageEmitter. A server whose
+// emitter lacks it bills a deduplicated request with EmitIngestion (raw bytes)
+// in the drain. Kept optional so UsageEmitter test doubles compile unchanged.
+type StorageUsageEmitter interface {
 	UsageEmitter
-	EmitIngestionDedup(
-		orgID string,
-		numTraces, numSpans int,
-		rawBytes, storedBytes, newItemBytes, savedBytes int64,
-		newItems, reusedItems int,
-		billDeduped bool,
-		dedupKey string,
-	)
+	// EmitStorageBatch writes storage-mode observe_add events; results are
+	// in record order.
+	EmitStorageBatch(ctx context.Context, recs []auth.StorageUsageRecord) []auth.StorageEmitResult
 }
 
-// ContextDedupUsageEmitter lets the drain bound backpressure while admitting
-// deferred dedup events to the bounded usage queue.
-type ContextDedupUsageEmitter interface {
-	EmitIngestionDedupContext(
-		ctx context.Context,
-		orgID string,
-		numTraces, numSpans int,
-		rawBytes, storedBytes, newItemBytes, savedBytes int64,
-		newItems, reusedItems int,
-		billDeduped bool,
-		dedupKey string,
-	)
+// ClaimingUsageEmitter is implemented by *auth.UsageEmitter: dev's
+// EmitIngestion event, with the event_id claimed for a storage-mode org
+// (auth.BilledClaim).
+type ClaimingUsageEmitter interface {
+	EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *auth.BilledClaim)
+}
+
+// BillingModeResolver resolves an org's tracing billing mode at request time
+// (implemented by *auth.UsageEmitter). known is false when the mode could
+// not be read.
+type BillingModeResolver interface {
+	ResolveTracingBillingMode(orgID string) (mode string, known bool)
+}
+
+// ShutdownUsageLoss is implemented by *auth.UsageEmitter: it counts claimed
+// storage records of usage jobs that shutdown gave up (still being written
+// when the wait ended, or still queued when the drain budget ended) as usage
+// losses with their reason, reported by the emitter's loss reporter.
+type ShutdownUsageLoss interface {
+	NoteClaimedShutdownInflight(n uint64)
+	NoteClaimedShutdownUndrained(n uint64)
+}
+
+// BillRawSwitch reports whether an operator forced raw storage billing
+// (auth.BillRawKey).
+type BillRawSwitch interface {
+	BillRawForced(ctx context.Context) bool
 }
 
 // Metering is the quota enforcement contract the server depends on.

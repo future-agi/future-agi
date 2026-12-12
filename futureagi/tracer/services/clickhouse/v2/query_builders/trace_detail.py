@@ -28,6 +28,10 @@ from tracer.services.clickhouse.query_builders.trace_detail import (
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
+    content_unavailable_sides,
+)
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
@@ -593,6 +597,11 @@ def retrieve_trace_detail_ch(
             "eval_status": None,
             "prompt_version": None,
         }
+        unavailable = content_unavailable_sides(row)
+        if unavailable:
+            # The stored preview is shown; the UI marks it as not the full
+            # content.
+            span_data[CONTENT_UNAVAILABLE_KEY] = unavailable
 
         span_map[span_id] = {
             "observation_span": span_data,
@@ -899,6 +908,10 @@ def retrieve_trace_detail_ch(
             "external_id": None,
             "tags": root_obs.get("tags") or [],
         }
+        # The header copies the root's input/output: when a side is only the
+        # stored preview, the header says so too (inline roots are unchanged).
+        if root_unavailable := root_obs.get(CONTENT_UNAVAILABLE_KEY):
+            trace_data[CONTENT_UNAVAILABLE_KEY] = list(root_unavailable)
 
     result: TraceDetail = {
         "trace": trace_data,

@@ -597,6 +597,20 @@ def validate_attribute_key(value: Any) -> str:
         raise InvalidAttributeKey(str(exc)) from exc
 
 
+def _refuse_promoted_attribute(key: str, *, surface: str, project_ids: Any) -> None:
+    """A value read of a promoted content key or a compaction sentinel.
+
+    On items_v1 rows the promoted key's value lives in trajectory items and
+    the sentinels are not span data, so the stored ``attributes_extra`` JSON
+    cannot answer it. While the store is readable this raises the typed 503
+    instead of returning values that miss compacted spans."""
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    refuse_promoted_attribute_sql(key, surface=surface, project_ids=project_ids)
+
+
 def validate_attribute_search(value: Any) -> str:
     """Validate a literal UTF-8 contains-search term."""
 
@@ -1018,7 +1032,7 @@ _LATEST_TARGET_SQL = """
         tupleElement(latest_state, 12) AS legacy_present,
         tupleElement(latest_state, 13) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 13))))
-            AS legacy_value_fingerprint,
+            AS legacy_value_fingerprint{trajectory_select},
         has_resource_mark
     FROM
     (
@@ -1039,7 +1053,7 @@ _LATEST_TARGET_SQL = """
                     mapContains(attrs_bool, %(attribute_key)s),
                     attrs_bool[%(attribute_key)s],
                     JSONHas(attributes_extra, %(attribute_key)s),
-                    JSONExtractRaw(attributes_extra, %(attribute_key)s)
+                    JSONExtractRaw(attributes_extra, %(attribute_key)s){trajectory_tuple}
                 ),
                 _version
             ) AS latest_state,
@@ -1182,7 +1196,7 @@ _LATEST_BROWSE_SQL = """
         tupleElement(latest_state, 6) AS string_keys,
         tupleElement(latest_state, 7) AS number_keys,
         tupleElement(latest_state, 8) AS boolean_keys,
-        tupleElement(latest_state, 9) AS attributes_extra
+        tupleElement(latest_state, 9) AS attributes_extra{trajectory_select}
     FROM
     (
         SELECT
@@ -1198,7 +1212,7 @@ _LATEST_BROWSE_SQL = """
                     attrs_string.keys,
                     attrs_number.keys,
                     attrs_bool.keys,
-                    attributes_extra
+                    attributes_extra{trajectory_tuple}
                 ),
                 _version
             ) AS latest_state
@@ -1208,6 +1222,125 @@ _LATEST_BROWSE_SQL = """
         GROUP BY project_id, trace_id, id, start_time
     )
 """
+
+# Stands in for a promoted string value whose type alone is needed.
+_PROMOTED_STRING_VALUE = "promoted"
+
+
+def _sentinel_keys() -> tuple[str, ...]:
+    from tracer.services.clickhouse.v2.trajectory_sql import SENTINEL_KEYS
+
+    return SENTINEL_KEYS
+
+
+# The tuple width before ``{trajectory_tuple}`` in each JSON-lane replay.
+_TRAJECTORY_TUPLE_BASE = {"target": 13, "browse": 9}
+
+
+def _trajectory_key_fields() -> tuple[tuple[str, str], ...]:
+    """Latest-state fields that say, for an items_v1 row, which attribute
+    each promoted-key sentinel stands for and what JSON family its value is.
+
+    ``promoted_*_head`` is the start of the side template's first literal
+    gap, read only when the JSON sentinel is set: the collector extracts a
+    side only when its payload is a JSON array or object and every slot lies
+    inside it, so that gap starts with the payload's ``[`` or ``{``.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ENCODING_ITEMS_V1,
+        SENTINEL_PROMOTED_INPUT_JSON,
+        SENTINEL_PROMOTED_INPUT_KEY,
+        SENTINEL_PROMOTED_OUTPUT_JSON,
+        SENTINEL_PROMOTED_OUTPUT_KEY,
+    )
+
+    items_v1 = f"payload_encoding = '{ENCODING_ITEMS_V1}'"
+    fields: list[tuple[str, str]] = [("payload_encoding", "payload_encoding")]
+    for side, key_sentinel, json_sentinel, envelope_side in (
+        ("input", SENTINEL_PROMOTED_INPUT_KEY, SENTINEL_PROMOTED_INPUT_JSON, "in"),
+        ("output", SENTINEL_PROMOTED_OUTPUT_KEY, SENTINEL_PROMOTED_OUTPUT_JSON, "out"),
+    ):
+        is_json = f"JSONExtractBool(attributes_extra, '{json_sentinel}')"
+        fields += [
+            (
+                f"if({items_v1}, "
+                f"JSONExtractString(attributes_extra, '{key_sentinel}'), '')",
+                f"promoted_{side}_key",
+            ),
+            (f"if({items_v1}, {is_json}, 0)", f"promoted_{side}_json"),
+            (
+                f"if({items_v1} AND {is_json}, leftUTF8(JSONExtractString("
+                f"payload_envelope, '{envelope_side}', 'g', 1), 64), '')",
+                f"promoted_{side}_head",
+            ),
+        ]
+    return tuple(fields)
+
+
+def _trajectory_columns_readable() -> bool:
+    """Whether the spans table has the trajectory columns (READY or KILLED;
+    key discovery needs no item, so KILLED reads like READY). An unknown
+    read state keeps the dev statement, as the voice list does, rather than
+    failing key discovery."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        trajectory_read_state,
+    )
+
+    try:
+        return trajectory_read_state().projects_pointers
+    except TrajectoryHydrationUnavailable as exc:
+        logger.warning("attribute_key_trajectory_state_unknown", error_code=exc.code)
+        return False
+
+
+def _promoted_key_candidate_sql(exact_key: str) -> str:
+    """An exact-key candidate clause for an items_v1 row whose sentinel names
+    ``exact_key`` (the stored JSON no longer has it). Empty for a key the
+    collector never promotes, or while the trajectory columns do not exist."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ENCODING_ITEMS_V1,
+        SENTINEL_PROMOTED_INPUT_KEY,
+        SENTINEL_PROMOTED_OUTPUT_KEY,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import PROMOTED_KEYS
+
+    if exact_key not in PROMOTED_KEYS or not _trajectory_columns_readable():
+        return ""
+    return (
+        f"(payload_encoding = '{ENCODING_ITEMS_V1}' AND ("
+        f"JSONExtractString(attributes_extra, '{SENTINEL_PROMOTED_INPUT_KEY}') "
+        "= %(attribute_key)s OR "
+        f"JSONExtractString(attributes_extra, '{SENTINEL_PROMOTED_OUTPUT_KEY}') "
+        "= %(attribute_key)s))"
+    )
+
+
+def _trajectory_key_projection(template: str) -> dict[str, str]:
+    """Format arguments for a JSON-lane latest-state replay.
+
+    Empty (the dev statement) unless the trajectory columns exist; an
+    unknown read state also keeps the dev statement, as the voice list does,
+    rather than failing key discovery.
+    """
+    if template not in (_LATEST_TARGET_SQL, _LATEST_BROWSE_SQL):
+        return {"trajectory_tuple": "", "trajectory_select": ""}
+    if not _trajectory_columns_readable():
+        return {"trajectory_tuple": "", "trajectory_select": ""}
+    base = _TRAJECTORY_TUPLE_BASE[
+        "target" if template == _LATEST_TARGET_SQL else "browse"
+    ]
+    fields = _trajectory_key_fields()
+    return {
+        "trajectory_tuple": "".join(
+            f",\n                    {expr}" for expr, _ in fields
+        ),
+        "trajectory_select": "".join(
+            f",\n        tupleElement(latest_state, {base + index}) AS {alias}"
+            for index, (_expr, alias) in enumerate(fields, start=1)
+        ),
+    }
+
 
 _LATEST_TYPED_BROWSE_SQL = """
     SELECT
@@ -2260,6 +2393,7 @@ class AttributeReadSelector:
             sql.format(
                 candidate_predicate=candidate_predicate,
                 resource_mark=recordings.recording_resource_path_sql(),
+                **_trajectory_key_projection(sql),
             ),
             project_ids,
             params,
@@ -2832,6 +2966,12 @@ class AttributeReadSelector:
         raw_extra = (
             row.get("attributes_extra") if json_attribute_mode != "none" else None
         )
+        promoted = (
+            cls._items_v1_promoted(row, json_attribute_mode=json_attribute_mode)
+            if json_attribute_mode != "none"
+            else None
+        )
+        stored_keys: set[str] = set()
         if raw_extra not in (None, "", "{}"):
             try:
                 extra = (
@@ -2840,9 +2980,14 @@ class AttributeReadSelector:
             except (TypeError, ValueError, json.JSONDecodeError):
                 extra = {}
             if isinstance(extra, dict):
+                stored_keys = {str(raw_key) for raw_key in extra}
                 for raw_key, raw_value in extra.items():
                     key = str(raw_key)
                     if not key or key in keys:
+                        continue
+                    if promoted is not None and key in _sentinel_keys():
+                        # An items_v1 row's compaction sentinel is not an
+                        # attribute of the span.
                         continue
                     decoded = cls._decode_json_attribute(
                         raw_value,
@@ -2853,7 +2998,115 @@ class AttributeReadSelector:
                         keys[key] = decoded[0]
                     elif json_attribute_mode == "scalars":
                         unsupported_value_seen = True
+        for key, promoted_type, unsupported in promoted or ():
+            # The attribute an items_v1 row's sentinel stands for, typed as
+            # the hydrated span would type it.
+            if key in keys or key in stored_keys:
+                continue
+            if promoted_type is not None:
+                keys[key] = promoted_type
+            elif unsupported:
+                unsupported_value_seen = True
         return keys, unsupported_value_seen
+
+    @classmethod
+    def _items_v1_promoted(
+        cls,
+        row: dict[str, Any],
+        *,
+        json_attribute_mode: JsonAttributeMode,
+    ) -> list[tuple[str, AttributeType | None, bool]] | None:
+        """The attributes an items_v1 row's promoted-key sentinels stand for.
+
+        ``None`` for any other row, and for a row replayed without the
+        trajectory fields (the store is not readable): its keys are exactly
+        the stored ones. Otherwise one ``(key, type, unsupported)`` per named
+        attribute. ``type`` is what the JSON contract gives the hydrated
+        value (``None`` when this mode does not list it); ``unsupported`` is
+        the legacy scalar-mode degraded signal, and is also set when the
+        value's JSON family is not provable (an unreadable template).
+
+        The value itself is never needed: without the JSON sentinel it was a
+        string (the side's text); with it, the side's JSON, which the
+        collector only extracts from an array or object.
+        """
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            ENCODING_ITEMS_V1,
+        )
+
+        if row.get("payload_encoding") != ENCODING_ITEMS_V1:
+            return None
+        promoted: list[tuple[str, AttributeType | None, bool]] = []
+        for side in ("input", "output"):
+            key = row.get(f"promoted_{side}_key")
+            if not isinstance(key, str) or not key:
+                continue
+            value: Any
+            if bool(row.get(f"promoted_{side}_json")):
+                head = str(row.get(f"promoted_{side}_head") or "").lstrip()[:1]
+                if head not in ("{", "["):
+                    promoted.append((key, None, True))
+                    continue
+                value = {} if head == "{" else []
+            else:
+                value = _PROMOTED_STRING_VALUE
+            decoded = cls._decode_json_attribute(
+                value, mode=json_attribute_mode, json_encoded=False
+            )
+            promoted.append(
+                (
+                    key,
+                    None if decoded is None else decoded[0],
+                    decoded is None and json_attribute_mode == "scalars",
+                )
+            )
+        return promoted
+
+    @classmethod
+    def _decode_target_key(
+        cls,
+        row: dict[str, Any],
+        exact_key: str,
+        *,
+        json_attribute_mode: JsonAttributeMode,
+    ) -> tuple[tuple[AttributeType, Any] | None, bool]:
+        """An exact-key latest-state row's ``(decoded, unsupported)`` for key
+        discovery, where only the decoded type is used.
+
+        A row that is not items_v1 decodes exactly as ``_decode_target_value``
+        (value readers keep using that). On an items_v1 row a typed Map still
+        wins, a sentinel key is not an attribute, and a promoted key the
+        stored JSON lacks is present when a sentinel names it.
+        """
+        promoted = (
+            cls._items_v1_promoted(row, json_attribute_mode=json_attribute_mode)
+            if json_attribute_mode != "none"
+            else None
+        )
+        typed = any(
+            bool(row.get(field))
+            for field in ("string_present", "number_present", "boolean_present")
+        )
+        if (
+            promoted is None
+            or typed
+            or (bool(row.get("legacy_present")) and exact_key not in _sentinel_keys())
+        ):
+            decoded = cls._decode_target_value(
+                row, json_attribute_mode=json_attribute_mode
+            )
+            unsupported = (
+                json_attribute_mode != "none"
+                and decoded is None
+                and cls._target_value_is_unsupported(
+                    row, json_attribute_mode=json_attribute_mode
+                )
+            )
+            return decoded, unsupported
+        for key, attr_type, unsupported in promoted:
+            if key == exact_key:
+                return (None if attr_type is None else (attr_type, None)), unsupported
+        return None, False
 
     @classmethod
     def _target_value_is_unsupported(
@@ -3019,18 +3272,12 @@ class AttributeReadSelector:
                     latest_keys.pop(identity, None)
                     continue
                 if exact_key is not None:
-                    decoded = self._decode_target_value(
+                    decoded, unsupported = self._decode_target_key(
                         row,
+                        exact_key,
                         json_attribute_mode=json_mode,
                     )
-                    if (
-                        json_mode != "none"
-                        and decoded is None
-                        and self._target_value_is_unsupported(
-                            row,
-                            json_attribute_mode=json_mode,
-                        )
-                    ):
+                    if unsupported:
                         truncated = True
                     if decoded is None:
                         latest_keys.setdefault(identity, {})
@@ -3411,6 +3658,9 @@ class AttributeReadSelector:
         self._begin_value_operation()
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
+        _refuse_promoted_attribute(
+            key, surface="attribute_values", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         max_values = min(max(int(max_values), 1), ATTRIBUTE_READ_MAX_VALUES)
         explicit_window = window_start is not None
@@ -4331,8 +4581,9 @@ class AttributeReadSelector:
                     "legacy_present",
                 )
             ):
-                decoded = self._decode_target_value(
+                decoded, _unsupported = self._decode_target_key(
                     row,
+                    exact_key,
                     json_attribute_mode=self._json_attribute_mode,
                 )
                 return () if decoded is None else ((exact_key, decoded[0]),)
@@ -4456,6 +4707,15 @@ class AttributeReadSelector:
                 f"({exact_fallback_predicate}) "
                 "OR JSONHas(attributes_extra, %(attribute_key)s)"
             )
+            promoted_candidate = (
+                _promoted_key_candidate_sql(exact_key) if exact_key is not None else ""
+            )
+            if promoted_candidate:
+                # A compacted span stores no copy of its promoted key; its
+                # sentinel names it instead.
+                exact_fallback_predicate = (
+                    f"({exact_fallback_predicate}) OR {promoted_candidate}"
+                )
 
         while (
             current_segment_end > start
@@ -5103,6 +5363,9 @@ class AttributeReadSelector:
         self._begin_value_operation(continue_operation=continue_operation)
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
+        _refuse_promoted_attribute(
+            key, surface="attribute_value_cursor", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         if attribute_type is not None and attribute_type not in _TYPE_PRIORITY:
             raise ValueError("invalid filter-value attribute type")

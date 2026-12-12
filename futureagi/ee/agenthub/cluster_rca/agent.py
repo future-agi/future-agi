@@ -73,6 +73,7 @@ from tracer.services.clickhouse.cluster_rca_spans import (
 )
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.span_attribute_lookups import (
+    TraceAttributesUnavailable,
     aggregate_attribute_over_traces,
     list_attribute_keys_for_project,
     list_attribute_keys_for_traces,
@@ -1339,7 +1340,14 @@ class ClusterAnalysisAgent:
             )
             return tool_error(ERROR_CODE_UNAVAILABLE, f"{tool_name}: {exc}")
 
-        if debounced and not (isinstance(result, dict) and result.get("is_error")):
+        # Only a complete result is recorded. A degraded one (a read whose
+        # attribute lookup failed) stays retryable rather than being refused
+        # later as a duplicate of a call that succeeded.
+        succeeded = not (
+            isinstance(result, dict)
+            and (result.get("is_error") or result.get("attributes_unavailable"))
+        )
+        if debounced and succeeded:
             self._call_history[call_key] = 1
 
         # Event-triggered convergence. Track dimensions where the cluster
@@ -2594,12 +2602,26 @@ class ClusterAnalysisAgent:
             entry.update(io_by_index.get(i, {}))
             spans_skeleton.append(entry)
 
-        # ---- Notable attributes (ClickHouse per-trace lookup). Graceful no-op.
+        # ---- Notable attributes (ClickHouse per-trace lookup). A failed lookup
+        # leaves the read standing with the attributes marked unknown: an empty
+        # dict would read as a trace that carries none. A trajectory refusal is
+        # not caught here; the tool dispatch reports it.
         # Pinned to self.project_id, like the spans read above: the same trace
         # id can carry another project's spans.
-        notable_attributes: dict[str, Any] = {}
+        notable_attributes: dict[str, Any] | str
         try:
-            for attr in list_attributes_for_trace(self.project_id, trace_uuid):
+            trace_attributes = list_attributes_for_trace(self.project_id, trace_uuid)
+        except TraceAttributesUnavailable as exc:
+            logger.warning(
+                "cluster_rca_attributes_lookup_failed",
+                cluster_id=self.cluster_id,
+                trace_uuid=trace_uuid,
+                error_code=exc.code,
+            )
+            notable_attributes = f"[unavailable: {exc.code}]"
+        else:
+            notable_attributes = {}
+            for attr in trace_attributes:
                 if len(attr.values) == 1:
                     notable_attributes[attr.key] = attr.values[0]
                 else:
@@ -2607,13 +2629,6 @@ class ClusterAnalysisAgent:
                         f"[varies: {', '.join(attr.values[:5])}"
                         + ("…]" if len(attr.values) > 5 else "]")
                     )
-        except Exception as exc:
-            logger.warning(
-                "cluster_rca_attributes_lookup_failed",
-                cluster_id=self.cluster_id,
-                trace_uuid=trace_uuid,
-                error=str(exc),
-            )
 
         # ---- Deterministic eval_scores join.
         eval_scores: list[dict[str, Any]] = []
@@ -2663,7 +2678,13 @@ class ClusterAnalysisAgent:
                 "served first. Use read(span, id=...) for a specific span."
             )
 
-        self._trace_summary_cache[cache_key] = payload
+        # A failed attribute lookup is usually transient. Keep that copy out of
+        # the cache and flag it, so the dispatcher lets an identical read run
+        # the lookup again instead of serving the degraded payload for the run.
+        if isinstance(notable_attributes, dict):
+            self._trace_summary_cache[cache_key] = payload
+        else:
+            payload["attributes_unavailable"] = True
         return payload
 
     def _compress_verbatim(self, text: str, label: str) -> str:

@@ -7,6 +7,7 @@ import { typography } from "src/theme/typography";
 import AskRowsTable from "../AskRowsTable";
 import AskRail from "../AskRail";
 import { toRecord } from "../useAskRun";
+import { CONTENT_UNAVAILABLE_VALUE } from "src/components/traceDetailDrawer/contentUnavailable";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
@@ -273,5 +274,87 @@ describe("the rows table's own states", () => {
     expect(
       getComputedStyle(screen.getByRole("table").parentElement).overflowX,
     ).toBe("auto");
+  });
+});
+
+describe("the rows table with an excerpt whose input could not be read", () => {
+  const CHIP = "content-unavailable-chip";
+  const GONE = { excerpt: "", content_unavailable: ["input"] };
+
+  const session = (id, extra = {}) =>
+    toRecord(
+      {
+        id,
+        time: "2026-10-06T09:40:00+00:00",
+        user_id: "cust_ana",
+        end_user_id: "cust_ana",
+        label: id,
+        excerpt: "Where is my order?",
+        facets: { model: "gpt-4.1", turns: 4, error: false },
+        answers: { q1: { answer: "No", confidence: 0.9, status: "completed" } },
+        ...extra,
+      },
+      "sessions",
+    );
+
+  const goneUser = () =>
+    toRecord(
+      {
+        id: "cust_ana",
+        time: "2026-10-06T09:40:00+00:00",
+        user_id: "cust_ana",
+        end_user_id: "cust_ana",
+        excerpt: "",
+        content_unavailable: ["input"],
+        sessions: 1,
+        facets: { model: "gpt-4.1", turns: 4, error: false },
+        answers: {
+          q1: {
+            answer: "No",
+            counts: { No: 1 },
+            confidence: 0.9,
+            status: "completed",
+          },
+        },
+      },
+      "users",
+    );
+
+  it("marks that row, shows no message for it, and leaves the others", () => {
+    renderTable({
+      records: [session("s-gone", GONE), session("s-read")],
+      total: 2,
+      unit: "sessions",
+    });
+    const [gone, read] = screen.getAllByRole("row").slice(1);
+    expect(within(gone).getByTestId(CHIP)).toBeInTheDocument();
+    expect(gone).toHaveTextContent("s-gone");
+    expect(gone).not.toHaveTextContent("Where is my order?");
+    expect(within(read).queryByTestId(CHIP)).toBeNull();
+    expect(within(read).getByText("Where is my order?")).toBeInTheDocument();
+  });
+
+  it("marks a user whose latest session's input could not be read", () => {
+    renderTable({
+      records: [goneUser(), user("cust_ben", "No", { No: 1 })],
+      total: 2,
+    });
+    const [ana, ben] = screen.getAllByRole("row").slice(1);
+    expect(within(ana).getByTestId(CHIP)).toBeInTheDocument();
+    expect(ana).toHaveTextContent("cust_ana");
+    expect(ana).not.toHaveTextContent("Latest:");
+    expect(ana).toHaveTextContent("1 session");
+    // A user whose latest session was read keeps its excerpt.
+    expect(ben).toHaveTextContent("Latest: Where is my order?");
+    expect(within(ben).queryByTestId(CHIP)).toBeNull();
+  });
+
+  it("labels the marker without claiming a preview is shown", () => {
+    renderTable({ records: [goneUser()], total: 1 });
+    expect(screen.getByTestId(CHIP)).toHaveAttribute(
+      "aria-label",
+      CONTENT_UNAVAILABLE_VALUE,
+    );
+    expect(screen.queryByText(/preview/i)).toBeNull();
   });
 });

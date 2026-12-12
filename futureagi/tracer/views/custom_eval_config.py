@@ -396,19 +396,19 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # ``list_by_project`` ANDs ``is_deleted=0`` already.
             from tracer.services.clickhouse.v2 import get_reader
 
+            # Only the span ids are needed (the worker reads each span
+            # itself): an id-only read, with no content and no hydration.
             with get_reader() as reader:
-                ch_spans = reader.list_by_project(
+                span_ids = reader.ids_by_project(
                     str(project_version.project_id),
                     project_version_id=str(project_version.id),
                     observation_type=req_eval_tag.get("value").lower(),
                 )
 
-            if not ch_spans:
+            if not span_ids:
                 return self._gm.bad_request(
                     f"No observation spans found for the custom eval config with id {custom_eval_config.id}"
                 )
-
-            span_ids = [span.id for span in ch_spans]
 
             # Mark all previous eval_logger as deleted. Was
             # ``EvalLogger.objects.filter(observation_span__in=<qs>)`` which

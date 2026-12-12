@@ -2183,3 +2183,220 @@ describe("TracingTestMode row detail project pin", () => {
     view.unmount();
   });
 });
+
+// A side listed in `content_unavailable` holds only a stored preview. A run
+// that would evaluate it is refused before any request.
+describe("TracingTestMode content_unavailable mapped values", () => {
+  const TRACE_ID = "trace-content-unavailable";
+  const NOT_LOADED = "Span data not loaded yet — please wait and retry";
+  const reads = (url) => mocks.get.mock.calls.filter(([path]) => path === url);
+
+  const serveTrace = (trace) => {
+    mocks.get.mockImplementation(async (url) => {
+      if (url === `/projects/${PROJECT_ID}`) {
+        return { data: { result: { id: PROJECT_ID, source: "api" } } };
+      }
+      if (url === "/traces/") {
+        return {
+          data: {
+            status: true,
+            result: {
+              config: [],
+              table: [{ trace_id: trace.trace_id }],
+              metadata: { total_rows: 1, has_more: false, next_cursor: null },
+            },
+          },
+        };
+      }
+      if (url === `/traces/${trace.trace_id}/`) {
+        return {
+          data: { status: true, result: { trace, observation_spans: [] } },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+  };
+
+  // A Span whose input is full and whose output is only a preview.
+  const serveSpan = () => {
+    mocks.get.mockImplementation(async (url) => {
+      if (url === `/projects/${PROJECT_ID}`) {
+        return { data: { result: { id: PROJECT_ID, source: "api" } } };
+      }
+      if (url === "/spans/") {
+        return {
+          data: {
+            status: true,
+            result: {
+              config: [],
+              table: [
+                {
+                  ...SPAN_REFERENCE,
+                  span_id: "span-1",
+                  trace_id: "trace-1",
+                  input: "full input",
+                },
+              ],
+              metadata: { total_rows: 1, has_more: false, next_cursor: null },
+            },
+          },
+        };
+      }
+      if (url === "/span-details/span-1/") {
+        return {
+          data: {
+            status: true,
+            result: {
+              observation_span: {
+                ...SPAN_REFERENCE,
+                trace_id: "trace-1",
+                id: "span-1",
+                input: "full input",
+                output: "shortened output preview",
+                span_attributes: { input: "full input" },
+                content_unavailable: ["output"],
+              },
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+  };
+
+  // Maps evaluation_result -> input, waits for the sample detail and runs the
+  // test. It retries only while this attempt found the detail not loaded yet:
+  // a run that reached the mapping either posted or refused, and is not
+  // repeated.
+  const runMapped = async ({
+    detailUrl = `/traces/${TRACE_ID}/`,
+    ...extraProps
+  } = {}) => {
+    const ref = React.createRef();
+    const onReadyChange = vi.fn();
+    const onTestResult = vi.fn();
+    renderTaskMapping(onReadyChange, {
+      ref,
+      onTestResult,
+      initialRowType: "traces",
+      taskMapping: true,
+      initialMapping: { evaluation_result: "input" },
+      ...extraProps,
+    });
+    await waitFor(() => expect(reads(detailUrl)).toHaveLength(1));
+    await waitFor(() =>
+      expect(onReadyChange).toHaveBeenLastCalledWith(true, {
+        evaluation_result: "input",
+      }),
+    );
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const callsBefore = onTestResult.mock.calls.length;
+      await act(async () => {
+        ref.current.runTest();
+      });
+      const notLoaded =
+        onTestResult.mock.calls.length > callsBefore &&
+        onTestResult.mock.lastCall[1] === NOT_LOADED;
+      if (!notLoaded) return onTestResult;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    throw new Error("The sample detail never loaded");
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exactFields = ["final_status"];
+    mocks.exactReadState = "complete";
+  });
+
+  it("refuses a mapped value read from a preview-only side and posts nothing", async () => {
+    const message =
+      "Can't run this test: the full content mapped to evaluation_result could not be loaded, only a shortened preview. Retry in a moment or map a different field.";
+    serveTrace({
+      trace_id: TRACE_ID,
+      input: "shortened input preview",
+      output: "full output",
+      content_unavailable: ["input"],
+    });
+
+    const onTestResult = await runMapped();
+
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(onTestResult).toHaveBeenCalledWith(false, message);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it("runs when only an unmapped side is a preview and sends the mapped paths", async () => {
+    serveTrace({
+      trace_id: TRACE_ID,
+      input: "full input",
+      output: "shortened output preview",
+      content_unavailable: ["output"],
+    });
+    mocks.post.mockResolvedValueOnce({
+      data: { status: true, result: { output: 1 } },
+    });
+
+    await runMapped();
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+    const [url, body] = mocks.post.mock.calls[0];
+    expect(url).toBe("/eval-playground/");
+    expect(body.config.mapping).toEqual({ evaluation_result: "full input" });
+    expect(body.config.mapping_paths).toEqual({ evaluation_result: "input" });
+    expect(body.trace_id).toBe(TRACE_ID);
+  });
+
+  it("refuses a whole-span agent eval on a Span whose unmapped output is a preview", async () => {
+    const message =
+      "Can't run this test: this eval reads the whole span, and its full output could not be loaded, only a shortened preview. Retry in a moment.";
+    serveSpan();
+
+    const onTestResult = await runMapped({
+      detailUrl: "/span-details/span-1/",
+      initialRowType: "spans",
+      evalType: "agent",
+      evalTypeId: "AgentEvaluator",
+    });
+
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(onTestResult).toHaveBeenCalledWith(false, message);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a built-in function eval", { evalType: "code", evalTypeId: "Contains" }],
+    ["a code eval with no evaluator id", { evalType: "code" }],
+  ])(
+    "leaves %s on a Span whose unmapped output is a preview to the server",
+    async (_label, evalProps) => {
+      serveSpan();
+      mocks.post.mockResolvedValueOnce({
+        data: { status: true, result: { output: 1 } },
+      });
+
+      await runMapped({
+        detailUrl: "/span-details/span-1/",
+        initialRowType: "spans",
+        ...evalProps,
+      });
+
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+      const [url, body] = mocks.post.mock.calls[0];
+      expect(url).toBe("/eval-playground/");
+      expect(body.config.mapping).toEqual({ evaluation_result: "full input" });
+      expect(body.config.mapping_paths).toEqual({
+        evaluation_result: "input",
+      });
+      expect(body.span_context).toMatchObject({
+        id: "span-1",
+        content_unavailable: ["output"],
+      });
+      expect(
+        screen.queryByText(/^Can't run this test/),
+      ).not.toBeInTheDocument();
+    },
+  );
+});

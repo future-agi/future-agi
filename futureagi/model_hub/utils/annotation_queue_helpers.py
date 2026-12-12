@@ -18,11 +18,24 @@ from model_hub.models.choices import (
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers import CallTranscriptSerializer
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 if TYPE_CHECKING:
     from model_hub.models.annotation_queues import AutomationRule
 
 logger = structlog.get_logger(__name__)
+
+# A source whose trajectory content cannot be read right now (items not yet
+# visible, an items query failure, content gone) is not a missing source: it
+# is raised (503 on a request path), never turned into the ``deleted``
+# sentinel or an empty cache entry.
+_TRAJECTORY_READ_ERRORS = (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable)
+# Batch-read callers that use a source only for its identity and status, never
+# its content (the add path): a trajectory read error there keeps the fail-open.
+_IDENTITY_ONLY_CALLERS = frozenset({"add_items"})
 
 # Maps source_type to (app_label.ModelName, fk_field_name)
 SOURCE_MODEL_MAP = {
@@ -205,11 +218,15 @@ def filter_available_source_ids_for_annotation(
         return root is None or _is_terminal_span_status(getattr(root, "status", None))
 
     available_ids = [sid for sid in ordered_ids if _available(sid)]
-    previews_by_id = {
-        trace_id: _trace_preview_payload(root)
-        for trace_id, root in roots_by_trace.items()
-        if root is not None
-    }
+    previews_by_id = {}
+    for trace_id, root in roots_by_trace.items():
+        if root is None:
+            continue
+        payload = _trace_preview_payload(root)
+        # A root whose content could not be read is not persisted: the item
+        # keeps a NULL preview and the live read marks it.
+        if not _is_content_unavailable_payload(payload):
+            previews_by_id[trace_id] = payload
     unavailable_count = len(ordered_ids) - len(available_ids)
     if unavailable_count <= 0:
         return available_ids, 0, None, previews_by_id
@@ -701,6 +718,8 @@ def _resolve_ch_source_object(
                 span = reader.get(str(source_id), project_ids=project_ids)
         except UnscopedSpanReadError:
             raise  # a missing tenant scope is a bug, never a missing span
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # content not readable yet is a 503, never a missing span
         except Exception as exc:  # narrow: any CH read failure → deny
             logger.warning(
                 "ch_source_resolve_error",
@@ -812,7 +831,8 @@ def _queue_item_source_project_ids(item):
 def _ch_span_for_item(span_id, *, project_ids=None):
     """Best-effort CH point-read for a render path (preview/content). Returns the
     :class:`CHSpan` or ``None`` (genuinely-gone span OR CH error). FAIL OPEN on the
-    render (None → ``deleted`` sentinel) but logs — never raises into the page.
+    render (None → ``deleted`` sentinel) but logs. A trajectory read error is
+    raised, never read as a gone span.
 
     ``project_ids`` restricts the read to those projects; the newest copy wins."""
     if not span_id:
@@ -825,6 +845,8 @@ def _ch_span_for_item(span_id, *, project_ids=None):
             return reader.get(str(span_id), project_ids=project_ids)
     except UnscopedSpanReadError:
         raise  # a missing tenant scope is a bug, never a missing span
+    except _TRAJECTORY_READ_ERRORS:
+        raise  # content not readable yet is a 503, never a missing span
     except Exception as exc:
         logger.warning("ch_span_render_error", span_id=str(span_id), error=str(exc))
         return None
@@ -879,6 +901,8 @@ def _ch_root_span_for_trace(trace_id, *, project_ids=None):
             )
     except UnscopedSpanReadError:
         raise  # a missing tenant scope is a bug, never a missing span
+    except _TRAJECTORY_READ_ERRORS:
+        raise  # content not readable yet is a 503, never a missing trace
     except Exception as exc:
         logger.warning("ch_trace_render_error", trace_id=str(trace_id), error=str(exc))
         return None
@@ -909,8 +933,15 @@ def _ch_batch_read_failed(
 ) -> None:
     """Handle a failed :class:`CollectorSourceCache` batch read from inside its
     ``except`` block: re-raise it on a write path (``raise_on_error``), else log
-    ``ch_bulk_resolve_failed`` with the traceback so the caller can FAIL OPEN."""
-    if raise_on_error:
+    ``ch_bulk_resolve_failed`` with the traceback so the caller can FAIL OPEN.
+    A trajectory read error is re-raised for every caller that renders or
+    exports the sources (an empty batch would show each of them as
+    ``deleted``); only the add path, which reads them for identity and status
+    alone, keeps the fail-open."""
+    identity_only = caller in _IDENTITY_ONLY_CALLERS
+    if raise_on_error or (
+        isinstance(exc, _TRAJECTORY_READ_ERRORS) and not identity_only
+    ):
         raise exc  # the write fails; its request boundary logs it once
     logger.warning(
         "ch_bulk_resolve_failed",
@@ -1247,6 +1278,65 @@ class CollectorSourceCache:
         return self._sessions.get(str(session_id)) if session_id else None
 
 
+def render_source_cache(items):
+    """``(cache, unreadable)`` for a list page: a :class:`CollectorSourceCache`
+    over *items*, and ``{str(item.pk): error}`` for the items whose source
+    content cannot be read right now.
+
+    One batch read serves the page. A trajectory read error (an items_v1
+    span whose items are not visible yet, content that is gone) fails that
+    whole batch, so only then is each item read on its own: an item that
+    still fails is returned with its error and renders as unavailable (see
+    :func:`source_preview_unavailable`), and the rest of the page renders as
+    usual. One such item never fails the whole list."""
+    try:
+        return CollectorSourceCache.for_items(items), {}
+    except _TRAJECTORY_READ_ERRORS:
+        pass
+    spans, sessions, trace_roots = {}, {}, {}
+    unreadable = {}
+    for item in items or []:
+        try:
+            cache = CollectorSourceCache.for_items([item])
+        except _TRAJECTORY_READ_ERRORS as exc:
+            unreadable[str(item.pk)] = exc
+            continue
+        spans.update(cache._spans)
+        sessions.update(cache._sessions)
+        trace_roots.update(cache._trace_roots)
+    logger.warning(
+        "annotation_queue_source_content_unavailable",
+        count=len(unreadable),
+        item_ids=sorted(unreadable),
+    )
+    cache = CollectorSourceCache(
+        spans=spans, sessions=sessions, trace_roots=trace_roots
+    )
+    return cache, unreadable
+
+
+def source_preview_unavailable(item, error):
+    """Grid payload for an item whose source content cannot be read right now
+    (:func:`render_source_cache`): never the ``deleted`` sentinel and never a
+    preview of the content. ``content_pending`` is True when a retry can
+    help (items not visible yet), False when the content is gone."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+    )
+
+    pending = bool(getattr(error, "retryable", False))
+    return {
+        "type": item.source_type,
+        "error": (
+            "Content is not available yet. Refresh in a moment."
+            if pending
+            else "Full content unavailable."
+        ),
+        "content_pending": pending,
+        CONTENT_UNAVAILABLE_KEY: ["input", "output"],
+    }
+
+
 def dataset_cells_by_row(items):
     """Batch the dataset-row cell read for a render/export page: ``{row_id(str): [Cell]}``.
 
@@ -1550,6 +1640,28 @@ def _get_source_workspace(obj):
     return None
 
 
+def _content_unavailable_marker(ch_span):
+    """``{"content_unavailable": [...]}`` when a side of the hydrated CH span is
+    only its stored preview, else ``{}`` (inline spans are unchanged)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+        content_unavailable_sides,
+    )
+
+    sides = content_unavailable_sides(ch_span)
+    return {CONTENT_UNAVAILABLE_KEY: sides} if sides else {}
+
+
+def _is_content_unavailable_payload(payload):
+    """A preview built from a side that is only the stored preview: never
+    persisted as ``QueueItem.source_preview`` (the live read re-checks it)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+    )
+
+    return bool(isinstance(payload, dict) and payload.get(CONTENT_UNAVAILABLE_KEY))
+
+
 def source_belongs_to_item_organization(item, source):
     """Whether *source* is owned by the queue item's organization."""
     source_org = _get_source_organization(source)
@@ -1567,6 +1679,7 @@ def _trace_preview_payload(root_span):
         # CH has no response_time column; latency is the only signal.
         "latency_ms": root_span.latency_ms,
         "response_time_ms": root_span.latency_ms,
+        **_content_unavailable_marker(root_span),
     }
 
 
@@ -1581,6 +1694,7 @@ def _span_preview_payload(ch_span):
         # CH has no response_time column; latency is the only signal.
         "latency_ms": ch_span.latency_ms,
         "response_time_ms": ch_span.latency_ms,
+        **_content_unavailable_marker(ch_span),
     }
 
 
@@ -1613,9 +1727,14 @@ def preview_payload_for_source(source_type, source_obj):
     try:
         if source_type == QueueItemSourceType.TRACE.value:
             root_span = getattr(source_obj, "root_span", None)
-            return _trace_preview_payload(root_span) if root_span is not None else None
+            payload = (
+                _trace_preview_payload(root_span) if root_span is not None else None
+            )
+            # A preview of content that could not be read is not persisted.
+            return None if _is_content_unavailable_payload(payload) else payload
         if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-            return _span_preview_payload(source_obj)
+            payload = _span_preview_payload(source_obj)
+            return None if _is_content_unavailable_payload(payload) else payload
         if source_type == QueueItemSourceType.TRACE_SESSION.value:
             return _session_preview_payload(
                 getattr(source_obj, "id", ""),

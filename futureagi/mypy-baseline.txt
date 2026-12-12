@@ -5306,7 +5306,6 @@ tracer/services/clickhouse/query_builders/latest_filter_predicates.py:0: error: 
 tracer/services/clickhouse/query_builders/latest_filter_predicates.py:0: error: Unsupported left operand type for > ("object")  [operator]
 tracer/services/clickhouse/query_builders/latest_filter_predicates.py:0: error: Unsupported left operand type for >= ("object")  [operator]
 tracer/services/clickhouse/query_builders/latest_filter_predicates.py:0: error: Unsupported right operand type for in ("Any | None")  [operator]
-tracer/services/clickhouse/query_builders/session_analytics.py:0: error: Incompatible return value type (got "tuple[str, str, dict[str, Any]]", expected "tuple[str, dict[str, Any]]")  [return-value]
 tracer/services/clickhouse/query_builders/session_list.py:0: error: 'Settings' object has no attribute 'SESSION_LIST_FILTER_SEED_WITNESS_SLACK_HOURS'  [misc]
 tracer/services/clickhouse/query_builders/session_list.py:0: error: Argument 1 to "_unix_microseconds" has incompatible type "datetime | None"; expected "datetime"  [arg-type]
 tracer/services/clickhouse/query_builders/session_list.py:0: error: Argument 1 to "_unix_microseconds" has incompatible type "datetime | None"; expected "datetime"  [arg-type]

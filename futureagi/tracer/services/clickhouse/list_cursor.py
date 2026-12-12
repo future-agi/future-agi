@@ -536,8 +536,14 @@ def decode_list_cursor(
     )
 
 
-def snapshot_cursor_supported(filters: list[dict[str, Any]], *, resource: str) -> bool:
-    """Whether the bounded compiler supports keyset continuation for filters."""
+def snapshot_cursor_supported(
+    filters: list[dict[str, Any]], *, resource: str, project_ids: Any = None
+) -> bool:
+    """Whether the bounded compiler supports keyset continuation for filters.
+
+    ``project_ids`` is the request's project scope (one id or several); the
+    compiler uses it to decide whether a JSON filter on a promoted content
+    key must refuse."""
 
     from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
         partition_span_filter_plans,
@@ -551,7 +557,7 @@ def snapshot_cursor_supported(filters: list[dict[str, Any]], *, resource: str) -
     if partition is None:
         raise ValueError("unsupported cursor resource")
     try:
-        partition(filters)
+        partition(filters, project_ids=project_ids)
     except (TypeError, ValueError):
         return False
     return True

@@ -188,6 +188,57 @@ A retained legacy span mirror from an older `--distributed` install is inspected
 left untouched. Its source/destination identity, mapping and health must still
 pass validation; upgrading does not require deleting that mirror or its data.
 
+### Upgrading an existing install: the trajectory store columns
+
+This release adds the trajectory store schema to the native ClickHouse layout: a
+new, empty `trajectory_items` table and six pointer columns on `spans`. The store
+stays off: nothing writes to it, and readers stay off while
+`FI_TRAJECTORY_STORE_READ_ENABLED` is unset (leave it unset). A fresh install creates them in step
+2. A retained install gets them through one named upgrade,
+`native:040_trajectory_store`, which is the first native step that ALTERs an
+existing `spans` table.
+
+The production overlay runs the native job inspect-only, so after pulling this
+release that job reports `"ready": false` with
+`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. Every job
+that waits on it, including `clickhouse-cdc-bootstrap`, then blocks boot until
+you apply it once. With `./bin/update --production`, run it as one of the
+release's initialization jobs, between `apply --stage` and `apply` (see
+[Upgrading a production install](#upgrading-a-production-install)); the final
+`apply` then restarts onto the release:
+
+```bash
+# Stop the span writers first (recommended): the collector and the services
+# that ingest traces. $COMPOSE is defined in the first-install steps above.
+$COMPOSE stop fi-collector backend worker worker-trace-ingestion
+$COMPOSE run --rm \
+  clickhouse-native-bootstrap --phase native --apply
+$COMPOSE run --rm \
+  clickhouse-native-bootstrap --phase native   # expect "ready": true
+# Then restart: ./bin/update --production apply, or, for a manual update
+# without bin/update, $COMPOSE up -d
+```
+
+The upgrade runs only the packaged `CREATE TABLE IF NOT EXISTS trajectory_items`
+and a six-column `ADD COLUMN IF NOT EXISTS` with constant defaults. That is a
+metadata change: existing parts are not rewritten and no mutation is queued, so
+it takes about a second at any table size. It has also been tested with a
+previous-release collector inserting throughout, so a writer you missed loses no
+data, but stopping writers keeps the window clean. If the job is interrupted,
+run the same `--apply` again until nothing is pending: it resumes from the
+columns already added. Do this before any downgrade, because the previous
+release refuses a partial set of the six columns.
+
+Downgrading to v1.60 or later stays supported after this upgrade: those
+releases accept `spans` with all six columns and ignore `trajectory_items`.
+Releases before v1.60 refuse the new columns, so going back to one of them needs
+the backup taken before this upgrade restored. Do not set
+`FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS`
+or `FI_BILL_DEDUPED_BYTES`: in this release the collector refuses to start when
+the mode is anything other than `off`, when a project is listed, or when either
+of the last two is a true value, and that refusal is what keeps the downgrade
+safe.
+
 ### Upgrading an existing install: backfill before you cut over
 
 **This release changes where custom-attribute suggestions come from, and the change

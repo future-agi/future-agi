@@ -462,7 +462,7 @@ minimum Standalone resources has not been measured, so leave headroom.
 | `FI_OTLP_MAX_CONNECTIONS` (`server.otlp_max_connections`) | 0 (no cap) | open connections per listener |
 | `FI_INGEST_MAX_WAIT` (`server.ingest_max_wait`) | 2s | longest a request waits, both leases together, before 503 + Retry-After: 1 / UNAVAILABLE. A Go duration (`1500ms`, `3s`); keep it well under your exporters' export timeout |
 | `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | ClickHouse inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
-| `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. Dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on). The 5s default fits the 10s default stop grace of Docker Compose and supervisord; raise it only together with the grace |
+| `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. With the trajectory store off, dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on); the 5s default fits the 10s default stop grace of Docker Compose and supervisord, so raise it only together with the grace. This release keeps the trajectory store off: the collector refuses to start with `FI_TRAJECTORY_DEDUP_MODE` other than `off`, so the rest of this entry applies from the release that lets you turn it on. With the trajectory store on (`FI_TRAJECTORY_DEDUP_MODE` `canary` or `on`), shutdown takes longer, and this setting does not bound the extra time: after the final drain the usage workers' stop takes up to 16s (10s for the workers, 3s to emit the usage jobs still queued, 3s for the jobs still being written), then the usage emitter's close takes up to about 6s. From the start of shutdown that is this setting + 22s, 27s at the 5s default, plus the dead-letter writes and up to 10s more with Error Feed on (37s). So keep it at least 22s plus a few seconds under the stop grace period after any preStop sleep (32s plus a few with Error Feed on). The 10s default stop grace of Docker Compose (`stop_grace_period`) and supervisord (`stopwaitsecs`) is then too short: raise it, or a stop killed early can leave usage unwritten without counting the loss. The Helm chart sets this to its grace period less the preStop sleep less 15s (20s at the chart defaults), which leaves too little with the store on: set `fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT` to fit the rule above, and raise `fiCollector.terminationGracePeriodSeconds` if that leaves the drain too short |
 
 Per request, a body may also hold at most 65,536 spans, 10,000 ResourceSpans,
 1,048,576 attributes (array entries included), 64 KiB of resource attributes
@@ -571,7 +571,20 @@ While usage events are enabled, the collector also checks those counters every
 with the message `usage loss` and the fields `dropped_total`, `failed_total`,
 `dropped_delta`, `failed_delta` and `interval_seconds`.
 
-`/healthz` reports the two writer counters under `stats` too, as
+A claimed storage usage event (written with its billed claim) is never
+discarded before a write is attempted, but it is not retried or spooled: when
+Redis is unavailable or refuses the write it is lost, as ordinary usage is.
+Such a failure is in `failed_total` and is also logged as a `usage loss` line
+with a `reason` (`claimed_batch_write_failed`, `claimed_inline_write_failed` or
+`claimed_close_write_failed`, for the worker batch, the caller's synchronous
+write, or the write at the shutdown deadline) and the fields
+`claimed_failed_total`, `claimed_failed_delta` and `interval_seconds`. On
+shutdown the collector takes one final reading after the usage worker drains,
+so a loss during the drain is logged too.
+
+`/healthz` reports the two writer loss counters from the table above
+(`fi_collector_writer_dead_letter_write_failures_total` and
+`fi_collector_writer_rows_lost_total`) under `stats` too, as
 `DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`. While
 either is non-zero, the `/healthz` body also carries `"degraded": true` and
 `degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`;
