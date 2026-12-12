@@ -451,7 +451,12 @@ def test_start_evaluation_hosted_agent_with_request_none(
     assert ev.run is not None
     assert ev.run.payload["metadata"]["rl_api_key_id"] == str(key.id)
 
+    # No callback URL, no request to derive one from, and no trusted HTTPS
+    # fallback: the evaluation is refused before anything is scheduled.
     settings.HARNESS_PUBLIC_BASE_URL = ""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "http://localhost:8000"
+    settings.BASE_URL = "http://localhost:8000"
     with pytest.raises(HostedHarnessError) as exc_info:
         rl_evaluations.start_evaluation(
             {
@@ -472,4 +477,5 @@ def test_start_evaluation_hosted_agent_with_request_none(
             auto_started=True,
             request=None,
         )
-    assert exc_info.value.code == "scheduler_unavailable"
+    assert exc_info.value.code == "public_base_url_missing"
+    assert len(started) == 1
