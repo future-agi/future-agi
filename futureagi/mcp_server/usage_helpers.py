@@ -5,6 +5,7 @@ import uuid
 
 import structlog
 
+from mcp_server.exceptions import SessionRevokedError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
@@ -26,12 +27,75 @@ def get_or_create_connection(user, organization, workspace):
     return connection
 
 
+STREAMABLE_HTTP_REUSE_WINDOW_MINUTES = 30
+
+
+def _parse_session_uuid(session_id) -> uuid.UUID | None:
+    if session_id is None:
+        return None
+    if isinstance(session_id, uuid.UUID):
+        return session_id
+    try:
+        return uuid.UUID(str(session_id))
+    except (TypeError, ValueError):
+        return None
+
+
+def _has_recently_revoked_http_session(connection, *, now=None) -> bool:
+    """Return whether the latest streamable_http session was revoked in-window."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    resolved_now = timezone.now() if now is None else now
+    cutoff = resolved_now - timedelta(minutes=STREAMABLE_HTTP_REUSE_WINDOW_MINUTES)
+    sessions = MCPSession.objects.filter(
+        connection=connection,
+        transport="streamable_http",
+    )
+    if sessions.filter(status="active", last_activity_at__gte=cutoff).exists():
+        return False
+    latest = sessions.order_by("-started_at", "-pk").first()
+    if latest is None or latest.status != "revoked":
+        return False
+    revoked_at = latest.ended_at or latest.last_activity_at
+    return bool(revoked_at >= cutoff)
+
+
+def is_session_revoked(connection, session_id=None, *, transport="stdio") -> bool:
+    """Return whether a tool call targets a revoked MCPSession for ``connection``.
+
+    Explicitly naming a revoked ``session_id`` for ``connection`` is always
+    refused. For stateless ``streamable_http`` calls without a ``session_id``,
+    a recently revoked latest HTTP session within the reuse window is refused
+    rather than silently replaced. Omitting ``session_id`` on ``stdio`` starts
+    a fresh session under normal authorization.
+    """
+    parsed_id = _parse_session_uuid(session_id)
+    if parsed_id is not None:
+        return MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            status="revoked",
+        ).exists()
+    if transport == "streamable_http":
+        return _has_recently_revoked_http_session(connection)
+    return False
+
+
 def get_or_create_session(connection, session_id=None, transport="stdio"):
     """Get or create an MCPSession.
 
-    For stateless transports (streamable_http), reuses the most recent active
-    session for the same connection instead of creating a new one per request.
-    A session is considered "current" if it was active in the last 30 minutes.
+    Explicitly naming a revoked session for ``connection`` raises
+    ``SessionRevokedError`` rather than reusing or silently replacing it.
+    Omitting ``session_id`` on ``stdio`` starts a new session under normal
+    authorization because session revocation invalidates that session ID, not
+    its connection or credential.
+
+    For stateless transports (``streamable_http``), reuses the most recent
+    active session for the same connection within the 30-minute reuse window
+    and raises ``SessionRevokedError`` if the latest HTTP session was revoked
+    within that window rather than silently creating a replacement.
     """
     from datetime import timedelta
 
@@ -40,8 +104,16 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
     from django.db.models.functions import Greatest
     from django.utils import timezone
 
+    parsed_id = _parse_session_uuid(session_id)
+    if parsed_id is not None and MCPSession.objects.filter(
+        pk=parsed_id,
+        connection=connection,
+        status="revoked",
+    ).exists():
+        raise SessionRevokedError("Session has been revoked")
+
     sessions = MCPSession.objects.filter(connection=connection, transport=transport)
-    session = sessions.filter(pk=session_id).first() if session_id else None
+    session = sessions.filter(pk=parsed_id).first() if parsed_id else None
     if transport != "streamable_http":
         if session:
             if session.status == "disconnected":
@@ -54,7 +126,7 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
         return session
 
     now = timezone.now()
-    cutoff = now - timedelta(minutes=30)
+    cutoff = now - timedelta(minutes=STREAMABLE_HTTP_REUSE_WINDOW_MINUTES)
     active = sessions.filter(status="active")
     reusable = active.filter(last_activity_at__gte=cutoff)
     with transaction.atomic():
@@ -87,6 +159,10 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
         ):
             recent.last_activity_at = max(recent.last_activity_at, now)
             return recent
+        if parsed_id is None and _has_recently_revoked_http_session(
+            connection, now=now
+        ):
+            raise SessionRevokedError("Session has been revoked")
         return _create_session(connection, transport)
 
 

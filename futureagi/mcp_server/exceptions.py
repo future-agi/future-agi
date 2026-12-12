@@ -41,3 +41,9 @@ class SessionNotFoundError(MCPError):
     """Raised when an MCP session is not found."""
 
     pass
+
+
+class SessionRevokedError(MCPError):
+    """Raised when an MCP tool call targets a revoked session."""
+
+    pass
