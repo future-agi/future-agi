@@ -1,0 +1,44 @@
+# Shortcut's hosted MCP server (streamable HTTP) with MCP OAuth. Its
+# protected-resource metadata names the authorization server, which advertises
+# a registration endpoint (DCR), PKCE S256 and public clients (auth method none).
+# Cited pages (saved 2026-11-21):
+#   https://raw.githubusercontent.com/useshortcut/mcp-server-shortcut/main/README.md
+#     sha256 9f6a2afaa383512c81ea604e95c66c9a28d6e936cb70fdb46dfe894d4ff0866f  (2026-11-21)
+#   https://mcp.shortcut.com/.well-known/oauth-protected-resource
+#     sha256 5ac178f5d205a410df5cae4cdfc3158fabd94ab6656ccdaa2f01f3fa547e40d8  (2026-11-21)
+#   https://mcp.shortcut.com/.well-known/oauth-authorization-server
+#     sha256 950107f1e2b970c33db6c2d3cfda539d5d729d3511d4aecf5f13cf554a27edce  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: shortcut
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.shortcut.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://raw.githubusercontent.com/useshortcut/mcp-server-shortcut/main/README.md
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.shortcut.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.shortcut.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.shortcut.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

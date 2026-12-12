@@ -1018,6 +1018,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "count_traces": _TELEMETRY_COUNTS,
         "ingesting_project_ids": _TELEMETRY_COUNTS,
     },
+    "tfc.management.commands.reconcile_oss_upgrade_data": {
+        "reconcile_monitor_delivery_credentials": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "upgrade reconciliation checks slack_webhook_url and webhook_url "
+                "for plaintext"
+            ),
+            table="UserAlertMonitor",
+        ),
+    },
     "tracer.benchmarks.skills_cohort_summary_benchmark": {
         "seed": filed(
             NOT_A_USER_READ,
@@ -1048,6 +1058,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "source table"
             ),
             table="tracer_eval_logger",
+        ),
+    },
+    "tracer.models.monitor": {
+        "backfill_encrypted_monitor_webhooks": filed(
+            NO_SPAN_TABLE,
+            why="encryption backfill reads slack_webhook_url and webhook_url",
+            table="UserAlertMonitor",
         ),
     },
     "tracer.queries.error_analysis": {
@@ -2959,6 +2976,7 @@ TOKENS = re.compile(r"\bwith_simulation\b|\bsimulation_agent(?:__\w+)?\b")
 TOKEN_FILES = {
     "tracer/models/project.py": "declares the column and the manager",
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
+    "tracer/services/falcon_analysis_scope.py": "excludes simulation projects when resolving a project by id for analysis",
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",

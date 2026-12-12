@@ -24,8 +24,15 @@ import re
 
 import httpx
 
+from ee.falcon_ai._ssrf_compat import (
+    guarded_async_httpx_client,
+    guarded_httpx_client,
+)
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.ssrf_httpx import check_outbound_url, pinned_async_client, pinned_client
+
+_DEFAULT_PINNED_CLIENT = pinned_client
+_DEFAULT_PINNED_ASYNC_CLIENT = pinned_async_client
 
 ALLOW_PRIVATE_ENV = "FALCON_MCP_ALLOW_PRIVATE_URLS"
 
@@ -129,11 +136,17 @@ def header_name_allowed(name: str) -> bool:
 
 
 def client(timeout: float) -> httpx.Client:
-    return pinned_client(allow_private=private_targets_allowed(), timeout=timeout)
+    if pinned_client is not _DEFAULT_PINNED_CLIENT:
+        return pinned_client(allow_private=private_targets_allowed(), timeout=timeout)
+    return guarded_httpx_client(timeout=timeout)
 
 
 def async_client(timeout: float) -> httpx.AsyncClient:
-    return pinned_async_client(allow_private=private_targets_allowed(), timeout=timeout)
+    if pinned_async_client is not _DEFAULT_PINNED_ASYNC_CLIENT:
+        return pinned_async_client(
+            allow_private=private_targets_allowed(), timeout=timeout
+        )
+    return guarded_async_httpx_client(timeout=timeout)
 
 
 def redirecting_client(timeout: float) -> httpx.Client:

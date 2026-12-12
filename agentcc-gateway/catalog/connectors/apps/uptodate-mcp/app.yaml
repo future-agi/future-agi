@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "uptodate-mcp"
+version: "1.0.0"
+name: "UpToDate Clinical MCP"
+description: "Query peer-reviewed clinical guidelines, dosing calculators, and pathways via UpToDate MCP."
+vendor:
+  name: "Wolters Kluwer"
+  domains:
+    - "wolterskluwer.com"
+    - "uptodate.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "clinical-decision"
+  - "healthcare"
+  - "mcp"
+tags:
+  - "uptodate"
+  - "evidence-based"
+  - "guidelines"
+  - "mcp"
+docsUrl: "https://www.wolterskluwer.com/en/solutions/uptodate/developers"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.wolterskluwer.com/en/solutions/uptodate/developers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

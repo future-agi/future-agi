@@ -25,7 +25,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
-from simulate.serializers.harness_job import HarnessJobCreateSerializer
+from simulate.serializers.harness_job import HarnessJobCreateSerializer, source_entry
 from simulate.services.agent_contracts import store_version_contract
 from simulate.services.agent_reading import (
     READING_DIR,
@@ -65,6 +65,7 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.services.reading_archive import scope_archive_to_subfolder
+from simulate.services.sandbox_stop_watch import stop_when_unwanted
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
 logger = structlog.get_logger(__name__)
@@ -97,6 +98,7 @@ _COLLECT_SECONDS = 120
 CRASHED = "agent_reading_crashed"
 # The reading finished but not with the files agreed on; retried as well.
 INVALID = "agent_reading_invalid"
+READING_STOPPED = "reading_stopped"
 _READING_MATERIAL = frozenset(
     {
         "ALK_HARNESS",
@@ -182,6 +184,15 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
     return spec, env, material, timeout
 
 
+def _reading_stopped() -> HostedHarnessError:
+    return HostedHarnessError(
+        READING_STOPPED,
+        "The build was stopped, so reading the agent stopped too.",
+        status_code=409,
+        retryable=False,
+    )
+
+
 @contextmanager
 def _sandbox(
     source_archive: bytes,
@@ -189,63 +200,84 @@ def _sandbox(
     labels,
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ):
-    """A sandbox with the source and job document in place, deleted on the way out."""
+    """A sandbox with the source and job document in place, deleted on the way out.
+    With ``still_wanted``, it is deleted as soon as that answers False, and the
+    reading ends with ``reading_stopped``."""
+    if still_wanted is not None and not still_wanted():
+        raise _reading_stopped()
     provider = _provider()
     spec, env, material, timeout = _launch_spec(provider, labels)
     sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
-    try:
-        if on_created is not None:
-            on_created(sandbox)
-        sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
-        sandbox.fs.upload_file(
-            json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
-            "/work/job.json",
-        )
-        sandbox.fs.upload_file(b"{}", SECRETS_PATH)
-        sandbox.fs.upload_file(
-            json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
-            SIMULATOR_SECRETS_PATH,
-        )
-        for path, body in (files or {}).items():
-            sandbox.fs.upload_file(body, path)
-        overlay = _alk_source_overlay()
-        if overlay is not None:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            env = {**env, "PYTHONPATH": "/work/alk-src"}
-        prepared = sandbox.process.exec(
-            (
-                "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
-                " && rm /work/alk-src.tar.gz && "
-                if overlay is not None
-                else ""
-            )
-            + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
-            "chown -R svc-control:svc-control /work/source && "
-            "chmod -R a-w /work/source && "
-            f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
-            timeout=_PREPARE_TIMEOUT,
-        )
-        if prepared.exit_code:
-            logger.warning(
-                "reading_source_prepare_failed",
-                exit_code=prepared.exit_code,
-                output_tail=str(prepared.result or "")[-500:],
-            )
-            raise HostedHarnessError(
-                "reading_source_prepare_failed",
-                "The source couldn't be prepared for reading. Try again.",
-                status_code=502,
-                retryable=True,
-            )
-        yield sandbox, env, timeout
-    finally:
+    with stop_when_unwanted(provider, sandbox, still_wanted) as stopped:
         try:
-            provider.delete(sandbox, timeout=120, wait=True)
-        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
-            logger.warning(
-                "reading_sandbox_not_deleted", sandbox=str(sandbox.id), exc_info=True
+            if on_created is not None:
+                on_created(sandbox)
+            ready, ready_env = _prepared(
+                sandbox, source_archive, job_document, material, files, env
             )
+            yield ready, ready_env, timeout
+            if stopped.is_set():
+                raise _reading_stopped()
+        except Exception:
+            if stopped.is_set():
+                raise _reading_stopped() from None
+            raise
+        finally:
+            try:
+                provider.delete(sandbox, timeout=120, wait=True)
+            except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+                logger.warning(
+                    "reading_sandbox_not_deleted",
+                    sandbox=str(sandbox.id),
+                    exc_info=True,
+                )
+
+
+def _prepared(sandbox, source_archive, job_document, material, files, env):
+    sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
+    sandbox.fs.upload_file(
+        json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
+        "/work/job.json",
+    )
+    sandbox.fs.upload_file(b"{}", SECRETS_PATH)
+    sandbox.fs.upload_file(
+        json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
+        SIMULATOR_SECRETS_PATH,
+    )
+    for path, body in (files or {}).items():
+        sandbox.fs.upload_file(body, path)
+    overlay = _alk_source_overlay()
+    if overlay is not None:
+        sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+        env = {**env, "PYTHONPATH": "/work/alk-src"}
+    prepared = sandbox.process.exec(
+        (
+            "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
+            " && rm /work/alk-src.tar.gz && "
+            if overlay is not None
+            else ""
+        )
+        + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
+        "chown -R svc-control:svc-control /work/source && "
+        "chmod -R a-w /work/source && "
+        f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
+        timeout=_PREPARE_TIMEOUT,
+    )
+    if prepared.exit_code:
+        logger.warning(
+            "reading_source_prepare_failed",
+            exit_code=prepared.exit_code,
+            output_tail=str(prepared.result or "")[-500:],
+        )
+        raise HostedHarnessError(
+            "reading_source_prepare_failed",
+            "The source couldn't be prepared for reading. Try again.",
+            status_code=502,
+            retryable=True,
+        )
+    return sandbox, env
 
 
 def run_reading(
@@ -257,10 +289,18 @@ def run_reading(
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
-    with _sandbox(source_archive, job_document, labels, files, on_created) as (
+    with _sandbox(
+        source_archive,
+        job_document,
+        labels,
+        files,
+        on_created,
+        still_wanted=still_wanted,
+    ) as (
         sandbox,
         env,
         timeout,
@@ -396,24 +436,32 @@ def _job_defaults() -> dict[str, Any]:
     }
 
 
-def _source_document(kind: str, source: Mapping[str, Any], access: Mapping[str, Any]):
+def _source_document(
+    kind: str,
+    source: Mapping[str, Any],
+    access: Mapping[str, Any],
+    entry: str = "",
+):
     if kind in PROFILE_KINDS:
         return {"kind": "provider", "visibility": "public"}
     if kind == SourceKind.ARCHIVE:
-        return {
+        document = {
             "kind": "archive",
             "archive_artifact_id": source.get("archive_artifact_id"),
         }
-    document = {
-        "kind": "github",
-        "repository": source.get("repository"),
-        "visibility": access.get("visibility") or "public",
-    }
-    for name in ("ref", "commit_sha", "subfolder"):
-        if source.get(name):
-            document[name] = source[name]
-    if access.get("installation_id"):
-        document["installation_id"] = str(access["installation_id"])
+    else:
+        document = {
+            "kind": "github",
+            "repository": source.get("repository"),
+            "visibility": access.get("visibility") or "public",
+        }
+        for name in ("ref", "commit_sha", "subfolder"):
+            if source.get(name):
+                document[name] = source[name]
+        if access.get("installation_id"):
+            document["installation_id"] = str(access["installation_id"])
+    if entry:
+        document["entry"] = entry
     return document
 
 
@@ -457,6 +505,7 @@ def reading_job_document(
             runtime.source_kind,
             runtime.source or {},
             payload.get("source_access") or {},
+            source_entry(payload.get("entry")),
         ),
         "agent": agent,
         "scenario_count": 1,
@@ -765,9 +814,11 @@ def read_version_contract(
     *,
     check_id: str | None = None,
     environment_id: UUID | str | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ) -> ReadOutcome:
     """Read a version's agent into its stored contract. With ``environment_id``, only
-    a version of that environment's organization and workspace is read."""
+    a version of that environment's organization and workspace is read; with
+    ``still_wanted``, the reading stops once that answers False."""
     from simulate.services.agent_contracts import (
         has_reading_record,
         read_contract,
@@ -852,6 +903,7 @@ def read_version_contract(
         },
         collect=_collect_contract_with_diagnostics,
         files=files,
+        still_wanted=still_wanted,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:

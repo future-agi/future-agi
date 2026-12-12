@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.ibm.com/apidocs/cloudant",
+    "sha256": "f4d50562b8238fe154b97f2c2876a2aa595219d6dcdbd65d27b4e63bbfca45dc"
+  },
+  "tools": [
+    {
+      "name": "list_cloudant_dbs",
+      "title": "List IBM Cloudant cloudant dbs",
+      "description": "Retrieve a paginated list of cloudant dbs from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/_all_dbs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudant dbs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudant_db",
+      "title": "Get IBM Cloudant cloudant db",
+      "description": "Fetch full details for one IBM Cloudant cloudant db by db_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/_all_dbs/{db_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant db identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudant_db",
+      "title": "Create IBM Cloudant cloudant db",
+      "description": "Create a new cloudant db record in IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/_all_dbs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "partitioned": {
+            "type": "boolean",
+            "description": "Enable partition keys"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudant_db",
+      "title": "Delete IBM Cloudant cloudant db",
+      "description": "Permanently delete a cloudant db from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/_all_dbs/{db_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant db identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudant_docs",
+      "title": "List IBM Cloudant cloudant docs",
+      "description": "Retrieve a paginated list of cloudant docs from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{db_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudant docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudant_doc",
+      "title": "Get IBM Cloudant cloudant doc",
+      "description": "Fetch full details for one IBM Cloudant cloudant doc by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{db_name}/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudant_doc",
+      "title": "Create IBM Cloudant cloudant doc",
+      "description": "Create a new cloudant doc record in IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{db_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "data": {
+            "type": "object",
+            "description": "JSON document body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "_id",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloudant_doc",
+      "title": "Update IBM Cloudant cloudant doc",
+      "description": "Update fields on an existing IBM Cloudant cloudant doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{db_name}/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant doc identifier"
+          },
+          "_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "data": {
+            "type": "object",
+            "description": "JSON document body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudant_doc",
+      "title": "Delete IBM Cloudant cloudant doc",
+      "description": "Permanently delete a cloudant doc from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{db_name}/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudant_indexes",
+      "title": "List IBM Cloudant cloudant indexes",
+      "description": "Retrieve a paginated list of cloudant indexes from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{db_name}/_index"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudant indexes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudant_index",
+      "title": "Create IBM Cloudant cloudant index",
+      "description": "Create a new cloudant index record in IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{db_name}/_index"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "index": {
+            "type": "object",
+            "description": "Indexed field definitions"
+          },
+          "type": {
+            "type": "string",
+            "description": "json or text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "index"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudant_index",
+      "title": "Delete IBM Cloudant cloudant index",
+      "description": "Permanently delete a cloudant index from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{db_name}/_index/{index_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Cloudant database name"
+          },
+          "index_name": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant index identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "index_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudant_replications",
+      "title": "List IBM Cloudant cloudant replications",
+      "description": "Retrieve a paginated list of cloudant replications from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/_replicator"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudant replications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudant_replication",
+      "title": "Get IBM Cloudant cloudant replication",
+      "description": "Fetch full details for one IBM Cloudant cloudant replication by rep_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/_replicator/{rep_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rep_id": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant replication identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "rep_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudant_replication",
+      "title": "Create IBM Cloudant cloudant replication",
+      "description": "Create a new cloudant replication record in IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/_replicator"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Source database URL"
+          },
+          "target": {
+            "type": "string",
+            "description": "Target database URL"
+          },
+          "continuous": {
+            "type": "boolean",
+            "description": "Continuous sync flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "source",
+          "target"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudant_replication",
+      "title": "Delete IBM Cloudant cloudant replication",
+      "description": "Permanently delete a cloudant replication from IBM Cloudant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/_replicator/{rep_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rep_id": {
+            "type": "string",
+            "description": "IBM Cloudant cloudant replication identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "rep_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_cloudant_docs",
+      "title": "Run Cloudant Mango query",
+      "description": "Query JSON documents using IBM Cloudant Mango selector syntax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/{db_name}/_find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "selector": {
+            "type": "object",
+            "description": "Mango filter selector"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max returned docs",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "selector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_upsert_cloudant",
+      "title": "Bulk write Cloudant documents",
+      "description": "Insert, update, or delete a batch of JSON documents atomically.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{db_name}/_bulk_docs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "docs": {
+            "type": "array",
+            "description": "Array of JSON document objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudant.com",
+        "required": [
+          "db_name",
+          "docs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

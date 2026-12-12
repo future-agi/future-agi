@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getcensus.com",
+    "sha256": "96b11a3280096f9608a0777d110faeb1fed3b142d1a2aa7baf5114f3030e9817"
+  },
+  "tools": [
+    {
+      "name": "list_census_syncs",
+      "title": "List Census census syncs",
+      "description": "Retrieve a paginated list of census syncs from Census.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum census syncs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_census_sync",
+      "title": "Get Census census sync",
+      "description": "Fetch full details for one Census census sync by census_sync_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/syncs/{census_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "census_sync_id": {
+            "type": "string",
+            "description": "Census census sync identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "census_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_census_sync",
+      "title": "Create Census census sync",
+      "description": "Create a new census sync record in Census.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Sync display label"
+          },
+          "source_attributes": {
+            "type": "object",
+            "description": "Warehouse source spec"
+          },
+          "destination_attributes": {
+            "type": "object",
+            "description": "Target app object spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "label",
+          "source_attributes",
+          "destination_attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_census_sync",
+      "title": "Update Census census sync",
+      "description": "Update fields on an existing Census census sync.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/syncs/{census_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "census_sync_id": {
+            "type": "string",
+            "description": "Census census sync identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Sync display label"
+          },
+          "source_attributes": {
+            "type": "object",
+            "description": "Warehouse source spec"
+          },
+          "destination_attributes": {
+            "type": "object",
+            "description": "Target app object spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "census_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_census_sync",
+      "title": "Delete Census census sync",
+      "description": "Permanently delete a census sync from Census.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/syncs/{census_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "census_sync_id": {
+            "type": "string",
+            "description": "Census census sync identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "census_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_census_models",
+      "title": "List Census census models",
+      "description": "Retrieve a paginated list of census models from Census.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum census models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_census_model",
+      "title": "Get Census census model",
+      "description": "Fetch full details for one Census census model by census_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/models/{census_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "census_model_id": {
+            "type": "string",
+            "description": "Census census model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "census_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_census_model",
+      "title": "Create Census census model",
+      "description": "Create a new census model record in Census.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SQL model name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Warehouse SQL query"
+          },
+          "source_id": {
+            "type": "integer",
+            "description": "Warehouse connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "name",
+          "query",
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_census_model",
+      "title": "Update Census census model",
+      "description": "Update fields on an existing Census census model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/models/{census_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "census_model_id": {
+            "type": "string",
+            "description": "Census census model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SQL model name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Warehouse SQL query"
+          },
+          "source_id": {
+            "type": "integer",
+            "description": "Warehouse connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "census_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_census_segments",
+      "title": "List Census census segments",
+      "description": "Retrieve a paginated list of census segments from Census.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum census segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_census_segment",
+      "title": "Get Census census segment",
+      "description": "Fetch full details for one Census census segment by census_segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/segments/{census_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "census_segment_id": {
+            "type": "string",
+            "description": "Census census segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "census_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_census_segment",
+      "title": "Create Census census segment",
+      "description": "Create a new census segment record in Census.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Audience segment name"
+          },
+          "entity_id": {
+            "type": "integer",
+            "description": "Parent entity ID"
+          },
+          "filters": {
+            "type": "object",
+            "description": "Segment filter tree"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "name",
+          "entity_id",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_census_segment",
+      "title": "Update Census census segment",
+      "description": "Update fields on an existing Census census segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/segments/{census_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "census_segment_id": {
+            "type": "string",
+            "description": "Census census segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Audience segment name"
+          },
+          "entity_id": {
+            "type": "integer",
+            "description": "Parent entity ID"
+          },
+          "filters": {
+            "type": "object",
+            "description": "Segment filter tree"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "census_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sync_runs",
+      "title": "List Census sync runs",
+      "description": "Retrieve a paginated list of sync runs from Census.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sync_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "integer",
+            "description": "Sync ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sync runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sync_run",
+      "title": "Get Census sync run",
+      "description": "Fetch full details for one Census sync run by sync_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sync_runs/{sync_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "integer",
+            "description": "Sync ID"
+          },
+          "sync_run_id": {
+            "type": "string",
+            "description": "Census sync run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "sync_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sync_runs",
+      "title": "Search Census sync runs",
+      "description": "Search and filter Census sync runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sync_runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "integer",
+            "description": "Sync ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sync runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_census_sync",
+      "title": "Trigger Census sync run",
+      "description": "Start an immediate reverse ETL sync from warehouse to destination.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/syncs/{sync_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "integer",
+            "description": "Sync ID"
+          },
+          "force_full_sync": {
+            "type": "boolean",
+            "description": "Re-sync all records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_census_sync_run",
+      "title": "Cancel Census sync run",
+      "description": "Abort an in-progress Census reverse ETL sync run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sync_runs/{sync_run_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_run_id": {
+            "type": "integer",
+            "description": "Sync run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getcensus.com",
+        "required": [
+          "sync_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

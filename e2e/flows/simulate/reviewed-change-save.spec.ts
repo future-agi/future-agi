@@ -17,7 +17,8 @@ const MANAGER = {
 
 interface Source { agent: { kind: string }; used?: { kind: string; id: string }[] }
 interface Change { id: string; kind: string; sources: Source[] }
-interface Review { drafts: Record<string, { revision: number }>; changes: Change[]; review_digest: string }
+interface ReviewCounts { total: number; accepted: number; rejected: number; undecided: number }
+interface Review { drafts: Record<string, { revision: number }>; changes: Change[]; counts: ReviewCounts; review_digest: string }
 interface Candidates { environment_version_id: string; suite_version_id: string }
 interface Validation { state: string }
 interface Drafts { environment: { revision: number; parent_id: string } | null; validation: Validation | null; candidates: Candidates | null }
@@ -68,9 +69,24 @@ test('SIM-E2E-038: a reviewed draft saves only the accepted change, and only thr
   });
 
   const revisions = Object.fromEntries(Object.entries(review.drafts).map(([piece, one]) => [piece, one.revision]));
+  await actor.api.post<Review>(`${base}/drafts/review/decisions/`, {
+    expected_revisions: revisions,
+    decisions: [{ id: 'actor:manager', decision: 'rejected' }],
+  });
   const decided = await actor.api.post<Review>(`${base}/drafts/review/decisions/`, {
     expected_revisions: revisions,
-    decisions: [{ id: rule?.id, decision: 'accepted' }, { id: 'actor:manager', decision: 'rejected' }],
+    decisions: [{ remaining: true, decision: 'accepted' }],
+  });
+  await test.step('api: repeating remaining:accepted with the same revisions is idempotent', async () => {
+    const repeated = await actor.api.request<Review>('post', `${base}/drafts/review/decisions/`, {
+      data: {
+        expected_revisions: revisions,
+        decisions: [{ remaining: true, decision: 'accepted' }],
+      },
+    });
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.counts).toEqual(decided.counts);
+    expect(repeated.body.review_digest).toBe(decided.review_digest);
   });
 
   await test.step('api: a reviewed Save without candidates needs Validate first', async () => {

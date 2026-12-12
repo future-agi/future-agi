@@ -1,0 +1,602 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.dealroom.co/",
+    "sha256": "abdd30fb7a73b7da7f1aeb1526496953a631245f6d5c4ede9016ba01fbc9300c"
+  },
+  "tools": [
+    {
+      "name": "list_dr_companies",
+      "title": "List Dealroom dr companies",
+      "description": "Retrieve a paginated list of dr companies from Dealroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_country": {
+            "type": "string",
+            "description": "Country name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dr companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dr_company",
+      "title": "Get Dealroom dr company",
+      "description": "Fetch full details for one Dealroom dr company by dr_company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/companies/{dr_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_country": {
+            "type": "string",
+            "description": "Country name"
+          },
+          "dr_company_id": {
+            "type": "string",
+            "description": "Dealroom dr company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "dr_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dr_companies",
+      "title": "Search Dealroom dr companies",
+      "description": "Search and filter Dealroom dr companies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/companies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_country": {
+            "type": "string",
+            "description": "Country name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dr companies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dr_funding_rounds",
+      "title": "List Dealroom dr funding rounds",
+      "description": "Retrieve a paginated list of dr funding rounds from Dealroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_amount": {
+            "type": "integer",
+            "description": "Min round EUR/USD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dr funding rounds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dr_funding_round",
+      "title": "Get Dealroom dr funding round",
+      "description": "Fetch full details for one Dealroom dr funding round by dr_funding_round_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transactions/{dr_funding_round_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_amount": {
+            "type": "integer",
+            "description": "Min round EUR/USD"
+          },
+          "dr_funding_round_id": {
+            "type": "string",
+            "description": "Dealroom dr funding round identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "dr_funding_round_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dr_funding_rounds",
+      "title": "Search Dealroom dr funding rounds",
+      "description": "Search and filter Dealroom dr funding rounds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_amount": {
+            "type": "integer",
+            "description": "Min round EUR/USD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dr funding rounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dr_investors",
+      "title": "List Dealroom dr investors",
+      "description": "Retrieve a paginated list of dr investors from Dealroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/investors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Investor country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dr investors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dr_investor",
+      "title": "Get Dealroom dr investor",
+      "description": "Fetch full details for one Dealroom dr investor by dr_investor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/investors/{dr_investor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Investor country"
+          },
+          "dr_investor_id": {
+            "type": "string",
+            "description": "Dealroom dr investor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "dr_investor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dr_investors",
+      "title": "Search Dealroom dr investors",
+      "description": "Search and filter Dealroom dr investors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/investors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Investor country"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dr investors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dr_saved_lists",
+      "title": "List Dealroom dr saved lists",
+      "description": "Retrieve a paginated list of dr saved lists from Dealroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or team"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dr saved lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dr_saved_list",
+      "title": "Get Dealroom dr saved list",
+      "description": "Fetch full details for one Dealroom dr saved list by dr_saved_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/lists/{dr_saved_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or team"
+          },
+          "dr_saved_list_id": {
+            "type": "string",
+            "description": "Dealroom dr saved list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "dr_saved_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dr_saved_list",
+      "title": "Create Dealroom dr saved list",
+      "description": "Create a new dr saved list record in Dealroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or team"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deal sourcing list title"
+          },
+          "company_ids": {
+            "type": "array",
+            "description": "Dealroom company IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "name",
+          "company_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dr_saved_list",
+      "title": "Delete Dealroom dr saved list",
+      "description": "Permanently delete a dr saved list from Dealroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/lists/{dr_saved_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or team"
+          },
+          "dr_saved_list_id": {
+            "type": "string",
+            "description": "Dealroom dr saved list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "dr_saved_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enrich_dr_domain",
+      "title": "Enrich Company via Dealroom",
+      "description": "Lookup startup funding, headcount, and Dealroom Signal score by domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/companies/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Company website domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dr_ecosystem_stats",
+      "title": "Fetch Dealroom Ecosystem Stats",
+      "description": "Aggregate venture capital investment volume by city or technology tag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/analytics/funding"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "Technology sector tag"
+          },
+          "year": {
+            "type": "integer",
+            "description": "Calendar year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "tag",
+          "year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dr_heat_signals",
+      "title": "Fetch Dealroom Breakout Signals",
+      "description": "Retrieve ranked high-velocity startup signals by sector and stage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/signals/breakout"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "industry": {
+            "type": "string",
+            "description": "Target vertical slug"
+          },
+          "stage": {
+            "type": "string",
+            "description": "seed or growth"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealroom.co",
+        "required": [
+          "industry"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

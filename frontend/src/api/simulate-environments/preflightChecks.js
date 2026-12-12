@@ -26,6 +26,12 @@ export const PREFLIGHT_REASON_COPY = {
   env_vars_detected: "Your code reads an environment variable that isn't set.",
   env_var_missing: "Your code reads an environment variable that isn't set.",
   entrypoint_ambiguous: "We found more than one way to start your agent.",
+  entry_path_invalid: "The entry file path can't be used.",
+  entry_outside_folder: "The entry file is outside the agent's folder.",
+  entry_is_folder: "The entry file is a folder, not a file.",
+  entry_not_found: "We can't find the entry file in the source.",
+  entry_not_code: "The entry file may not start the agent.",
+  entry_unverified: "We couldn't read the source to check the entry file.",
   voice_transport_unsupported:
     "This agent's voice transport isn't one we can connect to yet.",
   chat_ingress_unsupported:

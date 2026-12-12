@@ -1,0 +1,758 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.zabbix.com/documentation/current/en/manual/api",
+    "sha256": "0b19032b40666d00570fb563bbe464a80a4f056dbb24089b166c22bc46c9dbcc"
+  },
+  "tools": [
+    {
+      "name": "list_zabbix_hosts",
+      "title": "List Zabbix zabbix hosts",
+      "description": "Retrieve a paginated list of zabbix hosts from Zabbix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/hosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zabbix hosts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zabbix_host",
+      "title": "Get Zabbix zabbix host",
+      "description": "Fetch full details for one Zabbix zabbix host by host_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/hosts/{host_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "description": "Zabbix zabbix host identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "host_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zabbix_host",
+      "title": "Create Zabbix zabbix host",
+      "description": "Create a new zabbix host record in Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api_jsonrpc/hosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "Technical hostname"
+          },
+          "groups": {
+            "type": "array",
+            "description": "Host group IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interfaces": {
+            "type": "array",
+            "description": "Agent or SNMP interfaces",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "host",
+          "groups",
+          "interfaces"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zabbix_host",
+      "title": "Update Zabbix zabbix host",
+      "description": "Update fields on an existing Zabbix zabbix host.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api_jsonrpc/hosts/{host_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "description": "Zabbix zabbix host identifier"
+          },
+          "host": {
+            "type": "string",
+            "description": "Technical hostname"
+          },
+          "groups": {
+            "type": "array",
+            "description": "Host group IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interfaces": {
+            "type": "array",
+            "description": "Agent or SNMP interfaces",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "host_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zabbix_host",
+      "title": "Delete Zabbix zabbix host",
+      "description": "Permanently delete a zabbix host from Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api_jsonrpc/hosts/{host_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "description": "Zabbix zabbix host identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "host_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zabbix_triggers",
+      "title": "List Zabbix zabbix triggers",
+      "description": "Retrieve a paginated list of zabbix triggers from Zabbix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zabbix triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zabbix_trigger",
+      "title": "Get Zabbix zabbix trigger",
+      "description": "Fetch full details for one Zabbix zabbix trigger by trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Zabbix zabbix trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zabbix_trigger",
+      "title": "Create Zabbix zabbix trigger",
+      "description": "Create a new zabbix trigger record in Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api_jsonrpc/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Trigger title"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Zabbix trigger expression"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Severity 0-5"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "description",
+          "expression",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zabbix_trigger",
+      "title": "Update Zabbix zabbix trigger",
+      "description": "Update fields on an existing Zabbix zabbix trigger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api_jsonrpc/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Zabbix zabbix trigger identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Trigger title"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Zabbix trigger expression"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Severity 0-5"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zabbix_trigger",
+      "title": "Delete Zabbix zabbix trigger",
+      "description": "Permanently delete a zabbix trigger from Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api_jsonrpc/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Zabbix zabbix trigger identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zabbix_hostgroups",
+      "title": "List Zabbix zabbix hostgroups",
+      "description": "Retrieve a paginated list of zabbix hostgroups from Zabbix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/hostgroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zabbix hostgroups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zabbix_hostgroup",
+      "title": "Get Zabbix zabbix hostgroup",
+      "description": "Fetch full details for one Zabbix zabbix hostgroup by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/hostgroups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Zabbix zabbix hostgroup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zabbix_hostgroup",
+      "title": "Create Zabbix zabbix hostgroup",
+      "description": "Create a new zabbix hostgroup record in Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api_jsonrpc/hostgroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Host group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zabbix_hostgroup",
+      "title": "Delete Zabbix zabbix hostgroup",
+      "description": "Permanently delete a zabbix hostgroup from Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api_jsonrpc/hostgroups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Zabbix zabbix hostgroup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zabbix_maintenances",
+      "title": "List Zabbix zabbix maintenances",
+      "description": "Retrieve a paginated list of zabbix maintenances from Zabbix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/maintenances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zabbix maintenances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zabbix_maintenance",
+      "title": "Get Zabbix zabbix maintenance",
+      "description": "Fetch full details for one Zabbix zabbix maintenance by maintenance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api_jsonrpc/maintenances/{maintenance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "maintenance_id": {
+            "type": "string",
+            "description": "Zabbix zabbix maintenance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "maintenance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zabbix_maintenance",
+      "title": "Create Zabbix zabbix maintenance",
+      "description": "Create a new zabbix maintenance record in Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api_jsonrpc/maintenances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Maintenance label"
+          },
+          "active_since": {
+            "type": "integer",
+            "description": "Start epoch"
+          },
+          "active_till": {
+            "type": "integer",
+            "description": "End epoch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "name",
+          "active_since",
+          "active_till"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zabbix_maintenance",
+      "title": "Delete Zabbix zabbix maintenance",
+      "description": "Permanently delete a zabbix maintenance from Zabbix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api_jsonrpc/maintenances/{maintenance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "maintenance_id": {
+            "type": "string",
+            "description": "Zabbix zabbix maintenance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "maintenance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ack_zabbix_problem",
+      "title": "Acknowledge Zabbix problem",
+      "description": "Acknowledge or close an active Zabbix trigger event with a message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api_jsonrpc/events/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventids": {
+            "type": "array",
+            "description": "Problem event IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "integer",
+            "description": "Bitmask action code"
+          },
+          "message": {
+            "type": "string",
+            "description": "Operator message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "eventids",
+          "action",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_zabbix_history",
+      "title": "Fetch Zabbix item history",
+      "description": "Retrieve collected numeric or log history values for a Zabbix item.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api_jsonrpc/history/get"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "itemids": {
+            "type": "array",
+            "description": "Item IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "history": {
+            "type": "integer",
+            "description": "Value type 0-4"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max points",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zabbix.com",
+        "required": [
+          "itemids",
+          "history"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

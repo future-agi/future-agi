@@ -1,0 +1,834 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.memfault.com/",
+    "sha256": "ffb7a79ee9ee8986ab0e38f75a270c01c3ec9e256f84a926a8316539a618b4f4"
+  },
+  "tools": [
+    {
+      "name": "list_crash_issues",
+      "title": "List Memfault crash issues",
+      "description": "Retrieve a paginated list of crash issues from Memfault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crash issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crash_issue",
+      "title": "Get Memfault crash issue",
+      "description": "Fetch full details for one Memfault crash issue by issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Memfault crash issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_crash_issues",
+      "title": "Search Memfault crash issues",
+      "description": "Search and filter Memfault crash issues by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/issues/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for crash issues"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_crash_issue",
+      "title": "Update Memfault crash issue",
+      "description": "Update fields on an existing Memfault crash issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Memfault crash issue identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, resolved, or ignored"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ota_cohorts",
+      "title": "List Memfault ota cohorts",
+      "description": "Retrieve a paginated list of ota cohorts from Memfault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ota cohorts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ota_cohort",
+      "title": "Get Memfault ota cohort",
+      "description": "Fetch full details for one Memfault ota cohort by cohort_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/cohorts/{cohort_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "cohort_slug": {
+            "type": "string",
+            "description": "Memfault ota cohort identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "cohort_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ota_cohort",
+      "title": "Create Memfault ota cohort",
+      "description": "Create a new ota cohort record in Memfault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Firmware rollout cohort name"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Cohort URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "name",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ota_cohort",
+      "title": "Update Memfault ota cohort",
+      "description": "Update fields on an existing Memfault ota cohort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/cohorts/{cohort_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "cohort_slug": {
+            "type": "string",
+            "description": "Memfault ota cohort identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Firmware rollout cohort name"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Cohort URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "cohort_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ota_cohort",
+      "title": "Delete Memfault ota cohort",
+      "description": "Permanently delete a ota cohort from Memfault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/cohorts/{cohort_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "cohort_slug": {
+            "type": "string",
+            "description": "Memfault ota cohort identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "cohort_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_traces",
+      "title": "List Memfault device traces",
+      "description": "Retrieve a paginated list of device traces from Memfault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/traces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device traces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_trace",
+      "title": "Get Memfault device trace",
+      "description": "Fetch full details for one Memfault device trace by trace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/traces/{trace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "trace_id": {
+            "type": "string",
+            "description": "Memfault device trace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "trace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_device_trace",
+      "title": "Delete Memfault device trace",
+      "description": "Permanently delete a device trace from Memfault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/traces/{trace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "trace_id": {
+            "type": "string",
+            "description": "Memfault device trace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "trace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_symbol_files",
+      "title": "List Memfault symbol files",
+      "description": "Retrieve a paginated list of symbol files from Memfault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/releases/{version}/symbols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Firmware version tag"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum symbol files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_symbol_file",
+      "title": "Get Memfault symbol file",
+      "description": "Fetch full details for one Memfault symbol file by symbol_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/releases/{version}/symbols/{symbol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Firmware version tag"
+          },
+          "symbol_id": {
+            "type": "string",
+            "description": "Memfault symbol file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "version",
+          "symbol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_symbol_file",
+      "title": "Create Memfault symbol file",
+      "description": "Create a new symbol file record in Memfault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/releases/{version}/symbols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Firmware version tag"
+          },
+          "software_type": {
+            "type": "string",
+            "description": "Firmware image type slug"
+          },
+          "elf_url": {
+            "type": "string",
+            "description": "Debug ELF symbol archive URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "version",
+          "software_type",
+          "elf_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_symbol_file",
+      "title": "Delete Memfault symbol file",
+      "description": "Permanently delete a symbol file from Memfault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/releases/{version}/symbols/{symbol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Memfault org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Firmware version tag"
+          },
+          "symbol_id": {
+            "type": "string",
+            "description": "Memfault symbol file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "version",
+          "symbol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_cohort_release",
+      "title": "Roll out Memfault cohort release",
+      "description": "Assign a verified firmware build to a staged percentage rollout cohort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/cohorts/{cohort_slug}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "cohort_slug": {
+            "type": "string",
+            "description": "Target cohort slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Firmware release version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "cohort_slug",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fleet_metrics",
+      "title": "Query Memfault fleet battery/crash KPIs",
+      "description": "Retrieve fleet-wide crash-free hours, connectivity drop, and battery drain metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/organizations/{org_slug}/projects/{project_slug}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "metric": {
+            "type": "string",
+            "description": "Metric key e.g. battery_soc_pct"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.memfault.com",
+        "required": [
+          "org_slug",
+          "project_slug",
+          "metric"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

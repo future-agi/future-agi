@@ -289,7 +289,8 @@ class TestRefreshBeforeReview:
         runtime = _runtime_of(pinned)
         # Reached as the Agents page connects an assistant: no prompt of its own.
         HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
-            agent_payload={**(runtime.agent_payload or {}), "mode": "connect_only"}
+            agent_payload={**(runtime.agent_payload or {}), "mode": "connect_only"},
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
         )
 
         # A build naming no agent reuses the assistant's agent; before its design is

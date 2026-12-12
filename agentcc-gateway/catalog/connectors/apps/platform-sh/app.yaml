@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "platform-sh"
+version: "1.0.0"
+name: "Platform.sh"
+description: "Manage Platform.sh Git-driven cloud projects, branch environments, backups, and routes."
+vendor:
+  name: "Platform.sh"
+  domains:
+    - "platform.sh"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "gitops"
+  - "hosting"
+tags:
+  - "platform-sh"
+  - "git-environments"
+  - "backups"
+  - "paas"
+docsUrl: "https://api.platform.sh/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.platform.sh/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

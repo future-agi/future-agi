@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://e2b.dev/docs",
+    "sha256": "9a33d042946bcc6630b2d6704b198a11b257b0d364362864622e2d4db27e884d"
+  },
+  "tools": [
+    {
+      "name": "list_e2b_sandboxes",
+      "title": "List E2B e2b sandboxes",
+      "description": "Retrieve a paginated list of e2b sandboxes from E2B.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sandboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum e2b sandboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_e2b_sandbox",
+      "title": "Get E2B e2b sandbox",
+      "description": "Fetch full details for one E2B e2b sandbox by e2b_sandbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sandboxes/{e2b_sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "e2b_sandbox_id": {
+            "type": "string",
+            "description": "E2B e2b sandbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "e2b_sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_e2b_sandbox",
+      "title": "Create E2B e2b sandbox",
+      "description": "Create a new e2b sandbox record in E2B.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sandboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Sandbox template ID"
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Lifetime timeout seconds"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Agent session metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_e2b_sandbox",
+      "title": "Update E2B e2b sandbox",
+      "description": "Update fields on an existing E2B e2b sandbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sandboxes/{e2b_sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "e2b_sandbox_id": {
+            "type": "string",
+            "description": "E2B e2b sandbox identifier"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Sandbox template ID"
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Lifetime timeout seconds"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Agent session metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "e2b_sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_e2b_sandbox",
+      "title": "Delete E2B e2b sandbox",
+      "description": "Permanently delete a e2b sandbox from E2B.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sandboxes/{e2b_sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "e2b_sandbox_id": {
+            "type": "string",
+            "description": "E2B e2b sandbox identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "e2b_sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sandbox_templates",
+      "title": "List E2B sandbox templates",
+      "description": "Retrieve a paginated list of sandbox templates from E2B.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sandbox templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sandbox_template",
+      "title": "Get E2B sandbox template",
+      "description": "Fetch full details for one E2B sandbox template by sandbox_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/{sandbox_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_template_id": {
+            "type": "string",
+            "description": "E2B sandbox template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sandbox_template",
+      "title": "Create E2B sandbox template",
+      "description": "Create a new sandbox template record in E2B.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alias": {
+            "type": "string",
+            "description": "Template alias name"
+          },
+          "dockerfile": {
+            "type": "string",
+            "description": "Dockerfile definition"
+          },
+          "cpu_count": {
+            "type": "integer",
+            "description": "vCPU count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "alias",
+          "dockerfile"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sandbox_template",
+      "title": "Delete E2B sandbox template",
+      "description": "Permanently delete a sandbox template from E2B.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/templates/{sandbox_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_template_id": {
+            "type": "string",
+            "description": "E2B sandbox template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sandbox_builds",
+      "title": "List E2B sandbox builds",
+      "description": "Retrieve a paginated list of sandbox builds from E2B.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/{template_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sandbox builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sandbox_build",
+      "title": "Get E2B sandbox build",
+      "description": "Fetch full details for one E2B sandbox build by sandbox_build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/{template_id}/builds/{sandbox_build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "sandbox_build_id": {
+            "type": "string",
+            "description": "E2B sandbox build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "template_id",
+          "sandbox_build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sandbox_builds",
+      "title": "Search E2B sandbox builds",
+      "description": "Search and filter E2B sandbox builds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/{template_id}/builds/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sandbox builds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "template_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sandbox_metrics",
+      "title": "List E2B sandbox metrics",
+      "description": "Retrieve a paginated list of sandbox metrics from E2B.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sandboxes/{sandbox_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sandbox metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sandbox_metric",
+      "title": "Get E2B sandbox metric",
+      "description": "Fetch full details for one E2B sandbox metric by sandbox_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sandboxes/{sandbox_id}/metrics/{sandbox_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox ID"
+          },
+          "sandbox_metric_id": {
+            "type": "string",
+            "description": "E2B sandbox metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_id",
+          "sandbox_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sandbox_metrics",
+      "title": "Search E2B sandbox metrics",
+      "description": "Search and filter E2B sandbox metrics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sandboxes/{sandbox_id}/metrics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sandbox metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_e2b_sandbox",
+      "title": "Pause E2B sandbox state",
+      "description": "Snapshot memory and filesystem of a running agent sandbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sandboxes/{sandbox_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_e2b_sandbox",
+      "title": "Resume paused E2B sandbox",
+      "description": "Restore a snapshotted microVM sandbox in sub-second latency.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sandboxes/{sandbox_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox ID"
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Extended timeout seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extend_sandbox_timeout",
+      "title": "Extend E2B sandbox timeout",
+      "description": "Keep an active agent sandbox alive by extending its expiration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sandboxes/{sandbox_id}/timeout"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox ID"
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "New TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.e2b.dev",
+        "required": [
+          "sandbox_id",
+          "timeout"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

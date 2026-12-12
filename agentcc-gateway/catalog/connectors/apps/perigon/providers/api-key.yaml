@@ -1,0 +1,77 @@
+# Vendor evidence, fetched 2026-11-16: https://perigon.io/docs/api/mcp
+# "Endpoint:" "https://mcp.perigon.io/v1/mcp" "(Streamable HTTP)"
+# "Authentication:" "Bearer token using your Perigon API key"
+# Native HTTP config: "url": "https://mcp.perigon.io/v1/mcp"
+# and "Authorization": "Bearer YOUR_PERIGON_API_KEY".
+# "By default, every tool permitted by your API key is available in a session."
+# "Only tools your API key already has access to will be activated — the parameter cannot expand permissions."
+# "Signal Insights tools are always available to all API keys."
+# "Run a bash command in the sandboxed workspace environment."
+# Pricing evidence: https://perigon.io/docs/api/overview
+# "Your account plan determines which endpoints and features are available to you."
+# No explicit vendor release label is stated; unknown is not a GA assertion.
+# Version, agent mode, ask posture, untrusted/listed quality, and lifecycle are catalog policy.
+schema: "connector-manifest/v1#provider"
+app: perigon
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.perigon.io/v1/mcp
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Perigon API key
+      help: "Get a Perigon API key from the dashboard. Every tool permitted by the key is enabled by default, including Signal Insights sandbox tools; tool filtering does not expand permissions."
+      helpUrl: https://perigon.io/docs/api/mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  notes: "The account plan determines available endpoints and features."
+  source: https://perigon.io/docs/api/overview
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: kind
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: publisher
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: transport.kind
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: transport.url
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: hosted
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: accountModes
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: auth.kind
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: tools.source
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: pricing.model
+    url: https://perigon.io/docs/api/overview
+    fetchedAt: 2026-11-16
+  - fact: pricing.notes
+    url: https://perigon.io/docs/api/overview
+    fetchedAt: 2026-11-16

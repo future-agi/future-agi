@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.papertrail.com/help/http-api/",
+    "sha256": "cc490bf7300c7482d886c2973c9ae112b22015ae9f8aa3d60eda86413a219325"
+  },
+  "tools": [
+    {
+      "name": "list_pt_systems",
+      "title": "List SolarWinds Papertrail pt systems",
+      "description": "Retrieve a paginated list of pt systems from SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/systems.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt systems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_system",
+      "title": "Get SolarWinds Papertrail pt system",
+      "description": "Fetch full details for one SolarWinds Papertrail pt system by system_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/systems.json/{system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt system identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pt_system",
+      "title": "Create SolarWinds Papertrail pt system",
+      "description": "Create a new pt system record in SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/systems.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Log sender system name"
+          },
+          "ip_address": {
+            "type": "string",
+            "description": "Source IP address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pt_system",
+      "title": "Update SolarWinds Papertrail pt system",
+      "description": "Update fields on an existing SolarWinds Papertrail pt system.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/systems.json/{system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt system identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Log sender system name"
+          },
+          "ip_address": {
+            "type": "string",
+            "description": "Source IP address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pt_system",
+      "title": "Delete SolarWinds Papertrail pt system",
+      "description": "Permanently delete a pt system from SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/systems.json/{system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt system identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pt_groups",
+      "title": "List SolarWinds Papertrail pt groups",
+      "description": "Retrieve a paginated list of pt groups from SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/groups.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_group",
+      "title": "Get SolarWinds Papertrail pt group",
+      "description": "Fetch full details for one SolarWinds Papertrail pt group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/groups.json/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pt_group",
+      "title": "Create SolarWinds Papertrail pt group",
+      "description": "Create a new pt group record in SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/groups.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "System group name"
+          },
+          "system_wildcard": {
+            "type": "string",
+            "description": "Hostname match glob"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pt_group",
+      "title": "Update SolarWinds Papertrail pt group",
+      "description": "Update fields on an existing SolarWinds Papertrail pt group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/groups.json/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "System group name"
+          },
+          "system_wildcard": {
+            "type": "string",
+            "description": "Hostname match glob"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pt_group",
+      "title": "Delete SolarWinds Papertrail pt group",
+      "description": "Permanently delete a pt group from SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/groups.json/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pt_searches",
+      "title": "List SolarWinds Papertrail pt searches",
+      "description": "Retrieve a paginated list of pt searches from SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/searches.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_search",
+      "title": "Get SolarWinds Papertrail pt search",
+      "description": "Fetch full details for one SolarWinds Papertrail pt search by search_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/searches.json/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pt_search",
+      "title": "Create SolarWinds Papertrail pt search",
+      "description": "Create a new pt search record in SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/searches.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved search name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Syslog search pattern"
+          },
+          "group_id": {
+            "type": "integer",
+            "description": "Target group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pt_search",
+      "title": "Update SolarWinds Papertrail pt search",
+      "description": "Update fields on an existing SolarWinds Papertrail pt search.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/searches.json/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt search identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Saved search name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Syslog search pattern"
+          },
+          "group_id": {
+            "type": "integer",
+            "description": "Target group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pt_search",
+      "title": "Delete SolarWinds Papertrail pt search",
+      "description": "Permanently delete a pt search from SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/searches.json/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt search identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pt_archives",
+      "title": "List SolarWinds Papertrail pt archives",
+      "description": "Retrieve a paginated list of pt archives from SolarWinds Papertrail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/archives.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt archives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_archive",
+      "title": "Get SolarWinds Papertrail pt archive",
+      "description": "Fetch full details for one SolarWinds Papertrail pt archive by archive_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/archives.json/{archive_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archive_id": {
+            "type": "string",
+            "description": "SolarWinds Papertrail pt archive identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "archive_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pt_events",
+      "title": "Search Papertrail log events",
+      "description": "Search live and historical syslog events across Papertrail systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/events/search.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query expression"
+          },
+          "group_id": {
+            "type": "integer",
+            "description": "Filter by group ID"
+          },
+          "min_time": {
+            "type": "integer",
+            "description": "Unix start epoch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "join_pt_system_group",
+      "title": "Add Papertrail system to group",
+      "description": "Attach a logging host system to a Papertrail system group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/systems/{system_id}/join.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_id": {
+            "type": "integer",
+            "description": "System ID"
+          },
+          "group_id": {
+            "type": "integer",
+            "description": "Group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://papertrailapp.com",
+        "required": [
+          "system_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

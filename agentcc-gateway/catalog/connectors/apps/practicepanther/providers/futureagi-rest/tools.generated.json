@@ -1,0 +1,765 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.practicepanther.com/api/v2/docs",
+    "sha256": "0893ea5cd67c5cbaff44b6325add485aad9f2a1ecfb26f7e71d3e21ebfe25a09"
+  },
+  "tools": [
+    {
+      "name": "list_pp_matters",
+      "title": "List PracticePanther pp matters",
+      "description": "Retrieve a paginated list of pp matters from PracticePanther.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/matters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp matters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_matter",
+      "title": "Get PracticePanther pp matter",
+      "description": "Fetch full details for one PracticePanther pp matter by pp_matter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/matters/{pp_matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "pp_matter_id": {
+            "type": "string",
+            "description": "PracticePanther pp matter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pp_matters",
+      "title": "Search PracticePanther pp matters",
+      "description": "Search and filter PracticePanther pp matters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/matters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pp matters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_matter",
+      "title": "Create PracticePanther pp matter",
+      "description": "Create a new pp matter record in PracticePanther.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/matters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Client account UUID"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Matter title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "account_id",
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_matter",
+      "title": "Update PracticePanther pp matter",
+      "description": "Update fields on an existing PracticePanther pp matter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/matters/{pp_matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "pp_matter_id": {
+            "type": "string",
+            "description": "PracticePanther pp matter identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Client account UUID"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Matter title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_time_entries",
+      "title": "List PracticePanther pp time entries",
+      "description": "Retrieve a paginated list of pp time entries from PracticePanther.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/timeentries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp time entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_time_entry",
+      "title": "Get PracticePanther pp time entry",
+      "description": "Fetch full details for one PracticePanther pp time entry by pp_time_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/timeentries/{pp_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "pp_time_entry_id": {
+            "type": "string",
+            "description": "PracticePanther pp time entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_time_entry",
+      "title": "Create PracticePanther pp time entry",
+      "description": "Create a new pp time entry record in PracticePanther.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/timeentries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "Matter UUID"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Billable hours"
+          },
+          "rate": {
+            "type": "number",
+            "description": "Hourly rate USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "matter_id",
+          "hours",
+          "rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pp_time_entry",
+      "title": "Delete PracticePanther pp time entry",
+      "description": "Permanently delete a pp time entry from PracticePanther.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/timeentries/{pp_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "pp_time_entry_id": {
+            "type": "string",
+            "description": "PracticePanther pp time entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_invoices",
+      "title": "List PracticePanther pp invoices",
+      "description": "Retrieve a paginated list of pp invoices from PracticePanther.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Unpaid/Paid/Overdue"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_invoice",
+      "title": "Get PracticePanther pp invoice",
+      "description": "Fetch full details for one PracticePanther pp invoice by pp_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/invoices/{pp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Unpaid/Paid/Overdue"
+          },
+          "pp_invoice_id": {
+            "type": "string",
+            "description": "PracticePanther pp invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_invoice",
+      "title": "Create PracticePanther pp invoice",
+      "description": "Create a new pp invoice record in PracticePanther.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Unpaid/Paid/Overdue"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Client account UUID"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "Matter UUID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "account_id",
+          "matter_id",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_invoice",
+      "title": "Update PracticePanther pp invoice",
+      "description": "Update fields on an existing PracticePanther pp invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/invoices/{pp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Unpaid/Paid/Overdue"
+          },
+          "pp_invoice_id": {
+            "type": "string",
+            "description": "PracticePanther pp invoice identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Client account UUID"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "Matter UUID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_tasks",
+      "title": "List PracticePanther pp tasks",
+      "description": "Retrieve a paginated list of pp tasks from PracticePanther.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotCompleted/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_task",
+      "title": "Get PracticePanther pp task",
+      "description": "Fetch full details for one PracticePanther pp task by pp_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tasks/{pp_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotCompleted/Completed"
+          },
+          "pp_task_id": {
+            "type": "string",
+            "description": "PracticePanther pp task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_task",
+      "title": "Create PracticePanther pp task",
+      "description": "Create a new pp task record in PracticePanther.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotCompleted/Completed"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Legal task title"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "Matter UUID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "subject",
+          "matter_id",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pp_task",
+      "title": "Delete PracticePanther pp task",
+      "description": "Permanently delete a pp task from PracticePanther.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/tasks/{pp_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotCompleted/Completed"
+          },
+          "pp_task_id": {
+            "type": "string",
+            "description": "PracticePanther pp task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "pp_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pp_wip_summary",
+      "title": "Fetch PracticePanther WIP Summary",
+      "description": "Calculate unbilled work-in-progress time and expenses for a matter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/matters/{matter_id}/wip"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "description": "Matter UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_pp_payment",
+      "title": "Record PracticePanther Invoice Payment",
+      "description": "Apply a trust or operating payment against an open legal invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Invoice UUID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment USD amount"
+          },
+          "source": {
+            "type": "string",
+            "description": "Trust or Operating"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.practicepanther.com",
+        "required": [
+          "invoice_id",
+          "amount",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

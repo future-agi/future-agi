@@ -1,0 +1,10 @@
+# Add a second name on the documented internal network, on the same mock.
+# The existing mcp host, pinned address, image and unpublished ports stay put.
+services:
+  mcp-mock:
+    environment:
+      E2E_MCP_MOCK_DISTINCT_REGISTRATION: "1"
+    networks:
+      e2e-public:
+        aliases:
+          - registration.e2e-public.test

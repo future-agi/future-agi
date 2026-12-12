@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uipath"
+version: "1.0.0"
+name: "UiPath"
+description: "Enterprise RPA Orchestrator managing robot jobs, releases, assets, and queues."
+vendor:
+  name: "UiPath"
+  domains:
+    - "uipath.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "rpa"
+  - "enterprise-automation"
+  - "orchestration"
+tags:
+  - "uipath"
+  - "rpa"
+  - "orchestrator"
+  - "robots"
+docsUrl: "https://docs.uipath.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.uipath.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -2,10 +2,12 @@ package models
 
 import (
 	"encoding/json"
+	"math/bits"
 	"net/url"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,13 +51,7 @@ var keyShapes = regexp.MustCompile(tokenStart + `(?:` +
 var bearerToken = regexp.MustCompile(`(?i)` + tokenStart + `(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
 
 // namedSecret matches a registered value byte for byte, either as supplied or
-// as encoding/json writes it inside a string. Add another spelling only when
-// an upstream error demonstrates it; preserve the diagnostic outside matches.
-//
-// The card and its comments cite no provider error showing plus-for-space
-// without percent escapes, base64, HTML entities, %uXXXX escapes, case folding,
-// mixed JSON- and percent-escaped slashes, or JSON Unicode escapes for plus,
-// equals, or apostrophe. None of these forms warrants an additional spelling.
+// as encoding/json writes it inside a string.
 type namedSecret struct {
 	raw     string
 	escaped string // "" when the JSON-escaped form is the value itself
@@ -132,22 +128,13 @@ func namedSecrets(secrets []string) []namedSecret {
 }
 
 // sortLongestFirst orders secrets so that of two where one contains the
-// other, the longer is replaced first. The other way round, replacing the
-// shorter would leave the rest of the longer one in the message.
+// other, the longer is replaced first.
 func sortLongestFirst(secrets []namedSecret) {
 	sort.SliceStable(secrets, func(i, j int) bool { return len(secrets[i].raw) > len(secrets[j].raw) })
 }
 
 // RedactSecrets is RedactCredentials for text the gateway records about a
-// request: operator logs, spans, audit events and the request log. Some
-// providers quote the caller's key in their error text outside any URL, so on
-// top of RedactCredentials it removes each of secrets, and each credential
-// registered with AddConfigSecrets, wherever it appears, verbatim or
-// JSON-escaped, and any token shaped like a common provider key or a bearer
-// token.
-//
-// The caller's response goes through RedactForCaller instead: the upstream's
-// text is what that message is for.
+// request: operator logs, spans, audit events and the request log.
 func RedactSecrets(message string, secrets ...string) string {
 	message = removeNamed(RedactCredentials(message), namedSecrets(secrets))
 	message = bearerToken.ReplaceAllString(message, "${1}${2}"+redacted)
@@ -155,11 +142,7 @@ func RedactSecrets(message string, secrets ...string) string {
 }
 
 // RedactForCaller is RedactCredentials for text a response sends to the
-// caller: an error body or a stream's error event. On top of the URL
-// credentials it removes each credential registered with AddConfigSecrets,
-// verbatim or JSON-escaped. Those belong to the gateway's operator, not to the
-// caller, yet an upstream the gateway called with one can quote it back.
-// Nothing else in the upstream's text is rewritten, key-shaped tokens included.
+// caller: an error body or a stream's error event.
 func RedactForCaller(message string) string {
 	return removeNamed(RedactCredentials(message), registeredSecrets())
 }
@@ -176,8 +159,52 @@ func removeNamed(message string, secrets []namedSecret) string {
 	return message
 }
 
+// sensitiveQueryParams are query (and fragment) parameter names whose value
+// is a credential.
+var sensitiveQueryParams = map[string]bool{
+	"key":                  true,
+	"api_key":              true,
+	"apikey":               true,
+	"api-key":              true,
+	"x-api-key":            true,
+	"auth":                 true,
+	"access_token":         true,
+	"token":                true,
+	"tok":                  true,
+	"password":             true,
+	"secret":               true,
+	"sig":                  true,
+	"signature":            true,
+	"x-goog-api-key":       true,
+	"subscription-key":     true,
+	"client_secret":        true,
+	"refresh_token":        true,
+	"id_token":             true,
+	"private_token":        true,
+	"jwt":                  true,
+	"x-amz-signature":      true,
+	"x-amz-security-token": true,
+	"x-goog-signature":     true,
+}
+
+// IsSensitiveQueryParam reports whether a URL query parameter with this
+// (already unescaped) name carries a credential, by the same list
+// RedactCredentials uses. The match is case-insensitive and on the whole name,
+// so a short name such as "sig" does not also catch "design".
+func IsSensitiveQueryParam(name string) bool {
+	return sensitiveQueryParams[strings.ToLower(name)]
+}
+
 // trailingPunctuation ends a sentence rather than a URL.
 const trailingPunctuation = `.,;:)]}>"'`
+
+// maxLookahead bounds how far past a byte that may end a URL the walk looks
+// for the URL going on, so redacting a caller's text stays linear.
+const maxLookahead = 1024
+
+// maxNestedURLDepth bounds how many URLs nested in query values are read, so
+// a caller's text of URLs inside URLs stays linear to redact.
+const maxNestedURLDepth = 3
 
 // RedactCredentials removes credentials from any URL in a message.
 //
@@ -190,328 +217,1698 @@ const trailingPunctuation = `.,;:)]}>"'`
 //
 // Only URLs are touched. Redacting anything that merely looks like a secret
 // would hide the upstream's own error text, which is what the message is for.
-// What the gateway records for itself goes through RedactSecrets instead.
+//
+// A URL may also be written JSON-escaped, as it is inside an upstream error
+// body used as the message: "/" as \/ or \u002f and "&" as \u0026, or escaped
+// twice (\\/, \\u0026) when that body was itself a JSON string. Such a URL is
+// read through its escapes, redacted, and written back in the same escaped
+// form, so every byte but the credential stays as it was.
 func RedactCredentials(message string) string {
-	if strings.Contains(message, "invalid ") {
-		message = parseErrorValue.ReplaceAllString(message, "${1}${3}(value not shown)${2}")
-	}
-	if strings.Contains(message, `:\/\/`) {
-		message = redactJSONEscapedSlashes(message)
-	}
-	if !strings.Contains(message, "://") && !strings.Contains(message, "//") {
+	if !strings.Contains(message, ":/") && !strings.Contains(message, `:\`) && !strings.Contains(message, "//") {
 		return message
 	}
 
 	var out strings.Builder
-	var misread map[string]bool
+	var secrets []string
 	rest := message
 	inOuterQuery := false
-	hasScheme := strings.Contains(rest, "://")
 	for {
-		i, isSchemeRel := nextURLIndex(rest, hasScheme)
+		i, sepLen := schemeSeparator(rest)
 		if i < 0 {
-			if inOuterQuery {
-				out.WriteString(redactOuterQueryWord(rest))
-			} else {
-				out.WriteString(rest)
-			}
-			return removeMisreadUserinfo(out.String(), misread)
+			break
 		}
-		if !isSchemeRel && hasScheme {
-			hasScheme = strings.Contains(rest[i+3:], "://")
+		// Walk back to the start of the scheme, and forward to the end of the URL.
+		start := i
+		for start > 0 && isSchemeByte(rest[start-1]) {
+			start--
 		}
-		var start, end int
-		var text string
-		var pieces []string
-		if isSchemeRel {
-			start = i
-			end = urlEnd(rest, start, i+len("//"))
-			prefix := rest[:start]
-			if inOuterQuery {
-				prefix, inOuterQuery = redactOuterQueryPrefix(prefix)
+		if inOuterQuery && strings.ContainsAny(rest[:start], " \n\r") {
+			inOuterQuery = false
+		}
+		end, escaped, inQuery := urlEnd(rest, i+sepLen)
+		escaped = escaped || sepLen != len("://")
+		if start > 0 && rest[start-1] == '"' {
+			if e := quotedUserinfoEnd(rest, i+sepLen, end); e > end {
+				end = e
+				escaped = escaped || strings.Contains(rest[start:end], `\`)
+				inQuery = false
 			}
-			out.WriteString(prefix)
-			text, pieces = redactSchemeRelative(rest[start:end])
+		}
+		// A byte that ends a URL (< > " \) inside a query may come before
+		// a sensitive pair the walk never reached: that pair's value and
+		// the rest of the word go (fail closed).
+		tailEnd, valueAt := -1, -1
+		atQueryBoundary := (inQuery || inOuterQuery) && end < len(rest) && strings.IndexByte(`<>"\,'`+"\t", rest[end]) >= 0
+		if atQueryBoundary {
+			tailEnd, valueAt = sensitiveTail(rest, end)
+		}
+		// The text between URLs may hold a scheme-relative one: //user:pw@host.
+		out.WriteString(redactSchemeRelative(rest[:start], 0, &secrets))
+		if escaped {
+			out.WriteString(redactEscapedURL(rest[start:end], inOuterQuery, &secrets))
 		} else {
-			// Walk back to the start of the scheme, and forward to the end of the URL.
-			start = i
-			for start > 0 && isSchemeByte(rest[start-1]) {
-				start--
-			}
-			end = urlEnd(rest, start, i+len("://"))
-			prefix := rest[:start]
-			if inOuterQuery {
-				prefix, inOuterQuery = redactOuterQueryPrefix(prefix)
-			}
-			out.WriteString(prefix)
-			rawURL := rest[start:end]
-			text, pieces = redactURL(rawURL)
-			if inOuterQuery && !strings.Contains(rawURL, "?") {
-				text = redactOuterQueryInNestedURL(text)
-			}
-			// If this URL carried a query and stopped at a non-whitespace hard
-			// terminator ('"', '<', or '\"'), keep outer query context active for the
-			// remainder of the same non-whitespace word.
-			if strings.Contains(rawURL, "?") && end < len(rest) && (rest[end] == '"' || rest[end] == '<' || rest[end] == '\\') {
-				inOuterQuery = true
-			}
+			out.WriteString(redactURLInner(rest[start:end], 0, inOuterQuery, &secrets))
 		}
-		out.WriteString(text)
-		for _, piece := range pieces {
-			if misread == nil {
-				misread = make(map[string]bool)
+		if valueAt >= 0 {
+			// A "//" before the sensitive name may start a scheme-relative
+			// URL whose userinfo holds it (//svc:pre!password=post@host):
+			// the name's value is then only part of the password. The
+			// placeholder starts right after that "//", and the userinfo the
+			// scheme-relative reader finds in the whole word is recorded,
+			// so neither part of the password goes out (fail closed).
+			cut := valueAt
+			if d, n := lastSchemeRelativeStart(rest[end:valueAt]); d >= 0 {
+				redactSchemeRelative(rest[end+d:tailEnd], 0, &secrets)
+				cut = end + d + n
 			}
-			misread[piece] = true
+			out.WriteString(redactSchemeRelative(rest[end:cut], 0, &secrets))
+			out.WriteString(redacted)
+			if cut < valueAt {
+				secrets = append(secrets, rest[cut:tailEnd])
+			}
+			secrets = append(secrets, rest[valueAt:tailEnd])
+			end = tailEnd
 		}
+		// When a URL ended inside a query at a non-whitespace terminator and
+		// sensitiveTail stopped at a nested URL's "://", carry query context
+		// across to that nested URL so outer "&key=..." pairs appended to its
+		// authority or path are still redacted.
+		inOuterQuery = atQueryBoundary
 		rest = rest[end:]
 	}
+	out.WriteString(redactSchemeRelative(rest, 0, &secrets))
+	if len(secrets) == 0 {
+		return out.String()
+	}
+	return redactSecretEchoes(redactPortEcho(out.String(), secrets), secrets)
 }
 
-// nextURLIndex returns the index of the next scheme-ful ("://") or
-// scheme-relative ("//") URL marker in s, and whether it is scheme-relative.
-func nextURLIndex(s string, hasScheme bool) (int, bool) {
-	schemeIdx := -1
-	if hasScheme {
-		schemeIdx = strings.Index(s, "://")
-	}
-	search := 0
-	for {
-		rel := strings.Index(s[search:], "//")
-		if rel < 0 {
-			return schemeIdx, false
-		}
-		pos := search + rel
-		if schemeIdx >= 0 && schemeIdx < pos {
-			return schemeIdx, false
-		}
-		// Skip "://" (already handled as scheme-ful).
-		if pos > 0 && s[pos-1] == ':' {
-			search = pos + 2
+// urlEnd walks a URL from just after its "://" and returns where it ends, and
+// whether it was read through a JSON escape.
+//
+// A ',', an apostrophe or a tab usually ends a URL, but each is also a byte a
+// path, a query value or a userinfo can hold. The URL goes on past one when
+// what follows is still the URL: a "?name=" or "#name=" after a path,
+// another "&name=" pair after a query or fragment value (past pairs that are
+// not "name=": "&flag", "&&", "&x[0]=1", "&x y=1"), or the "@" that ends a
+// userinfo. A space ends a query only when no "&name=" follows in the next
+// word, and a
+// space, quote, backslash or line break ends a "user:password" authority
+// only when its "@" does not follow in the same word. Each lookahead either
+// fails and ends the URL or jumps past every byte it read, and none reads
+// past the next "://", where the next URL's own walk starts, so redacting
+// stays linear.
+func urlEnd(s string, from int) (int, bool, bool) {
+	end, escaped := from, false
+	inAuthority, inQuery := true, false
+	for end < len(s) {
+		b, n := s[end], 1
+		if b == '\\' {
+			b, n = urlEscape(s[end:])
+			if n == 0 {
+				// A backslash that is no escape is a byte of a password when
+				// the userinfo's "@" follows.
+				if inAuthority {
+					if next := userinfoContinues(s, from, end, true); next >= 0 {
+						end = next
+						continue
+					}
+				}
+				break
+			}
+			escaped = true
+		} else if isURLTerminator(b) {
+			soft := isSoftTerminator(b)
+			next := -1
+			switch {
+			case inAuthority:
+				next = userinfoContinues(s, from, end, !soft)
+			case inQuery:
+				if soft || b == ' ' {
+					next = queryContinues(s, end+1)
+				}
+			case soft:
+				next = pathContinues(s, end+1)
+			}
+			if next < 0 {
+				break
+			}
+			end = next
 			continue
 		}
-		// A scheme-relative URL starts at index 0 or after whitespace /
-		// common delimiters, and has non-whitespace immediately after "//".
-		if (pos == 0 || isSchemeRelBoundary(s[pos-1])) && pos+2 < len(s) && !isURLTerminator(s[pos+2]) {
-			return pos, true
+		switch b {
+		case '/', '@':
+			inAuthority = false
+		case '?', '#':
+			inAuthority, inQuery = false, true
 		}
-		search = pos + 2
+		end += n
 	}
+	return end, escaped, inQuery
 }
 
-func isSchemeRelBoundary(b byte) bool {
-	switch b {
-	case ' ', '\t', '\n', '\r', '"', '\'', '(', '[', '{', '<', '=', ',', ';':
-		return true
+// sensitiveTail looks past a byte at s[at] that ended a URL inside its
+// query, through the rest of the word (to a space or line break, or the next
+// "://"), for a parameter name sensitiveQueryName reports, followed by "=".
+// It returns the word's end and the index just after that "=", or -1 and -1.
+// The word is read through JSON escapes, so an escaped "&", name byte or "="
+// counts as the byte it stands for. The walk reads each byte once and stops
+// at the next "://", where the next URL's own walk starts, so redacting stays
+// linear.
+func sensitiveTail(s string, at int) (int, int) {
+	end := len(s)
+	for j := at; j < len(s); j++ {
+		if b := s[j]; b == ' ' || b == '\n' || b == '\r' || schemeSeparatorAt(s, j) {
+			end = j
+			break
+		}
+	}
+	plain := make([]byte, 0, end-at)
+	rawAt := make([]int, 0, end-at+1) // where each read byte starts in s
+	for j := at; j < end; {
+		b, n := s[j], 1
+		if b == '\\' {
+			if e, m := urlEscape(s[j:end]); m > 0 {
+				b, n = e, m
+			}
+		}
+		plain = append(plain, b)
+		rawAt = append(rawAt, j)
+		j += n
+	}
+	rawAt = append(rawAt, end)
+	prevName := false
+	for j := 0; j < len(plain); {
+		if isQueryNameByte(plain[j]) && !prevName {
+			k := j
+			for k < len(plain) && isQueryNameByte(plain[k]) {
+				k++
+			}
+			if k < len(plain) && plain[k] == '=' {
+				name, err := url.QueryUnescape(string(plain[j:k]))
+				if err != nil {
+					name = string(plain[j:k])
+				}
+				if sensitiveQueryName(name) {
+					return end, rawAt[k+1]
+				}
+			}
+			j, prevName = k, true
+			continue
+		}
+		prevName = isQueryNameByte(plain[j])
+		j++
+	}
+	return -1, -1
+}
+
+// lastSchemeRelativeStart returns where the last "//" in s starts, written
+// as is or JSON-escaped (\/\/), and its length, or -1 and 0.
+func lastSchemeRelativeStart(s string) (int, int) {
+	d, n := strings.LastIndex(s, "//"), 2
+	if e := strings.LastIndex(s, `\/\/`); e >= 0 && e+4 > d+n {
+		d, n = e, 4
+	}
+	if d < 0 {
+		return -1, 0
+	}
+	return d, n
+}
+
+// isQueryNameByte reports a byte a query parameter name holds.
+func isQueryNameByte(b byte) bool {
+	return isAlnum(b) || strings.IndexByte("_.~%+-[]", b) >= 0
+}
+
+// isSoftTerminator reports a byte that usually ends a URL but can sit inside
+// a path, a query value or a userinfo.
+func isSoftTerminator(b byte) bool { return b == ',' || b == '\'' || b == '\t' }
+
+// schemeSeparatorAt reports a "://" (its slashes literal or JSON-escaped)
+// starting at s[i].
+func schemeSeparatorAt(s string, i int) bool {
+	if i >= len(s) || s[i] != ':' {
+		return false
+	}
+	n := slashLen(s[i+1:])
+	return n > 0 && slashLen(s[i+1+n:]) > 0
+}
+
+// lookaheadByte reads the byte at s[j], through a JSON escape. It returns
+// the byte, its length, and false where the URL cannot go on: an escape
+// that ends a URL, a byte that ends one (other than a soft one), or the next
+// URL's "://".
+func lookaheadByte(s string, j int) (byte, int, bool) {
+	b, n := s[j], 1
+	if b == '\\' {
+		if b, n = urlEscape(s[j:]); n == 0 {
+			return 0, 0, false
+		}
+	} else if isURLTerminator(b) && !isSoftTerminator(b) || schemeSeparatorAt(s, j) {
+		return 0, 0, false
+	}
+	return b, n, true
+}
+
+// queryContinues looks past a byte that may end a query or a fragment for
+// a later "&name=" or "#name=" in the same word, and returns the index of
+// its "&" or "#" (literal or escaped), or -1 when the query ended there. A
+// space on the way is a byte of the query when a "&name=" follows in the
+// word after it ("&x y=1&key="); its index is returned, for the walk to look
+// past it in turn.
+func queryContinues(s string, from int) int {
+	j := continuesAt(s, from, "&#")
+	if j < 0 && j != -1 {
+		// Stopped at a space: the query goes on past it only when a
+		// "&name=" follows in the next word.
+		space := -j - 2
+		if continuesAt(s, space+1, "&#") >= 0 {
+			return space
+		}
+		return -1
+	}
+	return j
+}
+
+// pathContinues looks past a soft terminator in a path for a later "?name="
+// or "#name=" in the same word, and returns the index of its "?" or "#"
+// (literal or escaped), or -1 when the URL ended at the terminator.
+func pathContinues(s string, from int) int {
+	if j := continuesAt(s, from, "?#"); j >= 0 {
+		return j
+	}
+	return -1
+}
+
+// continuesAt returns the index of the first byte of marks, at or after
+// from and in the same word, that a "name=" follows, or -1. When the word
+// ends at a space at index i, it returns -i-2 instead.
+func continuesAt(s string, from int, marks string) int {
+	for j := from; j < len(s); {
+		b, n, ok := lookaheadByte(s, j)
+		if !ok {
+			if s[j] == ' ' {
+				return -j - 2
+			}
+			return -1
+		}
+		if strings.IndexByte(marks, b) >= 0 && startsQueryName(s[j+n:]) {
+			return j
+		}
+		j += n
+	}
+	return -1
+}
+
+// startsQueryName reports whether s begins with a parameter name and "=".
+func startsQueryName(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b == '=' {
+			return i > 0
+		}
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.IndexByte("_.~%+-[]", b) >= 0) {
+			return false
+		}
 	}
 	return false
 }
 
-// redactSchemeRelative redacts credentials from a scheme-relative URL
-// ("//user:pass@host/path"), including passwords containing unencoded '@',
-// '#', or '/'. Non-credential scheme-relative URLs and comments are returned
-// unchanged.
-func redactSchemeRelative(raw string) (string, []string) {
+// userinfoContinues looks past a byte at s[at] that may end an authority
+// (begun at s[from]) for the "@" that ends a userinfo, and returns its
+// index, or -1. Past a soft terminator the "@" may follow any bytes of the
+// same word. Past a hard one (a space, a quote, a backslash, a line break)
+// it is looked for only when the authority so far is "user:password" with a
+// password that is not a port number, and no other such byte may come
+// first.
+func userinfoContinues(s string, from, at int, hard bool) int {
+	if hard {
+		user, password, ok := strings.Cut(s[from:at], ":")
+		if !ok || user == "" || password == "" || isDigits(password) {
+			return -1
+		}
+	}
+	for j := at + 1; j < len(s) && j < at+1+maxLookahead; j++ {
+		b := s[j]
+		if b == '@' {
+			return j
+		}
+		if b == '/' || b == '?' || b == '#' || b == '\\' || schemeSeparatorAt(s, j) ||
+			isURLTerminator(b) && (hard || !isSoftTerminator(b)) {
+			return -1
+		}
+	}
+	return -1
+}
+
+// isDigits reports a non-empty string of ASCII digits.
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// quotedUserinfoEnd handles a URL opened by a '"' whose userinfo holds a byte
+// that ends a URL elsewhere (a space, a quote or a backslash, which Go's %q
+// writes as \" and \\): the text of the error Go returns for a base_url whose
+// password was not escaped. sep is the index just after "://", end where the
+// URL walk stopped. When the quoted text up to its closing quote is a
+// userinfo, an "@" and a host with no such byte, it returns the closing
+// quote's index; otherwise -1.
+func quotedUserinfoEnd(s string, sep, end int) int {
+	closing := -1
+	for j := sep; j < len(s) && j < sep+maxLookahead; j++ {
+		if s[j] == '\n' || s[j] == '\r' {
+			return -1
+		}
+		if s[j] == '\\' {
+			j++
+			continue
+		}
+		if s[j] == '"' {
+			closing = j
+			break
+		}
+	}
+	if closing <= end {
+		return -1
+	}
+	u := s[sep:closing]
+	a := strings.IndexByte(u, '@')
+	if a < 0 {
+		return -1
+	}
+	h := len(u)
+	if k := strings.IndexAny(u[a:], "/?#"); k >= 0 {
+		h = a + k
+	}
+	at := strings.LastIndexByte(u[:h], '@')
+	userinfo, after := u[:at], u[at+1:]
+	if sep+at < end || at == 0 || strings.Contains(userinfo, "://") {
+		return -1
+	}
+	for i := 0; i < len(after); i++ {
+		if isURLTerminator(after[i]) && after[i] != ',' && after[i] != '\'' {
+			return -1
+		}
+	}
+	if user, password, ok := strings.Cut(userinfo, ":"); ok {
+		if user == "" || strings.ContainsAny(user, " \t\"\\/?#") || password == "" || password[0] == ' ' {
+			return -1
+		}
+	} else if strings.Contains(userinfo, " ") {
+		// Without a user:password shape, words before an "@" are prose.
+		return -1
+	}
+	return closing
+}
+
+// schemeSeparator finds the first "://" in s, also written with JSON-escaped
+// slashes (":\/\/", ":\u002f\u002f", ":\\/\\/"). It returns the index of the
+// ":" and the separator's length, or -1.
+func schemeSeparator(s string) (int, int) {
+	from := 0
+	for {
+		j := strings.IndexByte(s[from:], ':')
+		if j < 0 {
+			return -1, 0
+		}
+		i := from + j
+		n := 1
+		ok := true
+		for k := 0; k < 2; k++ {
+			m := slashLen(s[i+n:])
+			if m == 0 {
+				ok = false
+				break
+			}
+			n += m
+		}
+		if ok {
+			return i, n
+		}
+		from = i + 1
+	}
+}
+
+// slashLen is the length of a "/" at the start of s, literal or JSON-escaped
+// once or twice, or 0.
+func slashLen(s string) int {
+	if strings.HasPrefix(s, "/") {
+		return 1
+	}
+	if b, n := urlEscape(s); n > 0 && b == '/' {
+		return n
+	}
+	return 0
+}
+
+// urlEscape reads the JSON escape at the start of s, written once or more
+// (\/, \\\/, ...; \uXXXX, \\uXXXX, ...: a JSON string held in another JSON
+// string escapes each backslash again), when it stands for a byte that can be
+// part of a URL: "/" or a printable ASCII byte that does not end one. It
+// returns the byte and the escape's length; any other escape (\", \n, ...)
+// ends the URL, and the length is 0.
+func urlEscape(s string) (byte, int) {
+	p := 0
+	for p < len(s) && s[p] == '\\' {
+		p++
+	}
+	if p == 0 {
+		return 0, 0
+	}
+	t := s[p:]
+	if strings.HasPrefix(t, "/") {
+		return '/', p + 1
+	}
+	if len(t) < 5 || t[0] != 'u' {
+		return 0, 0
+	}
+	v, err := strconv.ParseUint(t[1:5], 16, 16)
+	if err != nil || v <= ' ' || v >= 0x7f || isURLTerminator(byte(v)) {
+		return 0, 0
+	}
+	return byte(v), p + 5
+}
+
+// redactEscapedURL redacts a URL written with JSON escapes. It reads the URL
+// through its escapes and redacts it. The bytes before the first change and
+// after the last are copied as written; between them each byte that was
+// escaped is written back in the escape it was written with.
+func redactEscapedURL(raw string, inOuterQuery bool, secrets *[]string) string {
+	var plain strings.Builder
+	rawAt := make([]int, 0, len(raw)+1) // where each decoded byte starts in raw
+	escapes := map[byte]string{}
+	for i := 0; i < len(raw); {
+		rawAt = append(rawAt, i)
+		if raw[i] == '\\' {
+			if b, n := urlEscape(raw[i:]); n > 0 {
+				escapes[b] = raw[i : i+n]
+				plain.WriteByte(b)
+				i += n
+				continue
+			}
+		}
+		plain.WriteByte(raw[i])
+		i++
+	}
+	rawAt = append(rawAt, len(raw))
+	decoded := plain.String()
+	redactedURL := redactURLInner(decoded, 0, inOuterQuery, secrets)
+	if redactedURL == decoded {
+		return raw
+	}
+	pre := 0
+	for pre < len(redactedURL) && pre < len(decoded) && redactedURL[pre] == decoded[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(redactedURL)-pre && suf < len(decoded)-pre &&
+		redactedURL[len(redactedURL)-1-suf] == decoded[len(decoded)-1-suf] {
+		suf++
+	}
+	var out strings.Builder
+	out.WriteString(raw[:rawAt[pre]])
+	for i := pre; i < len(redactedURL)-suf; i++ {
+		if esc, ok := escapes[redactedURL[i]]; ok {
+			out.WriteString(esc)
+		} else {
+			out.WriteByte(redactedURL[i])
+		}
+	}
+	out.WriteString(raw[rawAt[len(decoded)-suf]:])
+	return out.String()
+}
+
+func isSchemeByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '+' || b == '-' || b == '.'
+}
+
+func isURLTerminator(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '"' || b == '\'' || b == '<' || b == '>' || b == '\\' || b == ','
+}
+
+// brokenAuthority reports an authority net/url cannot have read as one: it
+// holds a byte no authority holds, or a port that is not a number. Such an
+// authority is the front of a userinfo whose password held a "/", "?" or "#".
+func brokenAuthority(authority string) bool {
+	if strings.HasPrefix(authority, "[") {
+		return false
+	}
+	if strings.ContainsAny(authority, " \t\"\\") {
+		return true
+	}
+	colon := strings.LastIndexByte(authority, ':')
+	if colon < 0 || colon == len(authority)-1 {
+		return false
+	}
+	for _, c := range authority[colon+1:] {
+		if c < '0' || c > '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// redactURL rewrites one URL with its credentials removed, adding each
+// userinfo credential it removes to secrets.
+//
+// It works on the URL's text rather than on what net/url makes of it, so it
+// fails closed: a URL net/url refuses (a bad %-escape in the userinfo or the
+// host, a port that is not a number, a password holding a "/") is the text of
+// the error Go returns for a misconfigured base_url, and it still loses its
+// userinfo and its sensitive query values. Every byte that is not a
+// credential stays as written.
+func redactURL(raw string, depth int, secrets *[]string) string {
+	return redactURLInner(raw, depth, false, secrets)
+}
+
+func redactURLInner(raw string, depth int, inOuterQuery bool, secrets *[]string) string {
+	// Find the boundary first, then slice once. Growing a string a byte at a
+	// time is quadratic, and the input is a caller's: a model name of
+	// "https://host/" followed by a hundred thousand brackets reaches here
+	// through an unknown-model error.
 	end := len(raw)
 	for end > 0 && strings.IndexByte(trailingPunctuation, raw[end-1]) >= 0 {
 		end--
 	}
-	body, trailing := raw[:end], raw[end:]
-	if !strings.HasPrefix(body, "//") {
-		return raw, nil
+	raw, trailing := raw[:end], raw[end:]
+
+	sep := strings.Index(raw, "://")
+	if sep < 0 {
+		return raw + trailing
 	}
-	after := body[2:]
-	at := strings.LastIndexByte(after, '@')
-	if at < 0 {
-		return raw, nil
+	head, rest := raw[:sep+len("://")], raw[sep+len("://"):]
+
+	// The authority runs to the first "/", "?" or "#", as net/url reads it;
+	// the userinfo is everything before its last "@". When that authority
+	// (or the host part after an "@" in the username) is broken or carries a
+	// userinfo delimiter and an "@" follows, the "/", "?" or "#" was the
+	// credential's: the userinfo runs to the last "@" before the host's end.
+	authEnd := strings.IndexAny(rest, "/?#")
+	if authEnd < 0 {
+		authEnd = len(rest)
 	}
-	// Do not mistake an email address inside a path or query string
-	// (e.g. //api.example.com/users?email=alice@corp.com) for userinfo.
-	if slashOrQuery := strings.IndexAny(after, "/?"); slashOrQuery >= 0 && slashOrQuery < at {
-		lead := after[:slashOrQuery]
-		if !strings.Contains(lead, ":") && looksLikeAuthorityHost(lead) {
-			return raw, nil
+	hostPart := rest[:authEnd]
+	hasAt := false
+	if at := strings.LastIndexByte(hostPart, '@'); at >= 0 {
+		hostPart, hasAt = hostPart[at+1:], true
+	}
+	if brokenAuthority(hostPart) ||
+		(!hasAt || (!strings.ContainsAny(hostPart, ".[]") && !strings.EqualFold(hostPart, "localhost"))) &&
+			(hashOrQueryInUserinfo(rest, authEnd) || slashInUserinfo(rest, authEnd)) {
+		if a := strings.IndexByte(rest[authEnd:], '@'); a > 0 && !strings.Contains(rest[:authEnd+a], "://") {
+			a += authEnd
+			authEnd = len(rest)
+			if k := strings.IndexAny(rest[a:], "/?#"); k >= 0 {
+				authEnd = a + k
+			}
 		}
 	}
-	hostPart := after[at+1:]
-	hostEnd := strings.IndexAny(hostPart, "/?#")
-	hostOnly := hostPart
-	if hostEnd >= 0 {
-		hostOnly = hostPart[:hostEnd]
-	}
-	if !looksLikeAuthorityHost(hostOnly) {
-		return raw, nil
-	}
-	// Preserve a plain username when the userinfo has a clear "user:pass"
-	// split before any '#', '?', or '/'; otherwise redact the whole userinfo.
-	userinfo := after[:at]
-	var pieces []string
-	if h := strings.IndexAny(userinfo, "#/?"); h >= 0 {
-		if lead := userinfo[:h]; lead != "" && !strings.ContainsAny(lead, ":") {
-			pieces = append(pieces, lead)
+	authority, rest := rest[:authEnd], rest[authEnd:]
+	var outerTail string
+	if inOuterQuery {
+		hostFrom := 0
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			hostFrom = at + 1
+		}
+		if amp := strings.IndexByte(authority[hostFrom:], '&'); amp >= 0 {
+			outerTail = authority[hostFrom+amp:] + rest
+			authority, rest = authority[:hostFrom+amp], ""
 		}
 	}
-	if colon := strings.IndexByte(userinfo, ':'); colon > 0 {
-		if delim := strings.IndexAny(userinfo, "/?#"); delim < 0 || colon < delim {
-			user := userinfo[:colon]
-			return "//" + user + ":" + redacted + after[at:] + trailing, pieces
+	if !strings.Contains(authority, "@") {
+		// A port that is not a number, with no "@" left: Go cut the URL at
+		// a "#" in the password before quoting it, so the "port" is the
+		// password's front.
+		authority = redactBrokenPort(authority, secrets)
+	}
+	if at := strings.LastIndexByte(authority, '@'); at > 0 {
+		userinfo, host := authority[:at], authority[at:]
+		// If Go's url.Parse stopped before this '@' (e.g. a password holding
+		// '/', '?' or '#'), url.Parse misread part of the userinfo as the
+		// hostname or port, which can be echoed later in dial/TLS errors.
+		if u, err := url.Parse(raw); err == nil {
+			if h := u.Hostname(); h != "" && !strings.Contains(h, ":") && strings.Contains(userinfo, h) {
+				*secrets = append(*secrets, h)
+			}
+			if p := u.Port(); p != "" && strings.Contains(userinfo, p) {
+				*secrets = append(*secrets, p)
+			}
+		}
+		if user, password, hasPassword := strings.Cut(userinfo, ":"); hasPassword {
+			authority = user + ":" + redacted + host
+			*secrets = append(*secrets, password)
+		} else {
+			// https://TOKEN@host/: a user with no password is how a key is
+			// often passed, so the whole userinfo goes.
+			authority = redacted + host
+			*secrets = append(*secrets, userinfo)
 		}
 	}
-	return "//" + redacted + after[at:] + trailing, pieces
+	if outerTail != "" {
+		fragment := ""
+		if f := strings.IndexByte(outerTail, '#'); f >= 0 {
+			outerTail, fragment = outerTail[:f], outerTail[f:]
+		}
+		outerParams := redactOuterQuery(outerTail[1:], depth, secrets)
+		if len(fragment) > 1 {
+			fragment = "#" + redactFragment(fragment[1:], depth, secrets)
+		}
+		return head + authority + "&" + outerParams + fragment + trailing
+	}
+
+	// The query runs from the first "?" to the fragment.
+	path, query, fragment := rest, "", ""
+	if f := strings.IndexByte(rest, '#'); f >= 0 {
+		path, fragment = rest[:f], rest[f:]
+	}
+	q := strings.IndexByte(path, '?')
+	if inOuterQuery {
+		if amp := strings.IndexByte(path, '&'); amp >= 0 && (q < 0 || amp < q) {
+			outerParams := redactOuterQuery(path[amp+1:], depth, secrets)
+			path = path[:amp+1] + outerParams
+			q = -1
+		}
+	}
+	if q >= 0 {
+		path, query = path[:q+1], path[q+1:]
+	}
+	if query != "" {
+		if _, err := url.Parse(raw); err != nil {
+			// net/url cannot read the URL, so there is no telling which of
+			// its query's names holds a credential: the whole query goes.
+			query = redacted
+		} else if _, err := url.ParseQuery(query); err != nil {
+			// ParseQuery drops a pair it cannot unescape, so a key with a bad
+			// %-escape would never be seen and the raw query would go out as
+			// written. There is no telling which part is the credential.
+			query = redacted
+		} else {
+			query = redactQueryValues(query, depth, secrets)
+		}
+	}
+	if len(fragment) > 1 {
+		fragment = "#" + redactFragment(fragment[1:], depth, secrets)
+	}
+
+	return head + authority + path + query + fragment + trailing
 }
 
-func looksLikeAuthorityHost(host string) bool {
-	if host == "" {
+// redactOuterQuery redacts "&"-separated query pairs that belong to an
+// enclosing URL's query rather than the nested URL they are concatenated onto.
+func redactOuterQuery(params string, depth int, secrets *[]string) string {
+	if params == "" {
+		return ""
+	}
+	if _, err := url.ParseQuery(params); err != nil {
+		return redacted
+	}
+	return redactQueryValues(params, depth, secrets)
+}
+
+// redactFragment redacts a fragment written as parameters, as an OAuth
+// implicit grant returns its token (#access_token=...), also behind a
+// client-side route (#/callback?access_token=...). Pairs are replaced where
+// they stand, and a fragment that is not parameters stays as written.
+func redactFragment(fragment string, depth int, secrets *[]string) string {
+	prefix, params := "", fragment
+	if q := strings.IndexByte(fragment, '?'); q >= 0 && !strings.Contains(fragment[:q], "=") {
+		prefix, params = fragment[:q+1], fragment[q+1:]
+	}
+	if !strings.Contains(params, "=") {
+		return fragment
+	}
+	return prefix + redactQueryValues(params, depth, secrets)
+}
+
+// redactQueryValues replaces each sensitive parameter's value where it stands.
+// Every other parameter keeps its order and its bytes: re-encoding the whole
+// query would turn a "password=..." written inside another parameter's value
+// into "password%3D...", which the key=value pattern privacy.RedactCredentials
+// applies next no longer sees. A name that does not unescape is judged as
+// written.
+//
+// A value that is itself a URL (a redirect target, written as is or
+// %-encoded) is redacted as a URL of its own.
+func redactQueryValues(rawQuery string, depth int, secrets *[]string) string {
+	pairs := strings.Split(rawQuery, "&")
+	for i, pair := range pairs {
+		rawName, value, hasValue := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil {
+			name = rawName
+		}
+		if !hasValue {
+			if depth < maxNestedURLDepth {
+				if v := redactNestedURL(rawName, depth+1, secrets); v != rawName {
+					pairs[i] = v
+					continue
+				}
+			} else if nestedTooDeep(rawName) {
+				pairs[i] = redacted
+				continue
+			}
+			if sensitiveQueryName(name) {
+				pairs[i] = rawName + "=" + redacted
+			}
+			continue
+		}
+		if depth < maxNestedURLDepth {
+			if v := redactNestedURL(rawName, depth+1, secrets); v != rawName {
+				rawName = v
+				pairs[i] = rawName + "=" + value
+			}
+		} else if nestedTooDeep(rawName) {
+			rawName = redacted
+			pairs[i] = rawName + "=" + value
+		}
+		if sensitiveQueryName(name) {
+			if value != "" {
+				*secrets = append(*secrets, value)
+				if unescaped, uerr := url.QueryUnescape(value); uerr == nil && unescaped != "" && unescaped != value {
+					*secrets = append(*secrets, unescaped)
+				}
+			}
+			pairs[i] = rawName + "=" + redacted
+			continue
+		}
+		if depth < maxNestedURLDepth {
+			if v := redactNestedURL(value, depth+1, secrets); v != value {
+				pairs[i] = rawName + "=" + v
+			}
+		} else if nestedTooDeep(value) {
+			// Past the bound a nested URL is no longer read, so it cannot
+			// go out as written either.
+			pairs[i] = rawName + "=" + redacted
+		}
+	}
+	return strings.Join(pairs, "&")
+}
+
+// redactNestedURL redacts a URL held in a query value. A %-encoded one is
+// decoded, redacted and encoded back; when encoding it back would not give
+// the value's own bytes for what is not a credential, the whole value goes.
+// A value %-encoded more than once is decoded once more for each layer, up
+// to maxNestedURLDepth, and a scheme-relative one (//user:pw@host) loses its
+// userinfo as well.
+func redactNestedURL(value string, depth int, secrets *[]string) string {
+	if i := strings.Index(value, "://"); i >= 0 {
+		start := i
+		for start > 0 && isSchemeByte(value[start-1]) {
+			start--
+		}
+		prefix := value[:start]
+		if strings.Contains(prefix, "%") || strings.Contains(prefix, "//") {
+			// An encoded URL may come before the literal one.
+			prefix = redactNestedURL(prefix, depth, secrets)
+		}
+		return prefix + redactURL(value[start:], depth, secrets)
+	}
+	if strings.Contains(value, "//") {
+		// The scheme-relative userinfo goes, and the rest of the value is
+		// still read: a later %-encoded URL in it is decoded and redacted,
+		// or the value goes whole, as for a value with no such userinfo.
+		value = redactSchemeRelative(value, depth, secrets)
+	}
+	if !strings.Contains(value, "%") {
+		return value
+	}
+	if depth > maxNestedURLDepth {
+		// One more layer is not read; what it may hold goes.
+		if nestedTooDeep(value) {
+			return redacted
+		}
+		return value
+	}
+	decoded, err := url.QueryUnescape(value)
+	if err != nil {
+		// A layer that does not unescape cannot be read; when it holds an
+		// encoded URL's bytes or a further layer, it goes (fail closed).
+		if encodedURLMarks(value) {
+			return redacted
+		}
+		return value
+	}
+	if decoded == value {
+		return value
+	}
+	got := redactNestedURL(decoded, depth+1, secrets)
+	if got == decoded {
+		return value
+	}
+	if url.QueryEscape(decoded) == value {
+		return url.QueryEscape(got)
+	}
+	return redacted
+}
+
+// encodedURLMarks reports a %-escape of ":", "/", "@" or "%" in value: the
+// bytes an encoded URL, or a further encoding layer, is written with.
+func encodedURLMarks(value string) bool {
+	l := strings.ToLower(value)
+	return strings.Contains(l, "%3a") || strings.Contains(l, "%2f") || strings.Contains(l, "%40") || strings.Contains(l, "%25")
+}
+
+// nestedTooDeep reports a query value past maxNestedURLDepth that may hold
+// a URL the redactor no longer reads: it holds a "//" or an "@", or decoding
+// it once gives one of those, a ":" or another %-escape layer. Such a value
+// is replaced whole (fail closed); a plain value (a%20b) stays.
+func nestedTooDeep(value string) bool {
+	if strings.Contains(value, "//") || strings.Contains(value, "@") {
+		return true
+	}
+	if !strings.Contains(value, "%") {
 		return false
 	}
-	if strings.HasPrefix(host, "[") && strings.Contains(host, "]") {
+	decoded, err := url.QueryUnescape(value)
+	if err != nil {
 		return true
 	}
-	if h, _, err := strings.Cut(host, ":"); err {
-		host = h
+	return decoded != value && strings.ContainsAny(decoded, "/@:%")
+}
+
+// slashInUserinfo reports a "/" that ends the authority at authEnd but was
+// the userinfo's: the authority's host is a single label with no "." (not
+// "localhost"), and an "@" follows in the next path segment with a dotted
+// host after it (https://TOKEN/x@host.example/, https://svc:12345/pw@host/).
+// Go reads such a URL with the token as its host and echoes it in "lookup
+// TOKEN".
+func slashInUserinfo(rest string, authEnd int) bool {
+	if authEnd >= len(rest) || rest[authEnd] != '/' {
+		return false
 	}
-	if host == "localhost" {
-		return true
+	host := rest[:authEnd]
+	if a := strings.LastIndexByte(host, '@'); a >= 0 {
+		host = host[a+1:]
 	}
-	dot := strings.IndexByte(host, '.')
-	return dot > 0 && dot < len(host)-1
-}
-
-// outerSensitiveParams lists query parameter names redacted when appended to
-// a nested URL inside an outer URL's query context.
-var outerSensitiveParams = map[string]bool{
-	"key":           true,
-	"api_key":       true,
-	"apikey":        true,
-	"token":         true,
-	"access_token":  true,
-	"secret":        true,
-	"password":      true,
-	"passwd":        true,
-	"auth":          true,
-	"sig":           true,
-	"signature":     true,
-	"credential":    true,
-	"client_secret": true,
-}
-
-func isOuterQueryWordBreak(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
-func redactOuterQueryPrefix(prefix string) (string, bool) {
-	for i := 0; i < len(prefix); i++ {
-		if isOuterQueryWordBreak(prefix[i]) {
-			return redactOuterQueryParams(prefix[:i]) + prefix[i:], false
-		}
+	numericPort := false
+	if c := strings.LastIndexByte(host, ':'); c >= 0 && isDigits(host[c+1:]) {
+		host, numericPort = host[:c], true
 	}
-	return redactOuterQueryParams(prefix), true
-}
-
-func redactOuterQueryWord(s string) string {
-	for i := 0; i < len(s); i++ {
-		if isOuterQueryWordBreak(s[i]) {
-			return redactOuterQueryParams(s[:i]) + s[i:]
-		}
+	if host == "" || strings.ContainsAny(host, ".[]") || strings.EqualFold(host, "localhost") {
+		return false
 	}
-	return redactOuterQueryParams(s)
+	seg := rest[authEnd+1:]
+	if e := strings.IndexAny(seg, "/?#"); e >= 0 {
+		seg = seg[:e]
+	}
+	at := strings.LastIndexByte(seg, '@')
+	if at < 0 {
+		return false
+	}
+	after := seg[at+1:]
+	// After "user:digits/" the host need not be dotted (user:1234/pw@host):
+	// a path segment holding an "@" after a port is a password's rest.
+	return strings.Contains(after, ".") || numericPort && at > 0 && after != ""
 }
 
-func redactOuterQueryInNestedURL(u string) string {
-	return redactOuterQueryParams(u)
-}
-
-// redactOuterQueryParams replaces values of sensitive key=value pairs in an
-// outer query tail (handling both '&' and JSON-escaped '\u0026' separators).
-func redactOuterQueryParams(s string) string {
-	if !strings.Contains(s, "=") {
+// redactSchemeRelative removes the userinfo from each scheme-relative URL
+// in s (//user:pw@host, //TOKEN@host): a "//" at the start of s or after a
+// space, quote, bracket, "=" or ",", whose authority holds an "@" with a host
+// after it. Each userinfo it removes is added to secrets.
+func redactSchemeRelative(s string, depth int, secrets *[]string) string {
+	if !strings.Contains(s, "//") {
 		return s
 	}
 	var out strings.Builder
-	out.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		// Copy delimiter if present.
-		sepLen := 0
-		if s[i] == '&' || s[i] == '"' || s[i] == '<' {
-			sepLen = 1
-		} else if strings.HasPrefix(s[i:], `\u0026`) || strings.HasPrefix(s[i:], `\u0026`) {
-			sepLen = 6
+	last := 0
+	for i := 0; i < len(s); {
+		k := strings.Index(s[i:], "//")
+		if k < 0 {
+			break
 		}
-		if sepLen > 0 {
-			out.WriteString(s[i : i+sepLen])
-			i += sepLen
+		j := i + k
+		i = j + 2
+		if j > 0 && strings.IndexByte(" \t\n\r\"'(<[{=,", s[j-1]) < 0 {
+			continue
 		}
-		// Find next separator.
-		next := len(s)
-		for j := i; j < len(s); j++ {
-			if s[j] == '&' || s[j] == '"' || s[j] == '<' || strings.HasPrefix(s[j:], `\u0026`) {
-				next = j
-				break
+		e := j + 2
+		for e < len(s) && !isURLTerminator(s[e]) && strings.IndexByte("/?#", s[e]) < 0 {
+			e++
+		}
+		authority := s[j+2 : e]
+		if at := strings.LastIndexByte(authority, '@'); at <= 0 || at == len(authority)-1 {
+			// A "/", "#" or "?" before the "@" may be the userinfo's
+			// (//TOKEN/x@host, //TOKEN#x@host): read it as redactURL reads a
+			// URL with a scheme, through the same gates.
+			// Only a token-shaped authority is read so: //cdn/react@18.2.0
+			// and //registry:4873/lodash@4.17.21 are paths, not userinfo.
+			// The candidate is read past the nesting bound, so its query
+			// starts no nested walk.
+			if h := schemeRelativeHostEnd(s, e); h > e && tokenShaped(authority) {
+				cand := "s:" + s[j:h]
+				if r := redactURL(cand, max(depth, maxNestedURLDepth), secrets); r != cand {
+					out.WriteString(s[last:j])
+					out.WriteString(strings.TrimPrefix(r, "s:"))
+					last, i = h, h
+				}
+			}
+			continue
+		} else if hostPart := authority[at+1:]; brokenAuthority(hostPart) || (!strings.ContainsAny(hostPart, ".[]") && !strings.EqualFold(hostPart, "localhost")) {
+			// An "@" inside the username or password before a "/", "?" or "#"
+			// (//us@er:pw#tail@host) leaves a broken or dotless "host" after
+			// it and the real "@host" after s[e].
+			if h := schemeRelativeHostEnd(s, e); h > e {
+				cand := "s:" + s[j:h]
+				if r := redactURL(cand, max(depth, maxNestedURLDepth), secrets); r != cand {
+					out.WriteString(s[last:j])
+					out.WriteString(strings.TrimPrefix(r, "s:"))
+					last, i = h, h
+					continue
+				}
 			}
 		}
-		seg := s[i:next]
-		if eq := strings.IndexByte(seg, '='); eq > 0 {
-			rawName := strings.ToLower(seg[:eq])
-			// Strip any leading path/host prefix before '&' wasn't present.
-			if outerSensitiveParams[rawName] {
-				out.WriteString(seg[:eq+1])
-				out.WriteString(redacted)
-				i = next
-				continue
-			}
-		}
-		out.WriteString(seg)
-		i = next
+		out.WriteString(s[last:j])
+		out.WriteString(strings.TrimPrefix(redactURL("s:"+s[j:e], 0, secrets), "s:"))
+		last, i = e, e
 	}
+	if last == 0 {
+		return s
+	}
+	out.WriteString(s[last:])
 	return out.String()
 }
 
-// redactJSONEscapedSlashes handles URLs inside JSON strings where '/' is
-// escaped as '\/' (e.g. "https:\/\/host\/?q=1\"next=https:\/\/n\/p\u0026key=...").
-func redactJSONEscapedSlashes(message string) string {
-	const escSentinel = "\x00ESCSLASH\x00"
-	const rawSentinel = "\x00RAWSLASH\x00"
-	s := strings.ReplaceAll(message, `\/`, escSentinel)
-	s = strings.ReplaceAll(s, "/", rawSentinel)
-	s = strings.ReplaceAll(s, escSentinel, "/")
-	redactedMsg := RedactCredentials(s)
-	restored := strings.ReplaceAll(redactedMsg, "/", `\/`)
-	return strings.ReplaceAll(restored, rawSentinel, "/")
+// tokenShaped reports an authority that reads as a credential rather than a
+// host: "user:password" with a password that is not a port number, or one
+// word of at least 8 bytes holding a digit.
+func tokenShaped(authority string) bool {
+	if user, password, ok := strings.Cut(authority, ":"); ok {
+		return user != "" && password != "" && !isDigits(password)
+	}
+	return len(authority) >= 8 && strings.ContainsAny(authority, "0123456789")
 }
 
-// misreadUserinfo is what url.Parse took for the host and the port of a URL
-// whose userinfo may run on past where it ended it. Both can be pieces of
-// that userinfo, and a failed request names them outside the URL: a lookup
-// names the host, a refused connection the port, and a port out of range is
-// quoted as it was written. An IPv6 literal cannot come from a userinfo and
-// is left alone.
-func misreadUserinfo(u *url.URL) []string {
-	var pieces []string
-	if host := u.Hostname(); host != "" && !strings.Contains(host, ":") {
-		pieces = append(pieces, host)
+// schemeRelativeHostEnd looks past the "/", "#" or "?" at s[e] that ended a
+// scheme-relative authority for an "@" in the same word, and returns where
+// the host after it ends, or -1. Both reads stop at maxLookahead bytes, so
+// each "//" costs a bounded walk.
+func schemeRelativeHostEnd(s string, e int) int {
+	if e >= len(s) || strings.IndexByte("/?#", s[e]) < 0 {
+		return -1
 	}
-	if port := u.Port(); port != "" {
-		pieces = append(pieces, port)
-		// A refused connection names the port as a number.
-		if trimmed := strings.TrimLeft(port, "0"); trimmed != port {
-			if trimmed == "" {
-				trimmed = "0"
-			}
-			pieces = append(pieces, trimmed)
+	at := -1
+	for k := e + 1; k < len(s) && k < e+1+maxLookahead; k++ {
+		if isURLTerminator(s[k]) || schemeSeparatorAt(s, k) {
+			break
+		}
+		if s[k] == '@' {
+			at = k
+			break
 		}
 	}
-	return pieces
+	if at < 0 {
+		return -1
+	}
+	h := at + 1
+	for h < len(s) && h < at+1+maxLookahead && !isURLTerminator(s[h]) && strings.IndexByte("/?#", s[h]) < 0 {
+		h++
+	}
+	return h
 }
 
-// misreadWrapping is what may stand around a host or a port in a message
-// without being part of it, such as quotes or a sentence's full stop.
+// sensitiveQueryName reports a query or fragment parameter name whose value
+// is a credential: one of sensitiveQueryParams, or a name with a word that
+// names one (accessToken, api_token, clientSecret, X-Amz-Credential,
+// session_id, key[]). Matching words rather than exact names fails closed on
+// the names no list holds, while names like alt, page, sv, api-version,
+// model, q, fields or max_tokens stay as written.
+func sensitiveQueryName(name string) bool {
+	if i := strings.IndexByte(name, '['); i > 0 {
+		name = name[:i]
+	}
+	lower := strings.ToLower(name)
+	if sensitiveQueryParams[lower] || lower == "code" {
+		return true
+	}
+	found, last := false, ""
+	word := 0
+	for i := 0; i <= len(name); i++ {
+		// A word ends at a byte that is not a letter or a digit, and before
+		// an upper-case letter that follows a lower-case one (accessToken)
+		// or that starts a capitalised word after an acronym (APIKey).
+		boundary := i == len(name) || !isAlnum(name[i])
+		if !boundary && i > word && isUpper(name[i]) &&
+			(isLower(name[i-1]) || i+1 < len(name) && isLower(name[i+1]) && isUpper(name[i-1])) {
+			boundary = true
+		}
+		if !boundary {
+			continue
+		}
+		if i > word {
+			last = strings.ToLower(name[word:i])
+			found = found || sensitiveWord(last)
+		}
+		word = i
+		if i < len(name) && !isAlnum(name[i]) {
+			word = i + 1
+		}
+	}
+	// A name that ends in a word describing the credential rather than
+	// holding it (token_type, token_type_hint, key_count) is not one.
+	return found && !describingWords[last]
+}
+
+// describingWords end a parameter name that is about a credential but does
+// not hold one.
+var describingWords = map[string]bool{
+	"type": true, "types": true, "hint": true, "count": true, "len": true, "length": true,
+	"format": true, "method": true, "methods": true, "url": true, "uri": true, "endpoint": true,
+	"expires": true, "expiry": true, "exp": true, "ttl": true, "version": true, "name": true,
+}
+
+// sensitiveWords are the words of a parameter name that make its value a
+// credential.
+var sensitiveWords = map[string]bool{
+	"key": true, "apikey": true, "token": true, "secret": true, "secrets": true,
+	"sig": true, "sign": true, "signature": true, "hmac": true, "jwt": true, "bearer": true,
+	"pass": true, "passwd": true, "password": true, "passphrase": true, "passcode": true, "pwd": true,
+	"auth": true, "authorization": true, "authentication": true,
+	"credential": true, "credentials": true, "cred": true, "creds": true,
+	"session": true, "sessionid": true, "sid": true, "assertion": true,
+}
+
+// sensitiveSuffixes end a word written without separators that names a
+// credential (accesstoken, clientsecret, userpassword, secretkey).
+var sensitiveSuffixes = []string{"token", "secret", "password", "passwd", "signature", "credential", "credentials", "apikey", "accesskey", "secretkey", "privatekey"}
+
+func sensitiveWord(w string) bool {
+	if sensitiveWords[w] {
+		return true
+	}
+	if strings.HasPrefix(w, "auth") && !strings.HasPrefix(w, "author") || strings.HasPrefix(w, "session") {
+		return true
+	}
+	for _, suffix := range sensitiveSuffixes {
+		if strings.HasSuffix(w, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAlnum(b byte) bool { return isLower(b) || isUpper(b) || b >= '0' && b <= '9' }
+func isLower(b byte) bool { return b >= 'a' && b <= 'z' }
+func isUpper(b byte) bool { return b >= 'A' && b <= 'Z' }
+
+// hashOrQueryInUserinfo reports a "#" or "?" that ends the authority at
+// authEnd but was the userinfo's: an "@" follows it before any "/", with no
+// query pair in between (https://TOKEN#x@host/, https://svc#pw@host/).
+func hashOrQueryInUserinfo(rest string, authEnd int) bool {
+	if authEnd >= len(rest) || (rest[authEnd] != '#' && rest[authEnd] != '?') {
+		return false
+	}
+	tail := rest[authEnd+1:]
+	at := strings.IndexByte(tail, '@')
+	if at < 0 {
+		return false
+	}
+	if slash := strings.IndexByte(tail, '/'); slash >= 0 && slash < at {
+		if rest[authEnd] != '#' {
+			return false
+		}
+		// A "#" followed by "/" then "@" is still a userinfo token
+		// (https://TOKEN#x/y@host.invalid/) when the authority before "#" is a
+		// dotless label (not localhost) and a dotted host follows "@".
+		host := rest[:authEnd]
+		if a := strings.LastIndexByte(host, '@'); a >= 0 {
+			host = host[a+1:]
+		}
+		if c := strings.LastIndexByte(host, ':'); c >= 0 && isDigits(host[c+1:]) {
+			host = host[:c]
+		}
+		if host == "" || strings.ContainsAny(host, ".[]") || strings.EqualFold(host, "localhost") {
+			return false
+		}
+		segEnd := len(tail)
+		if k := strings.IndexAny(tail[at:], "/?#"); k >= 0 {
+			segEnd = at + k
+		}
+		lastAt := strings.LastIndexByte(tail[:segEnd], '@')
+		return strings.Contains(tail[lastAt+1:segEnd], ".")
+	}
+	return rest[authEnd] == '#' || !strings.ContainsAny(tail[:at], "=&")
+}
+
+// redactBrokenPort replaces a port that is not a number in an authority with
+// no userinfo, adding it to secrets so Go's "invalid port" echo of it goes
+// too. An authority whose port is a number, or that has none, is returned as
+// it is.
+func redactBrokenPort(authority string, secrets *[]string) string {
+	if strings.HasPrefix(authority, "[") {
+		return authority
+	}
+	colon := strings.LastIndexByte(authority, ':')
+	if colon < 0 || colon == len(authority)-1 {
+		return authority
+	}
+	port := authority[colon+1:]
+	for _, c := range port {
+		if c < '0' || c > '9' {
+			*secrets = append(*secrets, port)
+			return authority[:colon+1] + redacted
+		}
+	}
+	return authority
+}
+
+// minEchoLen is the shortest front of a removed credential that is also
+// removed where the rest of the message repeats it (Go's "lookup TOKEN" for a
+// token it took for a host).
+const minEchoLen = 6
+
+// maxEchoSecrets is how many distinct removed credentials are always looked
+// for again; echoScanBudget is how many bytes the passes for more may read in
+// all. Past both, the message cannot be read for every echo at linear cost,
+// so it goes whole (fail closed).
+const (
+	maxEchoSecrets = 8
+	echoScanBudget = 8 << 20
+)
+
+// redactSecretEchoes removes, anywhere in s, each credential the URLs in it
+// lost, and the front of each up to a "#", "?" or "/" (the part Go keeps
+// when it cuts a URL there), when that front is long enough not to be an
+// ordinary word of the message.
+//
+// Every echo is found in s as it came, before any is replaced, and each run
+// of overlapping echoes then becomes one marker. So the result does not
+// depend on the order the credentials were found in: a shorter credential
+// that is a piece of a longer one cannot break the longer one's echo, two
+// echoes that overlap both go whole, and a marker never makes or completes
+// a match of its own.
+func redactSecretEchoes(s string, secrets []string) string {
+	if len(s) > maxEchoText {
+		return redacted
+	}
+	// Each distinct credential is a pass over s; a caller's text of many URLs
+	// must stay linear to redact.
+	// The first maxEchoSecrets are looked for as they come; past them a
+	// repeated one is skipped and distinct ones are read while the budget
+	// lasts.
+	extra := max(0, echoScanBudget/(len(s)+1)-maxEchoSecrets)
+	seen := make(map[string]bool, len(secrets))
+	// pieces are what is looked for anywhere in s, each once.
+	var pieces []string
+	looked := map[string]bool{}
+	lookFor := func(piece string) {
+		if !looked[piece] {
+			looked[piece] = true
+			pieces = append(pieces, piece)
+		}
+	}
+	// A credential read from text where an earlier one was already replaced
+	// holds the marker in that one's place, and its echo holds the earlier
+	// credential instead. Each part around the marker is looked for too, so
+	// no part of that echo is kept: one long enough not to be an ordinary
+	// word anywhere, a shorter one (or one that is a piece of the marker)
+	// where it touches, on the marker's side, an echo found here. Past
+	// maxMarkedParts distinct parts the message goes whole (fail closed).
+	long := map[string]bool{}
+	var short []markedPart
+	for i, secret := range secrets {
+		if i >= maxEchoSecrets {
+			if seen[secret] {
+				continue
+			}
+			if extra == 0 {
+				return redacted
+			}
+			extra--
+		}
+		seen[secret] = true
+		front := secret
+		if i := strings.IndexAny(secret, "#?/"); i >= 0 {
+			front = secret[:i]
+		}
+		for _, piece := range []string{secret, front} {
+			if len(piece) < minEchoLen || strings.Contains(redacted, piece) {
+				continue
+			}
+			lookFor(piece)
+			if !strings.Contains(piece, redacted) {
+				continue
+			}
+			parts := strings.Split(piece, redacted)
+			for k, part := range parts {
+				if part == "" || long[part] {
+					continue
+				}
+				if len(part) >= minEchoLen && !strings.Contains(redacted, part) {
+					if len(long)+len(short) == maxMarkedParts {
+						return redacted
+					}
+					long[part] = true
+					lookFor(part)
+					continue
+				}
+				short = addMarkedPart(short, part, k < len(parts)-1, k > 0)
+				if len(long)+len(short) > maxMarkedParts {
+					return redacted
+				}
+			}
+		}
+	}
+	// Where each echo starts and ends is kept only when a short part may
+	// be marked beside one.
+	m := echoMarks{anchors: len(short) > 0}
+	for _, piece := range pieces {
+		m.longest = max(m.longest, len(piece))
+	}
+	for _, piece := range pieces {
+		m.mark(s, piece)
+	}
+	if m.cover == nil {
+		return s
+	}
+	if !m.markTouching(s, short) {
+		return redacted
+	}
+	// Each run of echoes that overlap or touch is one run of covered bytes
+	// and becomes one marker, written in one sweep over s. Every run holds
+	// an echo of at least minEchoLen bytes (a short part is marked only
+	// beside one), so the message grows by at most a third.
+	var out strings.Builder
+	out.Grow(len(s) + len(s)/3 + len(redacted))
+	kept := 0
+	for i := m.cover.next(0, len(s), true); i < len(s); i = m.cover.next(i, len(s), true) {
+		end := m.cover.next(i, len(s), false)
+		out.WriteString(s[kept:i])
+		out.WriteString(redacted)
+		i, kept = end, end
+	}
+	out.WriteString(s[kept:])
+	return out.String()
+}
+
+// maxMarkedParts is how many distinct parts of credentials that hold the
+// marker are looked for: a long one is a pass over the message like a
+// credential, a short one is read only beside an echo.
+const maxMarkedParts = 2 * maxEchoSecrets
+
+// maxEchoText is the longest text whose echoes are marked by position;
+// past it the message goes whole (fail closed).
+const maxEchoText = 1<<31 - 1
+
+// echoMarks records the echoes found in a message, one bit per byte:
+// starts says an echo starts at i, ends that one ends at j (0 <= j <=
+// len(s)), and cover that byte i is inside one. All are made on the first
+// echo found; starts and ends only when anchors is set.
+type echoMarks struct {
+	anchors             bool
+	starts, ends, cover bitset
+	// border is the table of one pass, made once for the longest piece.
+	longest int
+	border  []int32
+}
+
+func (m *echoMarks) add(from, to int) {
+	if m.cover == nil {
+		return
+	}
+	m.starts.set(from)
+	m.ends.set(to)
+	m.cover.setRange(from, to)
+}
+
+// bitset is a set of small non-negative numbers, one bit each.
+type bitset []uint64
+
+func newBitset(n int) bitset { return make(bitset, n/64+1) }
+
+func (b bitset) has(i int) bool { return b[i>>6]&(1<<(uint(i)&63)) != 0 }
+
+func (b bitset) set(i int) { b[i>>6] |= 1 << (uint(i) & 63) }
+
+// setRange adds every number in [from, to), a word at a time.
+func (b bitset) setRange(from, to int) {
+	for from < to {
+		w, lo := from>>6, uint(from)&63
+		hi := min(uint(to-from)+lo, 64)
+		b[w] |= (^uint64(0) >> (64 - (hi - lo))) << lo
+		from += int(hi - lo)
+	}
+}
+
+// next returns the first i in [from, limit) whose bit is want, or limit.
+// Words that hold none are skipped whole.
+func (b bitset) next(from, limit int, want bool) int {
+	for i := from; i < limit; {
+		w := b[i>>6]
+		if !want {
+			w = ^w
+		}
+		w >>= uint(i) & 63
+		if w == 0 {
+			i = (i | 63) + 1
+			continue
+		}
+		return min(i+bits.TrailingZeros64(w), limit)
+	}
+	return limit
+}
+
+// markedPart is a part, too short to look for on its own, of a credential
+// that holds the marker: before says the marker follows it, after that the
+// marker comes before it.
+type markedPart struct {
+	text          string
+	before, after bool
+}
+
+func addMarkedPart(parts []markedPart, text string, before, after bool) []markedPart {
+	for i := range parts {
+		if parts[i].text == text {
+			parts[i].before = parts[i].before || before
+			parts[i].after = parts[i].after || after
+			return parts
+		}
+	}
+	return append(parts, markedPart{text, before, after})
+}
+
+// mark records every place piece occurs in s, overlapping ones too. s is
+// read once from the first match on (Knuth-Morris-Pratt, skipping to the
+// next byte that can start the piece while nothing is matched), so a pass
+// stays linear however the piece repeats.
+func (m *echoMarks) mark(s, piece string) {
+	at := strings.Index(s, piece)
+	if at < 0 {
+		return
+	}
+	if m.cover == nil {
+		m.cover = newBitset(len(s))
+		if m.anchors {
+			m.starts, m.ends = newBitset(len(s)), newBitset(len(s)+1)
+		}
+	}
+	// border[k] is the length of the longest proper prefix of piece[:k+1]
+	// that is also its suffix.
+	if m.border == nil {
+		m.border = make([]int32, m.longest)
+	}
+	border := m.border[:len(piece)]
+	border[0] = 0
+	for k, b := 1, int32(0); k < len(piece); k++ {
+		for b > 0 && piece[k] != piece[b] {
+			b = border[b-1]
+		}
+		if piece[k] == piece[b] {
+			b++
+		}
+		border[k] = b
+	}
+	// Matches come in order. Those that start one byte apart are kept as
+	// one run [first, last] of starts and added when the run ends; covered
+	// is where the last run added ended, so each byte is added to cover
+	// once per pass.
+	first, last, covered := -1, -1, 0
+	flush := func() {
+		if first < 0 {
+			return
+		}
+		m.cover.setRange(max(first, covered), last+len(piece))
+		covered = last + len(piece)
+		if m.anchors {
+			m.starts.setRange(first, last+1)
+			m.ends.setRange(first+len(piece), last+len(piece)+1)
+		}
+	}
+	n, size := 0, len(piece)
+	for i := at; i < len(s); i++ {
+		c := s[i]
+		if n == 0 && c != piece[0] {
+			k := strings.IndexByte(s[i+1:], piece[0])
+			if k < 0 {
+				break
+			}
+			i += k + 1
+			c = s[i]
+		}
+		for n > 0 && c != piece[n] {
+			n = int(border[n-1])
+		}
+		if c == piece[n] {
+			n++
+		}
+		if n == size {
+			start := i + 1 - size
+			if start != last+1 || first < 0 {
+				flush()
+				first = start
+			}
+			last = start
+			n = int(border[n-1])
+		}
+	}
+	flush()
+}
+
+// markTouching marks each short part where it sits right before an echo
+// (when the marker follows it in its credential) or right after one (when
+// the marker comes before it). A part marked here is an echo too: its start
+// and its end anchor further parts, so a credential recorded after chained
+// rewrites, whose marker stands for another such credential, goes whole.
+//
+// The marks are the least set closed under that rule, found by reading each
+// place an echo starts or ends once, for every part at once (a trie of the
+// parts, read away from the anchor). A part that matches where an echo is
+// already marked still makes its own end, or start, an anchor. So the marks
+// do not depend on the order of the parts or of the echoes, and the cost is
+// linear in s: at most len(s)+1 starts and ends, each read for at most the
+// longest part's length, with no round over the message repeated. Past
+// maxPartNodes trie nodes the message goes whole (false, fail closed).
+func (m *echoMarks) markTouching(s string, parts []markedPart) bool {
+	var c touching
+	for _, p := range parts {
+		c.maxPart = max(c.maxPart, len(p.text))
+		if p.before && !c.before.add(p.text, true) {
+			return false
+		}
+		if p.after && !c.after.add(p.text, false) {
+			return false
+		}
+	}
+	if c.before.next == nil && c.after.next == nil {
+		return true
+	}
+	c.s, c.m = s, m
+	c.readStarts, c.readEnds = newBitset(len(s)), newBitset(len(s)+1)
+	// Every start and end found so far is read in order; one made while
+	// reading is read before the sweep goes on, and none is read twice.
+	full := func(w int) bool {
+		return w < 0 || w >= len(m.cover) || m.starts[w]&m.ends[w]&m.cover[w] == ^uint64(0)
+	}
+	for w := 0; w<<6 <= len(s); w++ {
+		// A part read from an anchor in word w marks only bytes, starts and
+		// ends in words w-1 to w+1 (parts are shorter than a word); when
+		// all of those are set already, reading adds nothing.
+		if c.maxPart < 64 && full(w-1) && full(w) && full(w+1) {
+			continue
+		}
+		for x := m.starts[w] | m.ends[w]; x != 0; x &= x - 1 {
+			p := w<<6 + bits.TrailingZeros64(x)
+			if p < len(s) && m.starts.has(p) {
+				c.readStart(p)
+			}
+			if m.ends.has(p) {
+				c.readEnd(p)
+			}
+			c.drain()
+		}
+	}
+	return true
+}
+
+// touching is the state of markTouching: the parts, the starts and ends
+// already read, and those made but not yet read.
+type touching struct {
+	s                    string
+	m                    *echoMarks
+	before, after        partTrie
+	readStarts, readEnds bitset
+	// pending holds the starts (2i) and ends (2j+1) made but not yet read,
+	// only of the kinds there are parts to read for.
+	pending anchorStack
+	maxPart int
+}
+
+// add marks [from, to) for a part read from an anchor, and keeps its start
+// and end to be read when they are new.
+func (c *touching) add(from, to int) {
+	if !c.m.starts.has(from) && c.before.next != nil {
+		c.pending.push(uint32(from) << 1)
+	}
+	if !c.m.ends.has(to) && c.after.next != nil {
+		c.pending.push(uint32(to)<<1 | 1)
+	}
+	c.m.add(from, to)
+}
+
+// readStart marks each part before the marker that ends where an echo
+// starts at i.
+func (c *touching) readStart(i int) {
+	if c.readStarts.has(i) || c.before.next == nil {
+		return
+	}
+	c.readStarts.set(i)
+	for k, n := 1, 0; k <= i; k++ {
+		if n = int(c.before.next[n][c.s[i-k]]); n == 0 {
+			return
+		}
+		if c.before.end[n] {
+			c.add(i-k, i)
+		}
+	}
+}
+
+// readEnd marks each part after the marker that starts where an echo ends
+// at j.
+func (c *touching) readEnd(j int) {
+	if c.readEnds.has(j) || c.after.next == nil {
+		return
+	}
+	c.readEnds.set(j)
+	for k, n := j, 0; k < len(c.s); k++ {
+		if n = int(c.after.next[n][c.s[k]]); n == 0 {
+			return
+		}
+		if c.after.end[n] {
+			c.add(j, k+1)
+		}
+	}
+}
+
+func (c *touching) drain() {
+	for c.pending.n > 0 {
+		x := c.pending.pop()
+		if x&1 == 0 {
+			c.readStart(int(x >> 1))
+		} else {
+			c.readEnd(int(x >> 1))
+		}
+	}
+}
+
+// anchorStack is a stack kept in blocks of a fixed size that are made once
+// and kept, so it allocates no more than its deepest use rounded up to a
+// block. A start or an end is pushed only when it is first made, so it never
+// holds more than 2*len(s)+1 entries (4 bytes each).
+type anchorStack struct {
+	blocks [][]uint32
+	n      int
+}
+
+const anchorBlock = 1 << 12
+
+func (st *anchorStack) push(x uint32) {
+	if st.n/anchorBlock == len(st.blocks) {
+		st.blocks = append(st.blocks, make([]uint32, anchorBlock))
+	}
+	st.blocks[st.n/anchorBlock][st.n%anchorBlock] = x
+	st.n++
+}
+
+func (st *anchorStack) pop() uint32 {
+	st.n--
+	return st.blocks[st.n/anchorBlock][st.n%anchorBlock]
+}
+
+// partTrie holds the short parts, each read from its anchor outward: a
+// part before an echo is added last byte first. Node 0 is the root, and a
+// child of 0 means none.
+type partTrie struct {
+	next [][256]uint8
+	end  []bool
+}
+
+// maxPartNodes bounds the nodes of a partTrie, so node numbers fit a byte.
+const maxPartNodes = 255
+
+func (t *partTrie) add(part string, reversed bool) bool {
+	if t.next == nil {
+		t.next, t.end = make([][256]uint8, 1, 8), make([]bool, 1, 8)
+	}
+	n := 0
+	for k := range len(part) {
+		b := part[k]
+		if reversed {
+			b = part[len(part)-1-k]
+		}
+		if t.next[n][b] == 0 {
+			if len(t.next) == maxPartNodes {
+				return false
+			}
+			t.next = append(t.next, [256]uint8{})
+			t.end = append(t.end, false)
+			t.next[n][b] = uint8(len(t.next) - 1)
+		}
+		n = int(t.next[n][b])
+	}
+	t.end[n] = true
+	return true
+}
+
+// redactPortEcho removes the part of a redacted password that Go's parse
+// error repeats as the port it could not read: for a password holding a "/",
+// net/url takes the userinfo for a host and reports invalid port ":<the
+// password's front>". Only a port text found inside a password redacted
+// from the same message is replaced.
+func redactPortEcho(s string, secrets []string) string {
+	const marker = `invalid port ":`
+	var out strings.Builder
+	rest := s
+	for {
+		i := strings.Index(rest, marker)
+		if i < 0 {
+			break
+		}
+		p := i + len(marker)
+		q := -1
+		for j := p; j < len(rest); j++ {
+			if rest[j] == '\\' {
+				j++
+				continue
+			}
+			if rest[j] == '"' {
+				q = j
+				break
+			}
+		}
+		if q < 0 {
+			break
+		}
+		port := rest[p:q]
+		out.WriteString(rest[:p])
+		if port != "" && containsAny(secrets, port) {
+			out.WriteString(redacted)
+		} else {
+			out.WriteString(port)
+		}
+		rest = rest[q:]
+	}
+	if out.Len() == 0 {
+		return s
+	}
+	out.WriteString(rest)
+	return out.String()
+}
+
+func containsAny(secrets []string, s string) bool {
+	for _, secret := range secrets {
+		if strings.Contains(secret, s) {
+			return true
+		}
+	}
+	return false
+}
+
 const misreadWrapping = `"'.,;()[]{}<>`
 
-// misreadBoundary returns the length of the boundary that starts at
-// message[i], or 0 when none does. A boundary ends a host or a port in a
-// message: one of the bytes no host url.Parse accepts, or a port, can hold;
-// the "->" between "proxy:port" and "host:port" in a SOCKS dial error; or a
-// JSON \uXXXX escape, the form a JSON body gives such a byte.
 func misreadBoundary(message string, i int) int {
 	switch message[i] {
 	case ' ', '\t', '\n', '\r', ':', '/', '@', '?', '#':
@@ -529,7 +1926,6 @@ func misreadBoundary(message string, i int) int {
 	return 0
 }
 
-// isHex4 reports whether s is four hexadecimal digits.
 func isHex4(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -540,9 +1936,6 @@ func isHex4(s string) bool {
 	return len(s) == 4
 }
 
-// removeMisreadUserinfo replaces each word of message that is one of pieces,
-// on its own or inside misreadWrapping. It reads message once, so its cost
-// stays linear however many pieces there are.
 func removeMisreadUserinfo(message string, pieces map[string]bool) string {
 	if len(pieces) == 0 {
 		return message
@@ -581,9 +1974,6 @@ func removeMisreadUserinfo(message string, pieces map[string]bool) string {
 	return out.String()
 }
 
-// removeMisreadAngleParts replaces each part of word between '<' and '>' that
-// is one of pieces. A host can hold '<' or '>', so a whole word is tried first;
-// this covers a misread host that touches markup, as in "<b>host</b>".
 func removeMisreadAngleParts(word string, pieces map[string]bool) string {
 	var out strings.Builder
 	start := 0
@@ -602,213 +1992,4 @@ func removeMisreadAngleParts(word string, pieces map[string]bool) string {
 		start = i + 1
 	}
 	return out.String()
-}
-
-// parseErrorValue is what a URL parse error quotes apart from the URL: the
-// text after a ':' taken for a port, or an invalid escape. Either can be a
-// piece of a password, so neither is shown.
-var parseErrorValue = regexp.MustCompile(`(invalid port )\\?".*?\\?"( after host)|(invalid URL escape )\\?"(?:\\.|[^"\\]){0,8}?\\?"`)
-
-// urlEnd is where the URL that starts at start in s, with its authority from
-// from, ends. A URL ends at the first terminator, unless an '@' follows before
-// its boundary: a password written without percent-encoding can hold a space
-// or a terminator, and then the userinfo runs on to an '@' further along. The
-// URL then runs to the last such '@' and on to the terminator after it. Taking
-// too much hides more of the message; taking too little prints a password.
-func urlEnd(s string, start, from int) int {
-	end := from
-	for end < len(s) && !isURLTerminator(s[end]) {
-		end++
-	}
-	if end == len(s) {
-		return end
-	}
-	limit := urlBoundary(s, start, end)
-	if limit-end > 4096 {
-		limit = end + 4096
-	}
-	if at := strings.LastIndexByte(s[end:limit], '@'); at >= 0 {
-		end += at
-		for end < len(s) && !isURLTerminator(s[end]) {
-			end++
-		}
-	}
-	return end
-}
-
-// urlBoundary is as far as the userinfo of the URL that starts at start in s,
-// cut at end, may run: the closing quote of a URL in double quotes, and
-// otherwise the end of the line or the start of the next URL (bounded to avoid
-// O(n^2) scanning on //-dense inputs).
-func urlBoundary(s string, start, end int) int {
-	maxEnd := len(s)
-	if maxEnd-end > 4096 {
-		maxEnd = end + 4096
-	}
-	if escapes := openingQuoteEscapes(s, start); escapes >= 0 {
-		if closing := closingQuote(s[:maxEnd], end, escapes); closing >= 0 {
-			return closing
-		}
-	}
-	for i := end; i < maxEnd; i++ {
-		if s[i] == '\n' || s[i] == '\r' {
-			return i
-		}
-		if strings.HasPrefix(s[i:], "://") {
-			for i > end && isSchemeByte(s[i-1]) {
-				i--
-			}
-			return i
-		}
-		if strings.HasPrefix(s[i:], "//") && i > end && isSchemeRelBoundary(s[i-1]) {
-			return i
-		}
-	}
-	return maxEnd
-}
-
-// openingQuoteEscapes is how many backslashes escape the double quote right
-// before start: 0 for a plain quote, 1 for a quote inside a JSON string. It is
-// -1 when no double quote opens the URL, or one escaped any other way does.
-func openingQuoteEscapes(s string, start int) int {
-	if start == 0 || s[start-1] != '"' {
-		return -1
-	}
-	if n := backslashesBefore(s, start-1); n <= 1 {
-		return n
-	}
-	return -1
-}
-
-// closingQuote is where the first double quote from i on that closes a quote
-// opened with escapes backslashes begins, its backslashes included, or -1 when
-// the line ends first.
-func closingQuote(s string, i, escapes int) int {
-	for ; i < len(s); i++ {
-		switch s[i] {
-		case '\n', '\r':
-			return -1
-		case '"':
-			n := backslashesBefore(s, i)
-			if (escapes == 0 && n%2 == 0) || (escapes == 1 && n%4 == 1) {
-				return i - n
-			}
-		}
-	}
-	return -1
-}
-
-// backslashesBefore is the number of backslashes right before s[i].
-func backslashesBefore(s string, i int) int {
-	n := 0
-	for i-n > 0 && s[i-n-1] == '\\' {
-		n++
-	}
-	return n
-}
-
-func isSchemeByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '+' || b == '-' || b == '.'
-}
-
-func isURLTerminator(b byte) bool {
-	// Commas and apostrophes can occur inside URL components. Leave surrounding
-	// punctuation to redactURL, which separates it only at the end of the token.
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '"' || b == '<' || b == '>' || b == '\\'
-}
-
-// redactURL rewrites one URL with its credentials removed. When url.Parse took
-// a piece of the userinfo for the host or the port, it also returns those
-// pieces, for RedactCredentials to remove from the rest of the message.
-func redactURL(raw string) (string, []string) {
-	// Find the boundary first, then slice once. Growing a string a byte at a
-	// time is quadratic, and the input is a caller's: a model name of
-	// "https://host/" followed by a hundred thousand brackets reaches here
-	// through an unknown-model error.
-	end := len(raw)
-	for end > 0 && strings.IndexByte(trailingPunctuation, raw[end-1]) >= 0 {
-		end--
-	}
-	raw, trailing := raw[:end], raw[end:]
-
-	// A URL that does not parse goes to redactUnparseable whole: there a '#'
-	// can sit inside a password, with the rest of the userinfo after it. So
-	// does one with an '@' after where url.Parse ends the userinfo.
-	withFragment := raw
-	raw, fragment, _ := strings.Cut(raw, "#")
-	u, err := url.Parse(raw)
-	if err != nil {
-		return redactUnparseable(withFragment) + trailing, nil
-	}
-	if userinfoMayRunOn(raw, fragment) {
-		return redactUnparseable(withFragment) + trailing, misreadUserinfo(u)
-	}
-
-	if u.User != nil {
-		u.User = url.User(redacted)
-	}
-
-	if u.RawQuery != "" {
-		q := u.Query()
-		for _, values := range q {
-			for i := range values {
-				values[i] = redacted
-			}
-		}
-		u.RawQuery = q.Encode()
-	}
-
-	return u.String() + trailing, nil
-}
-
-// userinfoMayRunOn reports whether an '@' comes after the first '/', '?' or
-// '#' past the scheme of raw, its fragment being fragment. url.Parse ends the
-// userinfo at the first of those, but a password written without
-// percent-encoding can hold any of them, so the userinfo may run on to that
-// '@'.
-func userinfoMayRunOn(raw, fragment string) bool {
-	if strings.Contains(fragment, "@") {
-		return true
-	}
-	i := strings.Index(raw, "://")
-	if i < 0 {
-		return false
-	}
-	rest := raw[i+len("://"):]
-	if j := strings.IndexAny(rest, "/?"); j >= 0 {
-		return strings.Contains(rest[j:], "@")
-	}
-	return false
-}
-
-// redactUnparseable removes what a URL that does not parse may hold. There is
-// no telling which part of the userinfo or the query is the credential, so
-// both go whole. A password written without percent-encoding can hold '/',
-// '?' or '#', so the userinfo runs to the last '@' in the URL, not to the
-// first of those. With no '@', what did not parse as a host can be the start
-// of a userinfo cut short, so the whole authority goes. The fragment goes too.
-func redactUnparseable(raw string) string {
-	if i := strings.Index(raw, "://"); i >= 0 {
-		authority := raw[i+len("://"):]
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			// A '?' or '#' before that '@' may start a query or fragment with
-			// the '@' inside one of its values; what follows the '@' can then
-			// be more of it, credentials included, so nothing after the scheme
-			// is kept.
-			if q := strings.IndexAny(authority, "?#"); q >= 0 && q < at {
-				return raw[:i+len("://")] + redacted
-			}
-			raw = raw[:i+len("://")] + redacted + authority[at:]
-		} else if end := strings.IndexAny(authority, "/?#"); end != 0 && authority != "" {
-			if end < 0 {
-				end = len(authority)
-			}
-			raw = raw[:i+len("://")] + redacted + authority[end:]
-		}
-	}
-	raw, _, _ = strings.Cut(raw, "#")
-	if i := strings.IndexByte(raw, '?'); i >= 0 {
-		return raw[:i+1] + redacted
-	}
-	return raw
 }

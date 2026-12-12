@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "grafana-loki"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/grafana-loki/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Grafana Loki API key"
+      help: "API credential from your Grafana Loki developer settings."
+      helpUrl: "https://grafana.com/docs/loki/latest/reference/loki-http-api/"
+  verify:
+    tool: "list_loki_labels"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://grafana.com/docs/loki/latest/reference/loki-http-api/"
+    format: "openapi-3"
+    sha256: "4bd2feb94100c3ef18ddef88c2a856a470363149fd4a20f2c3ae104af94861fb"
+    licence: "Vendor API specification at grafana.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://grafana.com/docs/loki/latest/reference/loki-http-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

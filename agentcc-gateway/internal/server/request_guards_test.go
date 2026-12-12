@@ -213,13 +213,13 @@ type outcomeSpyPlugin struct {
 	outcomeCh chan string
 }
 
-func (p *outcomeSpyPlugin) Name() string     { return "outcome-spy" }
-func (p *outcomeSpyPlugin) Priority() int    { return 900 }
+func (p *outcomeSpyPlugin) Name() string  { return "outcome-spy" }
+func (p *outcomeSpyPlugin) Priority() int { return 900 }
 func (p *outcomeSpyPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
 }
 func (p *outcomeSpyPlugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	p.outcomeCh <- rc.Metadata["outcome"]
+	p.outcomeCh <- rc.Metadata["stream_outcome"]
 	return pipeline.ResultContinue()
 }
 

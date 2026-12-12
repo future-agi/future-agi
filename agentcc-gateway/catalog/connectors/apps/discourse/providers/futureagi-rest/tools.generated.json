@@ -1,0 +1,721 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.discourse.org/",
+    "sha256": "ff45c28b1ef42a213e529c644b19fbd37b5f75c5526af127a1ec674720c086ae"
+  },
+  "tools": [
+    {
+      "name": "list_forum_topics",
+      "title": "List Discourse forum topics",
+      "description": "Retrieve a paginated list of forum topics from Discourse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/t"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forum topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forum_topic",
+      "title": "Get Discourse forum topic",
+      "description": "Fetch full details for one Discourse forum topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/t/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Discourse forum topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_forum_topic",
+      "title": "Create Discourse forum topic",
+      "description": "Create a new forum topic record in Discourse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/t"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Discussion topic title"
+          },
+          "raw": {
+            "type": "string",
+            "description": "Opening Markdown post"
+          },
+          "category": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "title",
+          "raw"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forum_topic",
+      "title": "Update Discourse forum topic",
+      "description": "Update fields on an existing Discourse forum topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/t/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Discourse forum topic identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Discussion topic title"
+          },
+          "raw": {
+            "type": "string",
+            "description": "Opening Markdown post"
+          },
+          "category": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_forum_topic",
+      "title": "Delete Discourse forum topic",
+      "description": "Permanently delete a forum topic from Discourse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/t/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Discourse forum topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_forum_posts",
+      "title": "List Discourse forum posts",
+      "description": "Retrieve a paginated list of forum posts from Discourse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forum posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forum_post",
+      "title": "Get Discourse forum post",
+      "description": "Fetch full details for one Discourse forum post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Discourse forum post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_forum_post",
+      "title": "Create Discourse forum post",
+      "description": "Create a new forum post record in Discourse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "integer",
+            "description": "Topic ID"
+          },
+          "raw": {
+            "type": "string",
+            "description": "Reply Markdown body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "topic_id",
+          "raw"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forum_post",
+      "title": "Update Discourse forum post",
+      "description": "Update fields on an existing Discourse forum post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Discourse forum post identifier"
+          },
+          "topic_id": {
+            "type": "integer",
+            "description": "Topic ID"
+          },
+          "raw": {
+            "type": "string",
+            "description": "Reply Markdown body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_forum_post",
+      "title": "Delete Discourse forum post",
+      "description": "Permanently delete a forum post from Discourse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Discourse forum post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_forum_categories",
+      "title": "List Discourse forum categories",
+      "description": "Retrieve a paginated list of forum categories from Discourse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forum categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forum_category",
+      "title": "Get Discourse forum category",
+      "description": "Fetch full details for one Discourse forum category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Discourse forum category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_forum_category",
+      "title": "Create Discourse forum category",
+      "description": "Create a new forum category record in Discourse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Forum category name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex badge color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forum_category",
+      "title": "Update Discourse forum category",
+      "description": "Update fields on an existing Discourse forum category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Discourse forum category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Forum category name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex badge color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_forum_groups",
+      "title": "List Discourse forum groups",
+      "description": "Retrieve a paginated list of forum groups from Discourse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forum groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forum_group",
+      "title": "Get Discourse forum group",
+      "description": "Fetch full details for one Discourse forum group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Discourse forum group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_forum_group",
+      "title": "Create Discourse forum group",
+      "description": "Create a new forum group record in Discourse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Community member group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_forum_group",
+      "title": "Delete Discourse forum group",
+      "description": "Permanently delete a forum group from Discourse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/admin/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Discourse forum group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_discourse_forum",
+      "title": "Search Discourse community topics",
+      "description": "Full-text search forum topics, replies, tags, and users in Discourse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/search.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pin_discourse_topic",
+      "title": "Pin or close Discourse topic",
+      "description": "Pin an announcement topic globally or close a resolved thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/t/{topic_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "integer",
+            "description": "Topic ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "closed, pinned, or archived"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "State flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forum.discourse.org",
+        "required": [
+          "topic_id",
+          "status",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

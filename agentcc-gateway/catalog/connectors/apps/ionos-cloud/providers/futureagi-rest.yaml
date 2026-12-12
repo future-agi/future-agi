@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ionos-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ionos-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "IONOS Cloud API key"
+      help: "API credential from your IONOS Cloud developer settings."
+      helpUrl: "https://api.ionos.com/docs/cloud/v6/"
+  verify:
+    tool: "list_ionos_datacenters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.ionos.com/docs/cloud/v6/"
+    format: "openapi-3"
+    sha256: "2c642c027b8e96aebbb8c91b6069456ea7cc7d016ef7c6c3782dbb7d289e6f94"
+    licence: "Vendor API specification at cloud.ionos.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.ionos.com/docs/cloud/v6/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

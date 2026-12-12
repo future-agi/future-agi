@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hyperswitch-mcp"
+version: "1.0.0"
+name: "Hyperswitch MCP"
+description: "Local stdio MCP server for Juspay Hyperswitch open-source payment router and refunds."
+vendor:
+  name: "Juspay"
+  domains:
+    - "hyperswitch.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "orchestration"
+  - "open-source"
+tags:
+  - "hyperswitch"
+  - "juspay"
+  - "rust"
+  - "routing"
+docsUrl: "https://api-reference.hyperswitch.io/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-reference.hyperswitch.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
