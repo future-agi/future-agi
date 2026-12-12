@@ -354,6 +354,16 @@ const ALL_CATALOG_ITEMS = [
     setup: { panel: "phone", flush: true },
   },
   {
+    id: "chat_endpoint",
+    tab: "other",
+    name: "Chat endpoint",
+    next: "Connect an HTTP or OpenAI-compatible chat URL · Chat",
+    icon: "solar:chat-round-dots-linear",
+    keywords: "http https openai chat url endpoint api self-hosted",
+    channels: ["chat"],
+    setup: { panel: "chat_endpoint", title: "Chat endpoint", flush: true },
+  },
+  {
     id: "cua_endpoint",
     tab: "other",
     name: "Remote CUA endpoint",
@@ -418,6 +428,7 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "chat_endpoint",
   "cua_endpoint",
   "url_to_gym",
 ]);

@@ -1837,6 +1837,12 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     text = "Temporal UI, `127.0.0.1` (`all` or `observability` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
+    keys = ["TEMPORAL_DISABLE_WRITE_ACTIONS"]
+    default = "`true`"
+    setups = ["D"]
+    text = "Disables destructive workflow write actions (terminate, cancel, reset, signal) in the unauthenticated Temporal UI. Set `false` only on a trusted local network."
+
+    [[part.section.row]]
     keys = ["PEERDB_PORT"]
     default = "`9900`"
     setups = ["D"]
@@ -1880,6 +1886,18 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     default = "`128mb`"
     setups = ["S"]
     text = "Memory cap of the app container's Redis (cache and locks; nothing in it must survive a restart). At the cap it evicts the least recently used keys (`allkeys-lru`)."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_GOMEMLIMIT"]
+    default = "`768MiB`"
+    setups = ["S"]
+    text = "Soft Go memory limit (`GOMEMLIMIT`) for the embedded AI Gateway in Standalone. Raise on larger hosts (for example `1GiB` or `2GiB`) to avoid GC pressure during startup or high concurrency."
+
+    [[part.section.row]]
+    keys = ["FI_COLLECTOR_GOMEMLIMIT"]
+    default = "`512MiB`"
+    setups = ["S"]
+    text = "Soft Go memory limit (`GOMEMLIMIT`) for the embedded trace collector in Standalone. The ingest memory budget derives from this value; raise on larger hosts (for example `2GiB`) alongside `FI_INGEST_BUDGET_MIB` and `FI_INSERT_CONCURRENCY` to increase burst throughput."
 
     [[part.section.row]]
     keys = ["SPAN_LIST_PAGE_WALL_MS", "TRACE_LIST_PAGE_WALL_MS", "SESSION_LIST_PAGE_WALL_MS"]
@@ -2252,6 +2270,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`false`; Helm: `agentccGateway.allowPrivateProviderURLs`"
     setups = ["S", "D", "H"]
     text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, ClickHouse included (its `default` user has no password while `CH_PASSWORD` is empty, as on installs made before the installer generated one), so turn it on only when they are all trusted."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_HOSTED_MCP_QUALIFICATION", "AGENTCC_HOSTED_TOOLS_QUALIFICATION", "AGENTCC_DEPLOYMENT_ENVIRONMENT"]
+    default = "unset (hosted MCP and tools stay fail-closed); Helm: `agentccGateway.hostedMcpQualification`, `agentccGateway.hostedToolsQualification`, `agentccGateway.deploymentEnvironment`"
+    setups = ["H"]
+    text = "Operator-owned 64-hex SHA-256 digests of sealed security qualification records and the typed deployment environment (`staging`, `production`, ...) required to admit hosted MCP, managed servers, connector triggers, and tools on hosted profiles. Leaving any digest empty keeps the corresponding hosted surface closed."
 
     [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]

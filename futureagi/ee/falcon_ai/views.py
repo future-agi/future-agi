@@ -506,6 +506,14 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                 len(file_bytes),
                 content_type=content_type,
             )
+            presigned_url = storage_client.get_presigned_object_url(
+                UPLOAD_BUCKET_NAME,
+                object_key,
+                response_headers={
+                    "response-content-disposition": f'attachment; filename="{file_name}"',
+                    "response-content-type": content_type,
+                },
+            )
         except (MinioException, StorageTransportError) as error:
             return _storage_unavailable(error)
 
@@ -601,7 +609,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
             text_content=text_content,
         )
 
-        return Response(
+        response = Response(
             {
                 "status": True,
                 "result": {
@@ -609,8 +617,10 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     "name": falcon_file.name,
                     "size": falcon_file.size,
                     "content_type": falcon_file.content_type,
-                    "url": storage_url,
+                    "url": presigned_url,
                 },
             },
             status=201,
         )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

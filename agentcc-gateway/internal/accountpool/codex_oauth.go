@@ -1,0 +1,159 @@
+package accountpool
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+const (
+	// DefaultCodexAuthorizeURL is OpenAI's OAuth 2.0 PKCE authorize endpoint.
+	DefaultCodexAuthorizeURL = "https://auth.openai.com/oauth/authorize"
+	// DefaultCodexTokenURL is OpenAI's OAuth 2.0 token exchange/refresh endpoint.
+	DefaultCodexTokenURL = "https://auth.openai.com/oauth/token"
+	// DefaultCodexResponsesURL is OpenAI's ChatGPT Codex Responses backend endpoint.
+	DefaultCodexResponsesURL = "https://chatgpt.com/backend-api/codex/responses"
+	codexOriginatorHeader    = "codex_cli_rs"
+	codexOpenAIBetaHeader    = "responses=experimental"
+)
+
+// DefaultCodexScopes returns the default OAuth scopes for Codex accounts.
+func DefaultCodexScopes() []string {
+	return []string{"openid", "profile", "email", "offline_access"}
+}
+
+// DefaultCodexModels returns the default models available on Codex OAuth accounts.
+func DefaultCodexModels() []string {
+	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex"}
+}
+
+// PKCEPair holds a RFC 7636 S256 code verifier and challenge.
+type PKCEPair struct {
+	Verifier  string
+	Challenge string
+	Method    string
+}
+
+// GeneratePKCE generates a cryptographically random S256 PKCE verifier/challenge pair.
+func GeneratePKCE() (PKCEPair, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return PKCEPair{}, fmt.Errorf("generate pkce verifier: %w", err)
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(buf)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	return PKCEPair{
+		Verifier:  verifier,
+		Challenge: challenge,
+		Method:    "S256",
+	}, nil
+}
+
+// CodexAuthorizeParams configures an OpenAI Codex OAuth PKCE authorization URL.
+type CodexAuthorizeParams struct {
+	AuthorizeURL  string
+	ClientID      string
+	RedirectURI   string
+	State         string
+	CodeChallenge string
+	Scopes        []string
+}
+
+// BuildCodexAuthorizeURL builds an RFC 7636 OAuth 2.0 authorization URL for Codex.
+func BuildCodexAuthorizeURL(p CodexAuthorizeParams) (string, error) {
+	if strings.TrimSpace(p.ClientID) == "" {
+		return "", errors.New("client_id is required")
+	}
+	if strings.TrimSpace(p.RedirectURI) == "" {
+		return "", errors.New("redirect_uri is required")
+	}
+	if strings.TrimSpace(p.State) == "" || strings.TrimSpace(p.CodeChallenge) == "" {
+		return "", errors.New("state and code_challenge are required")
+	}
+	base := strings.TrimSpace(p.AuthorizeURL)
+	if base == "" {
+		base = DefaultCodexAuthorizeURL
+	}
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return "", fmt.Errorf("invalid authorize_url: %w", err)
+	}
+	scopes := p.Scopes
+	if len(scopes) == 0 {
+		scopes = DefaultCodexScopes()
+	}
+	q := parsed.Query()
+	q.Set("response_type", "code")
+	q.Set("client_id", strings.TrimSpace(p.ClientID))
+	q.Set("redirect_uri", strings.TrimSpace(p.RedirectURI))
+	q.Set("scope", strings.Join(scopes, " "))
+	q.Set("state", strings.TrimSpace(p.State))
+	q.Set("code_challenge", strings.TrimSpace(p.CodeChallenge))
+	q.Set("code_challenge_method", "S256")
+	q.Set("id_token_add_organizations", "true")
+	q.Set("codex_cli_simplified_flow", "true")
+	parsed.RawQuery = q.Encode()
+	return parsed.String(), nil
+}
+
+// IsCodexOAuthProvider reports whether the provider/oauth_provider pair uses Codex OAuth.
+func IsCodexOAuthProvider(provider, oauthProvider, authType string) bool {
+	at := strings.ToLower(strings.TrimSpace(authType))
+	if at != "oauth" && at != "oauth2" && at != "oauth_pkce" && at != "oidc" {
+		return false
+	}
+	op := strings.ToLower(strings.TrimSpace(oauthProvider))
+	if op == "openai-codex" || op == "openai-oidc" || op == "codex" || op == "chatgpt" {
+		return true
+	}
+	p := strings.ToLower(strings.TrimSpace(provider))
+	return (p == "codex" || p == "openai-codex") || (p == "openai" && op == "")
+}
+
+// ExtractChatGPTAccountID extracts the chatgpt_account_id claim from an OpenAI OAuth JWT
+// without validating signatures (used purely for routing header enrichment after token exchange).
+func ExtractChatGPTAccountID(jwtToken string) string {
+	parts := strings.Split(strings.TrimSpace(jwtToken), ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return ""
+	}
+	if authObj, ok := claims["https://api.openai.com/auth"].(map[string]any); ok {
+		if id, ok := authObj["chatgpt_account_id"].(string); ok && strings.TrimSpace(id) != "" {
+			return strings.TrimSpace(id)
+		}
+	}
+	if id, ok := claims["chatgpt_account_id"].(string); ok {
+		return strings.TrimSpace(id)
+	}
+	return ""
+}
+
+// ApplyCodexUpstreamHeaders sets the required Authorization and ChatGPT Codex headers on req.
+func ApplyCodexUpstreamHeaders(req *http.Request, accessToken, chatGPTAccountID string) {
+	if req == nil {
+		return
+	}
+	if tok := strings.TrimSpace(accessToken); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	req.Header.Set("originator", codexOriginatorHeader)
+	req.Header.Set("OpenAI-Beta", codexOpenAIBetaHeader)
+	if acctID := strings.TrimSpace(chatGPTAccountID); acctID != "" {
+		req.Header.Set("chatgpt-account-id", acctID)
+	}
+}

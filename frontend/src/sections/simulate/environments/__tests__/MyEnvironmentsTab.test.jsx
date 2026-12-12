@@ -99,6 +99,30 @@ const pick = (name) =>
 describe("MyEnvironmentsTab", () => {
   beforeEach(() => useMyEnvironments.mockReset());
 
+  it("shows an automatic adaptation in My environments and opens its Runs tab", () => {
+    useMyEnvironments.mockReturnValue(
+      listResult({
+        data: {
+          rows: [
+            {
+              ...ROWS[0],
+              name: "Banking · Agent",
+              status: "building",
+              adapting: true,
+            },
+          ],
+          total: 1,
+        },
+      }),
+    );
+    renderTab();
+    expect(screen.getByText("Adapting")).toBeVisible();
+    fireEvent.click(screen.getByText("Banking · Agent"));
+    expect(location.pathname + location.search).toBe(
+      "/dashboard/simulate/environments/env-0?tab=runs",
+    );
+  });
+
   it("shows an error state with a Try again that refetches, when the list request fails", () => {
     const refetch = vi.fn();
     useMyEnvironments.mockReturnValue({
