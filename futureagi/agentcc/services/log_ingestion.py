@@ -1,8 +1,9 @@
 import json
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import structlog
 from django.db import DataError, transaction
@@ -102,7 +103,9 @@ def _dispatch_webhook_events(org, logs):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": float(entry.get("cost", 0) or 0),
+            "cost": 0.0
+            if bool(entry.get("cache_hit", False))
+            else float(entry.get("cost", 0) or 0),
         }
 
         for event_type in _event_types(entry):
@@ -152,7 +155,7 @@ def _send_email_alerts(org, logs):
     from agentcc.models import AgentccEmailAlert
     from agentcc.services.email_sender import send_alert_email_activity
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     )
@@ -255,6 +258,14 @@ def _compute_cost(entry):
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
         metadata = {}
+
+    # Gateway cache hits made no upstream call, so incurred cost is always 0
+    # and must never be re-priced from the cached response's token usage.
+    if (
+        bool(entry.get("cache_hit", False))
+        or metadata.get("cost_source") == "cache_hit"
+    ):
+        return 0
 
     # The gateway recorded what the provider itself said the request cost.
     # That is the cost even when it is 0 (free tiers exist), so it is never
@@ -415,60 +426,150 @@ def _database_error_fields(exc: Exception) -> dict[str, str | None]:
     }
 
 
-def _gateway_log_storage_mode(org) -> str | None:
-    """Resolve the organization's gateway_log_storage_mode from
-    OrganizationRetentionPolicy.
+_VALID_LOG_STORAGE_MODES = frozenset({"off", "raw_050", "observe_100"})
+_ENTITLEMENT_LOG_STORAGE_FEATURES = (
+    "gateway_log_storage_mode",
+    "gateway_logs_storage_mode",
+    "gateway_log_storage_enabled",
+)
 
-    - Returns ``None`` when the retention policy model is not installed in the
-      current build (e.g. OSS without retention policy migrations), allowing
-      normal log persistence.
-    - Returns ``"off"`` when the org explicitly disabled gateway log storage
-      (ZDR) OR when the policy lookup raises an unexpected error (fail-closed
-      so a DB/lookup fault never silently stores ZDR payloads).
-    - Returns the configured storage mode (e.g. ``"raw_050"``, ``"observe_100"``)
-      when enabled.
+
+def _gateway_log_storage_mode(org) -> str:
+    """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
+
+    Resolution order:
+    1. ``OrganizationRetentionPolicy`` (when the retention model is installed).
+    2. ``PlanEntitlement`` per-org override on the dev line
+       (``gateway_log_storage_mode`` / ``gateway_log_storage_enabled``).
+    3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
+    4. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
+       fault never persists ZDR payloads.
     """
+    if org is None:
+        return "off"
     try:
-        from ee.usage.models.retention_policy import OrganizationRetentionPolicy
-    except ImportError:
-        return None
-    try:
-        policy = (
-            OrganizationRetentionPolicy.objects.filter(
-                organization=org, data_type="gateway_logs"
+        try:
+            from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+        except ImportError:
+            OrganizationRetentionPolicy = None
+
+        if OrganizationRetentionPolicy is not None:
+            mode = (
+                OrganizationRetentionPolicy.objects.filter(
+                    organization=org,
+                    data_type="gateway_logs",
+                    deleted=False,
+                )
+                .values_list("gateway_log_storage_mode", flat=True)
+                .first()
             )
-            .only("gateway_log_storage_mode")
+            if mode is not None:
+                normalized = str(mode).strip().lower()
+                if normalized == "zdr":
+                    return "off"
+                if normalized in _VALID_LOG_STORAGE_MODES:
+                    return normalized
+                return "off"
+
+        entitlement_model: Any = None
+        try:
+            from ee.usage.models.usage import PlanEntitlement
+
+            entitlement_model = PlanEntitlement
+        except ImportError:
+            pass
+
+        if entitlement_model is not None:
+            ent = (
+                entitlement_model.objects.filter(
+                    organization=org,
+                    feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                    deleted=False,
+                )
+                .only("value_int", "value_bool")
+                .first()
+            )
+            if ent is not None:
+                if ent.value_bool is False or ent.value_int == 0:
+                    return "off"
+                if ent.value_int == 2:
+                    return "observe_100"
+                if ent.value_bool is True or ent.value_int == 1:
+                    return "raw_050"
+
+        from agentcc.models.org_config import AgentccOrgConfig
+
+        active_privacy = (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=org,
+                is_active=True,
+                deleted=False,
+            )
+            .values_list("privacy", flat=True)
             .first()
         )
-        if policy is None:
-            return None
-        raw_mode = getattr(policy, "gateway_log_storage_mode", "") or ""
-        mode = str(raw_mode).strip().lower()
-        return mode or "off"
+        if isinstance(active_privacy, dict):
+            raw_mode = active_privacy.get(
+                "gateway_log_storage_mode"
+            ) or active_privacy.get("gatewayLogStorageMode")
+            if raw_mode is not None:
+                normalized = str(raw_mode).strip().lower()
+                if normalized == "zdr":
+                    return "off"
+                if normalized in _VALID_LOG_STORAGE_MODES:
+                    return normalized
+                return "off"
+
+        return "raw_050"
     except Exception:
-        logger.warning(
-            "gateway_log_storage_mode_lookup_failed_failing_closed",
+        logger.exception(
+            "gateway_log_storage_mode_lookup_failed",
             org_id=str(getattr(org, "id", "")),
-            exc_info=True,
         )
         return "off"
 
 
-def _is_semantic_cache_hit(entry: dict) -> bool:
-    """Return True only for billable semantic (L2) cache hits.
-
-    Exact-match (L1) and HTTP conditional (304) cache hits cost $0 and must
-    never be billed at the Semantic Vector Cache rate ($1/100K hits).
-    """
-    if not isinstance(entry, dict) or not entry.get("cache_hit"):
+def _entry_marked_zdr_off(entry) -> bool:
+    if not isinstance(entry, dict):
         return False
-    try:
-        if int(entry.get("status_code") or 0) == 304:
-            return False
-    except (TypeError, ValueError):
-        pass
+    meta = entry.get("metadata")
+    return isinstance(meta, dict) and (
+        str(meta.get("gateway_log_storage_mode") or "").strip().lower() == "off"
+    )
+
+
+def _classify_cache_hit(entry) -> str:
+    """Classify a gateway log entry's cache status.
+
+    Returns one of: ``'hit_semantic'``, ``'hit_exact'``, ``'hit_conditional'``,
+    or ``'miss'``. Reads ``metadata.cache_status`` first (matching the gateway's
+    cache plugin and flusher), falling back to ``cache_type`` / ``cache_tier``.
+    """
+    if not isinstance(entry, dict):
+        return "miss"
     raw_meta = entry.get("metadata")
     metadata: dict = raw_meta if isinstance(raw_meta, dict) else {}
+    cache_status = (
+        str(entry.get("cache_status") or metadata.get("cache_status") or "")
+        .strip()
+        .lower()
+    )
+    if cache_status in ("hit_semantic", "semantic", "l2", "vector", "semantic_vector"):
+        return "hit_semantic"
+    if cache_status in ("hit_conditional", "conditional", "304"):
+        return "hit_conditional"
+    if cache_status in ("hit_exact", "exact", "l1", "prompt", "provider_prompt"):
+        return "hit_exact"
+    if cache_status == "miss":
+        return "miss"
+
+    if not entry.get("cache_hit"):
+        return "miss"
+    try:
+        if int(entry.get("status_code") or 0) == 304:
+            return "hit_conditional"
+    except (TypeError, ValueError):
+        pass
     cache_kind = (
         str(
             entry.get("cache_type")
@@ -480,33 +581,47 @@ def _is_semantic_cache_hit(entry: dict) -> bool:
         .strip()
         .lower()
     )
-    if cache_kind in ("exact", "l1", "conditional", "304", "prompt", "provider_prompt"):
-        return False
     if cache_kind in ("semantic", "l2", "vector", "semantic_vector"):
-        return True
-    # Conservative default: only bill semantic cache when explicitly identified
-    # as semantic/L2 (exact cache is the gateway default and costs $0).
-    return False
+        return "hit_semantic"
+    if cache_kind in ("conditional", "304"):
+        return "hit_conditional"
+    # Conservative default: exact-match (L1) is the gateway default and costs $0.
+    return "hit_exact"
 
 
-def _estimate_log_entries_bytes(entries: list[dict]) -> int:
+def _is_semantic_cache_hit(entry) -> bool:
+    """Return True only for billable semantic (L2) cache hits."""
+    return _classify_cache_hit(entry) == "hit_semantic"
+
+
+def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
+    """Measure the actual stored JSON bytes (after 64 KB truncation replacement)."""
     total = 0
-    for entry in entries:
-        try:
-            total += len(json.dumps(entry, default=str).encode("utf-8"))
-        except (TypeError, ValueError):
-            logger.debug("gateway_log_entry_byte_estimate_skipped")
+    for body in (obj.request_body, obj.response_body):
+        if body is not None:
+            total += len(json.dumps(body, separators=(",", ":")).encode("utf-8"))
     return total
 
 
 def _ingest_org_logs(org, logs):
     storage_mode = _gateway_log_storage_mode(org)
-    zdr_skip_store = storage_mode == "off"
+    zdr_off = storage_mode == "off"
 
     objects = []
     entries = []
+    skipped_entries = []
     for entry in logs:
+        if zdr_off or _entry_marked_zdr_off(entry):
+            if isinstance(entry, dict):
+                skipped_entries.append(entry)
+            continue
         try:
+            is_cache_hit = bool(entry.get("cache_hit", False))
+            raw_metadata = entry.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+            if is_cache_hit and not metadata.get("cost_source"):
+                metadata["cost_source"] = "cache_hit"
+
             obj = AgentccRequestLog(
                 organization=org,
                 request_id=entry.get("request_id", ""),
@@ -530,14 +645,14 @@ def _ingest_org_logs(org, logs):
                 is_error=bool(entry.get("is_error", False))
                 or int(entry.get("status_code", 0)) >= 400,
                 error_message=entry.get("error_message", ""),
-                cache_hit=bool(entry.get("cache_hit", False)),
+                cache_hit=is_cache_hit,
                 fallback_used=bool(entry.get("fallback_used", False)),
                 guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
                 api_key_id=entry.get("auth_key_id") or entry.get("api_key_id") or "",
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
-                metadata=entry.get("metadata") or {},
+                metadata=metadata,
                 request_body=_truncate_json(entry.get("request_body")),
                 response_body=_truncate_json(entry.get("response_body")),
                 request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -555,7 +670,7 @@ def _ingest_org_logs(org, logs):
                 model=entry.get("model", "") if isinstance(entry, dict) else "",
             )
 
-    if objects and not zdr_skip_store:
+    if objects:
         _save_request_logs(org, objects)
         # The gateway resends a batch whose response it did not get in time, so a
         # batch can hold rows saved already. The unique request ID skips those;
@@ -565,95 +680,106 @@ def _ingest_org_logs(org, logs):
                 id__in=[obj.id for obj in objects]
             ).values_list("id", flat=True)
         )
-        entries = [e for o, e in zip(objects, entries) if o.id in saved_ids]
+        entries = [
+            e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
+        ]
         objects = [o for o in objects if o.id in saved_ids]
-    elif objects and zdr_skip_store:
-        logger.info(
-            "gateway_log_storage_off_zdr_skip_store",
-            org_id=str(org.id),
-            count=len(objects),
-        )
 
+    # Never forward ZDR-OFF entries to webhooks or email alerts.
+    if entries:
+        try:
+            _dispatch_webhook_events(org, entries)
+        except Exception:
+            logger.exception("webhook_dispatch_failed", org_id=str(org.id))
+
+        try:
+            _send_email_alerts(org, entries)
+        except Exception:
+            logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+
+    metered_entries = list(entries) + list(skipped_entries)
     try:
-        _dispatch_webhook_events(org, entries)
-    except Exception:
-        logger.exception("webhook_dispatch_failed", org_id=str(org.id))
+        try:
+            from ee.usage.deployment import DeploymentMode
+        except ImportError:
+            DeploymentMode = None
 
-    try:
-        _send_email_alerts(org, entries)
-    except Exception:
-        logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+        if DeploymentMode is not None and not DeploymentMode.is_oss():
+            try:
+                from ee.usage.schemas.event_types import BillingEventType
+            except ImportError:
+                BillingEventType = None
+            try:
+                from ee.usage.schemas.events import UsageEvent
+            except ImportError:
+                UsageEvent = None
+            try:
+                from ee.usage.services.emitter import emit
+            except ImportError:
+                emit = None
 
-    try:
-        from ee.usage.deployment import DeploymentMode
-        from ee.usage.schemas.event_types import (
-            BillingEventType,
-            V2BillingEventType,
-        )
-        from ee.usage.schemas.events import UsageEvent
-        from ee.usage.services.emitter import emit
-
-        if not DeploymentMode.is_oss():
-            semantic_cache_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
-            regular_requests = len(entries) - semantic_cache_hits
-
-            if regular_requests > 0:
-                emit(
-                    UsageEvent(
-                        org_id=str(org.id),
-                        event_type=BillingEventType.GATEWAY_REQUEST,
-                        amount=regular_requests,
-                        properties={"batch_size": len(entries), "zdr": zdr_skip_store},
-                    )
-                )
-            if semantic_cache_hits > 0:
-                emit(
-                    UsageEvent(
-                        org_id=str(org.id),
-                        event_type=BillingEventType.GATEWAY_CACHE_HIT,
-                        amount=semantic_cache_hits,
-                    )
-                )
             if (
-                not zdr_skip_store
-                and storage_mode in ("raw_050", "observe_100")
-                and entries
+                BillingEventType is not None
+                and UsageEvent is not None
+                and emit is not None
             ):
-                stored_bytes = _estimate_log_entries_bytes(entries)
-                if stored_bytes > 0:
+                semantic_hits = sum(
+                    1 for e in metered_entries if _is_semantic_cache_hit(e)
+                )
+                exact_or_cond_hits = sum(
+                    1
+                    for e in metered_entries
+                    if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
+                )
+                regular_requests = len(metered_entries) - semantic_hits
+                stored_bytes = sum(_stored_payload_bytes(o) for o in objects)
+
+                if regular_requests > 0:
+                    props = {"batch_size": len(metered_entries)}
+                    if exact_or_cond_hits > 0:
+                        props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
+                    if stored_bytes > 0:
+                        props["stored_payload_bytes"] = stored_bytes
                     emit(
                         UsageEvent(
                             org_id=str(org.id),
-                            event_type=V2BillingEventType.GATEWAY_LOG_BYTES.value,
-                            amount=stored_bytes,
-                            properties={
-                                "batch_size": len(entries),
-                                "storage_mode": storage_mode,
-                            },
+                            event_type=BillingEventType.GATEWAY_REQUEST,
+                            amount=regular_requests,
+                            properties=props,
+                        )
+                    )
+                if semantic_hits > 0:
+                    emit(
+                        UsageEvent(
+                            org_id=str(org.id),
+                            event_type=BillingEventType.GATEWAY_CACHE_HIT,
+                            amount=semantic_hits,
+                            properties={"cache_status": "hit_semantic"},
                         )
                     )
     except Exception:
         pass  # Metering failure must not break log ingestion
 
-    if not zdr_skip_store:
+    if entries:
         try:
             _ensure_sessions_exist(org, entries)
         except Exception:
             logger.exception("ensure_sessions_failed", org_id=str(org.id))
 
+    all_entries = entries + skipped_entries
     api_key_ids = {
         entry.get("api_key_id") or entry.get("auth_key_id")
-        for entry in entries
+        for entry in all_entries
         if isinstance(entry, dict)
         and (entry.get("api_key_id") or entry.get("auth_key_id"))
     }
     if api_key_ids:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         AgentccAPIKey.no_workspace_objects.filter(
             gateway_key_id__in=api_key_ids,
         ).update(last_used_at=now)
 
-    return 0 if zdr_skip_store else len(objects)
+    return len(objects)
 
 
 def _ensure_sessions_exist(org, logs):

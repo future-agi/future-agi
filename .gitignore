@@ -80,6 +80,8 @@ __pycache__/
 *.egg
 build/
 dist/
+# Keep generated connector catalog bundle outputs committable under the Python dist/ rule above.
+!agentcc-gateway/catalog/connectors/dist/
 wheels/
 pip-wheel-metadata/
 

@@ -26,6 +26,7 @@ import React, {
   useState,
 } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
@@ -252,6 +253,7 @@ const EvalDetailPage = () => {
 
   // Track dirty state
   const [isDirty, setIsDirty] = useState(false);
+  useEvalDrawerDirty(isDirty);
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
   // When true, suppress auto-dirty marking because we're programmatically

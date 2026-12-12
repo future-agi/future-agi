@@ -22,6 +22,15 @@ ACTION = Path(__file__).resolve().parents[1] / "actions/checkout-ee/action.yml"
 STEP = "    - name: Resolve the EE branch to test against\n"
 POINTER = "release/dev-aaaaaaaaa"
 RELEASE_HEAD = "release-please--branches--main"
+RELEASE_LINES = ("release/v1.67", "release/v10.0")
+NOT_RELEASE_POINTERS = (
+    "release/v1.67.0",
+    "release/v0.0.0",
+    "release/v1",
+    "release/v1.67-rc",
+    "release/v1.6" + chr(0x667),  # Arabic-Indic digit seven
+    "release/vx.y",
+)
 TOKEN = "SYNTHETIC_DO_NOT_PRINT"
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "CI",
@@ -67,9 +76,10 @@ def git(repo, *args):
 
 class FakeEE:
     """An EE origin: main (with an older merged release commit), dev, a feature
-    branch, its own release-please branch and, optionally, the release pointer."""
+    branch, its own release-please branch and, optionally, the release pointer
+    and release line branches."""
 
-    def __init__(self, root, *, pointer=True):
+    def __init__(self, root, *, pointer=True, release_lines=()):
         self.origin = root / "ee"
         self.origin.mkdir()
         git(self.origin, "init", "-q", "-b", "main")
@@ -79,9 +89,7 @@ class FakeEE:
         )  # what the pointer's pull request merged
         self.main = self.commit("later-on-main")  # main moved on afterwards
         self.branches = {"main": self.main, "released": self.released}
-        for name in ("dev", "feature/x", RELEASE_HEAD) + (
-            (POINTER,) if pointer else ()
-        ):
+        for name in ("dev", "feature/x", RELEASE_HEAD) + ((POINTER,) if pointer else ()) + tuple(release_lines):
             git(self.origin, "checkout", "-q", "-b", name, self.released)
             self.branches[name] = self.commit(name.replace("/", "-"))
         git(self.origin, "checkout", "-q", "main")
@@ -215,6 +223,25 @@ class CheckoutEETests(unittest.TestCase):
         result, head = self.run_step(ee, RELEASE_HEAD, "main", POINTER)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(head, ee.branches[POINTER])
+        self.assertEqual(self.curl_calls(), "")
+
+    def test_release_line_branch_wins_without_reading_pull_requests(self):
+        ee = FakeEE(self.root, release_lines=RELEASE_LINES)
+        for line in RELEASE_LINES:
+            with self.subTest(line=line):
+                result, head = self.run_step(ee, RELEASE_HEAD, "main", line)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(head, ee.branches[line])
+                self.assertNotEqual(head, ee.branches[POINTER])
+        self.assertEqual(self.curl_calls(), "")
+
+    def test_release_line_forms_that_are_not_a_release_line_are_refused(self):
+        ee = FakeEE(self.root, release_lines=RELEASE_LINES)
+        for pointer in NOT_RELEASE_POINTERS:
+            with self.subTest(pointer=pointer):
+                result, _ = self.run_step(ee, RELEASE_HEAD, "main", pointer)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid release pointer", result.stdout)
         self.assertEqual(self.curl_calls(), "")
 
     def test_deleted_pointer_uses_the_commit_its_merged_pull_request_shipped(self):

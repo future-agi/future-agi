@@ -464,7 +464,7 @@ def _emit_sim_recording_bytes(
     kind: str,
     object_key: str,
 ) -> None:
-    """Emit sim_recording_bytes telemetry for extended retention billing (OME-1599)."""
+    """Emit sim_recording_bytes telemetry for extended retention billing."""
     if size_bytes <= 0:
         return
     try:

@@ -21,7 +21,6 @@ Run with:
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    DEFAULT_FALLBACK_PRICING,
     DEFAULT_IMAGE_COST_PER_IMAGE,
     calculate_total_cost,
 )
@@ -52,17 +51,17 @@ class TestTokenBasedPricing:
     """Test token-based pricing for LLM/Chat models."""
 
     def test_gpt4o_pricing_lookup(self):
-        """Test that gpt-4o pricing matches provider list price."""
+        """Test that gpt-4o pricing is found correctly."""
         pricing = get_model_pricing("gpt-4o")
 
         assert pricing is not None
         assert "input_per_1M_tokens" in pricing
         assert "output_per_1M_tokens" in pricing
         assert pricing["input_per_1M_tokens"] == 2.5
-        assert pricing["output_per_1M_tokens"] == 10
+        assert pricing["output_per_1M_tokens"] == 10.0
 
     def test_gpt4o_mini_pricing_lookup(self):
-        """Test that gpt-4o-mini pricing matches provider list price."""
+        """Test that gpt-4o-mini pricing is found correctly."""
         pricing = get_model_pricing("gpt-4o-mini")
 
         assert pricing is not None
@@ -85,9 +84,11 @@ class TestTokenBasedPricing:
         assert "completion_cost" in result
         assert "pricing_source" in result
 
-        # gpt-4o: $2.50/1M input, $10/1M output
+        # gpt-4o: $2.50/1M input, $10.00/1M output
+        # prompt_cost = 1000/1M * 2.5 = 0.0025
+        # completion_cost = 500/1M * 10 = 0.005
         expected_prompt = round((1000 / 1_000_000) * 2.5, 6)
-        expected_completion = round((500 / 1_000_000) * 10, 6)
+        expected_completion = round((500 / 1_000_000) * 10.0, 6)
 
         assert result["prompt_cost"] == expected_prompt
         assert result["completion_cost"] == expected_completion
@@ -705,7 +706,7 @@ class TestFallbackPricing:
     """Test fallback pricing behavior for unknown models."""
 
     def test_unknown_model_uses_default_fallback(self):
-        """Test that unknown model uses default fallback pricing."""
+        """Test that unknown token models report unknown pricing with no fabricated cost."""
         token_usage = {
             "prompt_tokens": 1000,
             "completion_tokens": 500,
@@ -713,17 +714,10 @@ class TestFallbackPricing:
 
         result = calculate_total_cost("unknown-model-xyz", token_usage)
 
-        # Should use DEFAULT_FALLBACK_PRICING
-        expected_prompt = round(
-            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["input_per_1M_tokens"], 6
-        )
-        expected_completion = round(
-            (500 / 1_000_000) * DEFAULT_FALLBACK_PRICING["output_per_1M_tokens"], 6
-        )
-
-        assert result["pricing_source"] == "default"
-        assert result["prompt_cost"] == expected_prompt
-        assert result["completion_cost"] == expected_completion
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+        assert result["prompt_cost"] is None
+        assert result["completion_cost"] is None
 
     def test_custom_fallback_pricing(self):
         """Test that custom fallback pricing is used when provided."""
@@ -1059,3 +1053,38 @@ class TestEdgeCases:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-m", "unit"])
+
+
+class TestGatewayLitellmPricingParity:
+    """Ensure core flagship model list prices stay within 1% of gateway litellm.json."""
+
+    def test_flagship_models_match_gateway_litellm_within_one_percent(self):
+        import json
+        from pathlib import Path
+
+        litellm_path = (
+            Path(__file__).resolve().parents[5]
+            / "agentcc-gateway"
+            / "internal"
+            / "modeldb"
+            / "litellm.json"
+        )
+        if not litellm_path.exists():
+            pytest.skip("agentcc-gateway litellm.json not present in checkout")
+
+        gw = json.loads(litellm_path.read_text())
+        for model_name in ("gpt-4o-mini", "gpt-4o", "o3"):
+            gw_entry = gw.get(model_name)
+            assert gw_entry is not None, f"{model_name} missing from litellm.json"
+            fa_pricing = get_model_pricing(model_name)
+            assert fa_pricing is not None, f"{model_name} missing from AVAILABLE_MODELS"
+            gw_in = float(gw_entry["input_cost_per_token"]) * 1_000_000
+            gw_out = float(gw_entry["output_cost_per_token"]) * 1_000_000
+            fa_in = float(fa_pricing["input_per_1M_tokens"])
+            fa_out = float(fa_pricing["output_per_1M_tokens"])
+            assert abs(fa_in - gw_in) / max(gw_in, 1e-9) <= 0.01, (
+                f"{model_name} input drift: FA={fa_in} vs gateway={gw_in}"
+            )
+            assert abs(fa_out - gw_out) / max(gw_out, 1e-9) <= 0.01, (
+                f"{model_name} output drift: FA={fa_out} vs gateway={gw_out}"
+            )

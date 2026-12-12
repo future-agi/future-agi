@@ -9,7 +9,7 @@ import math
 import os
 import tarfile
 from contextlib import ExitStack, nullcontext
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import TestCase
@@ -43,6 +44,7 @@ from simulate.models import (
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    CodeArchive,
     EvidenceImport,
     EvidenceImportCase,
     HostedHarnessJob,
@@ -69,12 +71,18 @@ from simulate.selectors.agent_fix import (
     base_commit,
     fix_lineage,
     graded_check_runs,
+    launch_options,
+    org_epoch_quota_usage,
     outside_attempt_hold_usd,
     split_held_back,
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
+    _archive_file_paths,
+    _org_epoch_quota_usage_fast,
+    _source_archive_cache_key,
     attempts_used,
+    coding_agent_brief,
     hidden_launch_options,
     outside_attempt_request,
     readable_cases,
@@ -88,7 +96,7 @@ from simulate.selectors.held_back import (
 )
 from simulate.serializers.agent_fix import AgentFixCodingAgentAttemptSerializer
 from simulate.services import agent_fix_engine as engine
-from simulate.services.agent_fix_engine import store_outside_trees
+from simulate.services.agent_fix_engine import archive_files, store_outside_trees
 from simulate.services.agent_fix_outside import submit_outside_attempt
 from simulate.services.agent_fix_runs import close_fix_run, refuse_outside_the_epoch
 from simulate.services.agent_setup import store_agent
@@ -137,6 +145,7 @@ from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_agent_versions_api import AGENTS, NUDGE
 from simulate.tests.test_coding_agent_key import _job as _key_job
 from simulate.tests.test_coding_agent_key import _versioned
+from simulate.tests.test_harness_affected_scenarios import _proved_on
 from simulate.tests.test_harness_agent_source_api import _archive
 from simulate.tests.test_harness_agent_versions import (
     _environment,
@@ -158,6 +167,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 from simulate.tests.test_harness_versioning_picks import _second_agent
 from simulate.tests.test_harness_versioning_record import _authoring
 from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
 pytestmark = pytest.mark.django_db
@@ -2039,6 +2049,405 @@ class TestBrief:
         }
         assert (body["files"], body["targets"], body["failures"]) == ([], [], [])
         archive.assert_not_called()
+
+    def test_brief_preserves_issue_epoch_cluster_id_and_skips_quota_when_blocked_early(
+        self, auth_client, user, environment, source_run
+    ):
+        _receipts(
+            source_run,
+            {
+                KEYS[0]: {"refunded": False, "greeted": True},
+                KEYS[1]: {"refunded": True},
+            },
+        )
+        project = Project.objects.create(
+            name="brief-issue-proj",
+            organization=environment.organization,
+            workspace=environment.workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        issue = TraceErrorGroup.objects.create(
+            cluster_id="ISS-4242",
+            project=project,
+            error_type="investigation_finding",
+            title="Refund flow drops handoff",
+        )
+        made = EvidenceImport.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source_kind=EvidenceImport.SourceKind.SESSION,
+            project=project,
+            source_issue=issue,
+            created_by=user,
+        )
+        AgentFixIssueJob.no_workspace_objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            evidence_import=made,
+            baseline_run=_run(environment, key="issue-base-cluster"),
+        )
+
+        expected_blocked = launch_options(source_run).blocked
+        assert expected_blocked is not None
+        assert expected_blocked.code == "issue_epoch_measuring"
+        assert expected_blocked.cluster_id == "ISS-4242"
+
+        with patch(
+            "simulate.selectors.agent_fix_outside._org_epoch_quota_usage_fast",
+            side_effect=AssertionError("quota SQL must not run when blocked early"),
+        ):
+            selector_brief = coding_agent_brief(source_run, reader=None)
+            response = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            )
+
+        assert selector_brief.blocked == expected_blocked
+        assert selector_brief.blocked is not None
+        assert selector_brief.blocked.cluster_id == "ISS-4242"
+        assert response.status_code == 200, response.content
+        assert response.json()["blocked"] == {
+            "code": expected_blocked.code,
+            "message": expected_blocked.message,
+        }
+
+        # Also verify fix_run_active skips quota SQL and matches launch_options().blocked.
+        _fix_run(source_run, state=State.RUNNING)
+        expected_active = launch_options(source_run).blocked
+        assert expected_active is not None
+        assert expected_active.code == "fix_run_active"
+        with patch(
+            "simulate.selectors.agent_fix_outside._org_epoch_quota_usage_fast",
+            side_effect=AssertionError("quota SQL must not run when fix_run_active"),
+        ):
+            active_brief = coding_agent_brief(source_run, reader=None)
+            active_resp = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            )
+        assert active_brief.blocked == expected_active
+        assert active_resp.status_code == 200, active_resp.content
+        assert active_resp.json()["blocked"] == {
+            "code": expected_active.code,
+            "message": expected_active.message,
+        }
+
+    def test_fast_org_epoch_quota_usage_matches_reference_across_closed_chains_and_active_runs(
+        self, user, workspace, storage, source_run
+    ):
+        closed = _fix_run(source_run, state=State.RUNNING)
+        c1 = _check(closed, label="c1")
+        c2 = _check(closed, label="c2")
+        AgentFixRun.no_workspace_objects.filter(id=closed.id).update(
+            state=State.NO_IMPROVEMENT, spent_usd=Decimal("1.2500")
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=c1.id).update(
+            state="completed",
+            fix_cost_usd=Decimal("0.4000"),
+            fix_eval_cost_usd=Decimal("0.1500"),
+        )
+        retry = _fix_run(source_run, state=State.FAILED)
+        AgentFixRun.no_workspace_objects.filter(id=retry.id).update(
+            retried_from=closed,
+            spent_usd=Decimal("0.5000"),
+            failure={"code": "fix_engine_died", "message": "died"},
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=c2.id).update(
+            state="completed",
+            fix_cost_usd=Decimal("0.3000"),
+            fix_eval_cost_usd=Decimal("0.2000"),
+            graded_for=retry,
+        )
+        prior = _fix_run(source_run, state=State.NO_IMPROVEMENT)
+        prev_month = timezone.now().astimezone(UTC).replace(day=1) - timedelta(days=2)
+        AgentFixRun.no_workspace_objects.filter(id=prior.id).update(
+            created_at=prev_month, spent_usd=Decimal("99.0000")
+        )
+
+        expected_closed = org_epoch_quota_usage(source_run.organization_id)
+        with patch(
+            "simulate.selectors.agent_fix_outside.with_spend",
+            side_effect=AssertionError("with_spend must not run for closed-only orgs"),
+        ):
+            actual_closed = _org_epoch_quota_usage_fast(source_run.organization_id)
+        assert actual_closed == expected_closed
+        assert actual_closed.monthly_spend_usd == Decimal("2.8000")
+
+        # Build a 3-attempt chain (a1 -> a2 -> a3) where a1 had an expensive check
+        # rate ($20 / 2 = $10/exec) and a2 had $0.20 / 2 = $0.10/exec, plus a
+        # retry of a2. _sql_per_execution looks 1 step back (pk | retried_from |
+        # attempt_of), so a3 must NOT inherit a1's $10/exec rate.
+        a1 = _fix_run(source_run, state=State.RUNNING)
+        a1_chk = _check(a1, label="a1-chk")
+        HostedHarnessJob.no_workspace_objects.filter(id=a1_chk.id).update(
+            state="completed",
+            fix_cost_usd=Decimal("20.0000"),
+            scenario_count=2,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=a1.id).update(
+            state=State.NO_IMPROVEMENT
+        )
+
+        a2 = _fix_run(source_run, state=State.RUNNING)
+        a2_chk = _check(a2, label="a2-chk")
+        HostedHarnessJob.no_workspace_objects.filter(id=a2_chk.id).update(
+            state="completed",
+            fix_cost_usd=Decimal("0.2000"),
+            scenario_count=2,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=a2.id).update(
+            attempt_of=a1, state=State.NO_IMPROVEMENT
+        )
+
+        a3 = _fix_run(source_run, state=State.RUNNING, budget_usd=25.0)
+        AgentFixRun.no_workspace_objects.filter(id=a3.id).update(attempt_of=a2)
+        _check(a3, label="a3-live")
+        AgentFixRun.no_workspace_objects.filter(id=a3.id).update(
+            request={**a3.request, "budget_usd": 0.05}
+        )
+
+        env2 = _environment(user, workspace, "fix-env-2", storage)
+        _proved_on(env2, env2.environment_version)
+        run2 = _run(env2, key="source-2")
+        a2_retry = _fix_run(run2, state=State.RUNNING, budget_usd=25.0)
+        AgentFixRun.no_workspace_objects.filter(id=a2_retry.id).update(retried_from=a2)
+        _check(a2_retry, label="a2-retry-live")
+        AgentFixRun.no_workspace_objects.filter(id=a2_retry.id).update(
+            request={**a2_retry.request, "budget_usd": 0.05}
+        )
+
+        expected_active = org_epoch_quota_usage(source_run.organization_id)
+        with CaptureQueriesContext(connection) as q_fast:
+            actual_active = _org_epoch_quota_usage_fast(source_run.organization_id)
+        assert actual_active == expected_active
+        # O(1) batched queries for active runs (not N+1 per active run).
+        assert len(q_fast) <= 12
+
+    def test_brief_avoids_duplicate_reads_and_warm_archive_fetches(
+        self, auth_client, source_run, base_source
+    ):
+        cache.clear()
+        commit = "c" * 40
+        source = {
+            **((source_run.payload or {}).get("source") or {}),
+            "kind": "github",
+            "repository": "acme/agent",
+            "commit_sha": commit,
+            "visibility": "public",
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+            payload={**(source_run.payload or {}), "source": source}
+        )
+        source_run.refresh_from_db()
+        CodeArchive.no_workspace_objects.create(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository="acme/agent",
+            commit_sha=commit,
+            object_key="code-archives/test/public.tar.gz",
+            sha256="b" * 64,
+            size_bytes=123,
+        )
+
+        with (
+            patch(
+                "simulate.selectors.agent_fix.org_epoch_quota_usage",
+                side_effect=AssertionError(
+                    "brief must not call slow org_epoch_quota_usage"
+                ),
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.scenario_results",
+                wraps=fix_selectors.scenario_results,
+            ) as scenario_spy,
+            patch(
+                "simulate.selectors.agent_fix_outside.source_run_usage",
+                wraps=fix_selectors.source_run_usage,
+            ) as usage_spy,
+        ):
+            with CaptureQueriesContext(connection) as q_cold:
+                cold = auth_client.get(
+                    f"{EPOCHS}/coding-agent-brief/",
+                    {"source_run_id": str(source_run.test_execution_id)},
+                )
+            assert cold.status_code == 200, cold.content
+            assert scenario_spy.call_count == 1
+            assert usage_spy.call_count == 1
+            assert base_source.return_value.acquire.call_count == 1
+            assert len(q_cold) <= 65
+
+            with CaptureQueriesContext(connection) as q_warm:
+                warm = auth_client.get(
+                    f"{EPOCHS}/coding-agent-brief/",
+                    {"source_run_id": str(source_run.test_execution_id)},
+                )
+            assert warm.status_code == 200, warm.content
+            assert warm.json() == cold.json()
+            assert scenario_spy.call_count == 2
+            assert usage_spy.call_count == 2
+            assert base_source.return_value.acquire.call_count == 1
+            assert len(q_warm) <= len(q_cold)
+
+    def test_archive_file_paths_matches_archive_files_and_validates_limits(
+        self, settings
+    ):
+        nested = {
+            "./agent.py": b"PROMPT = ''\n",
+            "source/prompts/system.md": b"be kind\n",
+            "tools/billing.py": b"def ok(): return True\n",
+        }
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, content in nested.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+        body = buf.getvalue()
+        assert _archive_file_paths(body) == sorted(archive_files(body))
+
+        with pytest.raises(HostedHarnessError) as truncated_exc:
+            _archive_file_paths(body[: len(body) // 2])
+        assert truncated_exc.value.code == "fix_tree_invalid"
+
+        bad_buf = io.BytesIO()
+        with tarfile.open(fileobj=bad_buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("source/../escape.py")
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+        with pytest.raises(HostedHarnessError) as bad_path_exc:
+            _archive_file_paths(bad_buf.getvalue())
+        assert bad_path_exc.value.code == "fix_tree_invalid"
+
+        empty_buf = io.BytesIO()
+        with tarfile.open(fileobj=empty_buf, mode="w:gz"):
+            pass
+        with pytest.raises(HostedHarnessError) as empty_exc:
+            _archive_file_paths(empty_buf.getvalue())
+        assert empty_exc.value.code == "fix_tree_empty"
+
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        with pytest.raises(HostedHarnessError) as limit_exc:
+            _archive_file_paths(body)
+        assert limit_exc.value.code == "fix_tree_too_large"
+
+    def test_source_archive_cache_is_tenant_scoped_and_enforces_private_github_disconnect_e2e(
+        self, auth_client, source_run, base_source
+    ):
+        cache.clear()
+        sha = "a" * 64
+        commit = "1" * 40
+        CodeArchive.no_workspace_objects.create(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository="org/private-agent",
+            commit_sha=commit,
+            object_key="code-archives/test/private.tar.gz",
+            sha256=sha,
+            size_bytes=123,
+        )
+        private_source = {
+            **((source_run.payload or {}).get("source") or {}),
+            "kind": "github",
+            "repository": "org/private-agent",
+            "commit_sha": commit,
+            "visibility": "private",
+            "installation_id": "inst-999",
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+            payload={**(source_run.payload or {}), "source": private_source}
+        )
+        source_run.refresh_from_db()
+
+        with patch(
+            "simulate.selectors.agent_fix_outside.installation_connected",
+            return_value=True,
+        ):
+            key_a = _source_archive_cache_key(source_run)
+            assert key_a is not None
+            source_run.payload = {
+                **(source_run.payload or {}),
+                "source": {**private_source, "installation_id": "inst-888"},
+            }
+            key_b = _source_archive_cache_key(source_run)
+            assert key_b is not None and key_b != key_a
+            source_run.payload = {
+                **(source_run.payload or {}),
+                "source": private_source,
+            }
+
+            r1 = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            )
+            assert r1.status_code == 200, r1.content
+            assert base_source.return_value.acquire.call_count == 1
+            r2 = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            )
+            assert r2.status_code == 200, r2.content
+            assert base_source.return_value.acquire.call_count == 1
+
+        with patch(
+            "simulate.selectors.agent_fix_outside.installation_connected",
+            return_value=False,
+        ):
+            assert _source_archive_cache_key(source_run) is None
+            base_source.return_value.acquire.side_effect = HostedHarnessError(
+                "github_disconnected", "Reconnect GitHub", status_code=409
+            )
+            r3 = auth_client.get(
+                f"{EPOCHS}/coding-agent-brief/",
+                {"source_run_id": str(source_run.test_execution_id)},
+            )
+            assert r3.status_code == 200, r3.content
+            body = r3.json()
+            assert body["files"] == []
+            assert body["blocked"] is not None
+            assert body["blocked"]["code"] == "github_installation_not_connected"
+
+    def test_uploaded_archive_source_hits_tenant_scoped_warm_cache(
+        self, auth_client, source_run, base_source
+    ):
+        cache.clear()
+        artifact_id = f"src-{uuid4().hex[:12]}"
+        archive_source = {
+            **((source_run.payload or {}).get("source") or {}),
+            "kind": "archive",
+            "archive_artifact_id": artifact_id,
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+            payload={**(source_run.payload or {}), "source": archive_source}
+        )
+        source_run.refresh_from_db()
+
+        key_a = _source_archive_cache_key(source_run)
+        assert key_a is not None and ":up:" in key_a
+        # Tenant scoping: changing organization_id or workspace_id changes the key.
+        orig_org = source_run.organization_id
+        source_run.organization_id = uuid4()
+        key_other_org = _source_archive_cache_key(source_run)
+        source_run.organization_id = orig_org
+        assert key_other_org is not None and key_other_org != key_a
+
+        cold = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+        assert cold.status_code == 200, cold.content
+        assert cold.json()["files"] == sorted(BASE)
+        assert base_source.return_value.acquire.call_count == 1
+
+        warm = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+        assert warm.status_code == 200, warm.content
+        assert warm.json() == cold.json()
+        assert base_source.return_value.acquire.call_count == 1
 
 
 SHOWN_TIERS = ("static", "target")

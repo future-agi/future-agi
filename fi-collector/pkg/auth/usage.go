@@ -110,7 +110,7 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 		}
 
 		// events mode: bill on traces+spans while recording byte telemetry for
-		// extended retention measurement (OME-1599) and byte-cap accounting (OME-1617).
+		// extended retention measurement and byte-cap accounting.
 		tracingUnits := numTraces + numSpans
 		if tracingUnits > 0 {
 			return map[string]any{
