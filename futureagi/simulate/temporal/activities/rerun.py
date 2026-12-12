@@ -273,34 +273,8 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
             CallExecution.CallStatus.ANALYZING,
         ]
 
-        # Update CallExecution statuses to CANCELLED
-        cancelled_count = await CallExecution.objects.filter(
-            id__in=input.call_execution_ids,
-            status__in=non_final_statuses,
-        ).aupdate(
-            status=CallExecution.CallStatus.CANCELLED,
-            ended_reason=input.reason,
-        )
-
-        # Update corresponding CreateCallExecution records (only non-final)
-        await CreateCallExecution.objects.filter(
-            call_execution_id__in=input.call_execution_ids,
-            status__in=non_final_statuses,
-        ).aupdate(
-            status=CreateCallExecution.CallStatus.CANCELLED,
-        )
-
-        logger.info(
-            "updated_call_execution_statuses",
-            test_execution_id=input.test_execution_id,
-            cancelled_count=cancelled_count,
-        )
-
-        # Cancel ALL child Temporal workflows regardless of DB status.
-        # This is critical for eval-only reruns where CallExecution.status stays
-        # COMPLETED (view doesn't change it), so the DB filter above finds zero
-        # calls — but the child workflows are still running evals.
-        # We try to cancel every workflow ID; already-completed ones fail silently.
+        # Cancel child Temporal workflows scoped to this rerun_id first (outside DB lock).
+        # This is critical for eval-only reruns where CallExecution.status stays COMPLETED.
         try:
             from tfc.temporal.common.client import get_client
 
@@ -312,12 +286,6 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
 
                 try:
                     handle = client.get_workflow_handle(workflow_id)
-                    # TODO: Re-evaluate cooperative signal for outbound call flow.
-                    # Previously sent handle.signal(SIGNAL_CANCEL_CALL) here to
-                    # set _cancelled=True and unblock wait_condition, but sending
-                    # both signal + handle.cancel() caused a double-CancelledError
-                    # that aborted _handle_cancellation cleanup (room not deleted,
-                    # DB status not updated).  Using handle.cancel() alone for now.
                     await handle.cancel()
                     cancelled_workflows += 1
                     logger.debug(
@@ -350,10 +318,11 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                 test_execution_id=input.test_execution_id,
             )
 
-        # Update TestExecution status to CANCELLED and clear rerun claim/workflow ID under lock
+        # Lock TestExecution FIRST and verify ownership before cancelling ANY CallExecution,
+        # CreateCallExecution, or TestExecution rows (canonical TestExecution -> CallExecution order).
         caller_workflow_id = current_activity_workflow_id()
 
-        def _apply_cancel_locked() -> None:
+        def _apply_cancel_locked() -> int:
             with transaction.atomic():
                 locked = TestExecution.no_workspace_objects.select_for_update().get(
                     id=input.test_execution_id
@@ -364,11 +333,39 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                         test_execution_id=input.test_execution_id,
                         caller_workflow_id=caller_workflow_id,
                     )
-                    return
+                    return 0
 
-                locked.status = TestExecution.ExecutionStatus.CANCELLED
+                locked_call_ids = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(
+                        id__in=input.call_execution_ids,
+                        test_execution_id=locked.id,
+                        status__in=non_final_statuses,
+                    )
+                    .order_by("id")
+                    .values_list("id", flat=True)
+                )
+                cancelled_db_calls = 0
+                if locked_call_ids:
+                    cancelled_db_calls = CallExecution.objects.filter(
+                        id__in=locked_call_ids
+                    ).update(
+                        status=CallExecution.CallStatus.CANCELLED,
+                        ended_reason=input.reason,
+                    )
+                    CreateCallExecution.objects.filter(
+                        call_execution_id__in=locked_call_ids,
+                        status__in=non_final_statuses,
+                    ).update(
+                        status=CreateCallExecution.CallStatus.CANCELLED,
+                    )
+
+                update_fields = ["picked_up_by_executor"]
+                # Never overwrite a COMPLETED execution to CANCELLED on delayed cleanup.
+                if locked.status != TestExecution.ExecutionStatus.COMPLETED:
+                    locked.status = TestExecution.ExecutionStatus.CANCELLED
+                    update_fields.append("status")
                 locked.picked_up_by_executor = False
-                update_fields = ["status", "picked_up_by_executor"]
 
                 metadata = (
                     dict(locked.execution_metadata)
@@ -391,8 +388,15 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                     update_fields.append("execution_metadata")
 
                 locked.save(update_fields=update_fields)
+                return cancelled_db_calls
 
-        await sync_to_async(_apply_cancel_locked)()
+        cancelled_count = await sync_to_async(_apply_cancel_locked)()
+
+        logger.info(
+            "updated_call_execution_statuses",
+            test_execution_id=input.test_execution_id,
+            cancelled_count=cancelled_count,
+        )
 
         logger.info(
             "cancelled_rerun_calls_complete",

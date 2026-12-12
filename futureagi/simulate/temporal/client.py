@@ -106,6 +106,7 @@ def start_simulation_runner_workflow(
     mode: str = "chat",
     simulator_id: str | None = None,
     call_execution_ids: list[str] | None = None,
+    rerun_id: str | None = None,
 ) -> str:
     """Start a hosted SimulationRunnerWorkflow from sync Django code.
 
@@ -114,7 +115,9 @@ def start_simulation_runner_workflow(
     worker, which submits results back through the ALK ingestion API.
 
     ``call_execution_ids`` scopes a rerun to only the given calls (the job builds
-    just their cases); omit it for a full-execution run.
+    just their cases); omit it for a full-execution run. ``rerun_id``, when set,
+    appends a unique suffix to the workflow ID so a rerun cannot attach via
+    ``USE_EXISTING`` to an exiting prior attempt.
     """
     return async_to_sync(_start_simulation_runner_workflow_async)(
         test_execution_id=test_execution_id,
@@ -124,6 +127,7 @@ def start_simulation_runner_workflow(
         mode=mode,
         simulator_id=simulator_id,
         call_execution_ids=call_execution_ids,
+        rerun_id=rerun_id,
     )
 
 
@@ -135,6 +139,7 @@ async def _start_simulation_runner_workflow_async(
     mode: str = "chat",
     simulator_id: str | None = None,
     call_execution_ids: list[str] | None = None,
+    rerun_id: str | None = None,
 ) -> str:
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
@@ -145,7 +150,11 @@ async def _start_simulation_runner_workflow_async(
     from tfc.temporal.common.client import get_client
 
     client = await get_client()
-    workflow_id = f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}"
+    workflow_id = (
+        f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}-{rerun_id}"
+        if rerun_id
+        else f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}"
+    )
 
     await client.start_workflow(
         SimulationRunnerWorkflow.run,

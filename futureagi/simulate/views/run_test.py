@@ -159,6 +159,7 @@ from simulate.services.call_provider import (
 )
 from simulate.services.call_rerun import (
     BULK_RERUN_CLAIM_KEY,
+    EXECUTION_IN_PROGRESS_MESSAGE,
     NON_RERUNNABLE_EXECUTION_STATUSES,
     RERUN_IN_PROGRESS_CODE,
     RERUN_IN_PROGRESS_MESSAGE,
@@ -173,9 +174,11 @@ from simulate.services.call_rerun import (
     closed_attempt_metadata,
     complete_bulk_rerun_dispatch,
     eval_snapshot,
+    has_active_bulk_rerun_claim,
     has_undispatched_bulk_rerun_claim,
     is_expired_bulk_rerun_claim,
     kept_on_eval_rerun,
+    probe_workflow_running_fail_soft,
     reread_under_lock,
     restore_eval_only_rerun_state,
     rollback_bulk_rerun_dispatch,
@@ -7594,7 +7597,9 @@ def _dispatch_repository_harness_rerun(
     )
 
 
-def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
+def _dispatch_hosted_rerun(
+    test_execution, call_execution_ids=None, *, rerun_id: str | None = None
+) -> str:
     """Re-dispatch a hosted execution's rerun via the simulation runner, reusing
     the existing TestExecution id. The reset CallExecution rows (PENDING, cleared
     metadata — the ALK batch-claim gone) are re-adopted by the idempotent ALK
@@ -7613,7 +7618,7 @@ def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
         resolve_run_agent_version,
         resolve_runner_mode,
     )
-    from simulate.temporal.client import start_simulation_runner_workflow
+    from simulate.temporal import client as temporal_client
 
     # The calls it reruns were handed to the hosted runner when they were reset
     # (``_reset_for_hosted_rerun``); who records the execution's other calls is
@@ -7621,19 +7626,22 @@ def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     run_test = test_execution.run_test
     scenario_ids = [str(sid) for sid in (test_execution.scenario_ids or [])]
     agent_version = resolve_run_agent_version(run_test, test_execution)
-    return start_simulation_runner_workflow(
-        test_execution_id=str(test_execution.id),
-        run_test_id=str(run_test.id),
-        org_id=str(run_test.organization_id),
-        scenario_ids=scenario_ids,
-        mode=resolve_runner_mode(run_test.agent_definition, agent_version),
-        simulator_id=(
+    kwargs: dict[str, Any] = {
+        "test_execution_id": str(test_execution.id),
+        "run_test_id": str(run_test.id),
+        "org_id": str(run_test.organization_id),
+        "scenario_ids": scenario_ids,
+        "mode": resolve_runner_mode(run_test.agent_definition, agent_version),
+        "simulator_id": (
             str(test_execution.simulator_agent_id)
             if test_execution.simulator_agent_id
             else None
         ),
-        call_execution_ids=list(call_execution_ids or []),
-    )
+        "call_execution_ids": list(call_execution_ids or []),
+    }
+    if rerun_id is not None:
+        kwargs["rerun_id"] = rerun_id
+    return temporal_client.start_simulation_runner_workflow(**kwargs)
 
 
 class CallExecutionRerunView(APIView):
@@ -8584,9 +8592,23 @@ class TestExecutionRerunView(APIView):
                         active_executions.append(execution)
 
             if not terminal_executions and not expired_claim_executions:
+                is_rerun_conflict = any(
+                    execution.status == TestExecution.ExecutionStatus.EVALUATING
+                    or has_active_bulk_rerun_claim(
+                        execution.execution_metadata, now=now
+                    )
+                    or bool(
+                        (execution.execution_metadata or {}).get(
+                            "active_rerun_workflow_id"
+                        )
+                    )
+                    for execution in active_executions
+                )
                 return self._gm.custom_error_response(
                     status.HTTP_409_CONFLICT,
-                    RERUN_IN_PROGRESS_MESSAGE,
+                    RERUN_IN_PROGRESS_MESSAGE
+                    if is_rerun_conflict
+                    else EXECUTION_IN_PROGRESS_MESSAGE,
                     code=RERUN_IN_PROGRESS_CODE,
                 )
 
@@ -8677,6 +8699,9 @@ class TestExecutionRerunView(APIView):
 
             from simulate.services.hosted_runner import resolve_run_agent_version
             from simulate.temporal import client as temporal_client
+            from simulate.temporal.constants import (
+                SIMULATION_RUNNER_WORKFLOW_ID_PREFIX,
+            )
 
             results = []
             overall_success_count = 0
@@ -8693,6 +8718,55 @@ class TestExecutionRerunView(APIView):
                 )
 
                 try:
+                    # Repository-backed harness runs own their environment lifecycle and
+                    # must never fall through into SimulationRunnerWorkflow via an expired claim.
+                    if rerun_type == "call_and_eval" and _repository_harness_job_id(
+                        test_execution
+                    ):
+                        exec_meta = (
+                            test_execution.execution_metadata
+                            if isinstance(test_execution.execution_metadata, dict)
+                            else {}
+                        )
+                        claim = exec_meta.get(BULK_RERUN_CLAIM_KEY)
+                        if (
+                            isinstance(claim, dict)
+                            and isinstance(claim.get("token"), str)
+                            and isinstance(claim.get("workflow_id"), str)
+                            and claim.get("workflow_id")
+                            and probe_workflow_running_fail_soft(claim["workflow_id"])
+                            is True
+                        ):
+                            adopt_live_bulk_rerun_workflow(
+                                test_execution.id,
+                                claim_token=claim["token"],
+                                workflow_id=claim["workflow_id"],
+                            )
+                        raise BulkRerunInProgress()
+
+                    # A prior hosted runner workflow may still be exiting after ingestion
+                    # rollup settled TestExecution to COMPLETED; refuse before resetting calls.
+                    if (
+                        is_hosted
+                        and rerun_type == "call_and_eval"
+                        and test_execution.status
+                        not in NON_RERUNNABLE_EXECUTION_STATUSES
+                    ):
+                        exec_meta = (
+                            test_execution.execution_metadata
+                            if isinstance(test_execution.execution_metadata, dict)
+                            else {}
+                        )
+                        prior_wf_ids = {
+                            f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution.id}"
+                        }
+                        active_wf = exec_meta.get("active_rerun_workflow_id")
+                        if isinstance(active_wf, str) and active_wf:
+                            prior_wf_ids.add(active_wf)
+                        for prior_wf_id in prior_wf_ids:
+                            if probe_workflow_running_fail_soft(prior_wf_id) is True:
+                                raise BulkRerunInProgress()
+
                     claim_result = claim_and_prepare_bulk_rerun_execution(
                         test_execution.id,
                         rerun_type=rerun_type,
@@ -8777,7 +8851,9 @@ class TestExecutionRerunView(APIView):
                     try:
                         if is_hosted and not eval_only:
                             workflow_id = _dispatch_hosted_rerun(
-                                test_execution, successful_reruns
+                                test_execution,
+                                successful_reruns,
+                                rerun_id=prepared.rerun_id,
                             )
                             rerun_result = {
                                 "merged": False,

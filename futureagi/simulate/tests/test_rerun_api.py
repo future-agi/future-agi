@@ -3765,7 +3765,7 @@ class TestBulkRerunConcurrencyGuard:
         test_execution.save(update_fields=["status"])
         nested = []
 
-        def hosted_dispatch_with_overlap(te, call_ids):
+        def hosted_dispatch_with_overlap(te, call_ids, **_kwargs):
             nested.append(
                 auth_client.post(
                     url,
@@ -3925,7 +3925,8 @@ class TestBulkRerunConcurrencyGuard:
             )
         assert retry_ok.status_code == status.HTTP_200_OK
 
-        # 2. Ambiguous TimeoutError (call_and_eval): live workflow + cancel False -> adopt.
+        # 2. Ambiguous TimeoutError (call_and_eval): live workflow -> adopt directly
+        # without sending an async cancel that would race rollback/retries.
         test_execution.status = TestExecution.ExecutionStatus.COMPLETED
         test_execution.execution_metadata = {}
         test_execution.save(update_fields=["status", "execution_metadata"])
@@ -3945,7 +3946,7 @@ class TestBulkRerunConcurrencyGuard:
             ),
             patch(
                 "simulate.temporal.client.cancel_workflow",
-                return_value=False,
+                return_value=True,
             ) as mock_cancel,
         ):
             ambig_resp = auth_client.post(
@@ -3957,8 +3958,7 @@ class TestBulkRerunConcurrencyGuard:
                 format="json",
             )
         assert ambig_resp.status_code == status.HTTP_200_OK
-        assert mock_cancel.call_count == 1
-        assert mock_cancel.call_args.kwargs.get("max_retries") == 1
+        mock_cancel.assert_not_called()
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
         assert self.CLAIM_KEY not in test_execution.execution_metadata

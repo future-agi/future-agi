@@ -354,6 +354,7 @@ BULK_RERUN_CLAIM_TTL_SECONDS = 300
 _BULK_RERUN_CLAIM_SKEW_SECONDS = 60
 RERUN_IN_PROGRESS_CODE = "rerun_in_progress"
 RERUN_IN_PROGRESS_MESSAGE = "A rerun is already in progress for this execution."
+EXECUTION_IN_PROGRESS_MESSAGE = "An execution is already in progress."
 PENDING_CALL_RERUN_CONFLICT_MESSAGE = (
     "An earlier call rerun left calls pending; rerun calls or cancel first."
 )
@@ -471,6 +472,15 @@ def has_undispatched_bulk_rerun_claim(metadata: Any) -> bool:
     return not metadata.get("active_rerun_workflow_id")
 
 
+def _claim_prepare_started_at(metadata: Any) -> datetime | None:
+    if not isinstance(metadata, Mapping):
+        return None
+    claim = metadata.get(BULK_RERUN_CLAIM_KEY)
+    if not isinstance(claim, Mapping):
+        return None
+    return _parse_utc_datetime(claim.get("prepare_started_at"))
+
+
 def expected_bulk_rerun_workflow_id(
     test_execution_id: Any,
     *,
@@ -484,7 +494,7 @@ def expected_bulk_rerun_workflow_id(
     )
 
     if is_hosted and rerun_type == "call_and_eval":
-        return f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}"
+        return f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}-{rerun_id}"
     if rerun_type == "eval_only":
         return (
             f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
@@ -572,7 +582,7 @@ def assert_no_active_bulk_rerun_claim(test_execution_id: Any) -> None:
                     return
                 if (
                     locked.status in NON_RERUNNABLE_EXECUTION_STATUSES
-                    and has_active_bulk_rerun_claim(locked.execution_metadata)
+                    and _parse_bulk_rerun_claim(locked.execution_metadata) is not None
                 ):
                     raise BulkRerunInProgress()
                 return
@@ -690,17 +700,19 @@ def _best_effort_cancel_dispatched_workflow(
     from simulate.temporal import client as temporal_client
 
     try:
+        if workflow_id:
+            return bool(
+                temporal_client.cancel_workflow(
+                    workflow_id, cancel_signal="cancel", max_retries=1
+                )
+            )
         if is_hosted_call_rerun:
             return bool(
                 temporal_client.cancel_simulation_runner_workflow(
                     str(test_execution_id), max_retries=1
                 )
             )
-        return bool(
-            temporal_client.cancel_workflow(
-                workflow_id, cancel_signal="cancel", max_retries=1
-            )
-        )
+        return False
     except Exception:  # noqa: BLE001 - fail-soft best-effort cancel outside DB transaction
         logger.warning(
             "bulk_rerun_best_effort_cancel_failed",
@@ -711,12 +723,12 @@ def _best_effort_cancel_dispatched_workflow(
         return False
 
 
-def _probe_workflow_running_fail_soft(workflow_id: str) -> bool | None:
+def probe_workflow_running_fail_soft(workflow_id: str) -> bool | None:
     from simulate.temporal import client as temporal_client
 
     try:
         return bool(temporal_client.is_workflow_running(workflow_id))
-    except Exception:  # noqa: BLE001 - Temporal may be unreachable during dispatch failure rollback
+    except Exception:  # noqa: BLE001 - Temporal may be unreachable during fail-soft probe
         logger.warning(
             "bulk_rerun_workflow_probe_failed",
             workflow_id=workflow_id,
@@ -816,11 +828,14 @@ def claim_and_prepare_bulk_rerun_execution(
                             if rerun_type == "eval_only"
                             else CallExecutionSnapshot.RerunType.CALL_AND_EVAL
                         )
+                        snap_anchor = (
+                            _claim_prepare_started_at(exec_meta) or c_claimed_at
+                        )
                         recent_snap_ids = set(
                             CallExecutionSnapshot.objects.filter(
                                 call_execution_id__in=[c.id for c in locked_calls],
                                 rerun_type=expected_snap_type,
-                                created_at__gte=c_claimed_at
+                                created_at__gte=snap_anchor
                                 - timedelta(seconds=_BULK_RERUN_CLAIM_SKEW_SECONDS),
                             ).values_list("call_execution_id", flat=True)
                         )
@@ -850,6 +865,7 @@ def claim_and_prepare_bulk_rerun_execution(
                                 ):
                                     already_reset_ids.add(c.id)
 
+                prepare_started_at = timezone.now()
                 if is_hosted and rerun_type == "call_and_eval":
                     successful_reruns: list[str] = []
                     failed_reruns: list[dict[str, Any]] = []
@@ -918,6 +934,7 @@ def claim_and_prepare_bulk_rerun_execution(
                     "token": claim_token,
                     "rerun_type": rerun_type,
                     "workflow_id": expected_wf_id,
+                    "prepare_started_at": prepare_started_at.isoformat(),
                     "claimed_at": claimed_at.isoformat(),
                 }
                 locked_execution.status = target_status
@@ -1032,17 +1049,12 @@ def rollback_bulk_rerun_dispatch(
     dispatch_error_message: str,
 ) -> None:
     """Roll back a failed bulk dispatch, or adopt the workflow if it actually started."""
-    is_hosted_call_rerun = prepared.is_hosted and prepared.rerun_type == "call_and_eval"
-    workflow_still_live = False
-    if prepared.workflow_id:
-        running = _probe_workflow_running_fail_soft(prepared.workflow_id)
-        if running is True:
-            cancelled = _best_effort_cancel_dispatched_workflow(
-                prepared.test_execution_id,
-                prepared.workflow_id,
-                is_hosted_call_rerun=is_hosted_call_rerun,
-            )
-            workflow_still_live = not cancelled
+    # When Temporal confirms the workflow is running after an ambiguous error, adopt it
+    # directly rather than sending an async cancel whose delayed cleanup would race rollback/retries.
+    workflow_still_live = bool(
+        prepared.workflow_id
+        and probe_workflow_running_fail_soft(prepared.workflow_id) is True
+    )
 
     with transaction.atomic():
         locked = (

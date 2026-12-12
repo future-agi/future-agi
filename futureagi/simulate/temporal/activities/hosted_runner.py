@@ -379,21 +379,35 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
     if input.job_phase == "completed":
         from simulate.tasks.chat_sim import monitor_test_execution_for_chat
 
-        def _fail_unsettled_ongoing() -> None:
-            # A completed child means every result had its chance to land. A row
-            # still ONGOING started its call but never got a result (a lost
-            # result PATCH) — fail it so it can't display "ongoing" forever.
-            # PENDING rows (never started — e.g. an over-provisioned batch) are
-            # left untouched, unchanged from before this transition existed.
-            CallExecution.objects.filter(
-                test_execution_id=input.test_execution_id,
-                status=CallExecution.CallStatus.ONGOING,
-                deleted=False,
-            ).update(
-                status=CallExecution.CallStatus.FAILED,
-                completed_at=timezone.now(),
-            )
-            _record_status_reason(input.test_execution_id, None)
+        def _fail_unsettled_ongoing() -> bool:
+            # Lock TestExecution first and abort before touching any calls if a newer
+            # rerun workflow owns this execution.
+            with transaction.atomic():
+                locked = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=input.test_execution_id)
+                    .first()
+                )
+                if locked is not None and is_finalizer_superseded(
+                    locked, caller_workflow_id
+                ):
+                    return False
+
+                # A completed child means every result had its chance to land. A row
+                # still ONGOING started its call but never got a result (a lost
+                # result PATCH) — fail it so it can't display "ongoing" forever.
+                # PENDING rows (never started — e.g. an over-provisioned batch) are
+                # left untouched, unchanged from before this transition existed.
+                CallExecution.objects.filter(
+                    test_execution_id=input.test_execution_id,
+                    status=CallExecution.CallStatus.ONGOING,
+                    deleted=False,
+                ).update(
+                    status=CallExecution.CallStatus.FAILED,
+                    completed_at=timezone.now(),
+                )
+                _record_status_reason(input.test_execution_id, None)
+            return True
 
         def _release_hosted_claim_locked() -> None:
             with transaction.atomic():
@@ -438,7 +452,8 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
                 if update_fields:
                     locked.save(update_fields=[*update_fields, "updated_at"])
 
-        await _run_db(_fail_unsettled_ongoing)
+        if not await _run_db(_fail_unsettled_ongoing):
+            return "superseded"
         await _run_db(monitor_test_execution_for_chat, input.test_execution_id)
         await _run_db(_release_hosted_claim_locked)
         return "rolled_up"
@@ -472,6 +487,15 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
                 meta_changed = True
 
             if input.job_phase == "cancelled":
+                if execution.status == TestExecution.ExecutionStatus.COMPLETED:
+                    # Never overwrite a COMPLETED execution to CANCELLED on delayed cleanup.
+                    release_fields = ["picked_up_by_executor", "updated_at"]
+                    execution.picked_up_by_executor = False
+                    if meta_changed:
+                        execution.execution_metadata = exec_meta
+                        release_fields.append("execution_metadata")
+                    execution.save(update_fields=release_fields)
+                    return "cancelled"
                 exec_meta[STATUS_REASON_KEY] = input.status_reason or "stopped"
                 execution.status = TestExecution.ExecutionStatus.CANCELLED
                 execution.picked_up_by_executor = False

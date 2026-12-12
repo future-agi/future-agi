@@ -705,6 +705,23 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
                     elif meta_changed:
                         locked.execution_metadata = exec_meta
                         locked.save(update_fields=["execution_metadata"])
+                elif (
+                    status_value
+                    in (
+                        TestExecution.ExecutionStatus.CANCELLED,
+                        TestExecution.ExecutionStatus.CANCELLED.value,
+                        "CANCELLED",
+                        "cancelled",
+                    )
+                    and locked.status == TestExecution.ExecutionStatus.COMPLETED
+                ):
+                    # Never overwrite a COMPLETED execution to CANCELLED on delayed cleanup.
+                    locked.picked_up_by_executor = False
+                    release_fields = ["picked_up_by_executor"]
+                    if meta_changed:
+                        locked.execution_metadata = exec_meta
+                        release_fields.append("execution_metadata")
+                    locked.save(update_fields=release_fields)
                 else:
                     locked.status = input.status
                     locked.completed_calls = input.completed_calls
