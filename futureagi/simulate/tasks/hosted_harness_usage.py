@@ -28,6 +28,9 @@ def seal_hosted_harness_usage(attempt_id: str) -> dict:
     )
 
     attempt = HostedHarnessAttempt.no_workspace_objects.get(id=attempt_id)
+    from simulate.services.harness_authoring_meter import revoke_attempt_keys
+
+    revoke_attempt_keys(attempt_id)
     with transaction.atomic():
         receipt = (
             HostedHarnessCleanupReceipt.no_workspace_objects.select_for_update().get(
@@ -63,6 +66,9 @@ def schedule_usage_seal(attempt_id: str) -> bool:
 def seal_unsealed_hosted_harness_usage() -> dict[str, int]:
     """Re-enqueue the seal for cleanup receipts whose seal never ran."""
     from simulate.models import HostedHarnessCleanupReceipt
+    from simulate.services.harness_authoring_meter import sweep_meter
+
+    sweep_meter()
 
     now = timezone.now()
     attempt_ids = list(

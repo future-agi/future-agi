@@ -33,12 +33,13 @@ type TraceRecord struct {
 	AuthKeyOwner string `json:"auth_key_owner,omitempty"`
 
 	// Response metrics.
-	StatusCode       int    `json:"status_code"`
-	LatencyMs        int64  `json:"latency_ms"`
-	PromptTokens     int    `json:"prompt_tokens"`
-	CompletionTokens int    `json:"completion_tokens"`
-	TotalTokens      int    `json:"total_tokens"`
-	FinishReason     string `json:"finish_reason,omitempty"`
+	StatusCode         int    `json:"status_code"`
+	LatencyMs          int64  `json:"latency_ms"`
+	PromptTokens       int    `json:"prompt_tokens"`
+	CachedPromptTokens int    `json:"cached_prompt_tokens,omitempty"`
+	CompletionTokens   int    `json:"completion_tokens"`
+	TotalTokens        int    `json:"total_tokens"`
+	FinishReason       string `json:"finish_reason,omitempty"`
 
 	// Pipeline flags.
 	CacheHit           bool `json:"cache_hit"`
@@ -102,6 +103,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.StatusCode = 200
 		if rc.Response.Usage != nil {
 			rec.PromptTokens = rc.Response.Usage.PromptTokens
+			rec.CachedPromptTokens = rc.Response.Usage.CachedTokens()
 			rec.CompletionTokens = rc.Response.Usage.CompletionTokens
 			rec.TotalTokens = rc.Response.Usage.TotalTokens
 		}

@@ -358,12 +358,18 @@ def ingest_request_logs(logs):
     if not logs:
         return 0
 
+    from simulate.services.harness_authoring_meter import ingest_authoring_logs
+
+    logs, authoring_count = ingest_authoring_logs(logs)
+
     # One gateway batch holds the requests of every org the gateway served,
     # so each entry is stored, metered and alerted on under its own org.
     batches, unresolved = _group_by_org(logs)
     if unresolved:
         logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
-    return sum(_ingest_org_logs(org, entries) for org, entries in batches)
+    return authoring_count + sum(
+        _ingest_org_logs(org, entries) for org, entries in batches
+    )
 
 
 def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:

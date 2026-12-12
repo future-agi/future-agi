@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -437,6 +438,7 @@ type SyncedKey struct {
 	Providers []string
 	Metadata  map[string]string
 	ExpiresAt *time.Time
+	KeyType   string
 }
 
 // SyncedKeyFromContract checks and converts a key as the control plane sends
@@ -469,6 +471,15 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 		}
 		key.ExpiresAt = &t
 	}
+	if k.KeyType != nil {
+		key.KeyType = *k.KeyType
+	}
+	if key.KeyType != "" && key.KeyType != "byok" && key.KeyType != "internal" {
+		return SyncedKey{}, errors.New("unsupported key type")
+	}
+	if key.KeyType == "internal" && (!strings.HasPrefix(key.ID, "harness_authoring_") || key.ExpiresAt == nil || len(key.Models) == 0) {
+		return SyncedKey{}, errors.New("internal imports require an expiring, model-scoped authoring key")
+	}
 	return key, nil
 }
 
@@ -483,6 +494,10 @@ func isSHA256Hex(s string) bool {
 // syncedKeyToAPIKey is the single construction site for both sync paths, so a
 // field can't be wired into one and missed in the other.
 func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
+	keyType := "byok"
+	if sk.KeyType == "internal" {
+		keyType = "internal"
+	}
 	return &APIKey{
 		keyUsage:         &keyUsage{},
 		ID:               id,
@@ -491,7 +506,7 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		Name:             sk.Name,
 		Owner:            sk.Owner,
 		Status:           "active",
-		KeyType:          "byok",
+		KeyType:          keyType,
 		Source:           "sync",
 		AllowedModels:    sk.Models,
 		AllowedProviders: sk.Providers,

@@ -670,6 +670,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Admin key management endpoints.
 	if keyStore != nil {
 		s.keyHandlers = NewKeyHandlers(keyStore, s.matchAdminBearer)
+		s.keyHandlers.authoringMeterReady = cfg.Auth.Enabled && redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != ""
 		router.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		router.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		router.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)

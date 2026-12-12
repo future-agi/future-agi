@@ -803,6 +803,7 @@
       "additionalProperties": false,
       "required": ["id", "key_hash"],
       "properties": {
+        "key_type": {"type": "string", "enum": ["byok", "internal"]},
         "id": { "type": "string" },
         "name": { "type": "string" },
         "owner": { "type": "string" },

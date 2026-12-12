@@ -523,6 +523,7 @@ type KeyListResponse struct {
 }
 
 type SyncedKey struct {
+	KeyType   *string           `json:"key_type,omitempty"`
 	ID        string            `json:"id"`
 	Name      *string           `json:"name,omitempty"`
 	Owner     *string           `json:"owner,omitempty"`

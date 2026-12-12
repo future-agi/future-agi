@@ -31,6 +31,7 @@ from .evidence_import import (
     EvidenceReproduceRun,
     HarnessScenarioLabel,
 )
+from .harness_authoring_meter import HarnessAuthoringKey, HarnessAuthoringRequest
 from .harness_benchmark import (
     BenchmarkAccessStatus,
     BenchmarkImportStatus,
