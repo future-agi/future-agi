@@ -419,7 +419,9 @@ redis.external.tls. */}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
-{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY") -}}
+{{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $overrides)) -}}
+{{- $poolKeyOptional := and (not $gwCloud) (ne (toString $v.secrets.existingSecret) "") (eq (toString $v.secrets.gatewayPoolMasterKey) "") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY" "optional" $poolKeyOptional) -}}
 {{- range $secretEnv }}
 {{- if not (hasKey $overrides .name) }}
 {{ include "futureagi.secretEnv" . }}

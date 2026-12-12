@@ -537,6 +537,8 @@ class HarnessAgentSerializer(serializers.Serializer):
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             HOSTED_AGENT,
@@ -734,6 +736,19 @@ class HarnessAgentSerializer(serializers.Serializer):
                 # Dialing policy also checks country-specific national lengths.
                 if error := phone_number_error(config.get("phone_number")):
                     raise serializers.ValidationError({"config": error})
+            return attrs
+        if connector in {"http", "chat_endpoint"}:
+            if mode is not None and mode != "connect_only":
+                raise serializers.ValidationError(
+                    {"mode": "HTTP chat endpoint targets support connect_only only"}
+                )
+            endpoint_url = str(
+                config.get("url") or config.get("endpoint_url") or ""
+            ).strip()
+            if not endpoint_url.startswith(("http://", "https://")):
+                raise serializers.ValidationError(
+                    {"config": "url must be an http:// or https:// endpoint"}
+                )
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(

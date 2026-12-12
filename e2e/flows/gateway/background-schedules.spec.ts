@@ -37,7 +37,7 @@ import { MockUpstream, syntheticProviderKey } from '../../lib/upstream';
 //   max_attempts 5).
 // - wire bodies: AgentccProviderCredentialCreateSerializer (GW-E2E-002, the H2 live
 //   spec), POST /agentcc/api-keys/ { name } -> result.key / gateway_key_id
-//   (GW-E2E-007), AgentccWebhookSerializer { name, url, secret, events, is_active }
+//   (GW-E2E-045), AgentccWebhookSerializer { name, url, secret, events, is_active }
 //   (the H1 live spec).
 // - the console: Webhooks, the deliveries tab at /dashboard/gateway/webhooks/delivery
 //   (frontend/src/sections/gateway/webhooks/WebhookManagementSection.jsx DELIVERIES),

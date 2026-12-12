@@ -11,10 +11,10 @@ type Column = { id: string; name: string };
 type Row = { row_id: string; order: number; [key: string]: unknown };
 type Table = { result: { column_config: Column[]; table: Row[] } };
 
-test('DATA-E2E-005: download all current dataset rows from the grid and list', {
+test('DATA-E2E-182: download all current dataset rows from the grid and list', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'DATA-E2E-005', area: 'datasets',
+    id: 'DATA-E2E-182', area: 'datasets',
     userGoal: 'Download all current dataset rows as CSV or JSON without exposing unbacked scopes or another tenant’s data',
     steps: [
       'create uniquely marked datasets in two organizations through public APIs',

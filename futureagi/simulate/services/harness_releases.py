@@ -1832,10 +1832,42 @@ def connected_agent_connection(
 
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
+    agent_type = str(definition.agent_type or "").strip().lower()
+    if provider == "others" and agent_type == "text":
+        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        if not endpoint_url.startswith(("http://", "https://")):
+            raise _error(
+                "adaptation_agent_unsupported",
+                "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
+                409,
+            )
+        config: dict[str, Any] = {"url": endpoint_url}
+        model_name = str(getattr(definition, "model", "") or "").strip()
+        if model_name:
+            config["model"] = model_name
+        prompt_text = str(getattr(definition, "description", "") or "").strip()
+        if prompt_text:
+            config["target_system_prompt"] = prompt_text
+        secret_values: dict[str, str] = {}
+        stored = _version_values(organization.id, agent_version.id) or {}
+        if not stored:
+            stored = _row_values(_own_provider_row(agent_version.id))
+        api_key = str(
+            stored.get("ALK_RUNNER_TARGET_API_KEY")
+            or stored.get("API_KEY")
+            or stored.get("api_key")
+            or ""
+        ).strip()
+        if api_key:
+            secret_values["ALK_RUNNER_TARGET_API_KEY"] = api_key
+        return (
+            {"connector": "http", "mode": "connect_only", "config": config},
+            secret_values,
+        )
     if provider not in ("retell", "vapi"):
         raise _error(
             "adaptation_agent_unsupported",
-            "only Retell and Vapi agents can be adapted to a ready environment yet",
+            "only Retell, Vapi, and HTTP chat endpoint agents can be adapted to a ready environment yet",
             409,
         )
     target = str(definition.assistant_id or "").strip()
@@ -1858,7 +1890,7 @@ def connected_agent_connection(
     if provider == "vapi":
         connector, config = "vapi", {"assistant_id": target}
     else:
-        chat = str(definition.agent_type or "").lower() == "text"
+        chat = agent_type == "text"
         connector, config = ("retell_chat" if chat else "retell"), {"agent_id": target}
     return (
         {"connector": connector, "mode": "provider_import", "config": config},
@@ -1866,7 +1898,11 @@ def connected_agent_connection(
     )
 
 
-_PROVIDER_CONNECTORS = {"vapi": {"vapi"}, "retell": {"retell", "retell_chat"}}
+_PROVIDER_CONNECTORS = {
+    "vapi": {"vapi"},
+    "retell": {"retell", "retell_chat"},
+    "others": {"http", "chat_endpoint"},
+}
 
 
 def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
@@ -1875,10 +1911,28 @@ def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
     reaches, while the composition and its results are recorded under the version."""
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
-    target = str(definition.assistant_id or "").strip()
     agent = agent if isinstance(agent, dict) else {}
     connector = str(agent.get("connector") or "").strip().lower()
     config = agent.get("config") if isinstance(agent.get("config"), dict) else {}
+    if (
+        provider == "others"
+        and str(definition.agent_type or "").strip().lower() == "text"
+    ):
+        expected_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        given_url = str(config.get("url") or "").strip()
+        if (
+            connector not in _PROVIDER_CONNECTORS["others"]
+            or not expected_url
+            or given_url != expected_url
+        ):
+            raise _error(
+                "agent_connection_mismatch",
+                "the connection given does not reach the selected agent version's own chat "
+                "endpoint; leave it out to use the version's connection",
+                409,
+            )
+        return
+    target = str(definition.assistant_id or "").strip()
     given = str(
         config.get("assistant_id" if connector == "vapi" else "agent_id") or ""
     ).strip()
@@ -2895,8 +2949,6 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
     """Start the run an adaptation was asked to make: the composition's measurable cases, once.
     The run is recorded on the adaptation as `adaptation_result.run`, and why one can't start as
     `adaptation_result.run_failure`, which leaves the composition Ready to run by hand."""
-    from django.conf import settings
-
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.hosted_harness import (
         create_selected_harness_run,
@@ -2955,10 +3007,12 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                 apply_policy=False,
             )
         if run.state == HostedHarnessJob.State.QUEUED:
+            from simulate.services.hosted_harness_ingress import _public_base_url
+
             retry = run.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+                _public_base_url(None),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],

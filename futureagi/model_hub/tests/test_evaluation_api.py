@@ -1874,7 +1874,8 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_refused_kb_id_changes_nothing(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         eval_template,
@@ -1883,19 +1884,26 @@ class TestEditAndRunUserEvalView:
     ):
         """A refused knowledge base is answered before the template copy and
         swap that save_as_template asks for, so nothing is written."""
-        config_before = dict(user_eval_metric.config)
+        from conftest import WorkspaceAwareAPIClient
 
-        response = auth_client.post(
-            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-            f"{user_eval_metric.id}/",
-            {
-                "name": "kb-refused-copy",
-                "config": {"mapping": {"output": "Output Column"}},
-                "kb_id": str(other_org_knowledge_base.id),
-                "save_as_template": True,
-            },
-            format="json",
-        )
+        config_before = dict(user_eval_metric.config)
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            response = client.post(
+                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                f"{user_eval_metric.id}/",
+                {
+                    "name": "kb-refused-copy",
+                    "config": {"mapping": {"output": "Output Column"}},
+                    "kb_id": str(other_org_knowledge_base.id),
+                    "save_as_template": True,
+                },
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Knowledge base not found" in str(response.data)
@@ -1908,22 +1916,33 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_accepts_own_kb_id(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         output_column,
         own_knowledge_base,
     ):
-        with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
-            response = auth_client.post(
-                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-                f"{user_eval_metric.id}/",
-                {
-                    "config": {"mapping": {"output": "Output Column"}},
-                    "kb_id": str(own_knowledge_base.id),
-                },
-                format="json",
-            )
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            with patch(
+                "model_hub.views.develop_dataset.run_evaluation_task.apply_async"
+            ):
+                response = client.post(
+                    f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                    f"{user_eval_metric.id}/",
+                    {
+                        "config": {"mapping": {"output": "Output Column"}},
+                        "kb_id": str(own_knowledge_base.id),
+                    },
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_200_OK, response.content
         user_eval_metric.refresh_from_db()

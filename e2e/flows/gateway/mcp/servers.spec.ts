@@ -112,11 +112,11 @@ const toolsOf = async (actor: ScopeActor, serverId: string) =>
 test.describe.configure({ timeout: FLOW_TIMEOUT });
 
 test(
-  'GW-E2E-023: an org admin connects and configures an MCP server, with write-only credentials and storage-only guardrails',
+  'GW-E2E-047: an org admin connects and configures an MCP server, with write-only credentials and storage-only guardrails',
   {
     tag: ['@flow', profileTag('mcp')],
     annotation: flowAnnotation({
-      id: 'GW-E2E-023',
+      id: 'GW-E2E-047',
       area: 'gateway',
       userGoal:
         'An organization admin connects and configures the organization\'s own MCP server: credentials remain write-only, tools stay org-scoped, Resources and Prompts open by link and read their lists, and stored MCP guardrails can be added and edited without claiming runtime enforcement',

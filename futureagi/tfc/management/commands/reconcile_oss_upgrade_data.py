@@ -7,7 +7,8 @@ hooks) right after migrate and seed_system_evals.
 Expand-contract phases:
 - expand (default for hosted/Helm pre-upgrade rolling deploys where older
   pods may still serve traffic): runs ONLY 100% old-pod-compatible normalizations
-  for Datasets, Experiments, Evals, Prompts, and Guardrails.
+  for Datasets, Experiments, Evals, and Prompts. Never mutates or clears
+  AgentccGuardrailPolicy encrypted secret blobs.
 - post-rollout (safe after new pods are live or when API is stopped): runs
   at-rest secret encryption backfills (such as legacy plaintext
   UserAlertMonitor delivery webhook URLs when EncryptedDeliveryField is
@@ -33,26 +34,55 @@ from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
 
-# Mapping frozen from model_hub/migrations/0077_add_eval_type.py for restoring
-# or upgrading pre-0077 EvalTemplate rows whose eval_type is blank.
+# Mapping copied exactly from model_hub/migrations/0077_add_eval_type.py for
+# restoring or upgrading pre-0077 EvalTemplate rows whose eval_type is blank.
 _AGENT_EVAL_TYPE_IDS = frozenset({"AgentEvaluator"})
-_LLM_EVAL_TYPE_IDS = frozenset(
+_AGENT_EVAL_TAGS = frozenset({"agent", "agentic", "agent_eval"})
+_CODE_EVAL_TYPE_IDS = frozenset(
     {
-        "CustomPromptEvaluator",
-        "CustomPrompt",
-        "Groundedness",
-        "GroundedEvaluator",
-        "LlmEvaluator",
-        "BaseEvaluator",
-        "OutputEvaluator",
-        "PerplexityEvaluator",
-        "ChunkUtilization",
-        "ChunkAttribution",
-        "ConversationResolution",
+        "CustomCodeEval",
+        "Regex",
+        "Contains",
+        "ContainsAll",
+        "ContainsAny",
+        "ContainsNone",
+        "Equals",
+        "StartsWith",
+        "EndsWith",
+        "IsJson",
+        "IsEmail",
+        "ContainsLink",
+        "ContainsValidLink",
+        "NoInvalidLinks",
+        "ContainsJson",
+        "ContainsEmail",
+        "LengthLessThan",
+        "LengthGreaterThan",
+        "LengthBetween",
+        "OneLineLessThan",
+        "JsonSchema",
+        "JsonValidation",
+        "ApiCall",
+        "SafeForWorkText",
+        "NotGibberishText",
+        "OpenaiContentModeration",
         "PiiDetection",
-        "AudioTranscriptionEvaluator",
-        "ImageInstructionEvaluator",
-        "ContextSimilarity",
+        "PromptInjection",
+        "ProfanityFree",
+        "RougeScore",
+        "BleuScore",
+        "FidScore",
+        "ClipScore",
+        "RecallScore",
+        "RecallAtK",
+        "PrecisionAtK",
+        "NdcgAtK",
+        "Mrr",
+        "HitRate",
+        "LevenshteinSimilarity",
+        "NumericSimilarity",
+        "EmbeddingSimilarity",
+        "SemanticListContains",
     }
 )
 
@@ -90,9 +120,44 @@ def _is_ephemeral_integration_key() -> bool:
     )
 
 
+def _prune_dataset_column_order_chunk(
+    qs,
+    chunk: list[tuple[Any, list[Any], list[uuid.UUID]]],
+    *,
+    using: str,
+) -> int:
+    """Batch Column lookups for a chunk and compare-and-swap each pruned column_order."""
+    from model_hub.models.develop_dataset import Column
+
+    all_uuids: set[uuid.UUID] = set()
+    for _, _, valid_uuids in chunk:
+        all_uuids.update(valid_uuids)
+    existing = (
+        set(
+            Column._base_manager.using(using)
+            .filter(id__in=all_uuids)
+            .values_list("id", flat=True)
+        )
+        if all_uuids
+        else set()
+    )
+
+    pruned = 0
+    for pk, raw_order, valid_uuids in chunk:
+        cleaned = [str(uid) for uid in valid_uuids if uid in existing]
+        if cleaned != raw_order:
+            with transaction.atomic(using=using):
+                # Compare-and-swap against raw_order so a concurrently added column
+                # is never dropped if the row changed since our read.
+                pruned += qs.filter(pk=pk, column_order=raw_order).update(
+                    column_order=cleaned
+                )
+    return pruned
+
+
 def reconcile_datasets(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     """Normalize NULL JSON configs and prune dangling column_order UUIDs on legacy Datasets."""
-    from model_hub.models.develop_dataset import Column, Dataset
+    from model_hub.models.develop_dataset import Dataset
 
     null_fixed = 0
     order_pruned = 0
@@ -103,32 +168,26 @@ def reconcile_datasets(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
         null_fixed += qs.filter(column_config__isnull=True).update(column_config={})
         null_fixed += qs.filter(eval_reasons__isnull=True).update(eval_reasons=[])
 
+    chunk: list[tuple[Any, list[Any], list[uuid.UUID]]] = []
     for dataset in (
         qs.exclude(column_order=[])
         .only("id", "column_order")
         .iterator(chunk_size=BATCH_SIZE)
     ):
-        raw_order = dataset.column_order or []
+        raw_order = list(dataset.column_order or [])
         valid_uuids: list[uuid.UUID] = []
         for entry in raw_order:
             try:
                 valid_uuids.append(uuid.UUID(str(entry)))
             except (ValueError, TypeError):
                 continue
-        existing = (
-            set(
-                Column._base_manager.using(using)
-                .filter(id__in=valid_uuids)
-                .values_list("id", flat=True)
-            )
-            if valid_uuids
-            else set()
-        )
-        cleaned = [str(uid) for uid in valid_uuids if uid in existing]
-        if cleaned != list(raw_order):
-            with transaction.atomic(using=using):
-                qs.filter(pk=dataset.pk).update(column_order=cleaned)
-            order_pruned += 1
+        chunk.append((dataset.pk, raw_order, valid_uuids))
+        if len(chunk) >= BATCH_SIZE:
+            order_pruned += _prune_dataset_column_order_chunk(qs, chunk, using=using)
+            chunk.clear()
+
+    if chunk:
+        order_pruned += _prune_dataset_column_order_chunk(qs, chunk, using=using)
 
     return {"null_json_normalized": null_fixed, "column_order_pruned": order_pruned}
 
@@ -157,7 +216,7 @@ def reconcile_experiments(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
 
 
 def reconcile_evals(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
-    """Backfill blank eval_type on any legacy EvalTemplate rows without mutating valid rows."""
+    """Backfill blank eval_type on legacy EvalTemplate rows matching migration 0077."""
     from model_hub.models.evaluation import EvalTemplate
 
     updated = 0
@@ -165,21 +224,23 @@ def reconcile_evals(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     if not hasattr(EvalTemplate, "eval_type"):
         return {"eval_templates_normalized": 0}
 
-    candidates = qs.filter(eval_type__in=["", None]).only("id", "config", "eval_type")
+    candidates = qs.filter(eval_type__in=["", None]).only(
+        "id", "config", "eval_type", "eval_tags"
+    )
     for tpl in candidates.iterator(chunk_size=BATCH_SIZE):
         cfg = tpl.config if isinstance(tpl.config, dict) else {}
         type_id = str(cfg.get("eval_type_id") or "").strip()
-        if type_id in _AGENT_EVAL_TYPE_IDS:
+        tags = {str(tag).lower() for tag in (tpl.eval_tags or []) if tag}
+        if tags & _AGENT_EVAL_TAGS or type_id in _AGENT_EVAL_TYPE_IDS:
             inferred = "agent"
-        elif type_id in _LLM_EVAL_TYPE_IDS:
-            inferred = "llm"
-        elif type_id:
+        elif type_id in _CODE_EVAL_TYPE_IDS:
             inferred = "code"
         else:
-            continue
+            inferred = "llm"
         with transaction.atomic(using=using):
-            qs.filter(pk=tpl.pk).update(eval_type=inferred)
-        updated += 1
+            updated += qs.filter(pk=tpl.pk, eval_type__in=["", None]).update(
+                eval_type=inferred
+            )
 
     return {"eval_templates_normalized": updated}
 
@@ -207,22 +268,6 @@ def reconcile_prompts(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
         "default_labels_created": labels_created,
         "default_base_templates_created": templates_created,
     }
-
-
-def reconcile_guardrails(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
-    """Ensure legacy __ui_guardrails__ rows do not keep stale encrypted_check_configs."""
-    try:
-        from agentcc.models import AgentccGuardrailPolicy
-    except ImportError:
-        return {"stuck_guardrail_configs_cleared": 0}
-
-    with transaction.atomic(using=using):
-        cleared = (
-            AgentccGuardrailPolicy._base_manager.using(using)
-            .filter(name="__ui_guardrails__", encrypted_check_configs__isnull=False)
-            .update(encrypted_check_configs=None)
-        )
-    return {"stuck_guardrail_configs_cleared": cleared}
 
 
 def reconcile_monitor_delivery_credentials(
@@ -259,11 +304,13 @@ def reconcile_monitor_delivery_credentials(
     pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
     with conn.cursor() as cursor:
         cursor.execute(
-            sql.SQL("SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl}").format(
-                pk=pk_ident, tbl=tbl_ident
-            )
+            sql.SQL(
+                "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
+                "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL"
+            ).format(pk=pk_ident, tbl=tbl_ident)
         )
         raw_rows = cursor.fetchall()
+
     pending: list[tuple[Any, dict[str, str]]] = []
     for pk, slack_raw, webhook_raw in raw_rows:
         updates: dict[str, str] = {}
@@ -343,7 +390,6 @@ def reconcile_all(
         summary["experiments"] = reconcile_experiments(using=using)
         summary["evals"] = reconcile_evals(using=using)
         summary["prompts"] = reconcile_prompts(using=using)
-        summary["guardrails"] = reconcile_guardrails(using=using)
 
     if effective_phase in ("all", "post-rollout"):
         summary["monitors"] = reconcile_monitor_delivery_credentials(using=using)
@@ -354,7 +400,7 @@ def reconcile_all(
 class Command(BaseCommand):
     help = (
         "Idempotently reconcile legacy OSS/Cloud user data formats after schema "
-        "migrations (Datasets, Experiments, Evals, Prompts, Guardrails, Alerts)."
+        "migrations (Datasets, Experiments, Evals, Prompts, Alerts)."
     )
 
     def add_arguments(self, parser):

@@ -12,7 +12,8 @@ import { standaloneMockStack } from './managed-mock-standalone';
 export const MOCK_MODEL = 'gpt-4o';
 export const MOCK_BASE = 'http://agentcc-gateway:8080/v1';
 export const MOCK_SERVING_BASE = 'http://mock-llm:8080';
-export const MOCK_KEY = 'local-dev-only-shared-secret-replace-me';
+// The stack's generated AGENTCC_INTERNAL_API_KEY (bin/e2e).
+export const MOCK_KEY = E2E.gatewayInternalKey;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const gatewayFile = `${root}e2e/stack/gateway.e2e.yaml`;
 export const mockFile = `${root}e2e/stack/mock-llm/server.mjs`;
@@ -101,7 +102,7 @@ const DISTRIBUTED: MockTopology = { gateway: 'http://agentcc-gateway:8080', cont
 
 function gatewayValues({ gateway, controlPlane }: MockTopology) {
   const allowed: Record<string, string> = { AGENTCC_INTERNAL_API_KEY: MOCK_KEY,
-    AGENTCC_ADMIN_TOKEN: 'local-dev-only-admin-token-replace-me',
+    AGENTCC_ADMIN_TOKEN: E2E.gatewayAdminToken,
     AGENTCC_INTERNAL_URL: gateway, AGENTCC_GATEWAY_INTERNAL_URL: gateway };
   // Control-plane wiring of the gateway, in both compose files: it pulls keys
   // from the API and posts request logs back. No provider route,
