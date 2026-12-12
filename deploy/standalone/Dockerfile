@@ -78,6 +78,8 @@ RUN apt-get update \
         || pip install --no-cache-dir --no-deps channels-redis==4.3.0) \
     && useradd --system --uid 18060 --user-group --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin sandbox \
+    && useradd --system --uid 18061 --user-group --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin objects \
     && install -d -m 0700 -o root -g root /etc/futureagi/secrets
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
@@ -102,6 +104,7 @@ RUN if ENV_TYPE=local timeout 600 python manage.py collectstatic --noinput --cle
     fi
 
 COPY nginx.conf /etc/nginx/nginx.conf
+COPY nginx-objects.conf /etc/nginx/nginx-objects.conf
 COPY starting.html /etc/nginx/starting.html
 COPY supervisord.conf /etc/futureagi/supervisord.conf
 COPY bin/ /opt/futureagi/bin/
@@ -111,7 +114,8 @@ RUN sed -i 's/\r$//' /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap
         /opt/futureagi/bin/run-bootstrap \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries \
         /etc/futureagi/supervisord.conf \
-        /etc/nginx/nginx.conf /etc/nginx/security-headers.conf \
+        /etc/nginx/nginx.conf /etc/nginx/nginx-objects.conf \
+        /etc/nginx/security-headers.conf \
         /etc/nginx/starting.html \
     && chmod 0755 /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
         /opt/futureagi/bin/run-bootstrap \
