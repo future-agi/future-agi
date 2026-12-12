@@ -355,9 +355,9 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             return 0
         now = timezone.now()
         if run is not None:
-            InstantEvalRun.objects.filter(pk=run.pk).update(
-                cancelled_at=now, answers_version=F("answers_version") + 1
-            )
+            ended = InstantEvalRun.objects.filter(pk=run.pk)
+            ended.filter(cancelled_at__isnull=True).update(cancelled_at=now)
+            ended.update(answers_version=F("answers_version") + 1)
         # Reads resolve the task before consulting a cache. Keeping a tombstone
         # also prevents a retry/resume from materializing the removed data again.
         EvalTask._base_manager.filter(pk=task_id).update(
