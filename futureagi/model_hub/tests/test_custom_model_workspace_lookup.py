@@ -10,6 +10,7 @@ verify that:
   non-deleted workspaces of the same organization.
 """
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import litellm
@@ -488,6 +489,10 @@ def test_edit_custom_model_keeps_org_level_workspace_none(
         "openai",
         {"api_key": "sk-synthetic-org-editable"},
     )
+    previous = org_model.created_at - timedelta(days=1)
+    CustomAIModel.no_workspace_objects.filter(pk=org_model.pk).update(
+        updated_at=previous
+    )
     key_default = OrgApiKey.no_workspace_objects.create(
         type="user", user=user, organization=organization, workspace=workspace
     )
@@ -506,6 +511,7 @@ def test_edit_custom_model_keeps_org_level_workspace_none(
     assert resp.status_code == 200, resp.json()
     refreshed = CustomAIModel.no_workspace_objects.get(id=org_model.id)
     assert refreshed.workspace_id is None
+    assert refreshed.updated_at > previous
     assert refreshed.input_token_cost == 12.5
     assert refreshed.output_token_cost == 25.0
 
@@ -517,7 +523,7 @@ def test_org_level_custom_endpoint_handler_and_cost_from_nondefault_workspace(
     org_model = CustomAIModel.no_workspace_objects.create(
         organization=organization,
         workspace=None,
-        created_by=user,
+        user=user,
         user_model_id="org-custom-endpoint-model",
         provider="custom",
         input_token_cost=10.0,
@@ -778,7 +784,7 @@ def test_model_manager_without_workspace_does_not_list_nondefault_workspace_mode
     )
     clear_workspace_context()
     try:
-        mgr = LiteLLMModelManager(organization_id=organization.id)
+        mgr = LiteLLMModelManager(None, organization_id=organization.id)
     finally:
         clear_workspace_context()
 

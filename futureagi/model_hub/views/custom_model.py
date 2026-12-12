@@ -778,7 +778,7 @@ class EditCustomModel(APIView):
                     return self._gm.bad_request("Model Validation failed.")
 
             model.user_model_id = model_name if model_name else model.user_model_id
-            update_fields = ["user_model_id", "key_config"]
+            update_fields = ["user_model_id", "key_config", "updated_at"]
             if input_token_cost is not None:
                 model.input_token_cost = input_token_cost
                 update_fields.append("input_token_cost")
