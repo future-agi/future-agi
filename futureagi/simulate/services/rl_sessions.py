@@ -3499,8 +3499,8 @@ def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
                 fallback_raw = str(
                     sim_cfg.get("SIMULATOR_LLM_FALLBACK_MODELS") or ""
                 ).strip()
-        except Exception:
-            pass
+        except (ImportError, OSError, RuntimeError, ValueError):
+            logger.debug("rl_ephemeral_simulator_settings_unavailable")
     import os
 
     harness_model = str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip()
