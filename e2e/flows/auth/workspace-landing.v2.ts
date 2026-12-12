@@ -1,4 +1,4 @@
-// The four packet additions stay in AUTH-E2E-018's existing scenario loop.
+// The four packet additions stay in AUTH-E2E-022's existing scenario loop.
 import { writeFileSync } from 'node:fs';
 import type { BrowserContext } from '@playwright/test';
 import { LANDING_V2_CASES, seedLandingFixture, type LandingCase, type LandingFixture } from '../../lib/landing-fixtures';

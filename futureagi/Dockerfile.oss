@@ -320,7 +320,8 @@ COPY . .
 # budget (deploy/standalone/Dockerfile runs collectstatic when assembling
 # futureagi/standalone). Clear any build-time logs so root-owned files never
 # remain under tfc/logs for --user 1000:1000 runs.
-RUN chmod +x entrypoint.sh \
+RUN test -f agentcc/connector_catalog/catalog.json.gz \
+    && chmod +x entrypoint.sh \
     && mkdir -p tfc/logs tfc/saml_logs tfc/metadata tfc/compare \
     && if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then \
         if ENV_TYPE=local FUTURE_AGI_TELEMETRY_DISABLED=true FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9 \

@@ -48,7 +48,7 @@ import { MockUpstream, syntheticProviderKey } from '../../lib/upstream';
 //   (/dashboard/gateway/logs: the gateway grid of logs/RequestTable.jsx, newest first,
 //   column "Status", read in display order through lib/gateway-grid.ts).
 // - wire bodies: AgentccProviderCredentialCreateSerializer and POST /agentcc/api-keys/
-//   { name } -> result.key, result.gateway_key_id (GW-E2E-007, GW-E2E-015).
+//   { name } -> result.key, result.gateway_key_id (GW-E2E-045, GW-E2E-015).
 const ORG_CONFIG_PATH = '/dashboard/gateway/settings?tab=org-config';
 const REQUEST_LOGS_PATH = '/dashboard/gateway/logs';
 const UPDATE_CONFIG = /\/agentcc\/gateways\/[^/]+\/update-config\/$/;

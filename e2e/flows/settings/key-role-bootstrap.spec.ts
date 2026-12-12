@@ -25,10 +25,10 @@ type KeyList = { result: { table: KeyRow[]; metadata: { total_rows: number } } }
 
 // Draft until the composed frontend/backend managed run and per-check
 // fallibility passes. No retries or skips conceal a missing product contract.
-test('SET-E2E-007: Personal keys only', {
+test('SET-E2E-015: Personal keys only', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-007', area: 'settings',
+    id: 'SET-E2E-015', area: 'settings',
     userGoal: 'Create and use only my personal keys, with access ending when my membership ends',
     steps: [
       'sign up a fresh account, verify zero keys and the retired bootstrap, then explicitly create a personal key',

@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 import structlog
@@ -30,6 +31,7 @@ from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
+    HASHED_RESOURCE_TYPES,
     AccessType,
     ResourceType,
     SharedLink,
@@ -698,8 +700,16 @@ def _grant_access(link, email, granted_by):
 
 def _get_shared_link_by_token(token):
     # The token alone identifies the link; the viewer's own workspace must not
-    # hide it (access is checked after lookup).
-    return SharedLink.no_workspace_objects.get(token=token, deleted=False)
+    # hide it (access is checked after lookup). Trace and session links keep
+    # only the token's SHA-256 digest, computed as SharedLink.save() and the
+    # 0155 migration compute it; every other kind keeps the token itself.
+    hashed_kind = models.Q(resource_type__in=HASHED_RESOURCE_TYPES)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    return SharedLink.no_workspace_objects.get(
+        (hashed_kind & models.Q(token_hash=token_hash))
+        | (~hashed_kind & models.Q(token=token)),
+        deleted=False,
+    )
 
 
 def _shared_feed_project_ids(organization, workspace):

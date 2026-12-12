@@ -1,5 +1,5 @@
 // Source-contract tests, NOT browser/product evidence. Evaluate the exact Boolean
-// guards in AUTH-E2E-018 against the review's counterexamples. Missing guards fail
+// guards in AUTH-E2E-022 against the review's counterexamples. Missing guards fail
 // too: a correct fixture alone must not silently replace the flow's readbacks.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

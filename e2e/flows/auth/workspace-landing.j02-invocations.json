@@ -5,18 +5,18 @@
   "packet_amendment": "<plan>/JOURNEYS-708/packets/J02/AMEND-r2.json",
   "execution": "NOT_RUN",
   "dispatch_allowed": false,
-  "scope": "Source invocation amendment only. Retain one AUTH-E2E-018 flow and its unchanged landing config. Separate mail tests are subtests of that flow, not new catalog flows. This is not runtime, fixture, source-review or release acceptance.",
+  "scope": "Source invocation amendment only. Retain one AUTH-E2E-022 flow and its unchanged landing config. Separate mail tests are subtests of that flow, not new catalog flows. This is not runtime, fixture, source-review or release acceptance.",
   "session_source": "270c80a188fa3c6af35af15c59a20d91f2cbf449",
-  "describe": "AUTH-E2E-018 / J02.L1",
+  "describe": "AUTH-E2E-022 / J02.L1",
   "required_test_ids": [
-    "AUTH-E2E-018: workspace landing stays within the current organization and authorized workspaces",
-    "AUTH-E2E-018: invite-link",
-    "AUTH-E2E-018: invite-deadline-expired-pending",
-    "AUTH-E2E-018: invite-cancelled",
-    "AUTH-E2E-018: invite-missing-authority"
+    "AUTH-E2E-022: workspace landing stays within the current organization and authorized workspaces",
+    "AUTH-E2E-022: invite-link",
+    "AUTH-E2E-022: invite-deadline-expired-pending",
+    "AUTH-E2E-022: invite-cancelled",
+    "AUTH-E2E-022: invite-missing-authority"
   ],
   "required_cases_by_test": {
-    "AUTH-E2E-018: workspace landing stays within the current organization and authorized workspaces": [
+    "AUTH-E2E-022: workspace landing stays within the current organization and authorized workspaces": [
       "reversed-uuid",
       "membership-order",
       "is-default",
@@ -30,12 +30,12 @@
       "configured-default",
       "inactive-preference"
     ],
-    "AUTH-E2E-018: invite-link": ["invite-link", "invite-explicit-expired"],
-    "AUTH-E2E-018: invite-deadline-expired-pending": [
+    "AUTH-E2E-022: invite-link": ["invite-link", "invite-explicit-expired"],
+    "AUTH-E2E-022: invite-deadline-expired-pending": [
       "invite-deadline-expired-pending"
     ],
-    "AUTH-E2E-018: invite-cancelled": ["invite-cancelled"],
-    "AUTH-E2E-018: invite-missing-authority": ["invite-missing-authority"]
+    "AUTH-E2E-022: invite-cancelled": ["invite-cancelled"],
+    "AUTH-E2E-022: invite-missing-authority": ["invite-missing-authority"]
   },
   "session_contract": "One fixed Stage A E2E_MAIL_CAPTURE_SOCKET; no reconfiguration. Each test opens a fresh UUID-nonce session and exact synthetic recipient allowlist; closes/disposes before another session. invite-link includes accepted-link replay in a fresh signed-out context, then a separate fresh session for the explicitly stored Expired control. The deadline test changes only created_at via expirePendingInvite and proves Pending plus valid token plus derived Expired. No nonce, identity or cursor reuse; the shared session owner rejects overlap/replay/undrained sessions.",
   "ordered_invocations": [

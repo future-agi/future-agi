@@ -174,6 +174,25 @@ class StartupComposeContractTests(unittest.TestCase):
                     else:
                         self.assertNotIn("peerdb-ui", services.keys())
 
+    def test_backend_target_requires_migrated_peerdb_catalog(self):
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                services = render(variant)
+                cdc = self.phase_job(services, "cdc")
+                success = "service_completed_successfully"
+                self.assert_gate(services, "backend", cdc, success)
+                self.assert_gate(services, cdc, "peerdb-init", success)
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-server", "service_started"
+                )
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-flow-api", "service_healthy"
+                )
+                self.assertIn(
+                    "http://127.0.0.1:8113/v1/peers/list",
+                    services["peerdb-flow-api"]["healthcheck"]["test"],
+                )
+
     def test_root_and_e2e_postgres_job_owns_startup_mutations(self):
         for variant in ("root", "e2e"):
             for overrides in (
@@ -321,7 +340,7 @@ class StartupComposeContractTests(unittest.TestCase):
                                 f"{job}: {key}",
                             )
 
-    def test_peerdb_initializer_has_no_sql_endpoint_or_server_dependency(self):
+    def test_peerdb_initializer_requires_server_without_sql_endpoint(self):
         for variant in OVERLAYS:
             with self.subTest(variant=variant):
                 services = render(
@@ -331,7 +350,9 @@ class StartupComposeContractTests(unittest.TestCase):
                 job = services["peerdb-init"]
                 for key in ("PEERDB_HOST", "PEERDB_PORT"):
                     self.assertTrue(key not in job["environment"], f"obsolete {key}")
-                self.assertNotIn("peerdb-server", job["depends_on"])
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-server", "service_started"
+                )
                 self.assert_gate(
                     services, "peerdb-init", "peerdb-flow-api", "service_healthy"
                 )
@@ -354,7 +375,7 @@ class StartupComposeContractTests(unittest.TestCase):
                         "off",
                         "-O",
                         "/dev/null",
-                        "http://127.0.0.1:8113/v1/version",
+                        "http://127.0.0.1:8113/v1/peers/list",
                     ],
                 )
                 self.assertFalse(health.get("disable", False))
