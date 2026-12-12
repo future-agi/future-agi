@@ -152497,6 +152497,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["message_id", "kind"],
       type: "object",
       properties: {
+        schema_version: {
+          title: "Schema version",
+          type: "integer",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["chat", "build"],
+        },
         message_id: {
           title: "Message id",
           type: "string",
@@ -152504,12 +152513,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         kind: {
           title: "Kind",
-          description: "question_requested or confirmation_requested.",
+          description:
+            "question_requested, confirmation_requested, or build_question.",
           type: "string",
           minLength: 1,
         },
+        question_id: {
+          title: "Question id",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+          ],
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        secret: {
+          title: "Secret",
+          type: "boolean",
+        },
+        multi: {
+          title: "Multi",
+          type: "boolean",
+        },
         prompt: {
           title: "Prompt",
+          type: "string",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        body: {
+          title: "Body",
+          type: "string",
+        },
+        primary_label: {
+          title: "Primary label",
+          type: "string",
+        },
+        helper_text: {
+          title: "Helper text",
           type: "string",
         },
         options: {
@@ -152523,6 +152576,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "True when only one of its options answers it: free text is not an answer.",
           type: "boolean",
+        },
+        evidence: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessConversationBlockingInputEvidence",
+          },
+        },
+        warm_until: {
+          title: "Warm until",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        parked: {
+          title: "Parked",
+          type: "boolean",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
       "x-nullable": true,
@@ -155909,6 +155984,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+          default: [],
         },
         entrypoint_candidates: {
           type: "array",
@@ -192069,6 +192145,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         count: {
           title: "Count",
           type: "integer",
+        },
+      },
+    },
+    HarnessConversationBlockingInputEvidence: {
+      required: ["path", "line"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+          minimum: 1,
         },
       },
     },

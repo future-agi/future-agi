@@ -15,6 +15,7 @@ import {
   createRedisStore,
   encodeCommand,
   parseReply,
+  REFUND_SCRIPT,
   RedisReplyError,
 } from "../src/ratelimit-redis.mjs";
 import { defaultRateLimiter } from "../src/server.mjs";
@@ -306,3 +307,48 @@ test("live Redis: two gateway replicas share one limit", live, async (t) => {
       .every((response) => Number(response.headers.get("retry-after")) >= 1),
   );
 });
+
+test("createRedisStore.refund invokes REFUND_SCRIPT with bucket keys, capacities, and refill rates", async () => {
+  const sent = [];
+  const stubClient = {
+    async command(args) {
+      sent.push(args);
+      return 1;
+    },
+    close() {},
+  };
+  const store = createRedisStore({}, stubClient);
+  const buckets = bucketsFor("exchange-attempt", { ip: "198.51.100.42" });
+  await store.refund(buckets);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], "EVAL");
+  assert.equal(sent[0][1], REFUND_SCRIPT);
+  assert.equal(sent[0][2], buckets.length);
+  assert.equal(sent[0][3], buckets[0].key);
+  assert.equal(sent[0][4], buckets[0].capacity);
+  assert.equal(sent[0][5], buckets[0].perMs);
+});
+
+test(
+  "live Redis: refund returns a token so successful API-key exchanges do not exhaust the per-IP attempt budget",
+  live,
+  async (t) => {
+    const store = createRedisStore(redisOptions());
+    t.after(() => store.close());
+    const identity = { ip: `203.0.113.${Math.floor(Math.random() * 200) + 1}` };
+    const buckets = bucketsFor("exchange-attempt", identity);
+    // Spend and refund more than the 120-token burst capacity back-to-back.
+    for (let i = 0; i < 150; i++) {
+      const taken = await store.take(buckets);
+      assert.equal(taken.allowed, true, `refunded take ${i} was refused`);
+      await store.refund(buckets);
+    }
+    // Failed attempts (not refunded) still exhaust the 120-token budget.
+    for (let i = 0; i < 120; i++) {
+      assert.equal((await store.take(buckets)).allowed, true, `unrefunded take ${i}`);
+    }
+    const refused = await store.take(buckets);
+    assert.equal(refused.allowed, false);
+    assert.ok(refused.retryAfterMs > 0);
+  },
+);

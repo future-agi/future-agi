@@ -986,6 +986,7 @@ def sdk_protect_post(monkeypatch, protect_engine):
         call_type = "protect_flash" if protect_flash else "protect"
         request = SimpleNamespace(
             method="POST",
+            headers={},
             user=SimpleNamespace(
                 id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
             ),

@@ -106,8 +106,19 @@ if [ "$#" -gt 0 ]; then
 fi
 
 # Eval code runs as the unprivileged `sandbox` user; keep stored state private.
+# Object storage runs as its own unprivileged `objects` user: /data is 0710
+# root:objects (objects can traverse into /data/objects without listing /data,
+# and sandbox has no access at all).
 mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
-chmod 700 /data /data/temporal /data/objects /data/collector /data/telemetry
+chmod 700 /data/temporal /data/collector /data/telemetry
+if id -u objects >/dev/null 2>&1; then
+  chown root:objects /data
+  chmod 710 /data
+  chown -R objects:objects /data/objects
+  chmod 700 /data/objects
+else
+  chmod 700 /data /data/objects
+fi
 # api and collector start only after this boot's bootstrap succeeds.
 rm -f /data/.bootstrap-ok
 

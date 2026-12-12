@@ -83647,6 +83647,80 @@
                 }
             ]
         },
+        "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": {
+            "post": {
+                "operationId": "simulate_api_harness-jobs_build-questions_build_question_secret",
+                "summary": "Submit a secret value for an open secret build question (PLAT-3 §6.6).",
+                "description": "The value is write-only, never stored in message rows or job payloads, and\ntriggers a park-and-relaunch with a freshly minted secret_ref.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BuildSecretAnswer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BuildSecretAnswerResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "question_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-jobs/{id}/cancel/": {
             "post": {
                 "operationId": "simulate_api_harness-jobs_cancel",
@@ -123718,80 +123792,6 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
-        },
-        "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": {
-            "post": {
-                "operationId": "simulate_api_harness-jobs_build-questions_build_question_secret",
-                "summary": "Submit a secret value for an open secret build question (PLAT-3 §6.6).",
-                "description": "The value is write-only, never stored in message rows or job payloads, and\ntriggers a park-and-relaunch with a freshly minted secret_ref.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/BuildSecretAnswer"
-                        }
-                    }
-                ],
-                "responses": {
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ViewerReadOnlyError"
-                        }
-                    },
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/BuildSecretAnswerResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
-                        }
-                    },
-                    "409": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                },
-                {
-                    "name": "question_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
         }
     },
     "definitions": {
@@ -209391,6 +209391,26 @@
                 }
             }
         },
+        "HarnessConversationBlockingInputEvidence": {
+            "required": [
+                "path",
+                "line"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "line": {
+                    "title": "Line",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
         "HarnessConversationBlockingInput": {
             "required": [
                 "message_id",
@@ -209398,6 +209418,18 @@
             ],
             "type": "object",
             "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "integer"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "chat",
+                        "build"
+                    ]
+                },
                 "message_id": {
                     "title": "Message id",
                     "type": "string",
@@ -209405,12 +209437,55 @@
                 },
                 "kind": {
                     "title": "Kind",
-                    "description": "question_requested or confirmation_requested.",
+                    "description": "question_requested, confirmation_requested, or build_question.",
                     "type": "string",
                     "minLength": 1
                 },
+                "question_id": {
+                    "title": "Question id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "supply_missing_env_var",
+                        "choose_entrypoint",
+                        "choose_build_override"
+                    ]
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "secret": {
+                    "title": "Secret",
+                    "type": "boolean"
+                },
+                "multi": {
+                    "title": "Multi",
+                    "type": "boolean"
+                },
                 "prompt": {
                     "title": "Prompt",
+                    "type": "string"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "body": {
+                    "title": "Body",
+                    "type": "string"
+                },
+                "primary_label": {
+                    "title": "Primary label",
+                    "type": "string"
+                },
+                "helper_text": {
+                    "title": "Helper text",
                     "type": "string"
                 },
                 "options": {
@@ -209423,6 +209498,28 @@
                     "title": "Options only",
                     "description": "True when only one of its options answers it: free text is not an answer.",
                     "type": "boolean"
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessConversationBlockingInputEvidence"
+                    }
+                },
+                "warm_until": {
+                    "title": "Warm until",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "parked": {
+                    "title": "Parked",
+                    "type": "boolean"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -233265,6 +233362,42 @@
             },
             "x-nullable": true
         },
+        "HarnessBuildOptions": {
+            "type": "object",
+            "properties": {
+                "python_version": {
+                    "title": "Python version",
+                    "type": "string",
+                    "enum": [
+                        "3.12",
+                        "3.13",
+                        "3.11",
+                        "3.14"
+                    ],
+                    "x-nullable": true
+                },
+                "node_lockfile": {
+                    "title": "Node lockfile",
+                    "type": "string",
+                    "enum": [
+                        "use_committed",
+                        "ignore_and_resolve"
+                    ],
+                    "x-nullable": true
+                },
+                "python_extras": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                        "maxLength": 40,
+                        "minLength": 1
+                    },
+                    "maxItems": 8
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessSource": {
             "required": [
                 "kind"
@@ -233837,6 +233970,25 @@
                 }
             }
         },
+        "HarnessPreflightEvidence": {
+            "required": [
+                "path",
+                "line"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "line": {
+                    "title": "Line",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
         "HarnessPreflightCheck": {
             "required": [
                 "id",
@@ -233951,24 +234103,40 @@
                 }
             }
         },
-        "HarnessPreflightEvidence": {
-            "required": [
-                "path",
-                "line"
-            ],
+        "HarnessPreflightSource": {
             "type": "object",
             "properties": {
-                "path": {
-                    "title": "Path",
-                    "type": "string",
-                    "minLength": 1
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
-                "line": {
-                    "title": "Line",
-                    "type": "integer",
-                    "minimum": 1
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "entrypoint_candidates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "python_extras": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
-            }
+            },
+            "x-nullable": true
         },
         "HarnessPreflightResponse": {
             "required": [
@@ -234051,40 +234219,6 @@
                     "$ref": "#/definitions/HarnessPreflightSource"
                 }
             }
-        },
-        "HarnessPreflightSource": {
-            "type": "object",
-            "properties": {
-                "languages": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "candidates": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "entrypoint_candidates": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "python_extras": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            },
-            "x-nullable": true
         },
         "HarnessSecretFileUploadResponse": {
             "required": [
@@ -234204,6 +234338,35 @@
                     "title": "Scenario delta",
                     "type": "integer",
                     "minimum": 1
+                }
+            }
+        },
+        "BuildSecretAnswer": {
+            "required": [
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                }
+            }
+        },
+        "BuildSecretAnswerResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "accepted"
+                    ]
                 }
             }
         },
@@ -289602,71 +289765,6 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
-                }
-            }
-        },
-        "HarnessBuildOptions": {
-            "type": "object",
-            "properties": {
-                "python_version": {
-                    "title": "Python version",
-                    "type": "string",
-                    "enum": [
-                        "3.12",
-                        "3.13",
-                        "3.11",
-                        "3.14"
-                    ],
-                    "x-nullable": true
-                },
-                "node_lockfile": {
-                    "title": "Node lockfile",
-                    "type": "string",
-                    "enum": [
-                        "use_committed",
-                        "ignore_and_resolve"
-                    ],
-                    "x-nullable": true
-                },
-                "python_extras": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
-                        "maxLength": 40,
-                        "minLength": 1
-                    },
-                    "maxItems": 8
-                }
-            },
-            "x-nullable": true
-        },
-        "BuildSecretAnswer": {
-            "required": [
-                "value"
-            ],
-            "type": "object",
-            "properties": {
-                "value": {
-                    "title": "Value",
-                    "type": "string",
-                    "maxLength": 4096,
-                    "minLength": 1
-                }
-            }
-        },
-        "BuildSecretAnswerResponse": {
-            "required": [
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "accepted"
-                    ]
                 }
             }
         }
