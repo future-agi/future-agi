@@ -92,6 +92,7 @@ from simulate.services.evidence_import import (
     discard_evidence_import,
     discard_open_cases,
     lock_import_environment,
+    read_repeat_candidates,
     redraft_stale_cases,
     sources_awaiting_review,
 )
@@ -223,7 +224,8 @@ def create_issue_job(
                 job_id=str(held.id),
             )
         # Lock order is issue advisory -> sorted source advisories -> environment row.
-        # No path may take the environment row before its source advisory.
+        # No path may request a source advisory lock while holding the environment
+        # row lock.
         for source in sorted(sources):
             advisory_xact_lock(
                 f"issue-epoch-source:{environment.pk}:{issue.project_id}:{unit}:{source}"
@@ -243,8 +245,21 @@ def create_issue_job(
 
         refuse_reviewed(environment)
         evidence = import_evidence(issue.project, unit, sources)
+        # What the picks' repeats hold is read now too: the import tells a repeat
+        # from a changed source with it, and must read nothing under the row lock.
+        repeat_reads = read_repeat_candidates(
+            environment.id,
+            keys=[(unit, issue.project_id, one) for one in sources],
+            evidence=evidence,
+        )
         # Other imports need not take the pick reservation. Recheck on the fresh,
         # locked environment before an import can retire another's waiting case.
+        # A refusal here, or below for a pick that repeats another import's
+        # conversation, is a 409 a retry can clear: the import it names may be
+        # discarded or added right after. Epochs that pick one source are ordered
+        # by its advisory lock; epochs of different issues that overlap only by
+        # conversation are not, so the later one is refused under the row lock.
+        # Accepted: clients retry, and the refusal names the picks.
         environment = lock_import_environment(environment.id)
         refuse_reviewed(environment)
         evidence_import, _evidence = create_evidence_import(
@@ -255,6 +270,7 @@ def create_issue_job(
             user=user,
             source_issue=issue,
             evidence=evidence,
+            repeat_reads=repeat_reads,
         )
         cases = list(evidence_import.cases.select_related("duplicate_of"))
         # A pick that repeats another pick is drafted once, as that pick; one that

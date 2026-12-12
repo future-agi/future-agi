@@ -900,7 +900,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             response.data["error_message"] = error_message
             return response
 
-        except PermissionDenied:
+        except (PermissionDenied, Http404):
             raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")

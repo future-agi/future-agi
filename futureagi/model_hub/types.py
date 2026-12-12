@@ -301,12 +301,12 @@ class EvalVersionItem(BaseModel):
     output_type_normalized: str | None = None
     pass_threshold: float | None = None
     choice_scores: dict | None = None
-    error_localizer_enabled: bool = False
+    error_localizer_enabled: bool | None = None
+    multi_choice: bool | None = None
     eval_tags: list = Field(default_factory=list)
     # Derived from config_snapshot for FE label rendering.
     choices: list = Field(default_factory=list)
     choices_map: dict = Field(default_factory=dict)
-    multi_choice: bool = False
 
 
 class EvalVersionListResponse(BaseModel):
