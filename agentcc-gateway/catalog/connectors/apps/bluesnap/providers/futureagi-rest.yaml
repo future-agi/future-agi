@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bluesnap"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bluesnap/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "BlueSnap API key"
+      help: "API credential from your BlueSnap developer settings."
+      helpUrl: "https://developers.bluesnap.com/reference/getting-started"
+  verify:
+    tool: "list_bs_card_txns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.bluesnap.com/reference/getting-started"
+    format: "openapi-3"
+    sha256: "bfba805d6d15be2cfc9e7f8c75cfbe0120208ce462ea5b9cb697fc833252aeba"
+    licence: "Vendor API specification at bluesnap.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.bluesnap.com/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

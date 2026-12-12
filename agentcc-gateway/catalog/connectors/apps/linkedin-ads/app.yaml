@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "linkedin-ads"
+version: "1.0.0"
+name: "LinkedIn Marketing Solutions"
+description: "LinkedIn B2B advertising API for Sponsored Content campaigns, Lead Gen Forms, and audiences."
+vendor:
+  name: "LinkedIn"
+  domains:
+    - "business.linkedin.com"
+    - "linkedin.com"
+    - "microsoft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "b2b-advertising"
+  - "paid-social"
+  - "marketing"
+tags:
+  - "b2b-ads"
+  - "lead-gen-forms"
+  - "matched-audiences"
+  - "social-ads"
+docsUrl: "https://learn.microsoft.com/en-us/linkedin/marketing/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/linkedin/marketing/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

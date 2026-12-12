@@ -1,0 +1,43 @@
+# ngrok's hosted MCP server with a personal access token as a bearer token.
+# The vendor's page makes OAuth the default and lists the token for clients
+# that cannot sign in.
+# Pages cited (saved bytes):
+#   https://ngrok.com/docs/mcp-server/index.md  sha256 3d6699835217fd5ce81b86213ff484abe547c99151c38fdada44eb38477845bb  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: ngrok
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.ngrok.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: ngrok personal access token
+      help: "A personal access token from the ngrok dashboard, scoped to what you need. The dashboard shows it once. The vendor lists tokens as early access."
+      helpUrl: https://ngrok.com/docs/mcp-server/index.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://ngrok.com/docs/mcp-server/index.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://ngrok.com/docs/mcp-server/index.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://ngrok.com/docs/mcp-server/index.md
+    fetchedAt: 2026-11-21

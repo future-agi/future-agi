@@ -1,0 +1,840 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.sinch.com/",
+    "sha256": "6d168fc43804c70853a5ea662ca100a1733c1696bbfdbca3f8d052fb699cbd34"
+  },
+  "tools": [
+    {
+      "name": "list_sinch_batches",
+      "title": "List Sinch sinch batches",
+      "description": "Retrieve a paginated list of sinch batches from Sinch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sinch batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sinch_batch",
+      "title": "Get Sinch sinch batch",
+      "description": "Fetch full details for one Sinch sinch batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "Sinch sinch batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sinch_batch",
+      "title": "Create Sinch sinch batch",
+      "description": "Create a new sinch batch record in Sinch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xms/v1/{service_plan_id}/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "from": {
+            "type": "string",
+            "description": "Sender ID or E.164 phone"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient phone list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS text message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "from",
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sinch_batch",
+      "title": "Update Sinch sinch batch",
+      "description": "Update fields on an existing Sinch sinch batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/xms/v1/{service_plan_id}/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "Sinch sinch batch identifier"
+          },
+          "from": {
+            "type": "string",
+            "description": "Sender ID or E.164 phone"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient phone list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS text message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sinch_batch",
+      "title": "Delete Sinch sinch batch",
+      "description": "Permanently delete a sinch batch from Sinch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xms/v1/{service_plan_id}/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "Sinch sinch batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sinch_groups",
+      "title": "List Sinch sinch groups",
+      "description": "Retrieve a paginated list of sinch groups from Sinch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sinch groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sinch_group",
+      "title": "Get Sinch sinch group",
+      "description": "Fetch full details for one Sinch sinch group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Sinch sinch group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sinch_group",
+      "title": "Create Sinch sinch group",
+      "description": "Create a new sinch group record in Sinch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xms/v1/{service_plan_id}/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "SMS broadcast phone group"
+          },
+          "members": {
+            "type": "array",
+            "description": "Member E.164 phones",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sinch_group",
+      "title": "Update Sinch sinch group",
+      "description": "Update fields on an existing Sinch sinch group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/xms/v1/{service_plan_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Sinch sinch group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SMS broadcast phone group"
+          },
+          "members": {
+            "type": "array",
+            "description": "Member E.164 phones",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sinch_group",
+      "title": "Delete Sinch sinch group",
+      "description": "Permanently delete a sinch group from Sinch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xms/v1/{service_plan_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Sinch sinch group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inbound_sms",
+      "title": "List Sinch inbound sms",
+      "description": "Retrieve a paginated list of inbound sms from Sinch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/inbounds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbound sms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbound_sms_msg",
+      "title": "Get Sinch inbound sms msg",
+      "description": "Fetch full details for one Sinch inbound sms msg by inbound_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/inbounds/{inbound_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "inbound_id": {
+            "type": "string",
+            "description": "Sinch inbound sms msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "inbound_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_inbound_sms",
+      "title": "Search Sinch inbound sms",
+      "description": "Search and filter Sinch inbound sms by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/inbounds/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for inbound sms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_inbound_sms_msg",
+      "title": "Delete Sinch inbound sms msg",
+      "description": "Permanently delete a inbound sms msg from Sinch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xms/v1/{service_plan_id}/inbounds/{inbound_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "inbound_id": {
+            "type": "string",
+            "description": "Sinch inbound sms msg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "inbound_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_delivery_reports",
+      "title": "List Sinch delivery reports",
+      "description": "Retrieve a paginated list of delivery reports from Sinch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/delivery_reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delivery reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delivery_report",
+      "title": "Get Sinch delivery report",
+      "description": "Fetch full details for one Sinch delivery report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/delivery_reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "Sinch delivery report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_delivery_reports",
+      "title": "Search Sinch delivery reports",
+      "description": "Search and filter Sinch delivery reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/delivery_reports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for delivery reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_delivery_report",
+      "title": "Update Sinch delivery report",
+      "description": "Update fields on an existing Sinch delivery report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/xms/v1/{service_plan_id}/delivery_reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "Sinch delivery report identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Delivered, Failed, or Queued"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dry_run_sinch_batch",
+      "title": "Simulate Sinch SMS batch segments",
+      "description": "Calculate recipient count, UCS-2/GSM segment count, and payload before sending.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/xms/v1/{service_plan_id}/batches/dry_run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "from": {
+            "type": "string",
+            "description": "Sender ID"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string",
+            "description": "Message copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "from",
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sinch_batch_delivery",
+      "title": "Get Sinch batch delivery summary",
+      "description": "Retrieve delivered, buffered, and failed counts for a dispatched SMS batch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xms/v1/{service_plan_id}/batches/{batch_id}/delivery_report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_plan_id": {
+            "type": "string",
+            "description": "Sinch service plan id parameter"
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "Batch ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "summary or full"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.sms.api.sinch.com",
+        "required": [
+          "service_plan_id",
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

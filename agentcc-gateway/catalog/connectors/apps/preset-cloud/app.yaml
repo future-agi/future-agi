@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "preset-cloud"
+version: "1.0.0"
+name: "Preset"
+description: "Managed Apache Superset workspaces, virtual datasets, and interactive charts."
+vendor:
+  name: "Preset"
+  domains:
+    - "preset.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "apache-superset"
+  - "dashboards"
+tags:
+  - "preset"
+  - "superset"
+  - "charts"
+  - "bi"
+docsUrl: "https://docs.preset.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.preset.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

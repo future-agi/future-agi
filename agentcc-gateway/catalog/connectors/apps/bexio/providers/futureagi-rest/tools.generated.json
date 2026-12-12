@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.bexio.com/",
+    "sha256": "a37957c9f706c4b220a51509558c85cc889dfa34e2c9fd8cbcb09f0f4e556dff"
+  },
+  "tools": [
+    {
+      "name": "list_bexio_invoices",
+      "title": "List bexio bexio invoices",
+      "description": "Retrieve a paginated list of bexio invoices from bexio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/kb_invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kb_item_status_id": {
+            "type": "integer",
+            "description": "Draft/Pending/Paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bexio invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bexio_invoice",
+      "title": "Get bexio bexio invoice",
+      "description": "Fetch full details for one bexio bexio invoice by bexio_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/kb_invoice/{bexio_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kb_item_status_id": {
+            "type": "integer",
+            "description": "Draft/Pending/Paid"
+          },
+          "bexio_invoice_id": {
+            "type": "string",
+            "description": "bexio bexio invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "bexio_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bexio_invoices",
+      "title": "Search bexio bexio invoices",
+      "description": "Search and filter bexio bexio invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/kb_invoice/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kb_item_status_id": {
+            "type": "integer",
+            "description": "Draft/Pending/Paid"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bexio invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bexio_invoice",
+      "title": "Create bexio bexio invoice",
+      "description": "Create a new bexio invoice record in bexio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2.0/kb_invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kb_item_status_id": {
+            "type": "integer",
+            "description": "Draft/Pending/Paid"
+          },
+          "contact_id": {
+            "type": "integer",
+            "description": "bexio contact ID"
+          },
+          "positions": {
+            "type": "array",
+            "description": "Invoice line positions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "contact_id",
+          "positions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bexio_invoice",
+      "title": "Update bexio bexio invoice",
+      "description": "Update fields on an existing bexio bexio invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2.0/kb_invoice/{bexio_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kb_item_status_id": {
+            "type": "integer",
+            "description": "Draft/Pending/Paid"
+          },
+          "bexio_invoice_id": {
+            "type": "string",
+            "description": "bexio bexio invoice identifier"
+          },
+          "contact_id": {
+            "type": "integer",
+            "description": "bexio contact ID"
+          },
+          "positions": {
+            "type": "array",
+            "description": "Invoice line positions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "bexio_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bexio_bills",
+      "title": "List bexio bexio bills",
+      "description": "Retrieve a paginated list of bexio bills from bexio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/4.0/purchase/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/BOOKED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bexio bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bexio_bill",
+      "title": "Get bexio bexio bill",
+      "description": "Fetch full details for one bexio bexio bill by bexio_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/4.0/purchase/bills/{bexio_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/BOOKED/PAID"
+          },
+          "bexio_bill_id": {
+            "type": "string",
+            "description": "bexio bexio bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "bexio_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bexio_bill",
+      "title": "Create bexio bexio bill",
+      "description": "Create a new bexio bill record in bexio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2.0/4.0/purchase/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/BOOKED/PAID"
+          },
+          "vendor_id": {
+            "type": "integer",
+            "description": "Supplier contact ID"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "CHF or EUR"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Expense items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "vendor_id",
+          "currency_code",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bexio_bill",
+      "title": "Delete bexio bexio bill",
+      "description": "Permanently delete a bexio bill from bexio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2.0/4.0/purchase/bills/{bexio_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/BOOKED/PAID"
+          },
+          "bexio_bill_id": {
+            "type": "string",
+            "description": "bexio bexio bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "bexio_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bexio_manual_entries",
+      "title": "List bexio bexio manual entries",
+      "description": "Retrieve a paginated list of bexio manual entries from bexio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/3.0/accounting/manual_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bexio manual entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bexio_manual_entry",
+      "title": "Get bexio bexio manual entry",
+      "description": "Fetch full details for one bexio bexio manual entry by bexio_manual_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/3.0/accounting/manual_entries/{bexio_manual_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "bexio_manual_entry_id": {
+            "type": "string",
+            "description": "bexio bexio manual entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "bexio_manual_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bexio_manual_entry",
+      "title": "Create bexio bexio manual entry",
+      "description": "Create a new bexio manual entry record in bexio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2.0/3.0/accounting/manual_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "type": {
+            "type": "string",
+            "description": "manual_single_entry or manual_group_entry"
+          },
+          "date": {
+            "type": "string",
+            "description": "Booking date"
+          },
+          "entries": {
+            "type": "array",
+            "description": "Debit/credit entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "type",
+          "date",
+          "entries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bexio_manual_entry",
+      "title": "Delete bexio bexio manual entry",
+      "description": "Permanently delete a bexio manual entry from bexio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2.0/3.0/accounting/manual_entries/{bexio_manual_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "bexio_manual_entry_id": {
+            "type": "string",
+            "description": "bexio bexio manual entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "bexio_manual_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bexio_accounts",
+      "title": "List bexio bexio accounts",
+      "description": "Retrieve a paginated list of bexio accounts from bexio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bexio accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bexio_account",
+      "title": "Get bexio bexio account",
+      "description": "Fetch full details for one bexio bexio account by bexio_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/accounts/{bexio_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "bexio_account_id": {
+            "type": "string",
+            "description": "bexio bexio account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "bexio_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bexio_accounts",
+      "title": "Search bexio bexio accounts",
+      "description": "Search and filter bexio bexio accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2.0/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bexio accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_bexio_invoice",
+      "title": "Issue bexio QR-Bill Invoice",
+      "description": "Lock and issue a draft bexio invoice with Swiss QR-bill reference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2.0/kb_invoice/{invoice_id}/issue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "bexio invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_bexio_invoice",
+      "title": "Cancel bexio Invoice",
+      "description": "Mark a pending bexio invoice as canceled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/2.0/kb_invoice/{invoice_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "bexio invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bexio.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

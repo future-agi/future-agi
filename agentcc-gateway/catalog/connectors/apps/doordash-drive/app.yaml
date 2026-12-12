@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "doordash-drive"
+version: "1.0.0"
+name: "DoorDash Drive"
+description: "Power on-demand white-label local deliveries from stores and restaurants via DoorDash Drive."
+vendor:
+  name: "DoorDash"
+  domains:
+    - "doordash.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "last-mile"
+  - "on-demand-delivery"
+  - "local-logistics"
+tags:
+  - "doordash"
+  - "drive"
+  - "dashers"
+  - "same-day"
+docsUrl: "https://developer.doordash.com/en-US/api/drive/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.doordash.com/en-US/api/drive/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nile-database"
+version: "1.0.0"
+name: "Nile Postgres"
+description: "Operate Nile multi-tenant serverless PostgreSQL databases, virtual tenants, and credentials."
+vendor:
+  name: "Nile"
+  domains:
+    - "thenile.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "multi-tenant"
+  - "databases"
+tags:
+  - "nile"
+  - "postgres"
+  - "tenants"
+  - "serverless"
+docsUrl: "https://www.thenile.dev/docs/reference/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.thenile.dev/docs/reference/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

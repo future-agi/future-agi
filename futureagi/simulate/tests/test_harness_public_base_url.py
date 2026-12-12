@@ -108,7 +108,7 @@ def test_start_with_other_host_is_refused_without_an_https_public_url(
     ):
         response = _post(_client(user), workspace, "no-public-url", OTHER_HOST)
 
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert response.json()["error"] == error
     assert not HostedHarnessJob.no_workspace_objects.filter(
         organization=user.organization
@@ -157,7 +157,7 @@ def test_preflight_is_refused_without_an_https_public_url(settings, configured, 
     ) as egress:
         response = HostedHarnessProvider().preflight(request)
 
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert response.data["error"] == error
     egress.assert_not_called()
 
@@ -181,7 +181,7 @@ def test_design_start_is_refused_without_an_https_public_url(
         _design_request(user, workspace, "design-no-url")
     )
 
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert response.data["error"] == error
     assert not HostedHarnessJob.no_workspace_objects.filter(
         idempotency_key="design-no-url"
@@ -280,7 +280,7 @@ def test_unconfigured_self_host_returns_actionable_non_env_var_error(settings):
     with patch("simulate.services.harness_provider._validate_known_hosted_egress"):
         response = HostedHarnessProvider().preflight(request)
 
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert response.data["error"] == "public_base_url_missing"
     assert "HARNESS_PUBLIC_BASE_URL" not in response.data["message"]
     assert "HTTPS" in response.data["message"]
@@ -340,7 +340,7 @@ def test_harness_design_view_self_hosted_error_and_https_fallback(
         return_value={"metadata": {"design": True}},
     ):
         resp = view(req_unconfigured)
-    assert resp.status_code == 500
+    assert resp.status_code == 400
     assert resp.data["error"] == "public_base_url_missing"
     assert "HARNESS_PUBLIC_BASE_URL" not in resp.data["message"]
     assert resp.data["docs_path"] == "/docs/self-hosting/configuration/reference"
@@ -371,3 +371,133 @@ def test_harness_design_view_self_hosted_error_and_https_fallback(
     assert resp_ok.status_code == 202
     assert captured["base_url"] == "https://api.selfhost.example"
     assert captured["idempotency_key"] == "design-view-e2e-1"
+
+
+@pytest.mark.parametrize(("configured", "expected_code"), UNUSABLE)
+def test_preview_run_marks_unrunnable_without_public_https_callback_url(
+    settings, configured, expected_code
+):
+    """Run-plan readiness preview must report runnable=False when no valid
+    public HTTPS callback URL is configured so UI and CLI dry-run match launch."""
+    from simulate.services.harness_versioning.run_warnings import preview_run
+
+    settings.HARNESS_PUBLIC_BASE_URL = configured
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "http://localhost:8000"
+    settings.BASE_URL = "http://localhost:8000"
+
+    fake_env = SimpleNamespace(
+        id="11111111-1111-1111-1111-111111111111",
+        scenario_registrations=SimpleNamespace(
+            exclude=lambda **_kw: SimpleNamespace(count=lambda: 1)
+        ),
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_versioning.run_warnings.resolve_run_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.refuse_unpaired_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_releases.composition_of",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_tool_reach.run_verdict",
+            return_value={
+                "blocked_tools": [],
+                "runnable": True,
+                "blocked_code": None,
+                "held_back": 0,
+            },
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings._readiness_blocked",
+            return_value=0,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.run_warnings",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.hosted_harness._resolve_scenario_modality",
+            return_value="chat",
+        ),
+        patch(
+            "simulate.selectors.run_cost.estimate_run",
+            return_value={"available": False, "reason": "no_history"},
+        ),
+    ):
+        plan = preview_run(fake_env, scenario_keys=["s1"])
+
+    assert plan["runnable"] is False
+    assert plan["blocked_code"] == "all_cases_blocked"
+    warning_codes = [w["code"] for w in plan["warnings"]]
+    assert expected_code in warning_codes
+    assert all("HARNESS_PUBLIC_BASE_URL" not in w["message"] for w in plan["warnings"])
+
+
+def test_preview_run_is_runnable_with_self_hosted_https_fallback(settings):
+    """Self-hosted installs with an HTTPS FI_API_PUBLIC_URL report runnable=True."""
+    from simulate.services.harness_versioning.run_warnings import preview_run
+
+    settings.HARNESS_PUBLIC_BASE_URL = ""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://api.selfhost.example"
+    settings.BASE_URL = "http://localhost:8000"
+
+    fake_env = SimpleNamespace(
+        id="11111111-1111-1111-1111-111111111111",
+        scenario_registrations=SimpleNamespace(
+            exclude=lambda **_kw: SimpleNamespace(count=lambda: 1)
+        ),
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_versioning.run_warnings.resolve_run_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.refuse_unpaired_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_releases.composition_of",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_tool_reach.run_verdict",
+            return_value={
+                "blocked_tools": [],
+                "runnable": True,
+                "blocked_code": None,
+                "held_back": 0,
+            },
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings._readiness_blocked",
+            return_value=0,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.run_warnings",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.hosted_harness._resolve_scenario_modality",
+            return_value="chat",
+        ),
+        patch(
+            "simulate.selectors.run_cost.estimate_run",
+            return_value={"available": False, "reason": "no_history"},
+        ),
+    ):
+        plan = preview_run(fake_env, scenario_keys=["s1"])
+
+    assert plan["runnable"] is True
+    assert plan["blocked_code"] is None
+    assert plan["warnings"] == []

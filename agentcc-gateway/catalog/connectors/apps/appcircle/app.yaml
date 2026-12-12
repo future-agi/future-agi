@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appcircle"
+version: "1.0.0"
+name: "Appcircle"
+description: "Manage Appcircle mobile build profiles, signing certs, beta distribution, and store submits."
+vendor:
+  name: "Appcircle"
+  domains:
+    - "appcircle.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-ci"
+  - "mobile-devops"
+  - "ci-cd"
+tags:
+  - "appcircle"
+  - "ios"
+  - "android"
+  - "testing-distribution"
+docsUrl: "https://docs.appcircle.io/appcircle-api/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.appcircle.io/appcircle-api/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

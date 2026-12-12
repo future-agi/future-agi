@@ -458,6 +458,8 @@ class TestIntegrationsReencryptLifecycle:
             (AgentccAccountPoolRecord, ("encrypted_credentials",)),
             (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
             (AgentccEmailAlert, ("encrypted_config",)),
+            (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
+            (AgentccAccountPoolRecord, ("encrypted_credentials",)),
             (ProviderCredentials, ("api_key", "api_secret")),
             (HarnessCredentialFile, ("encrypted_content",)),
             (HarnessEnvironmentCredentials, ("encrypted_environment",)),

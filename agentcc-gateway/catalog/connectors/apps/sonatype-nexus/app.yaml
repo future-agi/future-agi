@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sonatype-nexus"
+version: "1.0.0"
+name: "Sonatype Nexus Repository"
+description: "Administer Sonatype Nexus Repository package repos, components, blob stores, and cleanup tasks."
+vendor:
+  name: "Sonatype"
+  domains:
+    - "sonatype.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "artifact-registry"
+  - "packages"
+  - "devops"
+tags:
+  - "nexus"
+  - "maven"
+  - "npm"
+  - "blob-stores"
+docsUrl: "https://help.sonatype.com/en/rest-and-integration-api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.sonatype.com/en/rest-and-integration-api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

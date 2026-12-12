@@ -1,0 +1,741 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.onfleet.com/reference/introduction",
+    "sha256": "97415eea171b0f42b148bd645e1bfd75fd816498942b9cf9b4a8d7f67b757580"
+  },
+  "tools": [
+    {
+      "name": "list_delivery_tasks",
+      "title": "List Onfleet delivery tasks",
+      "description": "Retrieve a paginated list of delivery tasks from Onfleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delivery tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delivery_task",
+      "title": "Get Onfleet delivery task",
+      "description": "Fetch full details for one Onfleet delivery task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Onfleet delivery task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_delivery_task",
+      "title": "Create Onfleet delivery task",
+      "description": "Create a new delivery task record in Onfleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destination": {
+            "type": "object",
+            "description": "Recipient delivery address"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Recipient name and phone list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "destination",
+          "recipients"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_delivery_task",
+      "title": "Update Onfleet delivery task",
+      "description": "Update fields on an existing Onfleet delivery task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Onfleet delivery task identifier"
+          },
+          "destination": {
+            "type": "object",
+            "description": "Recipient delivery address"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Recipient name and phone list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_delivery_task",
+      "title": "Delete Onfleet delivery task",
+      "description": "Permanently delete a delivery task from Onfleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Onfleet delivery task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_courier_workers",
+      "title": "List Onfleet courier workers",
+      "description": "Retrieve a paginated list of courier workers from Onfleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum courier workers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_courier_worker",
+      "title": "Get Onfleet courier worker",
+      "description": "Fetch full details for one Onfleet courier worker by worker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/workers/{worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Onfleet courier worker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_courier_worker",
+      "title": "Create Onfleet courier worker",
+      "description": "Create a new courier worker record in Onfleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Courier full name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "E.164 courier phone"
+          },
+          "teams": {
+            "type": "array",
+            "description": "Assigned hub team IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "name",
+          "phone",
+          "teams"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_courier_worker",
+      "title": "Update Onfleet courier worker",
+      "description": "Update fields on an existing Onfleet courier worker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/workers/{worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Onfleet courier worker identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Courier full name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "E.164 courier phone"
+          },
+          "teams": {
+            "type": "array",
+            "description": "Assigned hub team IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_courier_worker",
+      "title": "Delete Onfleet courier worker",
+      "description": "Permanently delete a courier worker from Onfleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/workers/{worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Onfleet courier worker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dispatch_hubs",
+      "title": "List Onfleet dispatch hubs",
+      "description": "Retrieve a paginated list of dispatch hubs from Onfleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/hubs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dispatch hubs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dispatch_hub",
+      "title": "Get Onfleet dispatch hub",
+      "description": "Fetch full details for one Onfleet dispatch hub by hub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/hubs/{hub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hub_id": {
+            "type": "string",
+            "description": "Onfleet dispatch hub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "hub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dispatch_hub",
+      "title": "Create Onfleet dispatch hub",
+      "description": "Create a new dispatch hub record in Onfleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/hubs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Fulfillment depot name"
+          },
+          "address": {
+            "type": "object",
+            "description": "Depot street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "name",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dispatch_hub",
+      "title": "Update Onfleet dispatch hub",
+      "description": "Update fields on an existing Onfleet dispatch hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/hubs/{hub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hub_id": {
+            "type": "string",
+            "description": "Onfleet dispatch hub identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fulfillment depot name"
+          },
+          "address": {
+            "type": "object",
+            "description": "Depot street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "hub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dispatch_teams",
+      "title": "List Onfleet dispatch teams",
+      "description": "Retrieve a paginated list of dispatch teams from Onfleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dispatch teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dispatch_team",
+      "title": "Get Onfleet dispatch team",
+      "description": "Fetch full details for one Onfleet dispatch team by team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Onfleet dispatch team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dispatch_team",
+      "title": "Create Onfleet dispatch team",
+      "description": "Create a new dispatch team record in Onfleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Local delivery zone team name"
+          },
+          "workers": {
+            "type": "array",
+            "description": "Worker UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dispatch_team",
+      "title": "Delete Onfleet dispatch team",
+      "description": "Permanently delete a dispatch team from Onfleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Onfleet dispatch team identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "auto_dispatch_team",
+      "title": "Trigger Onfleet route optimization",
+      "description": "Auto-assign and sequence unassigned delivery tasks across team couriers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/teams/{team_id}/dispatch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Onfleet team ID"
+          },
+          "max_tasks_per_route": {
+            "type": "integer",
+            "description": "Max stops per courier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_team_eta",
+      "title": "Estimate Onfleet drop-off ETA",
+      "description": "Calculate live estimated delivery time for a new on-demand drop-off address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/teams/{team_id}/estimate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Onfleet team ID"
+          },
+          "dropoffLocation": {
+            "type": "string",
+            "description": "lng,lat destination coordinates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onfleet.com",
+        "required": [
+          "team_id",
+          "dropoffLocation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

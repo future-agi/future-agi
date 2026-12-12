@@ -1,0 +1,650 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.meethue.com/develop/hue-api-v2/",
+    "sha256": "5c092d7a24ac83996ddbc241d7e240a991543e121d14beb77ba356443fbc4b90"
+  },
+  "tools": [
+    {
+      "name": "list_hue_lights",
+      "title": "List Philips Hue hue lights",
+      "description": "Retrieve a paginated list of hue lights from Philips Hue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/light"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hue lights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hue_light",
+      "title": "Get Philips Hue hue light",
+      "description": "Fetch full details for one Philips Hue hue light by light_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/light/{light_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "light_id": {
+            "type": "string",
+            "description": "Philips Hue hue light identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "light_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hue_light",
+      "title": "Update Philips Hue hue light",
+      "description": "Update fields on an existing Philips Hue hue light.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/route/clip/v2/resource/light/{light_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "light_id": {
+            "type": "string",
+            "description": "Philips Hue hue light identifier"
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Power on/off state"
+          },
+          "brightness": {
+            "type": "number",
+            "description": "Dimming level 0-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "light_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hue_scenes",
+      "title": "List Philips Hue hue scenes",
+      "description": "Retrieve a paginated list of hue scenes from Philips Hue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/scene"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hue scenes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hue_scene",
+      "title": "Get Philips Hue hue scene",
+      "description": "Fetch full details for one Philips Hue hue scene by scene_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/scene/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Philips Hue hue scene identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hue_scene",
+      "title": "Create Philips Hue hue scene",
+      "description": "Create a new hue scene record in Philips Hue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/route/clip/v2/resource/scene"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lighting scene title"
+          },
+          "group_rid": {
+            "type": "string",
+            "description": "Target room or zone UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "name",
+          "group_rid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hue_scene",
+      "title": "Update Philips Hue hue scene",
+      "description": "Update fields on an existing Philips Hue hue scene.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/route/clip/v2/resource/scene/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Philips Hue hue scene identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lighting scene title"
+          },
+          "group_rid": {
+            "type": "string",
+            "description": "Target room or zone UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hue_scene",
+      "title": "Delete Philips Hue hue scene",
+      "description": "Permanently delete a hue scene from Philips Hue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/route/clip/v2/resource/scene/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Philips Hue hue scene identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hue_rooms",
+      "title": "List Philips Hue hue rooms",
+      "description": "Retrieve a paginated list of hue rooms from Philips Hue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/room"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hue rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hue_room",
+      "title": "Get Philips Hue hue room",
+      "description": "Fetch full details for one Philips Hue hue room by room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/room/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Philips Hue hue room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hue_room",
+      "title": "Create Philips Hue hue room",
+      "description": "Create a new hue room record in Philips Hue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/route/clip/v2/resource/room"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Room label"
+          },
+          "archetype": {
+            "type": "string",
+            "description": "office, living_room, or studio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "name",
+          "archetype"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hue_room",
+      "title": "Update Philips Hue hue room",
+      "description": "Update fields on an existing Philips Hue hue room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/route/clip/v2/resource/room/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Philips Hue hue room identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Room label"
+          },
+          "archetype": {
+            "type": "string",
+            "description": "office, living_room, or studio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hue_room",
+      "title": "Delete Philips Hue hue room",
+      "description": "Permanently delete a hue room from Philips Hue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/route/clip/v2/resource/room/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Philips Hue hue room identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_motion_sensors",
+      "title": "List Philips Hue motion sensors",
+      "description": "Retrieve a paginated list of motion sensors from Philips Hue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/motion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum motion sensors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_motion_sensor",
+      "title": "Get Philips Hue motion sensor",
+      "description": "Fetch full details for one Philips Hue motion sensor by sensor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/route/clip/v2/resource/motion/{sensor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Philips Hue motion sensor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_motion_sensor",
+      "title": "Update Philips Hue motion sensor",
+      "description": "Update fields on an existing Philips Hue motion sensor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/route/clip/v2/resource/motion/{sensor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Philips Hue motion sensor identifier"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable motion detection trigger"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_hue_scene",
+      "title": "Activate Philips Hue scene",
+      "description": "Recall a saved color and brightness lighting scene across a room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/route/clip/v2/resource/scene/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Hue scene UUID"
+          },
+          "transition_ms": {
+            "type": "integer",
+            "description": "Fade transition duration ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "group_dim_zone",
+      "title": "Dim entire Hue lighting zone",
+      "description": "Adjust brightness or power state atomically for an entire grouped zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/route/clip/v2/resource/grouped_light/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Grouped light UUID"
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Power state"
+          },
+          "brightness": {
+            "type": "number",
+            "description": "Zone brightness 0-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meethue.com",
+        "required": [
+          "group_id",
+          "on"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

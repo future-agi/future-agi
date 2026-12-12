@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "future-agi-traceai"
+version: "1.0.0"
+name: "Future AGI TraceAI"
+description: "Run Future AGI evaluations, CI/CD eval pipelines, simulation metrics, dataset queries, and OTLP."
+vendor:
+  name: "Future AGI TraceAI"
+  domains:
+    - "futureagi.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-observability"
+  - "evaluations"
+tags:
+  - "ai-observability"
+  - "ai-search"
+  - "evaluations"
+docsUrl: "https://docs.futureagi.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.futureagi.com"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.futureagi.com"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

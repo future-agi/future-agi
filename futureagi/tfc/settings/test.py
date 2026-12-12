@@ -193,6 +193,10 @@ INTEGRATION_ENCRYPTION_KEY = os.environ.get(
     "INTEGRATION_ENCRYPTION_KEY",
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 )
+# settings.py marks the key ephemeral when it generated a throwaway one for a
+# local run without INTEGRATION_ENCRYPTION_KEY. The key above replaces it with a
+# fixed test key, so the mark no longer applies; tests of the ephemeral-key
+# refusal set it themselves.
 INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
 
 # Security settings for tests

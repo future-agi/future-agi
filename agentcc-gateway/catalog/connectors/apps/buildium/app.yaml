@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "buildium"
+version: "1.0.0"
+name: "Buildium"
+description: "Automate residential rental properties, HOA units, lease ledgers, and maintenance tasks in Buildium."
+vendor:
+  name: "RealPage Buildium"
+  domains:
+    - "buildium.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "property-management"
+  - "real-estate"
+  - "hoa"
+tags:
+  - "buildium"
+  - "rentals"
+  - "associations"
+  - "leases"
+docsUrl: "https://developer.buildium.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.buildium.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

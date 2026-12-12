@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cerebras-ai"
+version: "1.0.0"
+name: "Cerebras Inference"
+description: "Wafer-scale ultra-low-latency LLM inference for Llama, Qwen, and reasoning APIs."
+vendor:
+  name: "Cerebras Systems"
+  domains:
+    - "cerebras.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "generative-ai"
+  - "ai-compute"
+tags:
+  - "cerebras"
+  - "wafer-scale"
+  - "llm"
+  - "inference"
+docsUrl: "https://inference-docs.cerebras.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://inference-docs.cerebras.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

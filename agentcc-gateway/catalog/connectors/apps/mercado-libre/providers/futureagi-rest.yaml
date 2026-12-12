@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mercado-libre"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mercado-libre/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mercado Libre API key"
+      help: "API credential from your Mercado Libre developer settings."
+      helpUrl: "https://developers.mercadolibre.com/"
+  verify:
+    tool: "list_meli_items"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.mercadolibre.com/"
+    format: "openapi-3"
+    sha256: "4db38c8e3dd957833704d21b26dee71fb56fb6dbc801afd333596ba137285db0"
+    licence: "Vendor API specification at mercadolibre.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.mercadolibre.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

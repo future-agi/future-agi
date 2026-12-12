@@ -1,0 +1,129 @@
+# Sentry's MCP server: "All connections use OAuth", from its own
+# authorization server, which registers clients dynamically or by a client ID
+# metadata document. EE takes pre-registered clients only, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: sentry
+id: mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.sentry.dev/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.sentry.dev/oauth/authorize
+    tokenUrl: https://mcp.sentry.dev/oauth/token
+    scopes:
+      ["org:read", "project:write", "team:write", "event:write", "alerts:write"]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://mcp.sentry.dev/oauth/token
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd, dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://mcp.sentry.dev/
+    fetchedAt: 2026-10-20
+  - fact: auth.kind
+    url: https://mcp.sentry.dev/
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.sentry.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.sentry.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.scopes
+    url: https://mcp.sentry.dev/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.pkce
+    url: https://mcp.sentry.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.revocation.url
+    url: https://mcp.sentry.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+  - fact: auth.oauth2.registration
+    url: https://mcp.sentry.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-10-20
+x-omega: { ossId: sentry-remote, ee: exclude }
+
+# Webhook descriptors do not provision an integration or reuse MCP OAuth credentials.
+# Evidence: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/ (fetchedAt 2026-11-16).
+# "The Request-ID header provides a unique identifier for tracking and debugging specific events."
+# Sentry-Hook-Resource: "This header lets you know which resource from the list below triggered an action:"
+# "Sentry computes the signature as an HMAC-SHA256 hex digest of the exact request body bytes, using your Client Secret as the key."
+# The descriptions below quote the issues/ and issue-alerts/ pages exactly.
+# Those pages declare 'Sentry-Hook-Resource': 'issue' and 'Sentry-Hook-Resource': 'event_alert'.
+# /id and /type name our header adapter view, not fields in the vendor body.
+triggers:
+  events:
+    - event: issue
+      description: "Sentry integrations that have subscribed to issue webhooks can receive information about an issue being created and changing state."
+      delivery: webhook
+      signature:
+        scheme: "hmac-sha256"
+        header: "Sentry-Hook-Signature"
+        prefix: ""
+        format: "raw"
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: "headers"
+        eventIdHeader: "Request-ID"
+        eventTypeHeader: "Sentry-Hook-Resource"
+      sources:
+        - { fact: event, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/issues/, fetchedAt: 2026-11-16 }
+        - { fact: description, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/issues/, fetchedAt: 2026-11-16 }
+        - { fact: delivery, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.scheme, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.header, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.prefix, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.format, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdPointer, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypePointer, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.identitySource, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdHeader, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypeHeader, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+    - event: event_alert
+      description: "Sentry integrations which have been made available as alert actions can receive issue alert webhooks."
+      delivery: webhook
+      signature:
+        scheme: "hmac-sha256"
+        header: "Sentry-Hook-Signature"
+        prefix: ""
+        format: "raw"
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: "headers"
+        eventIdHeader: "Request-ID"
+        eventTypeHeader: "Sentry-Hook-Resource"
+      sources:
+        - { fact: event, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/issue-alerts/, fetchedAt: 2026-11-16 }
+        - { fact: description, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/issue-alerts/, fetchedAt: 2026-11-16 }
+        - { fact: delivery, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.scheme, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.header, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.prefix, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: signature.format, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdPointer, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypePointer, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.identitySource, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventIdHeader, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }
+        - { fact: payload.eventTypeHeader, url: https://docs.sentry.io/organization/integrations/integration-platform/webhooks/, fetchedAt: 2026-11-16 }

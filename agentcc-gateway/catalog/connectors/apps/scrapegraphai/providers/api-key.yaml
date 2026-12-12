@@ -1,0 +1,43 @@
+# ScrapeGraphAI's hosted MCP server with an API key as a bearer token. The
+# vendor's page says a request carrying a key skips OAuth, and also accepts
+# two other header names.
+# Pages cited (saved bytes):
+#   https://docs.scrapegraphai.com/services/mcp-server/introduction.md  sha256 6a0203de64e4c26f80ea4942b74085aafab71f7c609b883774675565f489eb04  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: scrapegraphai
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.scrapegraphai.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: ScrapeGraphAI API key
+      help: "An API key from the ScrapeGraphAI dashboard."
+      helpUrl: https://scrapegraphai.com/dashboard
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.scrapegraphai.com/services/mcp-server/introduction.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.scrapegraphai.com/services/mcp-server/introduction.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.scrapegraphai.com/services/mcp-server/introduction.md
+    fetchedAt: 2026-11-21

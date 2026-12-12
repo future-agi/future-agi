@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.bsky.app/docs/category/http-reference",
+    "sha256": "dc0bb495a0148ad87a1b82b96ba9f403b5be6d7149274208bd672d2a351a91b8"
+  },
+  "tools": [
+    {
+      "name": "list_bsky_posts",
+      "title": "List Bluesky bsky posts",
+      "description": "Retrieve a paginated list of bsky posts from Bluesky.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.feed.post"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bsky posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bsky_post",
+      "title": "Get Bluesky bsky post",
+      "description": "Fetch full details for one Bluesky bsky post by post_uri.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.feed.post/{post_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_uri": {
+            "type": "string",
+            "description": "Bluesky bsky post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "post_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bsky_post",
+      "title": "Create Bluesky bsky post",
+      "description": "Create a new bsky post record in Bluesky.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xrpc/app.bsky.feed.post"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Post text up to 300 graphemes"
+          },
+          "langs": {
+            "type": "array",
+            "description": "ISO language tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bsky_post",
+      "title": "Delete Bluesky bsky post",
+      "description": "Permanently delete a bsky post from Bluesky.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xrpc/app.bsky.feed.post/{post_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_uri": {
+            "type": "string",
+            "description": "Bluesky bsky post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "post_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bsky_lists",
+      "title": "List Bluesky bsky lists",
+      "description": "Retrieve a paginated list of bsky lists from Bluesky.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.graph.list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bsky lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bsky_list",
+      "title": "Get Bluesky bsky list",
+      "description": "Fetch full details for one Bluesky bsky list by list_uri.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.graph.list/{list_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_uri": {
+            "type": "string",
+            "description": "Bluesky bsky list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "list_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bsky_list",
+      "title": "Create Bluesky bsky list",
+      "description": "Create a new bsky list record in Bluesky.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xrpc/app.bsky.graph.list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Curated user or mod list name"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "curatelist or modlist"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "name",
+          "purpose"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bsky_list",
+      "title": "Update Bluesky bsky list",
+      "description": "Update fields on an existing Bluesky bsky list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/xrpc/app.bsky.graph.list/{list_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_uri": {
+            "type": "string",
+            "description": "Bluesky bsky list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Curated user or mod list name"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "curatelist or modlist"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "list_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bsky_list",
+      "title": "Delete Bluesky bsky list",
+      "description": "Permanently delete a bsky list from Bluesky.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xrpc/app.bsky.graph.list/{list_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_uri": {
+            "type": "string",
+            "description": "Bluesky bsky list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "list_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bsky_feeds",
+      "title": "List Bluesky bsky feeds",
+      "description": "Retrieve a paginated list of bsky feeds from Bluesky.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.feed.getFeed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bsky feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bsky_feed",
+      "title": "Get Bluesky bsky feed",
+      "description": "Fetch full details for one Bluesky bsky feed by feed_uri.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.feed.getFeed/{feed_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_uri": {
+            "type": "string",
+            "description": "Bluesky bsky feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "feed_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bsky_feeds",
+      "title": "Search Bluesky bsky feeds",
+      "description": "Search and filter Bluesky bsky feeds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.feed.getFeed/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bsky feeds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bsky_feed",
+      "title": "Update Bluesky bsky feed",
+      "description": "Update fields on an existing Bluesky bsky feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/xrpc/app.bsky.feed.getFeed/{feed_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_uri": {
+            "type": "string",
+            "description": "Bluesky bsky feed identifier"
+          },
+          "feed": {
+            "type": "string",
+            "description": "Custom feed generator AT-URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "feed_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_starter_packs",
+      "title": "List Bluesky starter packs",
+      "description": "Retrieve a paginated list of starter packs from Bluesky.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.graph.starterpack"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum starter packs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_starter_pack",
+      "title": "Get Bluesky starter pack",
+      "description": "Fetch full details for one Bluesky starter pack by pack_uri.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.graph.starterpack/{pack_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pack_uri": {
+            "type": "string",
+            "description": "Bluesky starter pack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "pack_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_starter_pack",
+      "title": "Create Bluesky starter pack",
+      "description": "Create a new starter pack record in Bluesky.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xrpc/app.bsky.graph.starterpack"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Starter Pack title"
+          },
+          "list": {
+            "type": "string",
+            "description": "Backing list AT-URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "name",
+          "list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_starter_pack",
+      "title": "Delete Bluesky starter pack",
+      "description": "Permanently delete a starter pack from Bluesky.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xrpc/app.bsky.graph.starterpack/{pack_uri}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pack_uri": {
+            "type": "string",
+            "description": "Bluesky starter pack identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "pack_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bluesky_posts",
+      "title": "Search Bluesky public posts",
+      "description": "Search indexed AT Protocol posts by keyword, author, language, or hashtag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.feed.searchPosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max posts to return",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bluesky_author_feed",
+      "title": "Get Bluesky author feed",
+      "description": "Fetch recent posts and reposts published by a Bluesky DID or handle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xrpc/app.bsky.feed.getAuthorFeed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "string",
+            "description": "Handle or DID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max items",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bsky.social",
+        "required": [
+          "actor"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

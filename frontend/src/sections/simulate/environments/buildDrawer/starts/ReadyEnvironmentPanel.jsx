@@ -38,6 +38,7 @@ import {
 } from "src/api/simulate-environments/containerImageWorlds";
 import { useAgentDetail } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { HostedAgentDialog } from "src/pages/dashboard/harness/ReleaseGallery";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
@@ -353,6 +354,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       ? [{ ...connected, modality: connected.agentType }, ...listedAgents]
       : listedAgents;
   const [agentId, setAgentId] = useState(null);
+  const [hostedDialogOpen, setHostedDialogOpen] = useState(false);
   const [linkedByAgent, setLinkedByAgent] = useState({});
   const agent = agents.find((a) => a.id === agentId) || null;
   const agentDetailQuery = useAgentDetail(agentId, {
@@ -582,6 +584,48 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               }
               subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
             />
+            {modality !== "voice" && suites.length > 0 && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                spacing={1}
+                sx={{
+                  px: 1.5,
+                  py: 1,
+                  borderRadius: 1,
+                  border: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Typography sx={{ ...T12, color: "text.secondary" }}>
+                  No external endpoint? Run a Playground / hosted chat agent
+                  directly against this environment.
+                </Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={submitting || !canEdit}
+                  onClick={() => setHostedDialogOpen(true)}
+                  sx={{ ...BTN_SX, flexShrink: 0 }}
+                >
+                  Run Playground agent
+                </Button>
+              </Stack>
+            )}
+            {hostedDialogOpen && (
+              <HostedAgentDialog
+                release={
+                  world.release || {
+                    name: displayWorldName,
+                    suites,
+                  }
+                }
+                open={hostedDialogOpen}
+                onClose={() => setHostedDialogOpen(false)}
+              />
+            )}
             {connectedId === agentId &&
               connected &&
               connected.agentType !== modality && (

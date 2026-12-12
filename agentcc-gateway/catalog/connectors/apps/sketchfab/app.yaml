@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sketchfab"
+version: "1.0.0"
+name: "Sketchfab"
+description: "Publish, search, inspect, and download glTF and USDZ 3D models via Sketchfab Data API."
+vendor:
+  name: "Epic Games Sketchfab"
+  domains:
+    - "sketchfab.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "models-3d"
+  - "ar-vr"
+  - "marketplace"
+tags:
+  - "sketchfab"
+  - "gltf"
+  - "usdz"
+  - "catalog-3d"
+docsUrl: "https://sketchfab.com/developers/data-api/v3"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sketchfab.com/developers/data-api/v3"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

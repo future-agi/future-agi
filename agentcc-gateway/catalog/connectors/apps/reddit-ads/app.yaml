@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "reddit-ads"
+version: "1.0.0"
+name: "Reddit Ads"
+description: "Reddit Advertising API for subreddit-targeted campaigns, ad groups, and conversion tracking."
+vendor:
+  name: "Reddit"
+  domains:
+    - "ads.reddit.com"
+    - "reddit.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "paid-social"
+  - "community-ads"
+  - "advertising"
+tags:
+  - "reddit-ads"
+  - "subreddits"
+  - "promoted-posts"
+  - "capi"
+docsUrl: "https://ads-api.reddit.com/docs/v3/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ads-api.reddit.com/docs/v3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

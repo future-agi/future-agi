@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.sugarcrm.com/documentation/sugar_developer/",
+    "sha256": "5b2500ec4523166fc3b32d3b0f71289e81e6544be2d493288867ea23b3923ed8"
+  },
+  "tools": [
+    {
+      "name": "list_revenue_line_items",
+      "title": "List SugarCRM revenue line items",
+      "description": "Retrieve a paginated list of revenue line items from SugarCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/RevenueLineItems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum revenue line items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_revenue_line_item",
+      "title": "Get SugarCRM revenue line item",
+      "description": "Fetch full details for one SugarCRM revenue line item by rli_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/RevenueLineItems/{rli_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rli_id": {
+            "type": "string",
+            "description": "SugarCRM revenue line item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "rli_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_revenue_line_item",
+      "title": "Create SugarCRM revenue line item",
+      "description": "Create a new revenue line item record in SugarCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v11_21/RevenueLineItems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Line item name"
+          },
+          "likely_case": {
+            "type": "number",
+            "description": "Likely revenue amount"
+          },
+          "opportunity_id": {
+            "type": "string",
+            "description": "Parent opportunity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "name",
+          "likely_case"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_revenue_line_item",
+      "title": "Update SugarCRM revenue line item",
+      "description": "Update fields on an existing SugarCRM revenue line item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v11_21/RevenueLineItems/{rli_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rli_id": {
+            "type": "string",
+            "description": "SugarCRM revenue line item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Line item name"
+          },
+          "likely_case": {
+            "type": "number",
+            "description": "Likely revenue amount"
+          },
+          "opportunity_id": {
+            "type": "string",
+            "description": "Parent opportunity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "rli_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_revenue_line_item",
+      "title": "Delete SugarCRM revenue line item",
+      "description": "Permanently delete a revenue line item from SugarCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v11_21/RevenueLineItems/{rli_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rli_id": {
+            "type": "string",
+            "description": "SugarCRM revenue line item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "rli_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_target_lists",
+      "title": "List SugarCRM target lists",
+      "description": "Retrieve a paginated list of target lists from SugarCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/ProspectLists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum target lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_target_list",
+      "title": "Get SugarCRM target list",
+      "description": "Fetch full details for one SugarCRM target list by prospect_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/ProspectLists/{prospect_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_list_id": {
+            "type": "string",
+            "description": "SugarCRM target list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "prospect_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_target_list",
+      "title": "Create SugarCRM target list",
+      "description": "Create a new target list record in SugarCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v11_21/ProspectLists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Target list name"
+          },
+          "list_type": {
+            "type": "string",
+            "description": "Target list type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_target_list",
+      "title": "Update SugarCRM target list",
+      "description": "Update fields on an existing SugarCRM target list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v11_21/ProspectLists/{prospect_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_list_id": {
+            "type": "string",
+            "description": "SugarCRM target list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Target list name"
+          },
+          "list_type": {
+            "type": "string",
+            "description": "Target list type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "prospect_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sugar_quotes",
+      "title": "List SugarCRM sugar quotes",
+      "description": "Retrieve a paginated list of sugar quotes from SugarCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/Quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sugar quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sugar_quote",
+      "title": "Get SugarCRM sugar quote",
+      "description": "Fetch full details for one SugarCRM sugar quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/Quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "SugarCRM sugar quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sugar_quote",
+      "title": "Create SugarCRM sugar quote",
+      "description": "Create a new sugar quote record in SugarCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v11_21/Quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Quote name"
+          },
+          "date_quote_expected_closed": {
+            "type": "string",
+            "description": "Expected close date"
+          },
+          "billing_account_id": {
+            "type": "string",
+            "description": "Account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "name",
+          "date_quote_expected_closed"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sugar_quote",
+      "title": "Update SugarCRM sugar quote",
+      "description": "Update fields on an existing SugarCRM sugar quote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v11_21/Quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "SugarCRM sugar quote identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Quote name"
+          },
+          "date_quote_expected_closed": {
+            "type": "string",
+            "description": "Expected close date"
+          },
+          "billing_account_id": {
+            "type": "string",
+            "description": "Account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sugar_cases",
+      "title": "List SugarCRM sugar cases",
+      "description": "Retrieve a paginated list of sugar cases from SugarCRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/Cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sugar cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sugar_case",
+      "title": "Get SugarCRM sugar case",
+      "description": "Fetch full details for one SugarCRM sugar case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v11_21/Cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "SugarCRM sugar case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sugar_case",
+      "title": "Create SugarCRM sugar case",
+      "description": "Create a new sugar case record in SugarCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v11_21/Cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Case subject"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Case priority"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Related account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sugar_case",
+      "title": "Delete SugarCRM sugar case",
+      "description": "Permanently delete a sugar case from SugarCRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v11_21/Cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "SugarCRM sugar case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "filter_sugar_module",
+      "title": "Filter SugarCRM module",
+      "description": "Execute a structured SugarCRM filter query against a target module.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v11_21/{module}/filter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module": {
+            "type": "string",
+            "description": "Sugar module name"
+          },
+          "filter": {
+            "type": "array",
+            "description": "Filter expression array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_num": {
+            "type": "integer",
+            "description": "Max records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "module"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_sugar_duplicates",
+      "title": "Merge SugarCRM duplicates",
+      "description": "Merge duplicate account or lead records into a master SugarCRM record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v11_21/{module}/{record_id}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module": {
+            "type": "string",
+            "description": "Module name"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Primary record ID"
+          },
+          "duplicate_ids": {
+            "type": "array",
+            "description": "Duplicate record IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sugarcrm.com",
+        "required": [
+          "module",
+          "record_id",
+          "duplicate_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

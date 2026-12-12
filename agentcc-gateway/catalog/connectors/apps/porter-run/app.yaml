@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "porter-run"
+version: "1.0.0"
+name: "Porter"
+description: "Deploy Kubernetes apps, add-ons, preview environments, and clusters in your cloud via Porter."
+vendor:
+  name: "Porter Technologies"
+  domains:
+    - "porter.run"
+    - "getporter.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "kubernetes"
+  - "cloud-deployment"
+tags:
+  - "porter"
+  - "kubernetes"
+  - "aws"
+  - "paas"
+docsUrl: "https://docs.porter.run/api/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.porter.run/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

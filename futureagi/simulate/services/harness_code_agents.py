@@ -73,8 +73,10 @@ def _json_type(reading_type: Any) -> str | None:
 
 
 def _parameters(tool: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, Any]:
-    """The tool's arguments as a JSON Schema object: names and required from the reading, each
-    typed where the reading says how."""
+    """The tool's arguments as a JSON Schema object: names from the reading (falling back
+    to stored properties when absent), each typed where the reading says how, and
+    ``required`` from the reading's ``arg_required`` only (never falling back to legacy
+    stored ``AgentTool.parameters["required"]``)."""
     stored = stored or {}
     arguments = [
         str(name)
@@ -98,9 +100,7 @@ def _parameters(tool: dict[str, Any], stored: dict[str, Any] | None) -> dict[str
             schema["enum"] = allowed
         properties[name] = schema
     required = [
-        str(name)
-        for name in tool.get("arg_required") or stored.get("required") or []
-        if str(name) in properties
+        str(name) for name in tool.get("arg_required") or [] if str(name) in properties
     ]
     return {
         "type": "object",
