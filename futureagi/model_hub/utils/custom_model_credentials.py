@@ -24,7 +24,10 @@ from collections.abc import Mapping
 
 import structlog
 
-from model_hub.utils.azure_endpoints import is_valid_azure_api_base
+from model_hub.utils.azure_endpoints import (
+    is_valid_azure_api_base,
+    is_valid_saved_azure_base,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -434,7 +437,7 @@ def custom_model_credential_error(provider, config):
     if provider.startswith("azure"):
         api_key = config.get("api_key") or config.get("apiKey") or config.get("key")
         api_base = config.get("api_base") or config.get("apiBase")
-        if is_filled_secret(api_key) and is_valid_azure_api_base(api_base):
+        if is_filled_secret(api_key) and is_valid_saved_azure_base(api_base):
             return None
         return AZURE_CREDENTIALS_REQUIRED
 

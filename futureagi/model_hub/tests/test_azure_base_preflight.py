@@ -153,7 +153,7 @@ def test_is_valid_azure_api_base_scheme_and_host_controls(api_base, expected):
         "https://user@",
         "ftp://synthetic.openai.azure.com",
         "file:///etc/passwd",
-        "synthetic.openai.azure.com",
+        "//synthetic.openai.azure.com",
         "/anthropic",
     ],
 )
@@ -167,6 +167,36 @@ def test_custom_model_credential_error_refuses_invalid_azure_base(provider, api_
 
     assert snake_error == AZURE_CREDENTIALS_REQUIRED
     assert camel_error == AZURE_CREDENTIALS_REQUIRED
+
+
+@pytest.mark.parametrize("provider", ["azure", "azure_ai"])
+@pytest.mark.parametrize("field", ["api_base", "apiBase"])
+def test_stored_azure_host_gets_https_before_payload_preflight(
+    monkeypatch, provider, field
+):
+    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+
+    config = {
+        field: "synthetic.openai.azure.com",
+        "api_version": API_VERSION,
+        "api_key": USER_KEY,
+    }
+    entry = Mock(provider=provider, key=None, actual_json=config)
+    manager = LiteLLMModelManager("gpt-4o")
+    monkeypatch.setattr(manager, "_find_api_key_entry", Mock(return_value=entry))
+    saved = manager.get_provider_api_key("org", provider, workspace_id="workspace")
+    context = ModelHandlerContext(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": "Hello"}],
+        organization_id="org",
+        api_key=saved,
+        provider=provider,
+    )
+    payload = payload_builder.PayloadBuilder.build_llm_payload(
+        context=context, provider=provider, api_key=saved
+    )
+    assert payload["api_base"] == AZURE_BASE
+    assert saved[field] == "synthetic.openai.azure.com"
 
 
 @pytest.mark.parametrize("org_credential", [True, False])

@@ -35,10 +35,7 @@ def _infer_endpoint_type(api_base: str) -> str:
         or ".cognitiveservices.azure.com" in base
     ):
         return "foundry"
-    logger.warning(
-        "Could not infer Azure endpoint type from URL '%s', defaulting to 'foundry'",
-        api_base,
-    )
+    logger.warning("Could not infer Azure endpoint type, defaulting to 'foundry'")
     return "foundry"
 
 
@@ -87,6 +84,11 @@ def _parse_azure_base(
 def is_valid_azure_api_base(api_base: object) -> bool:
     """True when ``api_base`` is an HTTP(S) URL with a non-empty host."""
     return _parse_azure_base(api_base, allow_missing_scheme=False) is not None
+
+
+def is_valid_saved_azure_base(api_base: object) -> bool:
+    """Stored endpoints may omit the HTTPS scheme added during normalization."""
+    return _parse_azure_base(api_base, allow_missing_scheme=True) is not None
 
 
 def _strip_legacy_base(api_base: str) -> str:
