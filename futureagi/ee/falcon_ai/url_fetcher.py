@@ -2,10 +2,12 @@
 
 import re
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
 
+from tfc.utils.path_redaction import redact_url_for_label, redact_urls_in_text
 from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -47,6 +49,7 @@ def extract_urls(text):
 
 def fetch_url_content(url, timeout=15):
     """Fetch public HTTP(S) content through the IP-pinned, redirect-safe guard."""
+    label = redact_url_for_label(url)
     try:
         resp = safe_fetch(
             url,
@@ -68,17 +71,19 @@ def fetch_url_content(url, timeout=15):
         content_type = (
             resp.headers.get("content-type", "").split(";")[0].strip().lower()
         )
+        excerpt = response_text[:MAX_CONTENT_LENGTH]
 
         # JSON
         if "json" in content_type:
-            return f"[URL: {url}]\n```json\n{response_text[:MAX_CONTENT_LENGTH]}\n```"
+            return f"[URL: {label}]\n```json\n{excerpt}\n```"
 
         # Plain text / markdown
         if "text/plain" in content_type or "text/markdown" in content_type:
-            return f"[URL: {url}]\n{response_text[:MAX_CONTENT_LENGTH]}"
+            return f"[URL: {label}]\n{excerpt}"
 
         # Jupyter notebook (.ipynb)
-        if url.endswith(".ipynb") or "nbviewer" in url:
+        parsed = urlsplit(url)
+        if parsed.path.endswith(".ipynb") or "nbviewer" in label:
             try:
                 import json
 
@@ -92,7 +97,7 @@ def fetch_url_content(url, timeout=15):
                     elif cell_type == "code":
                         cells_text.append(f"```python\n{source}\n```")
                 return (
-                    f"[Notebook: {url}]\n"
+                    f"[Notebook: {label}]\n"
                     + "\n\n".join(cells_text)[:MAX_CONTENT_LENGTH]
                 )
             except Exception:
@@ -103,16 +108,17 @@ def fetch_url_content(url, timeout=15):
             extractor = HTMLTextExtractor()
             extractor.feed(response_text)
             text = extractor.get_text()
-            return f"[URL: {url}]\n{text[:MAX_CONTENT_LENGTH]}"
+            return f"[URL: {label}]\n{text[:MAX_CONTENT_LENGTH]}"
 
         # GitHub raw files
-        if "raw.githubusercontent.com" in url:
-            return f"[GitHub: {url}]\n```\n{response_text[:MAX_CONTENT_LENGTH]}\n```"
+        if (parsed.hostname or "").lower() == "raw.githubusercontent.com":
+            return f"[GitHub: {label}]\n```\n{excerpt}\n```"
 
-        return f"[URL: {url}]\n{response_text[:MAX_CONTENT_LENGTH]}"
+        return f"[URL: {label}]\n{excerpt}"
     except Exception as e:
-        logger.warning("url_fetch_failed", url=url, error=str(e))
-        return f"[Failed to fetch URL: {url} — {str(e)}]"
+        error = redact_urls_in_text(str(e), raw_url=url)
+        logger.warning("url_fetch_failed", url=label, error=error)
+        return f"[Failed to fetch URL: {label} — {error}]"
 
 
 def fetch_urls_from_message(message, max_urls=3):
