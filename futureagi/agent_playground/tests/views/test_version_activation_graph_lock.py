@@ -47,9 +47,7 @@ def _node_create_url(graph, version):
 
 def _lock_graph(graph_id):
     return (
-        Graph.no_workspace_objects.using("default")
-        .select_for_update()
-        .get(pk=graph_id)
+        Graph.no_workspace_objects.using("default").select_for_update().get(pk=graph_id)
     )
 
 
