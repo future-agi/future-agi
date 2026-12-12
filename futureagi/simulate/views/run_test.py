@@ -7352,6 +7352,7 @@ _CREDENTIALS_RERUN_REFUSALS = frozenset(
         "agent_preflight_failed",
         "credential_blob_too_large",
         "platform_telephony_paused",
+        "usage_limit",
         "version_not_runnable",
         "run_limit_unpriced",
         "run_limit_unavailable",
