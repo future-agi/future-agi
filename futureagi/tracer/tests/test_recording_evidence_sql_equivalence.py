@@ -263,7 +263,7 @@ def _legacy_row_sql() -> str:
     )
 
 
-def _legacy_evidence_statement(cap: int) -> str:
+def _legacy_evidence_aliases_sql() -> str:
     key_test = sr._named("ev_key")
     text_tokens = sr._sql_array(sr._TEXT_TOKENS)
     path_test = sr._named("ev_path")
@@ -295,7 +295,11 @@ def _legacy_evidence_statement(cap: int) -> str:
         ("ev_e", "tupleElement(ev_out, 1) = 1"),
         ("ev_element", "tupleElement(ev_out, 2)"),
     ]
-    with_clause = ",\n    ".join(f"{expr} AS {name}" for name, expr in aliases)
+    return ",\n    ".join(f"{expr} AS {name}" for name, expr in aliases)
+
+
+def _legacy_evidence_statement(cap: int) -> str:
+    with_clause = _legacy_evidence_aliases_sql()
     return (
         f"WITH\n    {with_clause}\n"
         f"SELECT {sr._KEY_COLUMNS}, {sr.evidence_aggregates_sql(cap)}\n"
@@ -329,7 +333,9 @@ def test_evidence_statement_computes_row_evidence_once_without_alias_expansion()
     assert len(sql.encode()) < sr.EVIDENCE_STATEMENT_BYTES
 
     assert "groupUniqArrayIf" in sql
-    assert "GROUP BY project_id, trace_id" in sql
+    assert "GROUP BY" not in sr._KEY_SCAN
+    assert sr._KEY_FILTER == sr._KEY_SCAN + "\nGROUP BY project_id, trace_id"
+    assert sql.count("GROUP BY project_id, trace_id") == 1
     assert "%(ev_pairs)s" in sql
     assert not re.search(r"\bLIMIT\b", sql, flags=re.IGNORECASE)
     assert not re.search(r"\bFINAL\b", sql, flags=re.IGNORECASE)
@@ -377,7 +383,27 @@ def test_evidence_aliases_sql_cache_clear_still_works():
 def _edge_cases() -> dict[str, dict]:
     call = ev_tests.CALL
     run = ev_tests.RUN
+    document = json.dumps({"call_execution_id": call, "fi.simulation.origin": True})
     return {
+        "extra-newline-object": {"extra": "\n" + document},
+        "extra-tab-quoted-container": {
+            "extra": json.dumps({"metadata": "\t" + json.dumps("\r" + document)}),
+        },
+        "metadata-newline-object": {"strings": {"metadata": "\n" + document}},
+        "eval-tab-object": {"strings": {"eval_attributes": "\t" + document}},
+        "raw-cr-object": {"strings": {"raw_log": "\r" + document}},
+        "metadata-newline-quoted": {
+            "strings": {"metadata": "\n" + json.dumps(document)},
+        },
+        "eval-tab-quoted": {
+            "strings": {"eval_attributes": "\t" + json.dumps(document)},
+        },
+        "raw-quoted-newline-inner": {
+            "strings": {"raw_log": json.dumps("\n" + document)},
+        },
+        "eval-quoted-tab-inner": {
+            "strings": {"eval_attributes": json.dumps("\t" + document)},
+        },
         "extra-null-overrides-string-link": {
             "extra": json.dumps({"call_execution_id": None}),
             "strings": {"call_execution_id": call},

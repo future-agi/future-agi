@@ -1348,6 +1348,11 @@ def _fallback_pairs(column: str, value_type: str) -> str:
     return f"if(ev_fb, CAST({pairs}, '{array_type}'), CAST([], '{array_type}'))"
 
 
+def _trim_json_sql(expression: str) -> str:
+    """Remove the four JSON whitespace characters before testing a token prefix."""
+    return f"trim(BOTH ' \\t\\n\\r' FROM {expression})"
+
+
 def _ev_x_dec_sql() -> str:
     """For ``ev_x``, ``(object, rejected)``: the JSON object it holds
     (``'{}'`` for none) and whether invalid text holds a ``{``."""
@@ -1366,21 +1371,22 @@ def _ev_dec1_sql(xo_expr: str) -> str:
     pairs = ", ".join(
         _container_pair_sql(xo_expr, key, flag) for _, key, flag in _CONTAINERS
     )
-    raw_text = (
-        "arrayMap(ev_p -> trimBoth("
+    container = (
         "multiIf(tupleElement(ev_p, 1) != '', "
         "multiIf(startsWith(tupleElement(ev_p, 1), '{'), tupleElement(ev_p, 1), "
         "startsWith(tupleElement(ev_p, 1), '\"') AND ev_c_x, "
         "JSONExtractString(tupleElement(ev_p, 1)), ''), "
-        f"tupleElement(ev_p, 2))), [{pairs}])"
+        "tupleElement(ev_p, 2))"
     )
+    raw_text = f"arrayMap(ev_p -> {_trim_json_sql(container)}, [{pairs}])"
+    inner = _trim_json_sql("JSONExtractString(ev_c)")
     first_pass = (
         "arrayMap(ev_c -> multiIf("
         "ev_c = '', tuple('{}', '', toUInt8(0)), "
         "NOT isValidJSON(ev_c), tuple('{}', '', toUInt8(position(ev_c, '{') > 0)), "
         "startsWith(ev_c, '{'), tuple(ev_c, '', toUInt8(0)), "
         "startsWith(ev_c, '\"'), "
-        "tuple('{}', trimBoth(JSONExtractString(ev_c)), toUInt8(0)), "
+        f"tuple('{{}}', {inner}, toUInt8(0)), "
         f"tuple('{{}}', '', toUInt8(0))), {raw_text})"
     )
     empty = ", ".join("tuple('{}', '', toUInt8(0))" for _ in _CONTAINERS)
@@ -1598,7 +1604,7 @@ def evidence_row_select_sql(source_sql: str) -> str:
             *container_flags,
             f"toUInt8({a_cand_expr}) AS ev_a_cand",
             f"toUInt8({a_cand_expr} OR ev_c_m OR ev_c_r) AS ev_cand",
-            f"if({a_cand_expr}, trimBoth(attributes_extra), '') AS ev_x",
+            f"if({a_cand_expr}, {_trim_json_sql('attributes_extra')}, '') AS ev_x",
             "if(ev_c_m, toJSONString(metadata), '{}') AS ev_m",
             "if(ev_c_r, toJSONString(resource_attrs), '{}') AS ev_r",
         ],
@@ -1720,7 +1726,7 @@ def _alias_row_sql() -> str:
     return _let(
         ["ev_x", "ev_m", "ev_r"],
         [
-            "if(ev_a_cand, trimBoth(attributes_extra), '')",
+            f"if(ev_a_cand, {_trim_json_sql('attributes_extra')}, '')",
             "if(ev_c_m, toJSONString(metadata), '{}')",
             "if(ev_c_r, toJSONString(resource_attrs), '{}')",
         ],
@@ -1730,13 +1736,9 @@ def _alias_row_sql() -> str:
 
 @lru_cache(maxsize=1)
 def evidence_aliases_sql() -> str:
-    """The ``WITH`` aliases of an evidence statement over rows of ``spans``.
+    """Test-only ``WITH`` aliases for comparing the two evidence query forms.
 
-    Ending in ``ev_e`` (whether the row names a link, a provider call id or
-    the origin mark, or holds a value the store cannot read as JSON) and
-    ``ev_element`` (its tuple, ``_ELEMENT_TYPE``). ``evidence_statement`` and
-    ``SessionEvidenceRead.cells`` prefer ``evidence_row_select_sql`` so each
-    intermediate expression is analysed once per statement.
+    Production trace and session reads use ``evidence_row_select_sql``.
     """
     aliases: list[tuple[str, str]] = list(_candidate_expressions())
     empty = f"CAST(tuple([], '', 0, [], 0, [], [], [], ''), '{_ELEMENT_TYPE}')"
@@ -1774,7 +1776,11 @@ _KEY_FILTER = (
     "WHERE (toString(project_id), trace_id) IN %(ev_pairs)s\n"
     "GROUP BY project_id, trace_id"
 )
-_KEY_SCAN = _KEY_FILTER.removesuffix("\nGROUP BY project_id, trace_id")
+# Keep the grouped template as the registered reader. The staged scan must
+# stop exactly before its grouping clause.
+_KEY_SCAN, _KEY_GROUP, _KEY_TAIL = _KEY_FILTER.partition("\nGROUP BY ")
+if not _KEY_GROUP or _KEY_TAIL != "project_id, trace_id":
+    raise ValueError("unexpected trace evidence grouping clause")
 _KEY_COLUMNS = "toString(project_id) AS ev_project_id, trace_id AS ev_trace_id"
 
 
