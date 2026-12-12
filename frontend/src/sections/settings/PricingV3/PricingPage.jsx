@@ -709,11 +709,45 @@ export default function PricingPage() {
     const params = new URLSearchParams(window.location.search);
     const upgrade = params.get("upgrade");
     const sessionId = params.get("session_id");
+    let cancelled = false;
+    let pollTimer = null;
+
+    const MAX_PENDING_POLL_ATTEMPTS = 15;
+    const PENDING_POLL_INTERVAL_MS = 2000;
+
+    const pollUntilTeamActive = async (attempt = 0) => {
+      if (cancelled) return;
+      try {
+        const pollRes = await axios.get(endpoints.settings.v2.plansAndAddons);
+        if (cancelled) return;
+        const planData = pollRes?.data?.result ?? pollRes?.data;
+        const v2Plan = String(planData?.plan_v2 || "").toLowerCase();
+        if (v2Plan === "team") {
+          queryClient.setQueryData(PLANS_QUERY_KEY, planData);
+          queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+          queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+          queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+          enqueueSnackbar("Plan upgraded successfully!", {
+            variant: "success",
+          });
+          return;
+        }
+      } catch {
+        // Keep polling while Stripe webhook finalizes activation
+      }
+      if (!cancelled && attempt + 1 < MAX_PENDING_POLL_ATTEMPTS) {
+        pollTimer = setTimeout(
+          () => pollUntilTeamActive(attempt + 1),
+          PENDING_POLL_INTERVAL_MS,
+        );
+      }
+    };
 
     if (upgrade === "success" && sessionId) {
       axios
         .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
         .then((res) => {
+          if (cancelled) return;
           const result = res?.data?.result;
           if (res?.status === 202 || result?.status === "pending") {
             enqueueSnackbar(
@@ -723,6 +757,10 @@ export default function PricingPage() {
             );
             queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
             queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+            pollTimer = setTimeout(
+              () => pollUntilTeamActive(0),
+              PENDING_POLL_INTERVAL_MS,
+            );
             return;
           }
           enqueueSnackbar("Plan upgraded successfully!", { variant: "success" });
@@ -731,6 +769,7 @@ export default function PricingPage() {
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
         })
         .catch((err) => {
+          if (cancelled) return;
           enqueueSnackbar(
             err?.response?.data?.result || "Failed to confirm upgrade",
             { variant: "error" },
@@ -744,6 +783,13 @@ export default function PricingPage() {
       enqueueSnackbar("Upgrade cancelled", { variant: "info" });
       window.history.replaceState({}, "", window.location.pathname);
     }
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+      }
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data, isLoading } = usePlansAndAddons();
@@ -949,18 +995,36 @@ export default function PricingPage() {
     );
   }
 
-  const currentPlan = data?.current_plan || "free";
+  const tiers = data?.tiers || [];
+  const addons = data?.addons || [];
+  const rawCurrentPlan = data?.current_plan || "free";
   const isCustomPricing =
     data?.isCustomPricing ?? data?.is_custom_pricing ?? false;
   const rawCustomContract =
     data?.custom_contract ?? customBilling?.custom_contract ?? null;
-  const customContract =
+  const isCustomContractExpired = Boolean(
     rawCustomContract &&
-    rawCustomContract.active === true &&
-    rawCustomContract.expired !== true &&
-    rawCustomContract.status !== "expired"
-      ? rawCustomContract
-      : null;
+      (rawCustomContract.expired === true ||
+        rawCustomContract.status === "expired" ||
+        rawCustomContract.active === false),
+  );
+  const customContract =
+    rawCustomContract && !isCustomContractExpired ? rawCustomContract : null;
+  const hasExplicitCurrentFlags = [...tiers, ...addons].some(
+    (item) => typeof item?.is_current === "boolean",
+  );
+  const explicitCurrentAddon = addons.find((a) => a?.is_current === true);
+  const explicitCurrentTier = tiers.find((t) => t?.is_current === true);
+  const v2PlanKey = String(data?.plan_v2 || "").toLowerCase();
+  const currentPlan = hasExplicitCurrentFlags
+    ? explicitCurrentAddon?.key ||
+      explicitCurrentTier?.key ||
+      (v2PlanKey === "developer" ? "free" : v2PlanKey || "free")
+    : isCustomContractExpired && rawCurrentPlan === "enterprise"
+      ? v2PlanKey === "developer" || !v2PlanKey
+        ? "free"
+        : v2PlanKey
+      : rawCurrentPlan;
   const scopedCredits =
     data?.scoped_credits ?? customBilling?.scoped_credits ?? null;
   const hasScopedCredits =
@@ -982,9 +1046,9 @@ export default function PricingPage() {
       ? "Plan changes are managed under your custom billing contract."
       : "");
   const customDetails = data?.customDetails ?? data?.custom_details ?? null;
-  const tiers = data?.tiers || [];
-  const addons = data?.addons || [];
-  const currentAddon = addons.find((a) => a.key === currentPlan);
+  const currentAddon = hasExplicitCurrentFlags
+    ? explicitCurrentAddon
+    : addons.find((a) => a.key === currentPlan);
   const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
 
@@ -1242,11 +1306,16 @@ export default function PricingPage() {
           </Typography>
           <Stack direction="row" spacing={2} mb={4}>
             {tiers.map((tier) => {
-              // PAYG shows as current for any paid plan (payg, boost, scale, enterprise)
+              // Honor explicit V2 is_current when present (e.g. expired Enterprise
+              // must not falsely mark Pay-as-you-go as the current plan).
               const isActiveTier =
-                tier.key === "free"
-                  ? currentPlan === "free"
-                  : currentPlan !== "free";
+                typeof tier.is_current === "boolean"
+                  ? tier.is_current
+                  : hasExplicitCurrentFlags
+                    ? false
+                    : tier.key === "free" || tier.key === "developer"
+                      ? currentPlan === "free" || currentPlan === "developer"
+                      : currentPlan !== "free" && currentPlan !== "developer";
               return (
                 <TierCard
                   key={tier.key}
@@ -1301,14 +1370,27 @@ export default function PricingPage() {
             {addons.map((addon) => {
               const planOrder = {
                 free: 0,
+                developer: 0,
                 payg: 1,
+                team: 1,
                 boost: 2,
+                business: 2,
                 scale: 3,
                 enterprise: 4,
               };
-              const currentRank = planOrder[currentPlan] || 0;
+              const isAddonCurrent =
+                typeof addon.is_current === "boolean"
+                  ? addon.is_current
+                  : currentPlan === addon.key;
+              const currentRank =
+                hasExplicitCurrentFlags &&
+                !explicitCurrentAddon &&
+                !explicitCurrentTier
+                  ? 0
+                  : planOrder[currentPlan] || 0;
               const addonRank = planOrder[addon.key] || 0;
               const isIncluded =
+                !isAddonCurrent &&
                 Object.hasOwn(planOrder, addon.key) &&
                 Object.hasOwn(planOrder, currentPlan) &&
                 addonRank < currentRank;
@@ -1316,13 +1398,11 @@ export default function PricingPage() {
                 <AddonCard
                   key={addon.key}
                   addon={addon}
-                  isCurrent={currentPlan === addon.key}
+                  isCurrent={isAddonCurrent}
                   isIncluded={isIncluded}
                   isAnnual={isAnnual}
                   currentPlan={currentPlan}
-                  pendingCancel={
-                    currentPlan === addon.key && !!data?.pending_cancel
-                  }
+                  pendingCancel={isAddonCurrent && !!data?.pending_cancel}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}

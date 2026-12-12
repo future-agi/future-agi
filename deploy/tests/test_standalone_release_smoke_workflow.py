@@ -80,6 +80,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         )
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
+        self.assertIn("[bootstrap] FAILED", run_step)
         self.assertIn("deadline=", run_step)
 
         teardown = job["steps"][-1]
@@ -110,6 +111,42 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         )
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
+        self.assertIn("[bootstrap] FAILED", run_step)
+
+    def test_bootstrap_failed_log_guard_exits_nonzero(self) -> None:
+        script = """
+set -euo pipefail
+app_logs="$1"
+if printf '%s\\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
+  echo "detected bootstrap failure" >&2
+  exit 1
+fi
+exit 0
+"""
+        failed = subprocess.run(
+            [
+                "bash",
+                "-c",
+                script,
+                "_",
+                "[bootstrap] step 1 ok\n[bootstrap] FAILED: migrate exited 1",
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("detected bootstrap failure", failed.stderr)
+
+        healthy = subprocess.run(
+            ["bash", "-c", script, "_", "[bootstrap] step 1 ok\n[bootstrap] ready"],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(healthy.returncode, 0, healthy.stderr)
 
     def test_health_poll_passes_on_200_and_fails_on_hard_deadline(self) -> None:
         statuses = iter([503, 200])
