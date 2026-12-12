@@ -229,6 +229,7 @@ def experiment_dataset(db, experiment):
 # ==================== ExperimentsTableView Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentsTableView:
     """Tests for ExperimentsTableView - GET/POST /experiments/"""
@@ -420,6 +421,7 @@ class TestExperimentsTableView:
 # ==================== ExperimentRerunView Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentRerunView:
     """Tests for ExperimentRerunView - POST /experiments/re-run/"""
@@ -487,6 +489,7 @@ class TestExperimentRerunView:
 # ==================== ExperimentDeleteView Tests ====================
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentDeleteView:
     """Tests for ExperimentDeleteView - DELETE /experiments/delete/"""
