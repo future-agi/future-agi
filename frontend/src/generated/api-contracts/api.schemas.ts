@@ -62338,10 +62338,6 @@ export interface UserAlertMonitorApi {
   name: string;
   readonly metric_name?: string;
   notification_emails?: string[];
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62380,7 +62376,11 @@ export interface UserAlertMonitorApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
   slack_notes?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -62621,10 +62621,6 @@ export interface UserAlertMonitorPreviewGraphApi {
   name?: string;
   readonly metric_name?: string;
   notification_emails?: string[];
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62663,7 +62659,11 @@ export interface UserAlertMonitorPreviewGraphApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
   slack_notes?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];
@@ -64629,7 +64629,19 @@ export interface AccountPoolItemApi {
   owner_user_id?: string;
   paused?: boolean;
   models?: string[];
+  user_models?: string[];
+  discovered_models?: string[];
+  models_verified?: boolean;
+  models_status?: string;
   oauth_provider?: string;
+  owner_name?: string;
+  owner_email?: string;
+  priority?: number;
+  weight?: number;
+  daily_token_cap?: number;
+  monthly_usd_cap?: number;
+  needs_reconnect?: boolean;
+  created_at?: string;
 }
 
 export interface AccountPoolsListResponseApi {
@@ -64649,6 +64661,7 @@ export interface AccountPoolCreateRequestApi {
   owner_user_id?: string;
   credentials?: AccountPoolCreateRequestApiCredentials;
   models?: string[];
+  user_models?: string[];
   oauth_provider?: string;
 }
 
@@ -64787,6 +64800,10 @@ export interface AccountPoolPolicyResponseApi {
   allow_personal_accounts?: boolean;
   allow_workspace_accounts?: boolean;
   require_admin_approval?: boolean;
+  fallback_to_byok?: boolean;
+  fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
+  source?: string;
 }
 
 export interface AccountPoolPolicyRequestApi {
@@ -64794,6 +64811,9 @@ export interface AccountPoolPolicyRequestApi {
   allow_personal_accounts?: boolean;
   allow_workspace_accounts?: boolean;
   require_admin_approval?: boolean;
+  fallback_to_byok?: boolean;
+  fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
 }
 
 export interface AccountPoolUpdateRequestApi {
@@ -64802,7 +64822,15 @@ export interface AccountPoolUpdateRequestApi {
   scope?: string;
   paused?: boolean;
   models?: string[];
+  user_models?: string[];
   oauth_provider?: string;
+  priority?: number;
+  weight?: number;
+  /** @minimum 0 */
+  daily_token_cap?: number;
+  /** @minimum 0 */
+  monthly_usd_cap?: number;
+  strategy?: string;
 }
 
 export interface LangfuseProjectItemApi {
