@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -992,34 +991,26 @@ func requestBuildError(what, baseURL string) *models.APIError {
 }
 
 // baseURLOrigin is baseURL as an error names it: its scheme and host,
-// lower-cased, with no userinfo, port, path, query or fragment. A password
-// can hold a "/", "?" or "#", which net/url cannot read; the host is then
-// what follows the last "@". When that "@" could as well be part of a path,
-// query or fragment net/url reads, or the host holds a byte no host name
-// does, it is baseURLUnreadable. A host read after an "@" past the first
-// "/", "?" or "#" may be text from a path, query or fragment instead, such
-// as a key, so it is named only when it has the shape of a DNS name or an IP
-// address (isDNSHost).
+// lower-cased, with no userinfo, port, path, query or fragment. The host is
+// read from the authority alone: the text before the first "/", "?", "#" or
+// "\", after its last "@". A base URL with an "@" past the authority, or a
+// host holding a byte no host name does, is baseURLUnreadable.
 func baseURLOrigin(baseURL string) string {
 	scheme, rest, found := strings.Cut(strings.TrimSpace(baseURL), "://")
 	if !found || !isURLScheme(scheme) {
 		return baseURLUnreadable
 	}
 	authority := rest
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+	if end := strings.IndexAny(rest, `/?#\`); end >= 0 {
 		authority = rest[:end]
 	}
-	afterLateAt := false
-	if at := strings.LastIndexByte(rest, '@'); at >= len(authority) {
-		if _, err := url.Parse(baseURL); err == nil {
-			return baseURLUnreadable
-		}
-		afterLateAt = true
-		authority = rest[at+1:]
-		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
-			authority = authority[:end]
-		}
-	} else if at >= 0 {
+	if strings.LastIndexByte(rest, '@') >= len(authority) {
+		// An "@" past the authority sits in a path, query or fragment, or in
+		// a password that holds one of their delimiters; either way the text
+		// after it is not known to be the host.
+		return baseURLUnreadable
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
 		authority = authority[at+1:]
 	}
 	host := authority
@@ -1032,55 +1023,10 @@ func baseURLOrigin(baseURL string) string {
 	} else if colon := strings.IndexByte(host, ':'); colon >= 0 {
 		host = host[:colon]
 	}
-	if !isHostText(host) || afterLateAt && !isDNSHost(host) {
+	if !isHostText(host) {
 		return baseURLUnreadable
 	}
 	return strings.ToLower(scheme) + "://" + strings.ToLower(host)
-}
-
-// isDNSHost reports whether host has the shape of a host name or an IP
-// address: "localhost", an IPv4 address, an IPv6 address in brackets, or a
-// name of at most 253 bytes with at least one ".", whose labels are 1-63
-// letters, digits or "-" (not first or last) and whose last label is two or
-// more letters. Key and token text fails it: an "_", no ".", a label longer
-// than 63, or a last label that is not all letters.
-func isDNSHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		addr, err := netip.ParseAddr(host[1 : len(host)-1])
-		return err == nil && addr.Is6()
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.Is4()
-	}
-	if len(host) > 253 || !strings.Contains(host, ".") {
-		return false
-	}
-	labels := strings.Split(host, ".")
-	for _, label := range labels {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for i := 0; i < len(label); i++ {
-			c := label[i]
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
-				return false
-			}
-		}
-	}
-	last := labels[len(labels)-1]
-	if len(last) < 2 {
-		return false
-	}
-	for i := 0; i < len(last); i++ {
-		c := last[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
-			return false
-		}
-	}
-	return true
 }
 
 // isURLScheme reports whether s is a URL scheme: a letter, then letters,
