@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nice-cxone"
+version: "1.0.0"
+name: "NICE CXone"
+description: "Enterprise cloud contact center platform for omnichannel ACD, WFM schedules, and QA."
+vendor:
+  name: "NICE"
+  domains:
+    - "nice.com"
+    - "niceincontact.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "contact-center"
+  - "ccaas"
+  - "enterprise-cx"
+tags:
+  - "ccaas"
+  - "enterprise"
+  - "wfm"
+  - "routing"
+docsUrl: "https://developer.niceincontact.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.niceincontact.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

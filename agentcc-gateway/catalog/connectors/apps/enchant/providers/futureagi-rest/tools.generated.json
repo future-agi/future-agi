@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.enchant.com/api/v1",
+    "sha256": "537f854553f27ec60cacb0ffed889bdb025aaa136d78b94ad0d8b9f8a317a933"
+  },
+  "tools": [
+    {
+      "name": "list_enchant_tickets",
+      "title": "List Enchant enchant tickets",
+      "description": "Retrieve a paginated list of enchant tickets from Enchant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enchant tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enchant_ticket",
+      "title": "Get Enchant enchant ticket",
+      "description": "Fetch full details for one Enchant enchant ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Enchant enchant ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enchant_ticket",
+      "title": "Create Enchant enchant ticket",
+      "description": "Create a new enchant ticket record in Enchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "inbox_id": {
+            "type": "string",
+            "description": "Inbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "subject",
+          "customer_id",
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_enchant_ticket",
+      "title": "Update Enchant enchant ticket",
+      "description": "Update fields on an existing Enchant enchant ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Enchant enchant ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "inbox_id": {
+            "type": "string",
+            "description": "Inbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_enchant_ticket",
+      "title": "Delete Enchant enchant ticket",
+      "description": "Permanently delete a enchant ticket from Enchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Enchant enchant ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enchant_customers",
+      "title": "List Enchant enchant customers",
+      "description": "Retrieve a paginated list of enchant customers from Enchant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enchant customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enchant_customer",
+      "title": "Get Enchant enchant customer",
+      "description": "Fetch full details for one Enchant enchant customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Enchant enchant customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enchant_customer",
+      "title": "Create Enchant enchant customer",
+      "description": "Create a new enchant customer record in Enchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "contacts": {
+            "type": "array",
+            "description": "Email/phone contact objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "first_name",
+          "contacts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_enchant_customer",
+      "title": "Update Enchant enchant customer",
+      "description": "Update fields on an existing Enchant enchant customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Enchant enchant customer identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "contacts": {
+            "type": "array",
+            "description": "Email/phone contact objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enchant_inboxes",
+      "title": "List Enchant enchant inboxes",
+      "description": "Retrieve a paginated list of enchant inboxes from Enchant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enchant inboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enchant_inbox",
+      "title": "Get Enchant enchant inbox",
+      "description": "Fetch full details for one Enchant enchant inbox by inbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inboxes/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Enchant enchant inbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enchant_inbox",
+      "title": "Create Enchant enchant inbox",
+      "description": "Create a new enchant inbox record in Enchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/inboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Brand inbox title"
+          },
+          "address": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "name",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_enchant_inbox",
+      "title": "Update Enchant enchant inbox",
+      "description": "Update fields on an existing Enchant enchant inbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/inboxes/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Enchant enchant inbox identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand inbox title"
+          },
+          "address": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enchant_labels",
+      "title": "List Enchant enchant labels",
+      "description": "Retrieve a paginated list of enchant labels from Enchant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enchant labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enchant_label",
+      "title": "Get Enchant enchant label",
+      "description": "Fetch full details for one Enchant enchant label by label_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Enchant enchant label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enchant_label",
+      "title": "Create Enchant enchant label",
+      "description": "Create a new enchant label record in Enchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ticket label"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_enchant_label",
+      "title": "Delete Enchant enchant label",
+      "description": "Permanently delete a enchant label from Enchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Enchant enchant label identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_enchant_ticket_reply",
+      "title": "Post Enchant ticket reply",
+      "description": "Send a reply or internal note on an Enchant customer ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tickets/{ticket_id}/replies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Reply body"
+          },
+          "type": {
+            "type": "string",
+            "description": "reply or note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "ticket_id",
+          "body",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enchant_ticket_events",
+      "title": "List Enchant ticket audit events",
+      "description": "Inspect status changes, assignments, and label updates on a ticket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets/{ticket_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.enchant.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,622 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.metaplane.dev",
+    "sha256": "782bfa566130be9bafe371315e4b7823fe35f7b26f88ada897e8a42a4756a949"
+  },
+  "tools": [
+    {
+      "name": "list_drift_monitors",
+      "title": "List Metaplane drift monitors",
+      "description": "Retrieve a paginated list of drift monitors from Metaplane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drift monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drift_monitor",
+      "title": "Get Metaplane drift monitor",
+      "description": "Fetch full details for one Metaplane drift monitor by drift_monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitors/{drift_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "drift_monitor_id": {
+            "type": "string",
+            "description": "Metaplane drift monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "drift_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drift_monitor",
+      "title": "Create Metaplane drift monitor",
+      "description": "Create a new drift monitor record in Metaplane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_type": {
+            "type": "string",
+            "description": "FRESHNESS, ROW_COUNT, or CUSTOM_SQL"
+          },
+          "table_fqn": {
+            "type": "string",
+            "description": "Fully qualified table name"
+          },
+          "sensitivity": {
+            "type": "string",
+            "description": "LOW, MEDIUM, or HIGH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "monitor_type",
+          "table_fqn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drift_monitor",
+      "title": "Update Metaplane drift monitor",
+      "description": "Update fields on an existing Metaplane drift monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/monitors/{drift_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "drift_monitor_id": {
+            "type": "string",
+            "description": "Metaplane drift monitor identifier"
+          },
+          "monitor_type": {
+            "type": "string",
+            "description": "FRESHNESS, ROW_COUNT, or CUSTOM_SQL"
+          },
+          "table_fqn": {
+            "type": "string",
+            "description": "Fully qualified table name"
+          },
+          "sensitivity": {
+            "type": "string",
+            "description": "LOW, MEDIUM, or HIGH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "drift_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drift_monitor",
+      "title": "Delete Metaplane drift monitor",
+      "description": "Permanently delete a drift monitor from Metaplane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/monitors/{drift_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "drift_monitor_id": {
+            "type": "string",
+            "description": "Metaplane drift monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "drift_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metaplane_connections",
+      "title": "List Metaplane metaplane connections",
+      "description": "Retrieve a paginated list of metaplane connections from Metaplane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metaplane connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metaplane_connection",
+      "title": "Get Metaplane metaplane connection",
+      "description": "Fetch full details for one Metaplane metaplane connection by metaplane_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/connections/{metaplane_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metaplane_connection_id": {
+            "type": "string",
+            "description": "Metaplane metaplane connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "metaplane_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metaplane_connection",
+      "title": "Create Metaplane metaplane connection",
+      "description": "Create a new metaplane connection record in Metaplane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Warehouse connection name"
+          },
+          "engine": {
+            "type": "string",
+            "description": "snowflake, bigquery, or postgres"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "name",
+          "engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metaplane_connection",
+      "title": "Update Metaplane metaplane connection",
+      "description": "Update fields on an existing Metaplane metaplane connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/connections/{metaplane_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metaplane_connection_id": {
+            "type": "string",
+            "description": "Metaplane metaplane connection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Warehouse connection name"
+          },
+          "engine": {
+            "type": "string",
+            "description": "snowflake, bigquery, or postgres"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "metaplane_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anomaly_alerts",
+      "title": "List Metaplane anomaly alerts",
+      "description": "Retrieve a paginated list of anomaly alerts from Metaplane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Monitor UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anomaly alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anomaly_alert",
+      "title": "Get Metaplane anomaly alert",
+      "description": "Fetch full details for one Metaplane anomaly alert by anomaly_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/{anomaly_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Monitor UUID"
+          },
+          "anomaly_alert_id": {
+            "type": "string",
+            "description": "Metaplane anomaly alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "anomaly_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_anomaly_alerts",
+      "title": "Search Metaplane anomaly alerts",
+      "description": "Search and filter Metaplane anomaly alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Monitor UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for anomaly alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sql_rules",
+      "title": "List Metaplane sql rules",
+      "description": "Retrieve a paginated list of sql rules from Metaplane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom-sql-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sql rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sql_rule",
+      "title": "Get Metaplane sql rule",
+      "description": "Fetch full details for one Metaplane sql rule by sql_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom-sql-rules/{sql_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql_rule_id": {
+            "type": "string",
+            "description": "Metaplane sql rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "sql_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sql_rule",
+      "title": "Create Metaplane sql rule",
+      "description": "Create a new sql rule record in Metaplane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/custom-sql-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom SQL check name"
+          },
+          "sql_text": {
+            "type": "string",
+            "description": "Scalar SQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "name",
+          "sql_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_drift_monitor",
+      "title": "Execute Metaplane monitor",
+      "description": "Run an immediate anomaly check for a specific Metaplane monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/monitors/{monitor_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Monitor UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_pr_impact",
+      "title": "Evaluate schema PR impact",
+      "description": "Predict downstream BI and table impact for a SQL pull request.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ci/impact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "Repository slug"
+          },
+          "pr_number": {
+            "type": "integer",
+            "description": "Pull request number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metaplane.dev",
+        "required": [
+          "repo",
+          "pr_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

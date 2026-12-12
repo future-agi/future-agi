@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "loanpro"
+version: "1.0.0"
+name: "LoanPro"
+description: "Modern lending and credit core API for installment loans, revolving lines of credit, and servicing."
+vendor:
+  name: "LoanPro"
+  domains:
+    - "loanpro.io"
+    - "simnang.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "lending"
+  - "loan-servicing"
+  - "fintech"
+tags:
+  - "loanpro"
+  - "credit-lines"
+  - "amortization"
+  - "collections"
+docsUrl: "https://developer.loanpro.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.loanpro.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

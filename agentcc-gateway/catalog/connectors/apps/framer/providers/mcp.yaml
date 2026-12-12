@@ -1,0 +1,47 @@
+# Framer's hosted MCP server (remote MCP with OAuth). Sources (fetched 2026-11-21):
+#   https://www.framer.com/developers/mcp
+#     sha256 faf8fa997ece741019c0cf6084bd5f82c0d04a6f3dea1fcd7b9adfdd932aa69b  (2026-11-21)
+#   https://mcp.framer.com/.well-known/oauth-protected-resource
+#     sha256 56a12e5948c795d4ae5803d2ae0105a3aec42584648e91af9bcc8825ab6af462  (2026-11-21)
+#   https://api.framer.com/.well-known/oauth-authorization-server/auth/oauth
+#     sha256 12f9b3ae45daa44ec249bf8787ff13e56807db7ce6ed9a3c2befd907460c14d8  (2026-11-21)
+# The authorization server advertises a registration endpoint (DCR), PKCE S256
+# and public clients (token endpoint auth method none), with one scope,
+# mcp:project.
+schema: "connector-manifest/v1#provider"
+app: framer
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.framer.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.framer.com/developers/mcp
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.framer.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://www.framer.com/developers/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.framer.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://api.framer.com/.well-known/oauth-authorization-server/auth/oauth
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

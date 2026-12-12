@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "codacy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/codacy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "api-token"
+      secret: true
+      label: "Codacy API key"
+      help: "API credential from your Codacy developer settings."
+      helpUrl: "https://api.codacy.com/api/api-docs"
+  verify:
+    tool: "list_codacy_repos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.codacy.com/api/api-docs"
+    format: "openapi-3"
+    sha256: "9c2305c6cf6410f5f5308528febc1bf827e3873c363b3e43ebd664b01b8b038d"
+    licence: "Vendor API specification at codacy.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.codacy.com/api/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,38 @@
+# tl;dv's hosted MCP server (read-only) with MCP OAuth. Its authorization
+# server advertises a registration endpoint, so clients register dynamically
+# (DCR). Its vendor page says tokens last about five minutes and the hosted
+# server takes no API key (the self-hosted package is separate).
+schema: "connector-manifest/v1#provider"
+app: tldv
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.tldv.io/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://tldv.io/blog/how-to-connect-meeting-notes-to-claude-with-mcp/
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.tldv.io/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://tldv.io/blog/how-to-connect-meeting-notes-to-claude-with-mcp/
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.tldv.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

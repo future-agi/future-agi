@@ -1,0 +1,570 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://grafana.com/docs/tempo/latest/api_docs/",
+    "sha256": "601c4cb32e5a8aa21a61d87bb73735ce234967f988ce13a1ac291599fe8dff42"
+  },
+  "tools": [
+    {
+      "name": "get_tempo_trace",
+      "title": "Get Grafana Tempo tempo trace",
+      "description": "Fetch full details for one Grafana Tempo tempo trace by trace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/traces/{trace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "description": "Grafana Tempo tempo trace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "trace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tempo_traces",
+      "title": "Search Grafana Tempo tempo traces",
+      "description": "Search and filter Grafana Tempo tempo traces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/traces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tempo traces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tempo_tags",
+      "title": "List Grafana Tempo tempo tags",
+      "description": "Retrieve a paginated list of tempo tags from Grafana Tempo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/search/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tempo tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tempo_tag",
+      "title": "Get Grafana Tempo tempo tag",
+      "description": "Fetch full details for one Grafana Tempo tempo tag by tag_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/search/tags/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_name": {
+            "type": "string",
+            "description": "Grafana Tempo tempo tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tempo_overrides",
+      "title": "List Grafana Tempo tempo overrides",
+      "description": "Retrieve a paginated list of tempo overrides from Grafana Tempo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/overrides"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tempo overrides per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tempo_override",
+      "title": "Get Grafana Tempo tempo override",
+      "description": "Fetch full details for one Grafana Tempo tempo override by tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/overrides/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Grafana Tempo tempo override identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tempo_override",
+      "title": "Update Grafana Tempo tempo override",
+      "description": "Update fields on an existing Grafana Tempo tempo override.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/overrides/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Grafana Tempo tempo override identifier"
+          },
+          "max_traces_per_user": {
+            "type": "integer",
+            "description": "Active trace quota"
+          },
+          "ingestion_rate_limit_bytes": {
+            "type": "integer",
+            "description": "Ingest byte limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tempo_override",
+      "title": "Delete Grafana Tempo tempo override",
+      "description": "Permanently delete a tempo override from Grafana Tempo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/overrides/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Grafana Tempo tempo override identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tempo_tag_values",
+      "title": "List Grafana Tempo tempo tag values",
+      "description": "Retrieve a paginated list of tempo tag values from Grafana Tempo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/search/tag/{tag_name}/values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_name": {
+            "type": "string",
+            "description": "Span or resource attribute name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tempo tag values per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tempo_tag_value",
+      "title": "Get Grafana Tempo tempo tag value",
+      "description": "Fetch full details for one Grafana Tempo tempo tag value by value_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/search/tag/{tag_name}/values/{value_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_name": {
+            "type": "string",
+            "description": "Span or resource attribute name"
+          },
+          "value_id": {
+            "type": "string",
+            "description": "Grafana Tempo tempo tag value identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tag_name",
+          "value_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tempo_traceql",
+      "title": "Search traces with TraceQL",
+      "description": "Execute a TraceQL search query to find slow or errored distributed traces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "TraceQL query expression"
+          },
+          "start": {
+            "type": "integer",
+            "description": "Unix start epoch"
+          },
+          "end": {
+            "type": "integer",
+            "description": "Unix end epoch"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max traces",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_tempo_span_metrics",
+      "title": "Run Tempo TraceQL metrics range",
+      "description": "Compute RED rate, error, and duration metrics directly from spans.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/metrics/query_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "TraceQL metrics query"
+          },
+          "start": {
+            "type": "integer",
+            "description": "Start epoch"
+          },
+          "end": {
+            "type": "integer",
+            "description": "End epoch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "q",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_tempo_metrics_inst",
+      "title": "Run Tempo TraceQL instant metric",
+      "description": "Evaluate an instant TraceQL span metric aggregation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/metrics/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "TraceQL metrics query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tempo_status",
+      "title": "Fetch Tempo build and ring status",
+      "description": "Retrieve Grafana Tempo distributor and ingester ring diagnostics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/status/buildinfo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flush_tempo_ingester",
+      "title": "Flush Tempo trace blocks",
+      "description": "Flush buffered OpenTelemetry trace blocks from Tempo ingesters to storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/flush"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Target tenant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_tempo_override",
+      "title": "Reset Tempo tenant override",
+      "description": "Remove custom tenant ingestion overrides on a Grafana Tempo cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/overrides/{tenant_id}/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tempo-prod.grafana.net",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

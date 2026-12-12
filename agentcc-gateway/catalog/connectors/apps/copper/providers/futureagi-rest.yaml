@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "copper"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/copper/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-PW-AccessToken"
+      secret: true
+      label: "Copper CRM API key"
+      help: "API credential from your Copper CRM developer settings."
+      helpUrl: "https://developer.copper.com/introduction/overview.html"
+  verify:
+    tool: "list_copper_people"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.copper.com/introduction/overview.html"
+    format: "openapi-3"
+    sha256: "c097d415df8bd61e0a5f76525820c68df5028700358a61995704b7637c71bcbc"
+    licence: "Vendor API specification at copper.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.copper.com/introduction/overview.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

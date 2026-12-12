@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vidyard"
+version: "1.0.0"
+name: "Vidyard"
+description: "Host B2B video libraries, personalized player embeds, and viewer retention feeds in Vidyard."
+vendor:
+  name: "Vidyard"
+  domains:
+    - "vidyard.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video"
+  - "sales-video"
+  - "hosting"
+tags:
+  - "vidyard"
+  - "players"
+  - "hubs"
+  - "engagement"
+docsUrl: "https://knowledge.vidyard.com/hc/en-us/articles/360019034753"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://knowledge.vidyard.com/hc/en-us/articles/360019034753"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

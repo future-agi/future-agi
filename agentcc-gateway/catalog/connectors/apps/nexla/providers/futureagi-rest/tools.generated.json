@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.nexla.com",
+    "sha256": "fd808efe93ba76473522b71647c7fb79edddd89864b692ccde3fe6425467c06d"
+  },
+  "tools": [
+    {
+      "name": "list_nexsets",
+      "title": "List Nexla nexsets",
+      "description": "Retrieve a paginated list of nexsets from Nexla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/data_sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nexsets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nexset",
+      "title": "Get Nexla nexset",
+      "description": "Fetch full details for one Nexla nexset by nexset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/data_sets/{nexset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexset_id": {
+            "type": "string",
+            "description": "Nexla nexset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nexset",
+      "title": "Create Nexla nexset",
+      "description": "Create a new nexset record in Nexla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/nexla-api/data_sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Nexset product name"
+          },
+          "parent_data_set_id": {
+            "type": "integer",
+            "description": "Upstream Nexset ID"
+          },
+          "transform_id": {
+            "type": "integer",
+            "description": "Transform rule ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nexset",
+      "title": "Update Nexla nexset",
+      "description": "Update fields on an existing Nexla nexset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/nexla-api/data_sets/{nexset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexset_id": {
+            "type": "string",
+            "description": "Nexla nexset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Nexset product name"
+          },
+          "parent_data_set_id": {
+            "type": "integer",
+            "description": "Upstream Nexset ID"
+          },
+          "transform_id": {
+            "type": "integer",
+            "description": "Transform rule ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nexset",
+      "title": "Delete Nexla nexset",
+      "description": "Permanently delete a nexset from Nexla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/nexla-api/data_sets/{nexset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexset_id": {
+            "type": "string",
+            "description": "Nexla nexset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nexla_flows",
+      "title": "List Nexla nexla flows",
+      "description": "Retrieve a paginated list of nexla flows from Nexla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nexla flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nexla_flow",
+      "title": "Get Nexla nexla flow",
+      "description": "Fetch full details for one Nexla nexla flow by nexla_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/flows/{nexla_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexla_flow_id": {
+            "type": "string",
+            "description": "Nexla nexla flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexla_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nexla_flow",
+      "title": "Create Nexla nexla flow",
+      "description": "Create a new nexla flow record in Nexla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/nexla-api/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Data flow name"
+          },
+          "origin_node_id": {
+            "type": "integer",
+            "description": "Origin source node ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "name",
+          "origin_node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nexla_flow",
+      "title": "Update Nexla nexla flow",
+      "description": "Update fields on an existing Nexla nexla flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/nexla-api/flows/{nexla_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexla_flow_id": {
+            "type": "string",
+            "description": "Nexla nexla flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data flow name"
+          },
+          "origin_node_id": {
+            "type": "integer",
+            "description": "Origin source node ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexla_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nexla_sinks",
+      "title": "List Nexla nexla sinks",
+      "description": "Retrieve a paginated list of nexla sinks from Nexla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/data_sinks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nexla sinks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nexla_sink",
+      "title": "Get Nexla nexla sink",
+      "description": "Fetch full details for one Nexla nexla sink by nexla_sink_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/data_sinks/{nexla_sink_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexla_sink_id": {
+            "type": "string",
+            "description": "Nexla nexla sink identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexla_sink_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nexla_sink",
+      "title": "Create Nexla nexla sink",
+      "description": "Create a new nexla sink record in Nexla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/nexla-api/data_sinks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sink name"
+          },
+          "data_set_id": {
+            "type": "integer",
+            "description": "Source Nexset ID"
+          },
+          "credentials_id": {
+            "type": "integer",
+            "description": "Credential ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "name",
+          "data_set_id",
+          "credentials_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nexla_sink",
+      "title": "Update Nexla nexla sink",
+      "description": "Update fields on an existing Nexla nexla sink.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/nexla-api/data_sinks/{nexla_sink_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexla_sink_id": {
+            "type": "string",
+            "description": "Nexla nexla sink identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sink name"
+          },
+          "data_set_id": {
+            "type": "integer",
+            "description": "Source Nexset ID"
+          },
+          "credentials_id": {
+            "type": "integer",
+            "description": "Credential ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexla_sink_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_validation_rules",
+      "title": "List Nexla validation rules",
+      "description": "Retrieve a paginated list of validation rules from Nexla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/validation_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum validation rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_validation_rule",
+      "title": "Get Nexla validation rule",
+      "description": "Fetch full details for one Nexla validation rule by validation_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/validation_rules/{validation_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "validation_rule_id": {
+            "type": "string",
+            "description": "Nexla validation rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "validation_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_validation_rule",
+      "title": "Create Nexla validation rule",
+      "description": "Create a new validation rule record in Nexla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/nexla-api/validation_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Schema validation rule name"
+          },
+          "rules_json": {
+            "type": "object",
+            "description": "Validation assertions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "name",
+          "rules_json"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_nexla_flow",
+      "title": "Activate Nexla data flow",
+      "description": "Turn on real-time or scheduled ingestion for a Nexla flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/nexla-api/flows/{flow_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "integer",
+            "description": "Flow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sample_nexset_records",
+      "title": "Sample Nexset records",
+      "description": "Inspect live transformed records inside a Nexset data product.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nexla-api/data_sets/{nexset_id}/samples"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nexset_id": {
+            "type": "integer",
+            "description": "Nexset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataops.nexla.io",
+        "required": [
+          "nexset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

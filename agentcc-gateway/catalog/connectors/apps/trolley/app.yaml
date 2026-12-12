@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trolley"
+version: "1.0.0"
+name: "Trolley"
+description: "Global payouts and tax compliance platform automating recipient onboarding, 1099s, and bank wires."
+vendor:
+  name: "Trolley"
+  domains:
+    - "trolley.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payouts"
+  - "tax-compliance"
+  - "fintech"
+tags:
+  - "trolley"
+  - "payment-rails"
+  - "w8-w9"
+  - "form-1099"
+docsUrl: "https://docs.trolley.com/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.trolley.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

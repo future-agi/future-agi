@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "squarespace"
+version: "1.0.0"
+name: "Squarespace"
+description: "Website building and publishing platform API for site profiles, pages, forms, and webhooks."
+vendor:
+  name: "Squarespace"
+  domains:
+    - "squarespace.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "website-builder"
+  - "cms"
+  - "publishing"
+tags:
+  - "websites"
+  - "profiles"
+  - "forms"
+  - "cms"
+docsUrl: "https://developers.squarespace.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.squarespace.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

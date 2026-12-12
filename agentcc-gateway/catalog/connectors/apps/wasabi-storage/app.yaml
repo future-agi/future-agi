@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "wasabi-storage"
+version: "1.0.0"
+name: "Wasabi Hot Cloud Storage"
+description: "Automate Wasabi S3-compatible buckets, sub-accounts, compliance locks, and usage metrics."
+vendor:
+  name: "Wasabi Technologies"
+  domains:
+    - "wasabi.com"
+    - "wasabisys.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "object-storage"
+  - "s3-compatible"
+  - "storage"
+tags:
+  - "wasabi"
+  - "s3"
+  - "immutable"
+  - "backup"
+docsUrl: "https://docs.wasabi.com/docs/wasabi-api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.wasabi.com/docs/wasabi-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,646 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.yapily.com/api/reference/",
+    "sha256": "7cd9e4095b0187c313f801b3786637fc38be900fa8e843a37c438f365f96fa94"
+  },
+  "tools": [
+    {
+      "name": "list_yapily_institutions",
+      "title": "List Yapily yapily institutions",
+      "description": "Retrieve a paginated list of yapily institutions from Yapily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/institutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "INITIATE_DOMESTIC_SINGLE_PAYMENT"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yapily institutions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yapily_institution",
+      "title": "Get Yapily yapily institution",
+      "description": "Fetch full details for one Yapily yapily institution by yapily_institution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/institutions/{yapily_institution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "INITIATE_DOMESTIC_SINGLE_PAYMENT"
+          },
+          "yapily_institution_id": {
+            "type": "string",
+            "description": "Yapily yapily institution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "yapily_institution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_yapily_institutions",
+      "title": "Search Yapily yapily institutions",
+      "description": "Search and filter Yapily yapily institutions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/institutions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "INITIATE_DOMESTIC_SINGLE_PAYMENT"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for yapily institutions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yapily_consents",
+      "title": "List Yapily yapily consents",
+      "description": "Retrieve a paginated list of yapily consents from Yapily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/consents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/AWAITING_AUTHORIZATION"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yapily consents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yapily_consent",
+      "title": "Get Yapily yapily consent",
+      "description": "Fetch full details for one Yapily yapily consent by yapily_consent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/consents/{yapily_consent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/AWAITING_AUTHORIZATION"
+          },
+          "yapily_consent_id": {
+            "type": "string",
+            "description": "Yapily yapily consent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "yapily_consent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yapily_consent",
+      "title": "Create Yapily yapily consent",
+      "description": "Create a new yapily consent record in Yapily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/consents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/AWAITING_AUTHORIZATION"
+          },
+          "application_user_id": {
+            "type": "string",
+            "description": "End-user identifier"
+          },
+          "institution_id": {
+            "type": "string",
+            "description": "Target bank ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "application_user_id",
+          "institution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_yapily_consent",
+      "title": "Delete Yapily yapily consent",
+      "description": "Permanently delete a yapily consent from Yapily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/consents/{yapily_consent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/AWAITING_AUTHORIZATION"
+          },
+          "yapily_consent_id": {
+            "type": "string",
+            "description": "Yapily yapily consent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "yapily_consent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yapily_pis_payments",
+      "title": "List Yapily yapily pis payments",
+      "description": "Retrieve a paginated list of yapily pis payments from Yapily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COMPLETED/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yapily pis payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yapily_pis_payment",
+      "title": "Get Yapily yapily pis payment",
+      "description": "Fetch full details for one Yapily yapily pis payment by yapily_pis_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{yapily_pis_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COMPLETED/FAILED"
+          },
+          "yapily_pis_payment_id": {
+            "type": "string",
+            "description": "Yapily yapily pis payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "yapily_pis_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yapily_pis_payment",
+      "title": "Create Yapily yapily pis payment",
+      "description": "Create a new yapily pis payment record in Yapily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COMPLETED/FAILED"
+          },
+          "payment_idempotency_id": {
+            "type": "string",
+            "description": "Unique idempotency key"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "EUR or GBP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "payment_idempotency_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_yapily_pis_payment",
+      "title": "Update Yapily yapily pis payment",
+      "description": "Update fields on an existing Yapily yapily pis payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{yapily_pis_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COMPLETED/FAILED"
+          },
+          "yapily_pis_payment_id": {
+            "type": "string",
+            "description": "Yapily yapily pis payment identifier"
+          },
+          "payment_idempotency_id": {
+            "type": "string",
+            "description": "Unique idempotency key"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "EUR or GBP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "yapily_pis_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yapily_app_users",
+      "title": "List Yapily yapily app users",
+      "description": "Retrieve a paginated list of yapily app users from Yapily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yapily app users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yapily_app_user",
+      "title": "Get Yapily yapily app user",
+      "description": "Fetch full details for one Yapily yapily app user by yapily_app_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{yapily_app_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "yapily_app_user_id": {
+            "type": "string",
+            "description": "Yapily yapily app user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "yapily_app_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yapily_app_user",
+      "title": "Create Yapily yapily app user",
+      "description": "Create a new yapily app user record in Yapily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_user_id": {
+            "type": "string",
+            "description": "External user key"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Optional reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "application_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_yapily_app_user",
+      "title": "Delete Yapily yapily app user",
+      "description": "Permanently delete a yapily app user from Yapily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{yapily_app_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "yapily_app_user_id": {
+            "type": "string",
+            "description": "Yapily yapily app user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "yapily_app_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "init_yapily_auth_req",
+      "title": "Create Yapily Account Auth Link",
+      "description": "Generate a bank redirect consent URL for AIS account aggregation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/account-auth-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_user_id": {
+            "type": "string",
+            "description": "End-user ID"
+          },
+          "institution_id": {
+            "type": "string",
+            "description": "Bank institution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "application_user_id",
+          "institution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_yapily_balances",
+      "title": "Fetch Yapily Live Account Balances",
+      "description": "Read real-time available and booked balances using a bank consent token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bank account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yapily.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

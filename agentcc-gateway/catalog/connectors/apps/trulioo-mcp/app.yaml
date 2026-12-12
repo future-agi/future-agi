@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trulioo-mcp"
+version: "1.0.0"
+name: "Trulioo GlobalGateway MCP"
+description: "Verify consumer identities and corporate registries across 195+ countries via Trulioo MCP."
+vendor:
+  name: "Trulioo"
+  domains:
+    - "trulioo.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "identity-verification"
+  - "kyb"
+  - "mcp"
+tags:
+  - "trulioo"
+  - "eidv"
+  - "global-kyc"
+  - "mcp"
+docsUrl: "https://developer.trulioo.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.trulioo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

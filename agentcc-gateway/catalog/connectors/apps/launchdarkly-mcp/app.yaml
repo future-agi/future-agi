@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "launchdarkly-mcp"
+version: "1.0.0"
+name: "LaunchDarkly Flags MCP"
+description: "Official LaunchDarkly remote MCP server for feature flags, targeting rules, and flag cleanup."
+vendor:
+  name: "LaunchDarkly"
+  domains:
+    - "launchdarkly.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "experimentation"
+  - "mcp"
+tags:
+  - "launchdarkly"
+  - "flags"
+  - "rollouts"
+  - "mcp"
+docsUrl: "https://launchdarkly.com/docs/home/getting-started/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://launchdarkly.com/docs/home/getting-started/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
