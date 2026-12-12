@@ -1,0 +1,43 @@
+# Browser Use Cloud's hosted MCP server with an API key as a bearer token.
+# The vendor's page says the older x-browser-use-api-key header still works;
+# this record sends the bearer form.
+# Pages cited (saved bytes):
+#   https://docs.browser-use.com/cloud/guides/mcp-server.md  sha256 cf94e99801776468cbca9c02828da0f3b311c26ba004011cf574e66ceb8a7f44  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: browser-use
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.browser-use.com/v3/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Browser Use API key
+      help: "An API key from the API keys tab of your Browser Use Cloud settings."
+      helpUrl: https://cloud.browser-use.com/settings?tab=api-keys
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.browser-use.com/cloud/guides/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.browser-use.com/cloud/guides/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.browser-use.com/cloud/guides/mcp-server.md
+    fetchedAt: 2026-11-21

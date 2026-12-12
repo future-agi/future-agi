@@ -1062,7 +1062,7 @@ def _store_event(
                     cause=raw_cause,
                     reason_code=raw_code if raw_code in REASON_ATTRIBUTION else None,
                 )
-            return _apply_failure_attribution(
+            verdict, fields = _apply_failure_attribution(
                 attempt,
                 exit_code=None,
                 platform_cause=(
@@ -1070,6 +1070,7 @@ def _store_event(
                 ),
                 guest=guest_record,
             )
+            return verdict, list(fields)
     return None, []
 
 
@@ -1302,6 +1303,8 @@ def _apply_receipt_to_call(
                     max(0.0, (end_ts - started_at).total_seconds())
                 )
     metadata = dict(call.call_metadata or {})
+    metadata.pop("media_connected_offset_ms", None)
+    metadata.pop("ttfw_ms", None)
     record_harness_target(metadata, call, job=job)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     if previous_receipt.get("digest") != body.get("digest"):
@@ -1460,6 +1463,18 @@ def _apply_receipt_to_call(
             call.simulation_call_type = CallExecution.SimulationCallType.VOICE
             call.recording_available = True
             update_fields.append("recording_available")
+            from simulate.services.alk_simulate_ingestion import (
+                _emit_sim_recording_bytes,
+            )
+
+            for rec_kind, rec_art in (("combined", combined), ("stereo", stereo)):
+                if rec_art is not None and rec_art.size:
+                    _emit_sim_recording_bytes(
+                        call_execution=call,
+                        size_bytes=int(rec_art.size),
+                        kind=rec_kind,
+                        object_key=rec_art.object_key,
+                    )
 
         transcript = next(
             (item for item in artifacts if item.kind == "transcript"), None
@@ -2167,7 +2182,7 @@ def _timing_number(value: Any, *, field: str, scale: float = 1.0) -> float | Non
     timestamp (or too large for a float) is refused instead of overflowing the
     offset arithmetic or the stored offset column.
     """
-    if not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
         number = float(value)
@@ -2757,6 +2772,13 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
         if usage.get(source) is not None:
             metrics[field] = usage[source]
     call.conversation_metrics_data = metrics
+    metadata = dict(getattr(call, "call_metadata", None) or {})
+    provider_end_reason = target.get("provider_end_reason")
+    if isinstance(provider_end_reason, str) and provider_end_reason.strip():
+        metadata["provider_end_reason"] = provider_end_reason.strip()
+    else:
+        metadata.pop("provider_end_reason", None)
+    call.call_metadata = metadata
 
 
 _CHAT_ASKING_ROLES = frozenset({"user", "customer", "actor", "task"})
@@ -3144,7 +3166,21 @@ def _ingest_hosted_transcript(
                     metadata[STARTED_BY_KEY] = STARTED_BY_TASK
                 else:
                     metadata.pop(STARTED_BY_KEY, None)
+                metadata.pop("media_connected_offset_ms", None)
+                metadata.pop("ttfw_ms", None)
             return _placed_world_actions(metadata, base_time)
+        media_connected_offset_ms = _timing_number(
+            payload.get("media_connected_offset_ms")
+            if isinstance(payload, dict)
+            else None,
+            field="transcript artifact",
+            scale=1000,
+        )
+        ttfw_ms = _timing_number(
+            payload.get("ttfw_ms") if isinstance(payload, dict) else None,
+            field="transcript artifact",
+            scale=1000,
+        )
         rows: list[SpokenTurn] = []
         if isinstance(messages, list):
             # The v2 transcript carries absolute speech timing
@@ -3259,6 +3295,17 @@ def _ingest_hosted_transcript(
         CallTranscript.objects.filter(call_execution=call).delete()
         if rows:
             store_transcript(rows)
+        if metadata is not None:
+            if media_connected_offset_ms is not None:
+                metadata["media_connected_offset_ms"] = max(
+                    0, int(round(media_connected_offset_ms))
+                )
+            else:
+                metadata.pop("media_connected_offset_ms", None)
+            if ttfw_ms is not None and ttfw_ms >= 0:
+                metadata["ttfw_ms"] = int(round(ttfw_ms))
+            else:
+                metadata.pop("ttfw_ms", None)
         return _placed_world_actions(metadata, base_time)
     finally:
         if response is not None:

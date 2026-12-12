@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "testrail"
+version: "1.0.0"
+name: "TestRail"
+description: "Manage TestRail QA test cases, suites, test runs, milestones, and automated CI test results."
+vendor:
+  name: "Idera"
+  domains:
+    - "testrail.com"
+    - "testrail.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "devtools"
+tags:
+  - "testrail"
+  - "test-cases"
+  - "test-runs"
+  - "milestones"
+docsUrl: "https://support.testrail.com/hc/en-us/articles/7077083596436-Introduction-to-the-TestRail-API"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.testrail.com/hc/en-us/articles/7077083596436-Introduction-to-the-TestRail-API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dotmatics"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dotmatics/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dotmatics API key"
+      help: "API credential from your Dotmatics developer settings."
+      helpUrl: "https://docs.dotmatics.com/"
+  verify:
+    tool: "list_chem_compounds"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.dotmatics.com/"
+    format: "openapi-3"
+    sha256: "4402b3c98c34c2c2fe80a435f1954c2ef19199b33d0541ffa54ba19a1287a14b"
+    licence: "Vendor API specification at dotmatics.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.dotmatics.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "moov-io"
+version: "1.0.0"
+name: "Moov Financial"
+description: "Cloud-native payment processor combining merchant acquiring, ACH, RTP, wallets, and instant payouts."
+vendor:
+  name: "Moov"
+  domains:
+    - "moov.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "embedded-finance"
+  - "wallets"
+tags:
+  - "moov"
+  - "ach"
+  - "cards"
+  - "rtp"
+  - "wallets"
+docsUrl: "https://docs.moov.io/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.moov.io/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

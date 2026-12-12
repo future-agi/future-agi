@@ -1,0 +1,752 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.treasuryprime.com/docs",
+    "sha256": "d999eaae2f145dc61fa979d277cc27dab70b6b73048887356ee4f76b28cafd14"
+  },
+  "tools": [
+    {
+      "name": "list_tp_bank_accounts",
+      "title": "List Treasury Prime tp bank accounts",
+      "description": "Retrieve a paginated list of tp bank accounts from Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/pending/closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tp bank accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tp_bank_account",
+      "title": "Get Treasury Prime tp bank account",
+      "description": "Fetch full details for one Treasury Prime tp bank account by tp_bank_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/{tp_bank_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/pending/closed"
+          },
+          "tp_bank_account_id": {
+            "type": "string",
+            "description": "Treasury Prime tp bank account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_bank_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tp_bank_account",
+      "title": "Create Treasury Prime tp bank account",
+      "description": "Create a new tp bank account record in Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/pending/closed"
+          },
+          "account_product_id": {
+            "type": "string",
+            "description": "Partner bank product ID"
+          },
+          "primary_person_id": {
+            "type": "string",
+            "description": "Account owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "account_product_id",
+          "primary_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tp_bank_account",
+      "title": "Update Treasury Prime tp bank account",
+      "description": "Update fields on an existing Treasury Prime tp bank account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/account/{tp_bank_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/pending/closed"
+          },
+          "tp_bank_account_id": {
+            "type": "string",
+            "description": "Treasury Prime tp bank account identifier"
+          },
+          "account_product_id": {
+            "type": "string",
+            "description": "Partner bank product ID"
+          },
+          "primary_person_id": {
+            "type": "string",
+            "description": "Account owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_bank_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tp_ach_entries",
+      "title": "List Treasury Prime tp ach entries",
+      "description": "Retrieve a paginated list of tp ach entries from Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ach"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/returned"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tp ach entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tp_ach_entry",
+      "title": "Get Treasury Prime tp ach entry",
+      "description": "Fetch full details for one Treasury Prime tp ach entry by tp_ach_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ach/{tp_ach_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/returned"
+          },
+          "tp_ach_entry_id": {
+            "type": "string",
+            "description": "Treasury Prime tp ach entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_ach_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tp_ach_entry",
+      "title": "Create Treasury Prime tp ach entry",
+      "description": "Create a new tp ach entry record in Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ach"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/returned"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Originating account ID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal USD amount"
+          },
+          "direction": {
+            "type": "string",
+            "description": "credit or debit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "account_id",
+          "amount",
+          "direction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tp_ach_entry",
+      "title": "Update Treasury Prime tp ach entry",
+      "description": "Update fields on an existing Treasury Prime tp ach entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ach/{tp_ach_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/returned"
+          },
+          "tp_ach_entry_id": {
+            "type": "string",
+            "description": "Treasury Prime tp ach entry identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Originating account ID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal USD amount"
+          },
+          "direction": {
+            "type": "string",
+            "description": "credit or debit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_ach_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tp_wire_transfers",
+      "title": "List Treasury Prime tp wire transfers",
+      "description": "Retrieve a paginated list of tp wire transfers from Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/settled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tp wire transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tp_wire_transfer",
+      "title": "Get Treasury Prime tp wire transfer",
+      "description": "Fetch full details for one Treasury Prime tp wire transfer by tp_wire_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wire/{tp_wire_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/settled"
+          },
+          "tp_wire_transfer_id": {
+            "type": "string",
+            "description": "Treasury Prime tp wire transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_wire_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tp_wire_transfer",
+      "title": "Create Treasury Prime tp wire transfer",
+      "description": "Create a new tp wire transfer record in Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/settled"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Source account ID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal wire total"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Wire recipient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "account_id",
+          "amount",
+          "counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tp_wire_transfer",
+      "title": "Update Treasury Prime tp wire transfer",
+      "description": "Update fields on an existing Treasury Prime tp wire transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/wire/{tp_wire_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/settled"
+          },
+          "tp_wire_transfer_id": {
+            "type": "string",
+            "description": "Treasury Prime tp wire transfer identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Source account ID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal wire total"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Wire recipient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_wire_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tp_book_transfers",
+      "title": "List Treasury Prime tp book transfers",
+      "description": "Retrieve a paginated list of tp book transfers from Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/book"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tp book transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tp_book_transfer",
+      "title": "Get Treasury Prime tp book transfer",
+      "description": "Fetch full details for one Treasury Prime tp book transfer by tp_book_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/book/{tp_book_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/canceled"
+          },
+          "tp_book_transfer_id": {
+            "type": "string",
+            "description": "Treasury Prime tp book transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_book_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tp_book_transfer",
+      "title": "Create Treasury Prime tp book transfer",
+      "description": "Create a new tp book transfer record in Treasury Prime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/book"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/canceled"
+          },
+          "from_account_id": {
+            "type": "string",
+            "description": "Source internal account"
+          },
+          "to_account_id": {
+            "type": "string",
+            "description": "Destination internal account"
+          },
+          "amount": {
+            "type": "string",
+            "description": "USD amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "from_account_id",
+          "to_account_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tp_book_transfer",
+      "title": "Update Treasury Prime tp book transfer",
+      "description": "Update fields on an existing Treasury Prime tp book transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/book/{tp_book_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/sent/canceled"
+          },
+          "tp_book_transfer_id": {
+            "type": "string",
+            "description": "Treasury Prime tp book transfer identifier"
+          },
+          "from_account_id": {
+            "type": "string",
+            "description": "Source internal account"
+          },
+          "to_account_id": {
+            "type": "string",
+            "description": "Destination internal account"
+          },
+          "amount": {
+            "type": "string",
+            "description": "USD amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "tp_book_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_tp_ach",
+      "title": "Cancel Treasury Prime ACH",
+      "description": "Cancel a pending ACH entry prior to NACHA file transmission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ach/{ach_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ach_id": {
+            "type": "string",
+            "description": "ACH entry ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "canceled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "ach_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tp_statement",
+      "title": "Fetch Bank Account Statement",
+      "description": "Retrieve monthly PDF or JSON statement for a partner bank account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/{account_id}/statement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "month": {
+            "type": "string",
+            "description": "YYYY-MM period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.treasuryprime.com",
+        "required": [
+          "account_id",
+          "month"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

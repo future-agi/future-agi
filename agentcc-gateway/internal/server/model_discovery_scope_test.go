@@ -41,9 +41,9 @@ func TestListAndGetModels_ScopedKeyListsOnlyAuthorizedModels(t *testing.T) {
 	})
 
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	scopedKey, scopedRaw := keyStore.Create("scoped-key", "owner", []string{"openrouter/openai/gpt-4o-mini"}, nil, map[string]string{"org_id": "org-scoped"})
+	scopedKey, scopedRaw := keyStore.Create("scoped-key", "owner", []string{"openrouter/openai/gpt-4o-mini"}, nil, map[string]string{"org_id": "org-scoped"}, "off")
 	scopedKey.KeyType = "byok"
-	unscopedKey, unscopedRaw := keyStore.Create("unscoped-key", "owner", nil, nil, map[string]string{"org_id": "org-scoped"})
+	unscopedKey, unscopedRaw := keyStore.Create("unscoped-key", "owner", nil, nil, map[string]string{"org_id": "org-scoped"}, "off")
 	unscopedKey.KeyType = "byok"
 
 	h := NewHandlers(registry, nil, 1<<20, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenantStore, nil, keyStore)
@@ -101,8 +101,15 @@ func TestListAndGetModels_ScopedKeyListsOnlyAuthorizedModels(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if len(list.Data) != 3 {
-			t.Fatalf("unscoped key got %d models (%+v), want 3", len(list.Data), list.Data)
+		// Ignore the gateway's synthetic "auto" routing alias when counting org models.
+		nonAuto := make([]models.EnrichedModelObject, 0, len(list.Data))
+		for _, m := range list.Data {
+			if m.ID != "auto" {
+				nonAuto = append(nonAuto, m)
+			}
+		}
+		if len(nonAuto) != 3 {
+			t.Fatalf("unscoped key got %d non-auto models (%+v), want 3", len(nonAuto), nonAuto)
 		}
 	})
 }
@@ -133,7 +140,7 @@ func TestListModels_ProviderRestrictionFiltersModels(t *testing.T) {
 	})
 
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	k, raw := keyStore.Create("prov-scoped", "owner", nil, []string{"openai"}, map[string]string{"org_id": "org-prov"})
+	k, raw := keyStore.Create("prov-scoped", "owner", nil, []string{"openai"}, map[string]string{"org_id": "org-prov"}, "off")
 	k.KeyType = "byok"
 
 	h := NewHandlers(registry, nil, 1<<20, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenantStore, nil, keyStore)
@@ -149,7 +156,13 @@ func TestListModels_ProviderRestrictionFiltersModels(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(list.Data) != 1 || list.Data[0].ID != "gpt-4o" {
-		t.Fatalf("got %+v, want only [gpt-4o]", list.Data)
+	nonAuto := make([]models.EnrichedModelObject, 0, len(list.Data))
+	for _, m := range list.Data {
+		if m.ID != "auto" {
+			nonAuto = append(nonAuto, m)
+		}
+	}
+	if len(nonAuto) != 1 || nonAuto[0].ID != "gpt-4o" {
+		t.Fatalf("got %+v, want only [gpt-4o]", nonAuto)
 	}
 }

@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.moov.io/api/",
+    "sha256": "d1fd54c22e93bbe50dd03f3b623e3eef53ab99f4c0c37c21d4376cac1b953508"
+  },
+  "tools": [
+    {
+      "name": "list_moov_accounts",
+      "title": "List Moov Financial moov accounts",
+      "description": "Retrieve a paginated list of moov accounts from Moov Financial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verification_status": {
+            "type": "string",
+            "description": "verified/pending"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moov accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moov_account",
+      "title": "Get Moov Financial moov account",
+      "description": "Fetch full details for one Moov Financial moov account by moov_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{moov_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verification_status": {
+            "type": "string",
+            "description": "verified/pending"
+          },
+          "moov_account_id": {
+            "type": "string",
+            "description": "Moov Financial moov account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "moov_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_moov_accounts",
+      "title": "Search Moov Financial moov accounts",
+      "description": "Search and filter Moov Financial moov accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verification_status": {
+            "type": "string",
+            "description": "verified/pending"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for moov accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moov_account",
+      "title": "Create Moov Financial moov account",
+      "description": "Create a new moov account record in Moov Financial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verification_status": {
+            "type": "string",
+            "description": "verified/pending"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "individual or business"
+          },
+          "profile": {
+            "type": "object",
+            "description": "Legal profile fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "account_type",
+          "profile"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moov_account",
+      "title": "Update Moov Financial moov account",
+      "description": "Update fields on an existing Moov Financial moov account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{moov_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verification_status": {
+            "type": "string",
+            "description": "verified/pending"
+          },
+          "moov_account_id": {
+            "type": "string",
+            "description": "Moov Financial moov account identifier"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "individual or business"
+          },
+          "profile": {
+            "type": "object",
+            "description": "Legal profile fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "moov_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moov_transfers",
+      "title": "List Moov Financial moov transfers",
+      "description": "Retrieve a paginated list of moov transfers from Moov Financial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moov transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moov_transfer",
+      "title": "Get Moov Financial moov transfer",
+      "description": "Fetch full details for one Moov Financial moov transfer by moov_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/{moov_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "moov_transfer_id": {
+            "type": "string",
+            "description": "Moov Financial moov transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "moov_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moov_transfer",
+      "title": "Create Moov Financial moov transfer",
+      "description": "Create a new moov transfer record in Moov Financial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "source_payment_method_id": {
+            "type": "string",
+            "description": "Source method UUID"
+          },
+          "destination_payment_method_id": {
+            "type": "string",
+            "description": "Destination method UUID"
+          },
+          "amount_value": {
+            "type": "integer",
+            "description": "Amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "source_payment_method_id",
+          "destination_payment_method_id",
+          "amount_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moov_transfer",
+      "title": "Update Moov Financial moov transfer",
+      "description": "Update fields on an existing Moov Financial moov transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transfers/{moov_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "moov_transfer_id": {
+            "type": "string",
+            "description": "Moov Financial moov transfer identifier"
+          },
+          "source_payment_method_id": {
+            "type": "string",
+            "description": "Source method UUID"
+          },
+          "destination_payment_method_id": {
+            "type": "string",
+            "description": "Destination method UUID"
+          },
+          "amount_value": {
+            "type": "integer",
+            "description": "Amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "moov_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moov_wallets",
+      "title": "List Moov Financial moov wallets",
+      "description": "Retrieve a paginated list of moov wallets from Moov Financial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_type": {
+            "type": "string",
+            "description": "default or general"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moov wallets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moov_wallet",
+      "title": "Get Moov Financial moov wallet",
+      "description": "Fetch full details for one Moov Financial moov wallet by moov_wallet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets/{moov_wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_type": {
+            "type": "string",
+            "description": "default or general"
+          },
+          "moov_wallet_id": {
+            "type": "string",
+            "description": "Moov Financial moov wallet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "moov_wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_moov_wallets",
+      "title": "Search Moov Financial moov wallets",
+      "description": "Search and filter Moov Financial moov wallets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_type": {
+            "type": "string",
+            "description": "default or general"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for moov wallets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moov_disputes",
+      "title": "List Moov Financial moov disputes",
+      "description": "Retrieve a paginated list of moov disputes from Moov Financial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disputes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "response-needed/under-review/won"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moov disputes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moov_dispute",
+      "title": "Get Moov Financial moov dispute",
+      "description": "Fetch full details for one Moov Financial moov dispute by moov_dispute_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disputes/{moov_dispute_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "response-needed/under-review/won"
+          },
+          "moov_dispute_id": {
+            "type": "string",
+            "description": "Moov Financial moov dispute identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "moov_dispute_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_moov_disputes",
+      "title": "Search Moov Financial moov disputes",
+      "description": "Search and filter Moov Financial moov disputes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disputes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "response-needed/under-review/won"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for moov disputes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_moov_transfer",
+      "title": "Refund Moov Card Transfer",
+      "description": "Initiate a full or partial refund for a settled Moov card payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/transfers/{transfer_id}/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "transfer_id": {
+            "type": "string",
+            "description": "Transfer UUID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Refund cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "account_id",
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_moov_transfer",
+      "title": "Cancel Moov Transfer",
+      "description": "Cancel an unsubmitted Moov ACH or card transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/transfers/{transfer_id}/cancellations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "transfer_id": {
+            "type": "string",
+            "description": "Transfer UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "account_id",
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_moov_transfer_opts",
+      "title": "Check Moov Transfer Options",
+      "description": "Discover eligible source and destination rails between two accounts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfer-options"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_account_id": {
+            "type": "string",
+            "description": "Source account UUID"
+          },
+          "destination_account_id": {
+            "type": "string",
+            "description": "Destination account UUID"
+          },
+          "amount_value": {
+            "type": "integer",
+            "description": "Cents amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moov.io",
+        "required": [
+          "source_account_id",
+          "destination_account_id",
+          "amount_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

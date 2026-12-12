@@ -2,17 +2,23 @@ package models
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
 
 // GuardrailResult captures a single guardrail check that was triggered.
 // Stored on RequestContext by the guardrails plugin for downstream logging.
+// A zero Threshold is left out: a refusal because a check cannot read what it
+// checks has no threshold, and none is shown for it.
 type GuardrailResult struct {
 	Name        string  `json:"name"`
 	Score       float64 `json:"score"`
-	Threshold   float64 `json:"threshold"`
+	Threshold   float64 `json:"threshold,omitempty"`
 	Action      string  `json:"action"` // "block", "warn", or "log"
 	Message     string  `json:"message"`
 	PolicyID    string  `json:"policy_id,omitempty"`
@@ -21,6 +27,21 @@ type GuardrailResult struct {
 	Mode        string  `json:"mode,omitempty"`
 	Outcome     string  `json:"outcome,omitempty"`
 	WouldAction string  `json:"would_action,omitempty"`
+}
+
+// ToolCallGuardResult is what the tool-call guardrail did to a response's tool
+// calls (log-entry-v2 guardrail.tool_calls): how many it checked, and the ids
+// of the calls it blocked or stripped.
+type ToolCallGuardResult struct {
+	Checked  int
+	Blocked  []string
+	Stripped []string
+}
+
+func (t ToolCallGuardResult) clone() ToolCallGuardResult {
+	t.Blocked = cloneStrings(t.Blocked)
+	t.Stripped = cloneStrings(t.Stripped)
+	return t
 }
 
 // TraceSnapshot is an immutable copy of RequestContext fields needed by
@@ -44,38 +65,95 @@ type TraceSnapshot struct {
 	Errors           []error
 	GuardrailResults []GuardrailResult
 	RequestHeaders   http.Header
+
+	// The v2 request state, deep-copied.
+	RequestV2
+}
+
+// RequestV2 is a deep copy of a request's v2 state (see RequestContext):
+// what the request log, the generation record and other consumers read
+// after the handler returns.
+type RequestV2 struct {
+	Agent         AgentContext
+	Routing       RoutingOptions
+	Billing       BillingState
+	Evidence      RoutingEvidence
+	Privacy       Privacy
+	Runtime       *RuntimeIdentity
+	ToolCallGuard bool
+	ToolCalls     ToolCallGuardResult
+	Attempts      []Attempt
+	// CustomMetadataKeys are the Metadata keys the caller supplied, as
+	// opposed to the gateway's own.
+	CustomMetadataKeys []string
+	// LogEvidence is RequestContext.LogEvidence, copied.
+	LogEvidence map[string]json.RawMessage
 }
 
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
-	RequestID     string
-	TraceID       string
-	StartTime     time.Time
-	Model         string
-	ResolvedModel string
-	Provider      string
-	Request       *ChatCompletionRequest
-	Response      *ChatCompletionResponse
-	IsStream      bool
-	Metadata      map[string]string
-	SessionID     string
-	UserID        string
-	Flags         RequestFlags
-	Timings       map[string]time.Duration
-	Errors        []error
+	CallerMetadata map[string]json.RawMessage
+	RequestID      string
+	TraceID        string
+	StartTime      time.Time
+	Model          string
+	ResolvedModel  string
+	Provider       string
+	Request        *ChatCompletionRequest
+	Response       *ChatCompletionResponse
+	IsStream       bool
+	Metadata       map[string]string
+	SessionID      string
+	UserID         string
+	Flags          RequestFlags
+	Timings        map[string]time.Duration
+	Errors         []error
+
+	// RoutedModel is the model a routing override sent the request to in
+	// place of Model, the model the caller named: a routing.targets entry's
+	// model_override or a conditional route's model_override (OME-1005).
+	// Empty when no override renamed the model. Model-scoped policy (RBAC,
+	// the key's allowed_models and access groups, per-model budgets) holds
+	// for both names (PolicyModels), so an alias never widens access, and
+	// per-model spend is booked under the model sent (SpendModel). Model keeps
+	// the requested name for the request log and audit.
+	RoutedModel string
+	// RoutedSent is the model a hop (a failover pick or a model fallback,
+	// OME-1057) sent when it set RoutedModel to the model it is judged and
+	// booked under. While that is still the model sent, the served attempt
+	// keeps RoutedModel: the org's upstream id for a model, or a managed
+	// model's upstream name, is never a booking name.
+	RoutedSent string
 
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
+
+	// ChatRoute is the serving attempt's translation route. Cache hits use it
+	// to recompute omitted settings for the request being answered.
+	ChatRoute ChatRoute
+
+	// ServedPriceTable is the price-table name of the provider instance that
+	// served the request, set by the server where retries and failover can
+	// switch instances; nil when not set.
+	ServedPriceTable *string
+
+	// FallbackModel and fallback admission tracking fields used by pre-plugin
+	// fallback resolution and provider admission.
+	FallbackModel           string
+	FallbackCandidates      []string
+	FallbackRefusal         error
+	FallbackUnbound         bool
+	RefusedFallbackProvider string
+
+	// logSecrets are the provider credentials this request may be served
+	// with, removed from any error text the gateway records for it.
+	logSecrets []string
 
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
 	// notes from this baseline rather than accumulating stale provider drops.
 	TranslationDrops []string
-
-	// ChatRoute is the serving attempt's translation route. Cache hits use it
-	// to recompute omitted settings for the request being answered.
-	ChatRoute ChatRoute
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -125,6 +203,10 @@ type RequestContext struct {
 	// pipeline.PostParallel.
 	mu sync.Mutex
 
+	// InternalService is populated only by validated internal-listener auth,
+	// never decoded from a request body, header metadata or a stored key.
+	InternalService *InternalServiceIdentity `json:"-"`
+
 	// RequestHeaders stores the original HTTP request headers for logging.
 	RequestHeaders http.Header
 
@@ -132,14 +214,21 @@ type RequestContext struct {
 	// "speech", "transcription", "rerank", or "decision". Defaults to "chat".
 	EndpointType string
 
-	// ServedPriceTable is the price-table name of the provider instance that
-	// served the request, set by the server where retries and failover can
-	// switch instances; nil when not set. A field, not Metadata, because a
-	// caller can write Metadata.
-	ServedPriceTable *string
-
 	// Guardrail results — populated by the guardrails plugin with triggered checks.
 	GuardrailResults []GuardrailResult
+
+	// WithheldUsage is the usage of an answer a post-stage check withheld
+	// (it dropped Response): the provider gave that answer and counted its
+	// tokens, so the request log reads them here. Nil otherwise.
+	WithheldUsage *Usage
+
+	// PassThrough is the request as the guardrail checks read it where
+	// Request is not (see PassThroughRequest): the body of a request the
+	// handler sends to the provider's own API as the client sent it, or a
+	// request of an API other than chat (embeddings, images, audio, rerank,
+	// search, OCR, a video job, the Assistants API, vector store search, a
+	// decision).
+	PassThrough PassThroughRequest
 
 	// GuardrailSnapshot holds the org guardrail snapshots (config, org checks
 	// and key policies, under one revision per org) this request uses. The
@@ -182,40 +271,14 @@ type RequestContext struct {
 	// Per-org model fallback chains: model → ordered fallback models.
 	OrgModelFallbacks map[string][]string
 
+	// fallbackRoute is the identity the request's model fallback plan is
+	// resolved for, fixed once by routing (FixFallbackRoute); the zero route
+	// until then.
+	fallbackRoute FallbackRoute
+
 	// CallerFallbacks holds ordered per-request fallback models supplied by the
 	// caller via OpenRouter-compatible `models` or `fallbacks` fields.
 	CallerFallbacks []string
-
-	// FallbackModel is the fallback model chosen while the provider was
-	// resolved, before the pre-plugins ran. The pre-plugins check Model, so
-	// Engine.Process applies each plugin's model check to this model as well,
-	// right after that plugin's own request check. A model fallback taken
-	// after a failed provider call sets it too. Spend is charged to it when
-	// set. A field, not Metadata, because a caller can write Metadata.
-	FallbackModel string
-
-	// FallbackCandidates are the fallback models, in chain order, that
-	// Engine.Process may put in FallbackModel's place when a plugin refuses
-	// it. Only a handler that resolves the provider again for the model it
-	// finds there sets them.
-	FallbackCandidates []string
-
-	// FallbackRefusal is the error a request fails with when no fallback model
-	// is admitted: the error the requested model failed to resolve with. The
-	// refusal itself names the fallback model, which the caller did not ask for.
-	FallbackRefusal error
-
-	// FallbackUnbound is set by Engine.Process when a plugin refused the
-	// fallback model chosen before the pre-plugins ran, or the provider
-	// resolved for it, and another candidate took its place. The provider
-	// resolved for that fallback is then not called directly; the handler
-	// resolves and checks a provider again for each fallback it tries.
-	FallbackUnbound bool
-
-	// RefusedFallbackProvider is the provider resolved for that fallback when
-	// a plugin refused the provider itself. The handler does not call it for
-	// any fallback model in the same request.
-	RefusedFallbackProvider string
 
 	// CustomMetadataKeys lists the Metadata keys that came from the caller's
 	// x-agentcc-metadata header. Metadata also holds ~120 internal keys written
@@ -235,48 +298,134 @@ type RequestContext struct {
 	// credential-shaped key names.
 	CallerExtrasDropped int
 
-	// logSecrets are the provider credentials this request may be served
-	// with, removed from any error text the gateway records for it. Written
-	// through AddLogSecrets, read through LoggedError and RedactForLog.
-	logSecrets []string
+	// CredentialSource is whose credentials the last provider call made for
+	// this request used: "org" for an instance built from the org's own
+	// provider config, "platform" for the gateway's own. "" until a provider
+	// is called. Provider names the routing provider either way.
+	CredentialSource string
+
+	// v2 request state. Each is written by the lane
+	// that owns its domain, deep-copied by Snapshot and cleared by Release.
+	Agent    AgentContext    // the caller's agent identity
+	Routing  RoutingOptions  // the caller's routing fields
+	Billing  BillingState    // how the request is billed
+	Evidence RoutingEvidence // what routing decided
+	Privacy  Privacy         // the resolved content mode
+	// Runtime is set when a runtime token authenticated the call.
+	Runtime *RuntimeIdentity
+	// ToolCallGuard is set when the tool-call guardrail is armed for this
+	// request; ToolCalls is what it did.
+	ToolCallGuard bool
+	ToolCalls     ToolCallGuardResult
+	// ModelCap holds a delegated Console run to the models its grant names:
+	// every upstream attempt must serve one of them (model_cap.go). Set
+	// only by the server from the verified grant.
+	ModelCap ModelCap
+	// ProviderLocked is set by the server when a provider lock chose the
+	// request's provider; LockedProvider names that provider so no failover
+	// or model-fallback hop can reach another provider (route_resolve.go).
+	ProviderLocked bool
+	LockedProvider string
+
+	// LogEvidence holds the request's log-entry evidence by name, each value
+	// JSON. Set it with
+	// SetLogEvidence; the request log writes each entry as evidence.<name>,
+	// except identity (agent.identity) and eval_export (the top-level
+	// eval_export). It holds numbers, ids and flags, never content, so every
+	// content mode keeps it. Nil until the first SetLogEvidence.
+	LogEvidence map[string]json.RawMessage
+
+	// Under mu: the attempts made so far (AddAttempt), the hops refused for
+	// changing billing mode (AddSkippedHop: how many, and the first
+	// MaxSkippedHops), the finalizers to run on exit (AddFinalizer) and the
+	// response headers set by lanes (SetResponseHeader). Each is allocated on
+	// first use.
+	attempts        []Attempt
+	financialSeq    uint64
+	skippedHops     []SkippedHop
+	skippedHopCount int
+	finalizers      []func()
+	finalizersOnce  sync.Once
+	finalized       bool
+	responseHeaders []ResponseHeader
+}
+
+// ResponseHeader is one header set with SetResponseHeader.
+type ResponseHeader struct {
+	Name  string
+	Value string
 }
 
 type RequestFlags struct {
+	// AdmissionDryRun is server-owned and never serialized as request data.
+	AdmissionDryRun *AdmissionDryRun `json:"-"`
+
 	CacheHit           bool
 	GuardrailTriggered bool
-	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
-	// StreamGuardrailBlocked marks a stream the streaming guardrail checker
-	// stopped; its results are already stored on the request.
-	StreamGuardrailBlocked bool
-	FallbackUsed           bool
-	Timeout                bool
-	ShortCircuited         bool
+	GuardrailMonitored bool
+	FallbackUsed       bool
+	Timeout            bool
+	ShortCircuited     bool
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// AnswerRefused is set when a guardrail refused an answer it was given:
+	// an output check withheld it, or the streaming checker stopped it. The
+	// refusal's error is on Errors, but whoever answered did not fail, so
+	// provider health does not count it as a provider error.
+	AnswerRefused bool
+	// RouteRefused is set when the gateway refused the request while
+	// choosing its provider, before the pipeline ran (server routeRefused).
+	// Its request-log row records the refusal and carries no request or
+	// response body.
+	RouteRefused bool
+	// AnswerReaders is which output checks will read the request's answer,
+	// set by the guardrail plugin before the provider call. When it is not
+	// zero, a handler that would otherwise give the post-plugins only the
+	// answer's usage (one that relays the provider's own answer, or a stream
+	// it does not assemble for the request log) puts the answer itself on
+	// Response, so the checks read what the client gets.
+	AnswerReaders AnswerReaders
+	// AnswerBlockers is which of AnswerReaders would block the answer, set
+	// by the guardrail plugin with it: the config file's post-stage rules
+	// when one's action is block after the key's policy and
+	// X-Guardrail-Policy, and an organization's checks that read the answer
+	// when one is in block mode. A stream handler holds a stream that such
+	// a check reads until the check has passed, so a blocked answer never
+	// reaches the client.
+	AnswerBlockers AnswerReaders
+	// AnswerUnavailable is set by a handler when the gateway will not get,
+	// or could not read, the answer the client gets (Metadata
+	// "answer_unavailable" says why), so no output check can read it. The
+	// guardrail plugin then refuses the request, or withholds the answer,
+	// when a check on the answer would block: block mode must not let an
+	// answer out unchecked.
+	AnswerUnavailable bool
+	// NoAnswerToCheck is set by a handler whose request has no answer at all
+	// (a video submit: the job is stored and the provider runs it later), so
+	// the guardrail plugin's checks on the answer neither run nor record a
+	// trigger. The checks on the request run as before, and so does every
+	// other post-plugin.
+	NoAnswerToCheck bool
+	// ClientIncludeUsage is whether the client itself set
+	// stream_options.include_usage on a streaming chat or completions
+	// request. The gateway asks the upstream for usage on every chat stream,
+	// to meter it, but only a client that asked gets the chunk with empty
+	// choices that carries usage (OpenAI's streaming contract).
+	ClientIncludeUsage bool
 
-	// UpstreamOverride is set before dispatch, where a routing, conditional
-	// or failover-target model_override (or a fallback candidate's upstream
-	// name) is put on the request. A scheduled job's key scope accepts the
-	// rewritten name only while it is still the one sent, and only for the
-	// key's grant of the logical model it serves.
+	// UpstreamOverride is set before dispatch when a routing, conditional,
+	// or failover-target model_override is put on the request.
 	UpstreamOverride UpstreamOverride
 
-	// ModelMapLookup is set by the handler's own resolution when the model
-	// has routing targets but none could be picked, and the request was
-	// resolved to the model map's provider for it instead. Callers cannot
-	// set it.
+	// ModelMapLookup is set when routing targets could not be picked and the
+	// request resolved to the model map's provider instead.
 	ModelMapLookup bool
 
-	// AccessGroupModel is the model the chat handler checked against the
-	// key's model access groups, before complexity routing can change
-	// rc.Model. A scheduled job's dispatch checks the same model against the
-	// key's groups as they are then. Callers cannot set it.
+	// AccessGroupModel is the model checked against the key's access groups.
 	AccessGroupModel string
 
 	// FallbackAccessGroupModel is the logical model of a selected model fallback.
-	// Before dispatch, a scheduled job checks it against the key's current
-	// groups in addition to AccessGroupModel. Callers cannot set it.
 	FallbackAccessGroupModel string
 }
 
@@ -286,6 +435,90 @@ type UpstreamOverride struct {
 	Logical  string
 	Upstream string
 }
+
+// PassThroughRequest is a request the guardrail checks read in the chat
+// shape where the handler sets no chat request: a body the handler sends to
+// the provider's own API as the client sent it (/v1/messages to an
+// Anthropic-format provider, /v1beta to a Google-format one, /v1/responses,
+// the Assistants API and vector store search proxied to OpenAI, and a
+// decision on /v1/systemone and /v1/decisions), and a
+// request of an API other than chat that the handler sends from its own
+// type (embeddings, images, speech, transcriptions and translations,
+// rerank, search, OCR, a video job). The handler leaves Request nil on those
+// paths, because the cache, the request log and the other plugins that read
+// Request would act on a request the provider never gets. The guardrail
+// plugin reads it (and the Responses handler, to estimate a held request's
+// prompt).
+type PassThroughRequest interface {
+	// ChatRequest is the request in the chat shape, which the checks read.
+	// reason says why when part or all of the request cannot be read: req
+	// then holds what can be read (a transcription's prompt, but not its
+	// audio; a body above a value nested too deep to read), and is nil when
+	// nothing can (a body that does not have its API's shape, token ids, an
+	// OCR document). The first call reads the request; the read stops when
+	// ctx ends (the request is then unread), and later calls return what it
+	// read.
+	ChatRequest(ctx context.Context) (req *ChatCompletionRequest, reason string)
+	// ApplyChecks writes into the body the handler sends what the checks
+	// rewrote in ChatRequest's messages (a remediation: pii-detection's
+	// mask, redact or hash), as a chat request's rewrite reaches the
+	// provider on /v1/chat/completions. It returns an error, and leaves the
+	// body as it was, when the rewrite cannot be written there; the
+	// guardrail plugin then refuses the request.
+	ApplyChecks() error
+}
+
+// NoChatAnswer is a PassThroughRequest of an API whose answer is not model
+// text the checks on the answer read (embeddings, images, speech, rerank,
+// search, a transcription, OCR, embedContent, a decision, and the token count
+// of /v1/messages/count_tokens and countTokens). The checks on the request read
+// it; the checks on the answer, which run after the provider answered, get
+// rc.Request with the answer, as they did before such requests were read: with
+// no chat answer to withhold, a check there that read the request would record
+// a block it could not enforce, and an evaluator check would send the request's
+// text after the call. The handler serves such an answer whatever a check on
+// the answer says, so a check there in block mode records its trigger as
+// logged, the action taken.
+type NoChatAnswer interface {
+	NoChatAnswer()
+}
+
+// MarkAnswerUnavailable records that no output check can read the request's
+// answer, and why (RequestFlags.AnswerUnavailable).
+func (rc *RequestContext) MarkAnswerUnavailable(reason string) {
+	rc.Flags.AnswerUnavailable = true
+	rc.Metadata["answer_unavailable"] = reason
+}
+
+// WithheldAnswerError is the error a post-plugin recorded when it withheld
+// the answer (a guardrail's post-stage block drops rc.Response and records
+// its 403 content_blocked on rc), or nil when no answer was withheld. Call it
+// only when the pipeline returned no error: the engine records each error it
+// returns, so the only errors on rc then are a withholding post-plugin's.
+// Every caller that serves an answer once the post-plugins have run reads it
+// (the server's handlers through pipelineErr, and the a2a server's own
+// pipeline path), and answers the refusal instead of the missing answer.
+func WithheldAnswerError(rc *RequestContext) *APIError {
+	if rc.Response != nil || len(rc.Errors) == 0 {
+		return nil
+	}
+	var apiErr *APIError
+	if errors.As(rc.Errors[len(rc.Errors)-1], &apiErr) {
+		return apiErr
+	}
+	return nil
+}
+
+// AnswerReaders is a set of the output checks that read a request's answer.
+type AnswerReaders uint8
+
+const (
+	// AnswerReadByRules: a rule in the gateway's config file at the post
+	// stage.
+	AnswerReadByRules AnswerReaders = 1 << iota
+	// AnswerReadByOrg: an organization's check whose type reads the answer.
+	AnswerReadByOrg
+)
 
 var requestContextPool = sync.Pool{
 	New: func() any {
@@ -305,18 +538,30 @@ func AcquireRequestContext() *RequestContext {
 	return rc
 }
 
-// Release returns the RequestContext to the pool after resetting it.
+// Release returns the RequestContext to the pool after resetting it. It first
+// runs any finalizers not yet run, so a handler that defers Release runs them
+// on every exit path even without its own deferred RunFinalizers.
 func (rc *RequestContext) Release() {
+	rc.RunFinalizers()
+	rc.CallerMetadata = nil
 	rc.RequestID = ""
 	rc.TraceID = ""
 	rc.StartTime = time.Time{}
 	rc.Model = ""
 	rc.ResolvedModel = ""
+	rc.RoutedModel = ""
+	rc.RoutedSent = ""
 	rc.RequestedModel = ""
-	rc.Provider = ""
-	rc.ServedBy = nil
-	rc.Request = nil
-	rc.Response = nil
+	rc.ChatRoute = ""
+	rc.ServedPriceTable = nil
+	rc.FallbackModel = ""
+	rc.FallbackCandidates = nil
+	rc.FallbackRefusal = nil
+	rc.FallbackUnbound = false
+	rc.RefusedFallbackProvider = ""
+	clear(rc.logSecrets)
+	rc.logSecrets = rc.logSecrets[:0]
+	rc.TranslationDrops = nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
@@ -325,12 +570,16 @@ func (rc *RequestContext) Release() {
 	rc.GuardrailInspectionOnly = false
 	rc.GuardrailInputUnsupported = ""
 	rc.GuardrailOutputUnsupported = ""
+	rc.Provider = ""
+	rc.ServedBy = nil
+	rc.Request = nil
+	rc.Response = nil
 	rc.IsStream = false
 	rc.SessionID = ""
 	rc.UserID = ""
 	rc.Flags = RequestFlags{}
 	rc.EndpointType = ""
-	rc.ServedPriceTable = nil
+	rc.PassThrough = nil
 	rc.EmbeddingRequest = nil
 	rc.EmbeddingResponse = nil
 	rc.EmbeddingServedModel = ""
@@ -352,6 +601,7 @@ func (rc *RequestContext) Release() {
 	rc.DecisionResponse = nil
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
+	rc.fallbackRoute = FallbackRoute{}
 	rc.CallerFallbacks = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
@@ -359,16 +609,38 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
+	rc.WithheldUsage = nil
 	rc.GuardrailSnapshot = nil
 	rc.RequestHeaders = nil
-	rc.TranslationDrops = nil
-	rc.ChatRoute = ""
+	rc.InternalService = nil
 	rc.CustomMetadataKeys = rc.CustomMetadataKeys[:0]
 	rc.CallerExtras = nil
 	rc.CallerExtrasDropped = 0
-	// Clear before truncating, so a pooled context holds no credential.
-	clear(rc.logSecrets)
-	rc.logSecrets = rc.logSecrets[:0]
+	rc.CredentialSource = ""
+	rc.Agent = AgentContext{}
+	rc.Routing = RoutingOptions{}
+	rc.Billing = BillingState{}
+	rc.Evidence = RoutingEvidence{}
+	rc.Privacy = Privacy{}
+	rc.Runtime = nil
+	rc.ToolCallGuard = false
+	rc.ToolCalls = ToolCallGuardResult{}
+	rc.ModelCap = ModelCap{}
+	rc.ProviderLocked = false
+	rc.LockedProvider = ""
+	rc.LogEvidence = nil
+	// Keep the attempts' backing array for the next request (one allocation
+	// fewer per request), zeroed so no attempt outlives its request.
+	clear(rc.attempts)
+	rc.attempts = rc.attempts[:0]
+	rc.financialSeq = 0
+	clear(rc.skippedHops)
+	rc.skippedHops = rc.skippedHops[:0]
+	rc.skippedHopCount = 0
+	rc.finalizers = nil
+	rc.finalizersOnce = sync.Once{}
+	rc.finalized = false
+	rc.responseHeaders = nil
 
 	// Reuse maps by clearing them (keeps allocated memory).
 	for k := range rc.Metadata {
@@ -421,7 +693,152 @@ func (rc *RequestContext) Snapshot() *TraceSnapshot {
 		Errors:           errs,
 		GuardrailResults: grResults,
 		RequestHeaders:   rc.RequestHeaders.Clone(),
+		RequestV2:        rc.SnapshotV2(),
 	}
+}
+
+// SnapshotV2 deep-copies rc's v2 state, for a consumer that copies the v1
+// fields its own way (the request log).
+func (rc *RequestContext) SnapshotV2() RequestV2 {
+	return RequestV2{
+		Agent:              rc.Agent.Clone(),
+		Routing:            rc.Routing.Clone(),
+		Billing:            rc.Billing.Clone(),
+		Evidence:           rc.Evidence,
+		Privacy:            rc.Privacy,
+		Runtime:            rc.Runtime.Clone(),
+		ToolCallGuard:      rc.ToolCallGuard,
+		ToolCalls:          rc.ToolCalls.clone(),
+		Attempts:           rc.AttemptsSnapshot(),
+		CustomMetadataKeys: cloneStrings(rc.CustomMetadataKeys),
+		LogEvidence:        rc.logEvidenceCopy(),
+	}
+}
+
+// SetLogEvidence records one log-entry evidence entry: v is stored as
+// JSON under name, replacing an earlier entry of that name. The request log
+// writes it as evidence.<name>, or agent.identity for "identity" and the
+// top-level eval_export for "eval_export". A value that does not encode as
+// JSON is dropped. Safe to call from any goroutine that may write Metadata.
+func (rc *RequestContext) SetLogEvidence(name string, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		slog.Warn("log evidence not recorded: value does not encode as JSON", "name", name, "error", err)
+		return
+	}
+	rc.mu.Lock()
+	if rc.LogEvidence == nil {
+		rc.LogEvidence = make(map[string]json.RawMessage, 2)
+	}
+	rc.LogEvidence[name] = raw
+	rc.mu.Unlock()
+}
+
+// logEvidenceCopy is a copy of LogEvidence, nil when it is empty. The values
+// are never written after SetLogEvidence stores them, so they are shared.
+func (rc *RequestContext) logEvidenceCopy() map[string]json.RawMessage {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.LogEvidence) == 0 {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(rc.LogEvidence))
+	for k, v := range rc.LogEvidence {
+		out[k] = v
+	}
+	return out
+}
+
+// CloneRequest returns a pooled RequestContext holding a copy of rc's chat
+// request state: identity, request, routing result and metadata, with maps and
+// slices copied and the request struct copied so the clone can rewrite its
+// model. Responses, timings, errors and guardrail results are not copied.
+// Work that runs after the handler has released rc (an async job) runs on the
+// clone, and releases it when done.
+func (rc *RequestContext) CloneRequest() *RequestContext {
+	cp := AcquireRequestContext()
+	cp.RequestID = rc.RequestID
+	cp.TraceID = rc.TraceID
+	cp.Model = rc.Model
+	cp.RoutedModel = rc.RoutedModel
+	cp.RoutedSent = rc.RoutedSent
+	cp.Provider = rc.Provider
+	if rc.Request != nil {
+		req := *rc.Request
+		cp.Request = &req
+	}
+	cp.IsStream = rc.IsStream
+	for k, v := range rc.Metadata {
+		cp.Metadata[k] = v
+	}
+	cp.SessionID = rc.SessionID
+	cp.UserID = rc.UserID
+	cp.Flags = rc.Flags
+	cp.RequestHeaders = rc.RequestHeaders.Clone()
+	if rc.InternalService != nil {
+		identity := *rc.InternalService
+		cp.InternalService = &identity
+	}
+	cp.EndpointType = rc.EndpointType
+	if rc.OrgModelMap != nil {
+		cp.OrgModelMap = make(map[string]string, len(rc.OrgModelMap))
+		for k, v := range rc.OrgModelMap {
+			cp.OrgModelMap[k] = v
+		}
+	}
+	if rc.OrgModelFallbacks != nil {
+		cp.OrgModelFallbacks = make(map[string][]string, len(rc.OrgModelFallbacks))
+		for k, v := range rc.OrgModelFallbacks {
+			cp.OrgModelFallbacks[k] = append([]string(nil), v...)
+		}
+	}
+	// The job resolves its plan on the route the request fixed: a route is
+	// never written after it is built, so the clone shares it.
+	cp.fallbackRoute = rc.fallbackRoute
+	cp.CustomMetadataKeys = append(cp.CustomMetadataKeys[:0], rc.CustomMetadataKeys...)
+	if rc.CallerExtras != nil {
+		cp.CallerExtras = make(map[string]any, len(rc.CallerExtras))
+		for k, v := range rc.CallerExtras {
+			cp.CallerExtras[k] = v
+		}
+	}
+	cp.CallerExtrasDropped = rc.CallerExtrasDropped
+	// The v2 state the handler resolved before admitting the job: the job's
+	// pipeline bills, routes and stores content by it exactly as the request
+	// would have. Attempts, finalizers and response headers are the job's own.
+	cp.Agent = rc.Agent.Clone()
+	cp.Routing = rc.Routing.Clone()
+	cp.Billing = rc.Billing.Clone()
+	cp.Evidence = rc.Evidence
+	cp.Privacy = rc.Privacy
+	cp.Runtime = rc.Runtime.Clone()
+	cp.ToolCallGuard = rc.ToolCallGuard
+	cp.ToolCalls = rc.ToolCalls.clone()
+	// An async job of a Console run is held to the same cap.
+	cp.ModelCap = rc.ModelCap.clone()
+	cp.ProviderLocked = rc.ProviderLocked
+	cp.LockedProvider = rc.LockedProvider
+	cp.LogEvidence = rc.logEvidenceCopy()
+	return cp
+}
+
+// PolicyModels are the model names model-scoped policy must allow: Model,
+// and RoutedModel when a routing override sent the request to another
+// model. An alias never widens access: both must pass.
+func (rc *RequestContext) PolicyModels() []string {
+	if rc.RoutedModel == "" || rc.RoutedModel == rc.Model {
+		return []string{rc.Model}
+	}
+	return []string{rc.Model, rc.RoutedModel}
+}
+
+// SpendModel is the model per-model spend is booked under: the model a
+// routing override sent the request to, else the model it named.
+func (rc *RequestContext) SpendModel() string {
+	if rc.RoutedModel != "" {
+		return rc.RoutedModel
+	}
+	return rc.Model
 }
 
 // AddError appends a non-fatal error.
@@ -443,14 +860,155 @@ func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Unlock()
 }
 
-// AddLogSecrets records provider credentials this request may be served with,
-// so that LoggedError and RedactForLog remove them from what is recorded.
-// Values too short to match safely, and repeats, are skipped. Handlers call it
-// when they resolve the org's provider config, before the pipeline runs.
+// DeleteMetadata removes a metadata key. Thread-safe for parallel
+// post-plugins.
+func (rc *RequestContext) DeleteMetadata(key string) {
+	rc.mu.Lock()
+	delete(rc.Metadata, key)
+	rc.mu.Unlock()
+}
+
+// Context key types for storing request-scoped values.
+type contextKey int
+
+const (
+	ContextKeyRequestID contextKey = iota
+	ContextKeyTraceID
+	ContextKeyRequestContext
+)
+
+// WithRequestID stores the request ID in context.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, ContextKeyRequestID, id)
+}
+
+// GetRequestID retrieves the request ID from context.
+func GetRequestID(ctx context.Context) string {
+	if id, ok := ctx.Value(ContextKeyRequestID).(string); ok {
+		return id
+	}
+	return ""
+}
+
+// WithTraceID stores a trace ID in context. A request's own trace id travels
+// in its x-agentcc-trace-id header; this carries an A2A request's trace id to
+// the run of the task it starts, which has a context of its own.
+func WithTraceID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, ContextKeyTraceID, id)
+}
+
+// GetTraceID retrieves the trace ID WithTraceID stored, or "".
+func GetTraceID(ctx context.Context) string {
+	if id, ok := ctx.Value(ContextKeyTraceID).(string); ok {
+		return id
+	}
+	return ""
+}
+
+// WithRequestContext stores the RequestContext in context.
+func WithRequestContext(ctx context.Context, rc *RequestContext) context.Context {
+	return context.WithValue(ctx, ContextKeyRequestContext, rc)
+}
+
+// GetRequestContext retrieves the RequestContext from context.
+func GetRequestContext(ctx context.Context) *RequestContext {
+	if rc, ok := ctx.Value(ContextKeyRequestContext).(*RequestContext); ok {
+		return rc
+	}
+	return nil
+}
+
+// AddFinalizer registers fn to run when the request ends. Finalizers run once,
+// in LIFO order, on every exit path (RunFinalizers); a panicking finalizer is
+// logged and the rest still run. One added after the finalizers have run runs
+// at once, so a hold taken late is still released.
+func (rc *RequestContext) AddFinalizer(fn func()) {
+	if rc.Flags.AdmissionDryRun != nil {
+		return
+	}
+	rc.mu.Lock()
+	if !rc.finalized {
+		rc.finalizers = append(rc.finalizers, fn)
+		rc.mu.Unlock()
+		return
+	}
+	rc.mu.Unlock()
+	runFinalizer(fn)
+}
+
+// RunFinalizers runs the finalizers registered with AddFinalizer, most recent
+// first. Only the first call runs them; later calls wait for it to finish.
+// Every public handler defers it (Release also calls it).
+func (rc *RequestContext) RunFinalizers() {
+	if rc.Flags.AdmissionDryRun != nil {
+		return
+	}
+	rc.finalizersOnce.Do(rc.runFinalizers)
+}
+
+func (rc *RequestContext) runFinalizers() {
+	rc.mu.Lock()
+	rc.finalized = true
+	fns := rc.finalizers
+	rc.finalizers = nil
+	rc.mu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		runFinalizer(fns[i])
+	}
+}
+
+func runFinalizer(fn func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("request finalizer panicked", "panic", p)
+		}
+	}()
+	fn()
+}
+
+// SetResponseHeader sets a response header for the request. The response
+// writer applies every one with ApplyResponseHeaders when it writes the
+// gateway's headers, so a lane that needs its own response header sets it
+// here and never edits the header code. Setting a name again replaces it.
+func (rc *RequestContext) SetResponseHeader(name, value string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	for i := range rc.responseHeaders {
+		if strings.EqualFold(rc.responseHeaders[i].Name, name) {
+			rc.responseHeaders[i].Value = value
+			return
+		}
+	}
+	rc.responseHeaders = append(rc.responseHeaders, ResponseHeader{Name: name, Value: value})
+}
+
+// ResponseHeaders returns a copy of the headers set with SetResponseHeader, in
+// the order they were first set, or nil.
+func (rc *RequestContext) ResponseHeaders() []ResponseHeader {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.responseHeaders) == 0 {
+		return nil
+	}
+	return append([]ResponseHeader(nil), rc.responseHeaders...)
+}
+
+// ApplyResponseHeaders sets every header from SetResponseHeader on h.
+func (rc *RequestContext) ApplyResponseHeaders(h http.Header) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	for _, kv := range rc.responseHeaders {
+		h.Set(kv.Name, kv.Value)
+	}
+}
+
+// AddLogSecrets registers provider credentials used for this request so
+// LoggedError and RedactForLog strip them from recorded error text.
 func (rc *RequestContext) AddLogSecrets(secrets ...string) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	for _, secret := range secrets {
+		secret = strings.TrimSpace(secret)
 		if len(secret) < minSecretLen {
 			continue
 		}
@@ -487,39 +1045,4 @@ func (rc *RequestContext) secretsForLog() []string {
 		return nil
 	}
 	return append([]string(nil), rc.logSecrets...)
-}
-
-// Context key types for storing request-scoped values.
-type contextKey int
-
-const (
-	ContextKeyRequestID contextKey = iota
-	ContextKeyTraceID
-	ContextKeyRequestContext
-)
-
-// WithRequestID stores the request ID in context.
-func WithRequestID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, ContextKeyRequestID, id)
-}
-
-// GetRequestID retrieves the request ID from context.
-func GetRequestID(ctx context.Context) string {
-	if id, ok := ctx.Value(ContextKeyRequestID).(string); ok {
-		return id
-	}
-	return ""
-}
-
-// WithRequestContext stores the RequestContext in context.
-func WithRequestContext(ctx context.Context, rc *RequestContext) context.Context {
-	return context.WithValue(ctx, ContextKeyRequestContext, rc)
-}
-
-// GetRequestContext retrieves the RequestContext from context.
-func GetRequestContext(ctx context.Context) *RequestContext {
-	if rc, ok := ctx.Value(ContextKeyRequestContext).(*RequestContext); ok {
-		return rc
-	}
-	return nil
 }

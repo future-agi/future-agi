@@ -22,6 +22,7 @@ const APIKeyForm = ({
   size = "small",
   fullWidth = true,
   disabled = false,
+  fieldType = "password",
   ...restProps
 }) => {
   const theme = useTheme();
@@ -43,6 +44,8 @@ const APIKeyForm = ({
           <FormTextFieldV2
             control={control}
             fieldName={fieldName}
+            fieldType={fieldType}
+            autoComplete="off"
             label={label}
             placeholder={placeholder}
             onChange={onChange}
@@ -114,6 +117,7 @@ APIKeyForm.propTypes = {
   fullWidth: PropTypes.bool,
   sx: PropTypes.object,
   disabled: PropTypes.bool,
+  fieldType: PropTypes.string,
 };
 
 export default APIKeyForm;

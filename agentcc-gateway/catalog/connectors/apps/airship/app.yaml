@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "airship"
+version: "1.0.0"
+name: "Airship"
+description: "Enterprise mobile app messaging platform for high-scale push, in-app alerts, and wallet passes."
+vendor:
+  name: "Airship"
+  domains:
+    - "airship.com"
+    - "urbanairship.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "mobile-push"
+  - "mobile-wallet"
+  - "app-messaging"
+tags:
+  - "urban-airship"
+  - "push"
+  - "wallet-passes"
+  - "named-users"
+docsUrl: "https://docs.airship.com/api/ua/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.airship.com/api/ua/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

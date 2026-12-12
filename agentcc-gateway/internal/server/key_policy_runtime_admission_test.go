@@ -57,6 +57,9 @@ func (a *runtimePolicyAudit) ProcessResponse(_ context.Context, rc *models.Reque
 	if rc.Response != nil && rc.Response.Usage != nil {
 		usage := *rc.Response.Usage
 		a.usage = &usage
+	} else if rc.WithheldUsage != nil {
+		usage := *rc.WithheldUsage
+		a.usage = &usage
 	}
 	if a.finalized != nil {
 		select {
@@ -147,7 +150,7 @@ func TestKeyPolicyRuntimePostAdmissionHTTP(t *testing.T) {
 					up := &dialectUpstream{reply: "runtime-sensitive"}
 					upstream := httptest.NewServer(up)
 					defer upstream.Close()
-					cfg := &tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}
+					cfg := &tenant.GuardrailConfig{FailOpen: boolPtr(failOpen), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}
 					srv, audit := runtimePolicyServer(t, upstream.URL, cfg, nil)
 					w := runtimePolicySend(srv, rt, stream, "a")
 					wantCalls := 1
@@ -191,7 +194,7 @@ func TestKeyPolicyRuntimeUnavailableHTTP(t *testing.T) {
 							up := &dialectUpstream{reply: "safe reply"}
 							upstream := httptest.NewServer(up)
 							defer upstream.Close()
-							cfg := &tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy(name, mode, "block", enabled, map[string]interface{}{})}}
+							cfg := &tenant.GuardrailConfig{FailOpen: boolPtr(failOpen), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy(name, mode, "block", enabled, map[string]interface{}{})}}
 							srv, audit := runtimePolicyServer(t, upstream.URL, cfg, nil)
 							w := runtimePolicySend(srv, guardedRoutes[0], stream, "a")
 							blocked := enabled && mode == "enforce" && !failOpen

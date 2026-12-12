@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "yardi-voyager"
+version: "1.0.0"
+name: "Yardi Voyager"
+description: "Integrate commercial and multifamily leases, unit availability, and AP invoices in Yardi."
+vendor:
+  name: "Yardi Systems"
+  domains:
+    - "yardi.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "commercial-real-estate"
+  - "property-management"
+  - "erp"
+tags:
+  - "yardi"
+  - "voyager"
+  - "multifamily"
+  - "cam"
+docsUrl: "https://developer.yardi.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.yardi.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

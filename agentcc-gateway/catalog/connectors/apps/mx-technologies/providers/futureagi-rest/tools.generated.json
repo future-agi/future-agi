@@ -1,0 +1,606 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mx.com/api",
+    "sha256": "7bbb9de64b2f1027aff2a84e806730cfbd84f021a8c08a9dd700b10d289804d4"
+  },
+  "tools": [
+    {
+      "name": "list_mx_users",
+      "title": "List MX Open Finance mx users",
+      "description": "Retrieve a paginated list of mx users from MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_disabled": {
+            "type": "boolean",
+            "description": "Filter disabled users"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mx users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mx_user",
+      "title": "Get MX Open Finance mx user",
+      "description": "Fetch full details for one MX Open Finance mx user by mx_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{mx_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_disabled": {
+            "type": "boolean",
+            "description": "Filter disabled users"
+          },
+          "mx_user_id": {
+            "type": "string",
+            "description": "MX Open Finance mx user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "mx_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mx_user",
+      "title": "Create MX Open Finance mx user",
+      "description": "Create a new mx user record in MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_disabled": {
+            "type": "boolean",
+            "description": "Filter disabled users"
+          },
+          "id": {
+            "type": "string",
+            "description": "External user key"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mx_user",
+      "title": "Delete MX Open Finance mx user",
+      "description": "Permanently delete a mx user from MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{mx_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_disabled": {
+            "type": "boolean",
+            "description": "Filter disabled users"
+          },
+          "mx_user_id": {
+            "type": "string",
+            "description": "MX Open Finance mx user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "mx_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mx_members",
+      "title": "List MX Open Finance mx members",
+      "description": "Retrieve a paginated list of mx members from MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_status": {
+            "type": "string",
+            "description": "CONNECTED/CHALLENGED/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mx members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mx_member",
+      "title": "Get MX Open Finance mx member",
+      "description": "Fetch full details for one MX Open Finance mx member by mx_member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/members/{mx_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_status": {
+            "type": "string",
+            "description": "CONNECTED/CHALLENGED/FAILED"
+          },
+          "mx_member_id": {
+            "type": "string",
+            "description": "MX Open Finance mx member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "mx_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mx_member",
+      "title": "Create MX Open Finance mx member",
+      "description": "Create a new mx member record in MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_status": {
+            "type": "string",
+            "description": "CONNECTED/CHALLENGED/FAILED"
+          },
+          "user_guid": {
+            "type": "string",
+            "description": "MX user GUID"
+          },
+          "institution_code": {
+            "type": "string",
+            "description": "Bank institution code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "user_guid",
+          "institution_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mx_member",
+      "title": "Delete MX Open Finance mx member",
+      "description": "Permanently delete a mx member from MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/members/{mx_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_status": {
+            "type": "string",
+            "description": "CONNECTED/CHALLENGED/FAILED"
+          },
+          "mx_member_id": {
+            "type": "string",
+            "description": "MX Open Finance mx member identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "mx_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mx_accounts",
+      "title": "List MX Open Finance mx accounts",
+      "description": "Retrieve a paginated list of mx accounts from MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CHECKING/SAVINGS/LOAN"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mx accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mx_account",
+      "title": "Get MX Open Finance mx account",
+      "description": "Fetch full details for one MX Open Finance mx account by mx_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{mx_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CHECKING/SAVINGS/LOAN"
+          },
+          "mx_account_id": {
+            "type": "string",
+            "description": "MX Open Finance mx account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "mx_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mx_accounts",
+      "title": "Search MX Open Finance mx accounts",
+      "description": "Search and filter MX Open Finance mx accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CHECKING/SAVINGS/LOAN"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mx accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mx_cleansed_txns",
+      "title": "List MX Open Finance mx cleansed txns",
+      "description": "Retrieve a paginated list of mx cleansed txns from MX Open Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Enriched merchant category"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mx cleansed txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mx_cleansed_txn",
+      "title": "Get MX Open Finance mx cleansed txn",
+      "description": "Fetch full details for one MX Open Finance mx cleansed txn by mx_cleansed_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{mx_cleansed_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Enriched merchant category"
+          },
+          "mx_cleansed_txn_id": {
+            "type": "string",
+            "description": "MX Open Finance mx cleansed txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "mx_cleansed_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mx_cleansed_txns",
+      "title": "Search MX Open Finance mx cleansed txns",
+      "description": "Search and filter MX Open Finance mx cleansed txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Enriched merchant category"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mx cleansed txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_mx_member_acct",
+      "title": "Run MX Instant Account Verification",
+      "description": "Fetch verified routing and account numbers from a connected bank member.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{user_guid}/members/{member_guid}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_guid": {
+            "type": "string",
+            "description": "MX user GUID"
+          },
+          "member_guid": {
+            "type": "string",
+            "description": "MX member GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "user_guid",
+          "member_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enhance_mx_transactions",
+      "title": "Enhance Raw Bank Transactions",
+      "description": "Enrich raw card/ACH descriptions with merchant logos and categories.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions/enhance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transactions": {
+            "type": "array",
+            "description": "Raw transaction descriptions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mx.com",
+        "required": [
+          "transactions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

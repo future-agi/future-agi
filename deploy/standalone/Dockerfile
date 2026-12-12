@@ -39,8 +39,14 @@ ARG FI_COLLECTOR_IMAGE=futureagi/fi-collector:latest
 ARG AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:latest
 # Temporal CLI; `temporal server start-dev` is a single-binary server. Pinned
 # by digest (multi-arch index), like MinIO: this binary runs as root.
-ARG TEMPORAL_IMAGE=temporalio/temporal:1.9.1@sha256:ad4c82c97bd12b417d1ea942610dbcd511afb250c4d5ed26c694009533df447e
-# Same frozen MinIO build (pinned by digest) as docker-compose.distributed.yml.
+ARG TEMPORAL_IMAGE=temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
+# Frozen S3-compatible object-storage binary (pinned by digest, matching
+# docker-compose.distributed.yml). Upstream MinIO archived community releases;
+# in standalone this binary is strictly confined to an unprivileged `objects`
+# uid (18061, HOME=/nonexistent, MINIO_BROWSER=off) listening on loopback
+# 127.0.0.1:9007 behind nginx on loopback 127.0.0.1:9005 with advisory header
+# mitigations. Production deployments should use external managed S3/GCS/Azure
+# object storage via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
 ARG MINIO_IMAGE=ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
 
 FROM ${FRONTEND_IMAGE} AS frontend
@@ -71,6 +77,7 @@ RUN mkdir -p /etc/futureagi \
 # config and GCP key (docker-compose.yml). Bind mounts keep the host's file
 # mode, so the directory is what keeps eval code out.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends nginx-light redis-server \
     && rm -rf /var/lib/apt/lists/* /var/log/nginx/* /etc/nginx/sites-enabled/default \
     && pip install --no-cache-dir supervisor==4.3.0 falcon==4.3.1 gunicorn==23.0.0 \
@@ -78,6 +85,8 @@ RUN apt-get update \
         || pip install --no-cache-dir --no-deps channels-redis==4.3.0) \
     && useradd --system --uid 18060 --user-group --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin sandbox \
+    && useradd --system --uid 18061 --user-group --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin objects \
     && install -d -m 0700 -o root -g root /etc/futureagi/secrets
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
@@ -88,6 +97,7 @@ COPY --from=collector /etc/fi-collector/config.yaml /etc/fi-collector/config.yam
 COPY --from=gateway /app/agentcc-gateway /usr/local/bin/agentcc-gateway
 COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal
 COPY --from=minio /usr/bin/minio /usr/local/bin/minio
+RUN chmod 0755 /usr/local/bin/minio && chmod u-s,g-s /usr/local/bin/minio
 COPY --from=frontend /usr/share/nginx/html /srv/frontend
 COPY --from=frontend /docker-entrypoint.sh /opt/futureagi/bin/frontend-config
 COPY --from=frontend /etc/nginx/security-headers.conf /etc/nginx/security-headers.conf
@@ -102,6 +112,7 @@ RUN if ENV_TYPE=local timeout 600 python manage.py collectstatic --noinput --cle
     fi
 
 COPY nginx.conf /etc/nginx/nginx.conf
+COPY nginx-objects.conf /etc/nginx/nginx-objects.conf
 COPY starting.html /etc/nginx/starting.html
 COPY supervisord.conf /etc/futureagi/supervisord.conf
 COPY bin/ /opt/futureagi/bin/
@@ -111,7 +122,8 @@ RUN sed -i 's/\r$//' /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap
         /opt/futureagi/bin/run-bootstrap \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries \
         /etc/futureagi/supervisord.conf \
-        /etc/nginx/nginx.conf /etc/nginx/security-headers.conf \
+        /etc/nginx/nginx.conf /etc/nginx/nginx-objects.conf \
+        /etc/nginx/security-headers.conf \
         /etc/nginx/starting.html \
     && chmod 0755 /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
         /opt/futureagi/bin/run-bootstrap \

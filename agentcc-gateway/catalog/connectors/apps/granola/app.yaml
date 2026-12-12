@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: granola
+version: 1.0.0
+name: Granola
+description: "Search meeting notes and transcripts and read summaries in Granola, the AI meeting notes app."
+vendor:
+  name: Granola
+  domains: [granola.ai]
+eeCategory: productivity
+group: other
+categories: [meetings, productivity]
+tags: [transcripts, meeting-notes]
+docsUrl: https://docs.granola.ai/help-center/sharing/integrations/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.granola.ai/help-center/sharing/integrations/mcp
+    fetchedAt: 2026-11-21

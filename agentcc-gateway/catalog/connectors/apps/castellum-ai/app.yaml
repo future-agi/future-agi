@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "castellum-ai"
+version: "1.0.0"
+name: "Castellum.AI"
+description: "High-precision sanctions, PEP, and export-control screening API engineered to cut false positives."
+vendor:
+  name: "Castellum.AI"
+  domains:
+    - "castellum.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "sanctions"
+  - "aml"
+  - "regtech"
+tags:
+  - "castellum"
+  - "ofac"
+  - "export-controls"
+  - "pep"
+docsUrl: "https://docs.castellum.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.castellum.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -455,7 +455,7 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  *   (voice `CallTranscriptSerializer`, chat `ChatMessageSerializer`).
  * @property {{ turnCount: ?number, latencyMs: ?number, userPct: ?number,
  *   aiPct: ?number, words: number, silenceS: ?number, ttfwMs: ?number,
- *   toolCalls: number }} stats  `silenceS`/`ttfwMs` have no backend field (GAP).
+ *   toolCalls: number }} stats  `silenceS` has no backend field (GAP); `ttfwMs` comes from `ttfw_ms`.
  * @property {?number} tokens        `total_tokens` (null for most voice runs).
  * @property {?number} cost          Dollars from `cost_cents` (null when absent).
  * @property {?string} summary       `call_summary`.
@@ -761,6 +761,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
+    providerEndReason: raw.provider_end_reason ?? null,
+    mediaConnectedOffsetMs: raw.media_connected_offset_ms ?? null,
     // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
     durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
@@ -785,9 +787,9 @@ export function mapCallDetail(raw) {
       aiPct,
       userPct: aiPct == null ? null : Math.round((100 - aiPct) * 10) / 10,
       words,
-      // No backend field for either — GAP, MockBadged in the drawer.
+      // No backend field for silenceS — GAP, MockBadged in the drawer.
       silenceS: null,
-      ttfwMs: null,
+      ttfwMs: raw.ttfw_ms ?? null,
       // Counted by the API, which leaves out hand-offs to other agents.
       toolCalls: raw.tool_call_count,
     },

@@ -84,7 +84,7 @@ func (g *GuardrailConfig) KeyPolicyCacheFingerprint(keyID string, defaultTimeout
 		KeyID        string                     `json:"key_id"`
 		Policies     []entry                    `json:"policies"`
 		Checks       map[string]*GuardrailCheck `json:"checks"`
-		FailOpen     bool                       `json:"fail_open"`
+		FailOpen     *bool                      `json:"fail_open"`
 		Timeout      time.Duration              `json:"timeout"`
 		PipelineMode string                     `json:"pipeline_mode"`
 	}{

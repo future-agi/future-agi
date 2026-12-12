@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: deepgram
+version: 1.0.1
+name: Deepgram
+description: "Search Deepgram's documentation and developer knowledge sources."
+vendor:
+  name: Deepgram
+  domains: [deepgram.com]
+  githubOrgs: [deepgram]
+eeCategory: developer
+group: other
+categories: [developer, knowledge-base]
+tags: [docs, search]
+docsUrl: https://developers.deepgram.com/developer-tools/agentic-tools
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#13EF93" d="M11.203 24H1.517a.364.364 0 0 1-.258-.62l6.239-6.275a.366.366 0 0 1 .259-.108h3.52c2.723 0 5.025-2.127 5.107-4.845a5.004 5.004 0 0 0-4.999-5.148H7.613v4.646c0 .2-.164.364-.365.364H.968a.365.365 0 0 1-.363-.364V.364C.605.164.768 0 .969 0h10.416c6.684 0 12.111 5.485 12.01 12.187C23.293 18.77 17.794 24 11.202 24z"/></svg>'
+  color: '#13EF93'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/deepgram.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.deepgram.com/developer-tools/agentic-tools
+    fetchedAt: 2026-11-18
+  - fact: vendor.githubOrgs
+    url: https://developers.deepgram.com/developer-tools/agentic-tools
+    fetchedAt: 2026-11-18

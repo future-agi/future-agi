@@ -1,0 +1,42 @@
+# HighLevel's hosted MCP server at the Claude (anthropic) path, which the
+# vendor's MCP page gives for Claude and other Streamable HTTP clients. It
+# uses MCP OAuth: the authorization server's metadata lists a registration
+# endpoint, so clients register dynamically (the lead said pre-registered;
+# the metadata says otherwise). The sign-in picks sub-accounts and approves
+# permissions. The server advertises 181 scopes, more than an oauth2 record
+# holds, so the record declares none and the client discovers them. The
+# vendor's MCP page states no rate limits, so none are recorded. EE takes
+# only a declared oauth2 spec, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: highlevel
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://services.leadconnectorhq.com/mcp/anthropic/v2
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://marketplace.gohighlevel.com/docs/other/mcp
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://services.leadconnectorhq.com/mcp/anthropic/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://marketplace.gohighlevel.com/docs/other/mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://services.leadconnectorhq.com/mcp/anthropic/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20

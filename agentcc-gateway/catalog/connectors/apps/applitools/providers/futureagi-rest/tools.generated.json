@@ -1,0 +1,597 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://applitools.com/docs/api-ref/",
+    "sha256": "c58e3caa62bfb1d989be687c683da05297288c29119ef0e5dbf9eb9048cb5a49"
+  },
+  "tools": [
+    {
+      "name": "list_eyes_batches",
+      "title": "List Applitools Eyes eyes batches",
+      "description": "Retrieve a paginated list of eyes batches from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eyes batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eyes_batch",
+      "title": "Get Applitools Eyes eyes batch",
+      "description": "Fetch full details for one Applitools Eyes eyes batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Applitools Eyes eyes batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eyes_batch",
+      "title": "Delete Applitools Eyes eyes batch",
+      "description": "Permanently delete a eyes batch from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sessions/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Applitools Eyes eyes batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eyes_baselines",
+      "title": "List Applitools Eyes eyes baselines",
+      "description": "Retrieve a paginated list of eyes baselines from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/baselines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appName": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eyes baselines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eyes_baseline",
+      "title": "Get Applitools Eyes eyes baseline",
+      "description": "Fetch full details for one Applitools Eyes eyes baseline by baseline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/baselines/{baseline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appName": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "baseline_id": {
+            "type": "string",
+            "description": "Applitools Eyes eyes baseline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "baseline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eyes_baseline",
+      "title": "Delete Applitools Eyes eyes baseline",
+      "description": "Permanently delete a eyes baseline from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sessions/baselines/{baseline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appName": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "baseline_id": {
+            "type": "string",
+            "description": "Applitools Eyes eyes baseline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "baseline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eyes_branches",
+      "title": "List Applitools Eyes eyes branches",
+      "description": "Retrieve a paginated list of eyes branches from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eyes branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eyes_branch",
+      "title": "Get Applitools Eyes eyes branch",
+      "description": "Fetch full details for one Applitools Eyes eyes branch by branch_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/branches/{branch_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_name": {
+            "type": "string",
+            "description": "Applitools Eyes eyes branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "branch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eyes_branch",
+      "title": "Delete Applitools Eyes eyes branch",
+      "description": "Permanently delete a eyes branch from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sessions/branches/{branch_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_name": {
+            "type": "string",
+            "description": "Applitools Eyes eyes branch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "branch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eyes_apps",
+      "title": "List Applitools Eyes eyes apps",
+      "description": "Retrieve a paginated list of eyes apps from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eyes apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eyes_app",
+      "title": "Get Applitools Eyes eyes app",
+      "description": "Fetch full details for one Applitools Eyes eyes app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Applitools Eyes eyes app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eyes_app",
+      "title": "Delete Applitools Eyes eyes app",
+      "description": "Permanently delete a eyes app from Applitools Eyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sessions/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Applitools Eyes eyes app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_eyes_batch",
+      "title": "Close Applitools Eyes batch",
+      "description": "Finalize an open Applitools visual test batch and emit CI status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sessions/batches/{batch_id}/close/bypointerid"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Batch pointer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_eyes_branch",
+      "title": "Merge Applitools visual branch",
+      "description": "Merge approved visual baselines from a feature branch into default.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sessions/branches/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourceBranch": {
+            "type": "string",
+            "description": "Source branch name"
+          },
+          "targetBranch": {
+            "type": "string",
+            "description": "Target branch name"
+          },
+          "isAutoMerge": {
+            "type": "boolean",
+            "description": "Auto-resolve clean merges"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "sourceBranch",
+          "targetBranch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_eyes_batch_summary",
+      "title": "Fetch Applitools batch summary",
+      "description": "Retrieve passed, unresolved, and mismatched visual checkpoint counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/batches/{batch_id}/bypointerid"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Batch pointer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "copy_eyes_baselines",
+      "title": "Copy Applitools visual baselines",
+      "description": "Duplicate baseline snapshots across browsers or viewport specs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sessions/baselines/copy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourceBranch": {
+            "type": "string",
+            "description": "Source branch"
+          },
+          "targetBranch": {
+            "type": "string",
+            "description": "Target branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "sourceBranch",
+          "targetBranch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_eyes_diff",
+      "title": "Approve Applitools visual checkpoint",
+      "description": "Accept a detected visual diff step in an Eyes test session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sessions/batches/{batch_id}/steps/{step_id}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Batch ID"
+          },
+          "step_id": {
+            "type": "string",
+            "description": "Checkpoint step ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eyesapi.applitools.com",
+        "required": [
+          "batch_id",
+          "step_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
