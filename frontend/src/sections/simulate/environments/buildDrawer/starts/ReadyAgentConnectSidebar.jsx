@@ -64,7 +64,7 @@ export default function ReadyAgentConnectSidebar({
   const allowed =
     modality === "voice"
       ? ["github", "upload", "retell", "vapi"]
-      : ["github", "upload", "retell"];
+      : ["github", "upload", "retell", "chat_endpoint"];
   const items = AGENT_CONNECT_ITEMS.filter(
     (item) =>
       allowed.includes(item.id) &&

@@ -178,6 +178,7 @@ def emit_text_call_usage(
             properties={
                 "source": "simulate",
                 "source_id": str(call_execution.id),
+                "unit": "tokens",
                 "turns": turns,
                 "total_tokens": total_tokens,
                 "outcome": outcome,

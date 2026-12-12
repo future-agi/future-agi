@@ -131,8 +131,26 @@ class ExternalEvalConfig(BaseModel):
                 out[key] = decrypted.get("value", "")
         return out
 
+    @classmethod
+    def scrub_credentials(cls, credentials):
+        """Remove secret credential keys once an external eval is terminal."""
+        if not isinstance(credentials, dict):
+            return {}
+        scrub_keys = cls.SECRET_CREDENTIAL_KEYS | frozenset({"langfuse_public_key"})
+        out = {}
+        for key, value in credentials.items():
+            lowered = str(key or "").strip().lower()
+            if lowered in scrub_keys or any(
+                token in lowered for token in ("secret", "api_key", "token", "password")
+            ):
+                continue
+            out[key] = value
+        return out
+
     def clean(self):
         super().clean()
+        if self.status in (StatusChoices.COMPLETED, StatusChoices.FAILED):
+            return
         if self.platform:
             required_keys = self.get_required_credentials(self.platform)
             if required_keys:
