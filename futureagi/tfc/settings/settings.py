@@ -315,6 +315,8 @@ if has_ee("ee.usage"):
     INSTALLED_APPS.append("ee.usage")
 if has_ee("ee.licensing"):
     INSTALLED_APPS.append("ee.licensing")
+if has_ee("ee.cloud") and is_cloud_env():
+    INSTALLED_APPS.append("ee.cloud")
 if has_ee("ee.cloud.control_plane") and is_cloud_env():
     INSTALLED_APPS.append("ee.cloud.control_plane.apps.CloudControlPlaneConfig")
 
@@ -2221,9 +2223,21 @@ ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
     "ACCOUNT_REACTIVATE_UNSOURCED", "false"
 ).lower() in ("true", "1", "yes")
 
-# Integration encryption key (Fernet) for storing external platform credentials
+# Integration encryption key(s) (Fernet) for storing external platform credentials.
+# Supports multi-key rotation (newest key first): INTEGRATION_ENCRYPTION_KEYS
+# (comma-separated), comma-separated INTEGRATION_ENCRYPTION_KEY, or
+# INTEGRATION_ENCRYPTION_KEY + INTEGRATION_ENCRYPTION_PREVIOUS_KEYS.
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
-if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
+INTEGRATION_ENCRYPTION_KEYS = os.getenv("INTEGRATION_ENCRYPTION_KEYS", "")
+INTEGRATION_ENCRYPTION_PREVIOUS_KEYS = os.getenv(
+    "INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", ""
+)
+INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+if (
+    not INTEGRATION_ENCRYPTION_KEY
+    and not INTEGRATION_ENCRYPTION_KEYS
+    and env_type == "local"
+):
     # Generate a throwaway key for local dev so the app starts without config.
     # Data encrypted with this key is lost on restart — production MUST set
     # INTEGRATION_ENCRYPTION_KEY as an env var.
@@ -2233,6 +2247,7 @@ if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
     INTEGRATION_ENCRYPTION_KEY = base64.urlsafe_b64encode(
         _secrets.token_bytes(32)
     ).decode()
+    INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
