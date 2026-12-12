@@ -46,6 +46,10 @@ class GatewaySummaryResultSerializer(serializers.Serializer):
     )
     provider_count = serializers.IntegerField(required=False)
     model_count = serializers.IntegerField(required=False)
+    delegated_batch_available = serializers.BooleanField(
+        required=False,
+        help_text="Whether this console can submit a batch job through the gateway.",
+    )
 
 
 class GatewayDetailResponseSerializer(serializers.Serializer):

@@ -1162,9 +1162,9 @@ def test_diff_error_is_not_repeated(organization, auth_client):
         ("get", f"{GATEWAY}providers/", None, READ_FAILED, RuntimeError),
         ("get", f"{GATEWAY}providers/", None, READ_FAILED, GatewayClientError),
         (
-            "post",
-            f"{GATEWAY}submit-batch/",
-            {"requests": [{"model": "m"}]},
+            "get",
+            f"{GATEWAY}get-batch/?batch_id=batch-1",
+            None,
             GATEWAY_FAILED,
             GatewayClientError,
         ),

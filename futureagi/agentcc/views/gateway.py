@@ -125,6 +125,10 @@ from agentcc.services.credential_manager import (
     STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
 )
+from agentcc.services.delegated_availability import (
+    console_batch_submission_available,
+    unavailable_response,
+)
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
@@ -557,6 +561,8 @@ def _build_virtual_gateway(status="healthy", health=None):
         # Don't let the gateway's raw status (e.g. "ok") overwrite ours
         health.pop("status", None)
         data.update(health)
+    # Set after the health payload so the gateway's answer cannot change it.
+    data["delegated_batch_available"] = console_batch_submission_available()
     return data
 
 
@@ -2085,11 +2091,17 @@ class AgentccGatewayViewSet(ViewSet):
         responses={
             200: GatewayBatchSubmitResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="submit-batch")
     def submit_batch(self, request, pk=None):
+        # After request validation, refused before the view's other checks and
+        # any gateway call when this console cannot submit a batch
+        # (console_batch_submission_available).
+        if not console_batch_submission_available():
+            return unavailable_response(batch=True)
         try:
             client = get_gateway_client()
             requests_list = request.validated_data.get("requests", [])
@@ -2124,6 +2136,23 @@ class AgentccGatewayViewSet(ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("submit_batch_error", e, GATEWAY_FAILED)
 
+    def _batch_org_id(self, request, batch_id):
+        """The organization a batch lookup runs as, or None for not found.
+
+        A batch this console recorded (agentcc_batch:{id}) is read only by its
+        own organization; a legacy entry of "" stands for no organization. A
+        batch it did not record is looked up as the caller's organization: the
+        gateway finds only a batch of exactly that organization, so another
+        organization's batch reads as not found. A caller with no organization
+        is not looked up, since an empty org_id finds batches of no
+        organization.
+        """
+        caller_org_id = self._current_org_id(request)
+        recorded_org_id = cache.get(f"agentcc_batch:{batch_id}")
+        if recorded_org_id is not None:
+            return recorded_org_id if recorded_org_id == caller_org_id else None
+        return caller_org_id or None
+
     @swagger_auto_schema(
         responses={
             200: GatewayBatchDetailResponseSerializer,
@@ -2137,13 +2166,15 @@ class AgentccGatewayViewSet(ViewSet):
             batch_id = request.query_params.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id query param is required")
-            owner = cache.get(f"agentcc_batch:{batch_id}")
-            # A legacy submit could cache "" for no organization; a cache miss
-            # (None) never authorized access, even for a caller with no org.
-            if owner is None or owner != self._current_org_id(request):
+            org_id = self._batch_org_id(request, batch_id)
+            if org_id is None:
                 return self._gm.not_found("Batch not found")
-            result = client.get_batch(batch_id, owner=owner)
+            result = client.get_batch(batch_id, org_id=org_id)
             return self._gm.success_response(result)
+        except GatewayClientError as e:
+            if e.status_code == 404:
+                return self._gm.not_found("Batch not found")
+            return self._failed("get_batch_error", e, GATEWAY_FAILED)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("get_batch_error", e, GATEWAY_FAILED)
 
@@ -2162,13 +2193,15 @@ class AgentccGatewayViewSet(ViewSet):
             batch_id = request.validated_data.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id is required")
-            owner = cache.get(f"agentcc_batch:{batch_id}")
-            # A legacy submit could cache "" for no organization; a cache miss
-            # (None) never authorized access, even for a caller with no org.
-            if owner is None or owner != self._current_org_id(request):
+            org_id = self._batch_org_id(request, batch_id)
+            if org_id is None:
                 return self._gm.not_found("Batch not found")
-            result = client.cancel_batch(batch_id, owner=owner)
+            result = client.cancel_batch(batch_id, org_id=org_id)
             return self._gm.success_response(result)
+        except GatewayClientError as e:
+            if e.status_code == 404:
+                return self._gm.not_found("Batch not found")
+            return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
 
