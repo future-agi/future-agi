@@ -427,10 +427,11 @@ type oaiTextPart struct {
 }
 
 // oaiFileObj is the file sub-object of an OpenAI file content part. FileData
-// carries a data: URI with inline base64 bytes, Format the media type.
+// carries a data: URI with inline base64 bytes; Filename names the file, as
+// OpenAI's file part expects alongside file_data.
 type oaiFileObj struct {
 	FileData string `json:"file_data,omitempty"`
-	Format   string `json:"format,omitempty"`
+	Filename string `json:"filename,omitempty"`
 }
 
 // oaiFilePart is a file content part for OpenAI.
@@ -442,10 +443,8 @@ type oaiFilePart struct {
 // convertContentParts converts a slice of non-tool_result ContentBlocks into
 // an OpenAI content field. Returns a JSON string if there's only plain text;
 // returns a JSON array of content parts when any multimodal part is present.
-// Inline base64 document blocks map onto OpenAI file parts (issue #2888,
-// narrowed per review to inline files); URL-sourced documents and other
-// unconvertible blocks keep the pre-existing drop behavior until the wider
-// attachment-handling change lands.
+// Inline base64 document blocks map onto OpenAI file parts; URL-sourced
+// documents and other unconvertible blocks are left out, as before.
 func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 
 	// Check if we have any multimodal blocks that this translator converts.
@@ -489,10 +488,9 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 				ImageURL: oaiImageURL{URL: url},
 			})
 		case "document":
-			// Inline base64 documents become OpenAI file parts; the bytes
-			// ride in file_data as a data: URI (issue #2888). URL-sourced
-			// documents are dropped for now like the other unconvertible
-			// block types — the URL-handling follow-up covers them.
+			// Inline base64 documents become OpenAI file parts, with the bytes
+			// in file_data as a data: URI. URL-sourced documents are left out,
+			// like the other block types this translator does not convert.
 			if b.Source == nil || b.Source.Type != "base64" {
 				continue
 			}
@@ -507,13 +505,18 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 }
 
 // documentSourceToFilePart converts an inline base64 Anthropic document source
-// into an OpenAI file content part: the bytes ride in file_data as a data: URI,
-// and format carries the media type (defaulting to application/pdf, the
-// Anthropic document block's common case).
+// into an OpenAI file content part: the bytes go in file_data as a data: URI
+// whose media type defaults to application/pdf, the Anthropic document block's
+// base64 type, and the part is named document.pdf for a PDF, document
+// otherwise.
 func documentSourceToFilePart(src *ImageSource) (oaiFilePart, error) {
 	mediaType := src.MediaType
 	if mediaType == "" {
 		mediaType = "application/pdf"
+	}
+	filename := "document"
+	if mediaType == "application/pdf" {
+		filename = "document.pdf"
 	}
 	// Validate that the data field is valid base64, mirroring the image path.
 	if _, err := base64.StdEncoding.DecodeString(src.Data); err != nil {
@@ -526,7 +529,7 @@ func documentSourceToFilePart(src *ImageSource) (oaiFilePart, error) {
 		Type: "file",
 		File: oaiFileObj{
 			FileData: fmt.Sprintf("data:%s;base64,%s", mediaType, src.Data),
-			Format:   mediaType,
+			Filename: filename,
 		},
 	}, nil
 }

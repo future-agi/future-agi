@@ -2185,7 +2185,7 @@ func TestStreamParse_ServerToolUseDoesNotCorruptAnInFlightToolCall(t *testing.T)
 }
 
 // ---------------------------------------------------------------------------
-// Inline file_data parts (issue #2888, narrowed to inline files)
+// Inline file_data parts
 // ---------------------------------------------------------------------------
 
 func TestTranslateVisionContent_FileDataPDF(t *testing.T) {
@@ -2238,5 +2238,41 @@ func TestTranslateVisionContent_MixedTextImageFilePreserved(t *testing.T) {
 	}
 	if blocks[0].Type != "text" || blocks[1].Type != "image" || blocks[2].Type != "document" {
 		t.Fatalf("block types = %q,%q,%q, want text,image,document", blocks[0].Type, blocks[1].Type, blocks[2].Type)
+	}
+}
+
+func TestTranslateVisionContent_UnusableFileDataKeepsFileID(t *testing.T) {
+	// file_data that is not a data: URI with data leaves the part to the
+	// file_id handling, as when no file_data is sent.
+	for name, fileData := range map[string]string{
+		"not a data URI":  "JVBERi0x",
+		"no data":         "data:application/pdf;base64,",
+		"no media marker": "data:application/pdf",
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := json.RawMessage(`[
+				{"type":"file","file":{"file_data":"` + fileData + `","file_id":"https://example.com/doc.pdf","format":"application/pdf"}}
+			]`)
+			blocks := translateVisionContent(content)
+			if len(blocks) != 1 || blocks[0].Source == nil {
+				t.Fatalf("blocks = %+v, want the file_id block", blocks)
+			}
+			if blocks[0].Source.Type != "url" || blocks[0].Source.URL != "https://example.com/doc.pdf" {
+				t.Fatalf("source = %+v, want the file_id URL", blocks[0].Source)
+			}
+		})
+	}
+}
+
+func TestTranslateVisionContent_InlineFileOtherThanPDFOrImageIsNotADocument(t *testing.T) {
+	// Anthropic's base64 document block takes PDF, so other inline media
+	// types are not sent as one; with no file_id the part is left out.
+	content := json.RawMessage(`[
+		{"type":"text","text":"Read this"},
+		{"type":"file","file":{"file_data":"data:text/plain;base64,aGVsbG8="}}
+	]`)
+	blocks := translateVisionContent(content)
+	if len(blocks) != 1 || blocks[0].Type != "text" {
+		t.Fatalf("blocks = %+v, want only the text block", blocks)
 	}
 }
