@@ -70,8 +70,8 @@ if (LIFECYCLE && (!['pass', 'fail', 'timeout-rate', 'timeout-budget'].includes(L
 const DRY_RUN = BASE_URL !== '' && (() => {
   try { return new URL(BASE_URL).hostname !== 'api.typesafe.ai'; } catch { return true; }
 })();
-// docker-compose.distributed.yml AGENTCC_ADMIN_TOKEN default; see provider-path-prefix.spec.ts.
-const GATEWAY_ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+// The stack's generated AGENTCC_ADMIN_TOKEN (bin/e2e); see provider-path-prefix.spec.ts.
+const GATEWAY_ADMIN_TOKEN = E2E.gatewayAdminToken;
 const OUT_DIR = fileURLToPath(new URL('../test-results/typesafe-live', import.meta.url));
 const UI_READY = 60_000;
 const LOG_VISIBLE = { timeout: 90_000, intervals: [2000, 5000] };
