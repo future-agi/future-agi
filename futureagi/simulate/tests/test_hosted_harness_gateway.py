@@ -2430,7 +2430,7 @@ def test_source_scan_reads_an_agent_in_a_build_named_subfolder():
     )
 
 
-def test_a_subfolder_agent_does_not_take_keys_from_code_above_its_folder():
+def test_a_subfolder_agent_does_not_take_keys_from_example_code_above_its_folder():
     archive = _source_tarball(
         {
             "examples/rag.py": 'import os\nkey = os.environ["GROQ_API_KEY"]\n',
@@ -2445,6 +2445,34 @@ def test_a_subfolder_agent_does_not_take_keys_from_code_above_its_folder():
         [],
         [],
     )
+
+
+_SHARED_EXAMPLE = {
+    "examples/rag.py": 'import os\nkey = os.environ["GROQ_API_KEY"]\n',
+    "examples/voice/shared.py": 'import os\nkey = os.environ["CARTESIA_API_KEY"]\n',
+    "examples/voice/chaos/bot.py": "from shared import key\n",
+    "examples/voice/e2e/customer.py": (
+        'import os\nkey = os.environ["MISTRAL_API_KEY"]\n'
+    ),
+}
+
+
+def test_a_subfolder_agent_reads_shared_code_in_the_folder_above_it():
+    archive = _source_tarball(_SHARED_EXAMPLE)
+
+    assert detect_source_api_key_reads(archive, subfolder="examples/voice/chaos") == (
+        ["CARTESIA_API_KEY"],
+        [],
+        [],
+    )
+
+
+def test_an_uploaded_entry_reads_shared_code_in_the_folders_above_it():
+    archive = _source_tarball(_SHARED_EXAMPLE)
+
+    assert detect_source_api_key_reads(
+        archive, entry="examples/voice/chaos/bot.py"
+    ) == (["CARTESIA_API_KEY"], [], [])
 
 
 def test_source_scan_skips_example_and_doc_folders_for_keys():
@@ -2473,6 +2501,26 @@ def test_an_agent_inside_an_examples_folder_still_has_its_keys_read():
     )
 
     assert detect_source_api_key_reads(archive, subfolder="examples/voice/") == (
+        ["DEEPGRAM_API_KEY"],
+        [],
+        [],
+    )
+
+
+def test_an_uploaded_agent_in_an_examples_folder_is_read_through_its_entry():
+    archive = _source_tarball(
+        {
+            "examples/chaos/bot.py": (
+                'import os\nkey = os.environ["DEEPGRAM_API_KEY"]\n'
+            ),
+            "examples/other/run.py": 'import os\nkey = os.environ["GROQ_API_KEY"]\n',
+            "examples/chaos/docs/setup.py": (
+                'import os\nkey = os.environ["MISTRAL_API_KEY"]\n'
+            ),
+        }
+    )
+
+    assert detect_source_api_key_reads(archive, entry="examples/chaos/bot.py") == (
         ["DEEPGRAM_API_KEY"],
         [],
         [],
