@@ -10,6 +10,11 @@ from django.db import models
 # neither meet the organization's eval rate limits nor count towards them.
 FIX_CHECK_RUN_EVAL_SOURCE = "fix_check_run"
 
+# The usage source the dataset eval preview endpoints record. The server sets it; a
+# source sent in the request body is not used, so a preview always counts towards
+# the organization's eval rate limits.
+DATASET_EVALUATION_SOURCE = "dataset_evaluation"
+
 
 class APICallTypeChoices(models.TextChoices):
     PROMPT_BENCH = "prompt_bench", "Prompt Bench"

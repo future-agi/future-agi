@@ -43,6 +43,10 @@ from model_hub.models.evals_metric import (
     EvalTemplate,
     UserEvalMetric,
 )
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    FIX_CHECK_RUN_EVAL_SOURCE,
+)
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -2066,6 +2070,66 @@ def evaluate(input, output, expected, context, **kwargs):
         preview = response.data["result"]["responses"][0]
         assert preview["output"] == "Passed"
         assert preview["reason"] == "count=3, min=2"
+
+    @pytest.mark.parametrize(
+        "request_source",
+        [FIX_CHECK_RUN_EVAL_SOURCE, "dataset_optimization", "", None],
+        ids=["fix-check-run", "other-source", "blank", "absent"],
+    )
+    def test_preview_records_the_server_usage_source(
+        self,
+        auth_client,
+        dataset,
+        row,
+        input_column,
+        input_cell,
+        organization,
+        workspace,
+        request_source,
+    ):
+        """The preview records its own usage source whatever source the request
+        names, so the call counts towards the organization's eval rate limits."""
+        template = EvalTemplate.objects.create(
+            name="preview_usage_source_test",
+            organization=organization,
+            workspace=workspace,
+            eval_type="code",
+            config={
+                "code": "def evaluate(text, **kwargs):\n    return 1.0\n",
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "required_keys": ["text"],
+            },
+        )
+        payload = {
+            "template_id": str(template.id),
+            "config": {"mapping": {"text": str(input_column.id)}},
+        }
+        if request_source is not None:
+            payload["source"] = request_source
+        evaluated_rows = []
+
+        def evaluate(runner, user, evaluated_row, *args):
+            evaluated_rows.append(evaluated_row.id)
+            return {"row_id": str(evaluated_row.id)}
+
+        with (
+            patch("model_hub.views.develop_dataset.EvaluationRunner") as runner_class,
+            patch(
+                "model_hub.views.develop_dataset.process_eval_for_single_row",
+                evaluate,
+            ),
+        ):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert evaluated_rows == [row.id]
+        assert runner_class.call_count == 1
+        assert runner_class.call_args.kwargs["source"] == DATASET_EVALUATION_SOURCE
 
     def test_preview_run_eval_unauthenticated(self, dataset):
         """Test that unauthenticated users cannot preview evaluations."""

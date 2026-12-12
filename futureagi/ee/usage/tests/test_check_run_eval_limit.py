@@ -12,6 +12,7 @@ from ee.usage.utils.usage_entries import (
     create_organization_subscription_if_not_exists,
 )
 from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
     FIX_CHECK_RUN_EVAL_SOURCE,
     APICallStatusChoices,
     APICallTypeChoices,
@@ -148,6 +149,15 @@ def test_a_check_run_eval_does_not_use_the_limit_up(organization, call_type):
     _logged(organization, call_type, FIX_CHECK_RUN_EVAL_SOURCE)
 
     assert _limited(organization, call_type, "simulate") is False
+
+
+def test_a_dataset_eval_preview_counts_towards_the_limit(organization, call_type):
+    """The dataset eval previews record DATASET_EVALUATION_SOURCE whatever source
+    their request names, so a preview uses the limit up and meets it."""
+    _logged(organization, call_type, DATASET_EVALUATION_SOURCE)
+
+    assert _limited(organization, call_type, DATASET_EVALUATION_SOURCE) is True
+    assert _limited(organization, call_type, "simulate") is True
 
 
 def test_reset_metadata_uses_latest_blocking_window(organization, call_type):
