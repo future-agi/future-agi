@@ -641,18 +641,30 @@ def running_validation(environment: HostedHarnessJob) -> RunningValidation:
     )
 
 
-def _row(environment: HostedHarnessJob, key: str) -> HostedHarnessScenario | None:
+def _matches_scenario_key(stored_key: str, requested_key: str) -> bool:
+    """Match a scenario key exactly, falling back to normalized tokens without `/`."""
+    if stored_key == requested_key:
+        return True
+    if "/" in stored_key or "/" in requested_key:
+        return False
     from simulate.services.harness_starting_records import scenario_token
 
-    token = scenario_token(key)
+    return scenario_token(stored_key) == scenario_token(requested_key)
+
+
+def _row(environment: HostedHarnessJob, key: str) -> HostedHarnessScenario | None:
+    rows = list(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=environment, deleted=False
+        )
+    )
+    exact = next((row for row in rows if row.scenario_key == key), None)
+    if exact is not None:
+        return exact
+    if "/" in key:
+        return None
     return next(
-        (
-            row
-            for row in HostedHarnessScenario.no_workspace_objects.filter(
-                job=environment, deleted=False
-            )
-            if scenario_token(row.scenario_key) == token
-        ),
+        (row for row in rows if _matches_scenario_key(row.scenario_key, key)),
         None,
     )
 
@@ -713,13 +725,28 @@ def _prepare_archive_snapshots(
     if not candidate_rows:
         return {}
     files, _ = edit_side(environment, "suite")
-    suite_by_token = {
-        scenario_token(one.get("scenario_key")): one for one in suite_documents(files)
+    suite_docs = suite_documents(files)
+    suite_by_key = {
+        str(one.get("scenario_key")): one
+        for one in suite_docs
+        if isinstance(one.get("scenario_key"), str)
     }
+    suite_by_token = {
+        scenario_token(one.get("scenario_key")): one
+        for one in suite_docs
+        if "/" not in str(one.get("scenario_key") or "")
+    }
+
+    def _suite_doc(scenario_key: str) -> dict[str, Any] | None:
+        found = suite_by_key.get(scenario_key)
+        if found is not None or "/" in scenario_key:
+            return found
+        return suite_by_token.get(scenario_token(scenario_key))
+
     missing_keys = [
         row.scenario_key
         for row in candidate_rows
-        if scenario_token(row.scenario_key) not in suite_by_token
+        if _suite_doc(row.scenario_key) is None
     ]
     fallback_members = (
         dict(
@@ -733,7 +760,7 @@ def _prepare_archive_snapshots(
     )
     snapshots: dict[str, list[Any]] = {}
     for row in candidate_rows:
-        content = suite_by_token.get(scenario_token(row.scenario_key))
+        content = _suite_doc(row.scenario_key)
         if content is None:
             content = dict(fallback_members.get(row.scenario_key) or {})
             folder = archived_folder_files(environment, row.scenario_key)
@@ -768,18 +795,29 @@ def _suite_snapshot_marker(
     )
 
 
-def _rows_by_token(
-    environment: HostedHarnessJob, tokens: set[str]
+def _rows_for_keys(
+    environment: HostedHarnessJob, keys: Iterable[str]
 ) -> dict[str, HostedHarnessScenario]:
-    from simulate.services.harness_starting_records import scenario_token
-
+    rows = list(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=environment, deleted=False
+        )
+    )
+    by_exact = {row.scenario_key: row for row in rows}
     found: dict[str, HostedHarnessScenario] = {}
-    for row in HostedHarnessScenario.no_workspace_objects.filter(
-        job=environment, deleted=False
-    ):
-        token = scenario_token(row.scenario_key)
-        if token in tokens and token not in found:
-            found[token] = row
+    for key in keys:
+        exact = by_exact.get(key)
+        if exact is not None:
+            found[key] = exact
+            continue
+        if "/" in key:
+            continue
+        matched = next(
+            (row for row in rows if _matches_scenario_key(row.scenario_key, key)),
+            None,
+        )
+        if matched is not None:
+            found[key] = matched
     return found
 
 
@@ -787,7 +825,6 @@ def archive_scenario(
     environment: HostedHarnessJob, key: str, *, reason: str, user: Any
 ) -> LifecycleAnswer:
     """Take a case out of future selection, keeping its identity, runs and evidence."""
-    from simulate.services.harness_starting_records import scenario_token
     from simulate.services.harness_versioning import read as version_reads
     from simulate.services.harness_versioning.drafts import draft_rows
     from simulate.services.harness_versioning.versions import lock_environment
@@ -810,7 +847,7 @@ def archive_scenario(
         drafted = draft_rows(locked)
         if row is None:
             added = any(
-                scenario_token(one.scenario_key) == scenario_token(key)
+                _matches_scenario_key(one.scenario_key, key)
                 and one.draft_change == "added"
                 for one in drafted or []
             )
@@ -871,7 +908,6 @@ def archive_scenarios(
         in_draft_view,
         scenario_lifecycle,
     )
-    from simulate.services.harness_starting_records import scenario_token
     from simulate.services.harness_versioning import read as version_reads
     from simulate.services.harness_versioning.drafts import draft_rows
     from simulate.services.harness_versioning.versions import lock_environment
@@ -886,9 +922,9 @@ def archive_scenarios(
         )
 
     pre_marker = _suite_snapshot_marker(environment)
-    wanted_tokens = {scenario_token(key) for key in wanted}
-    pre_rows = _rows_by_token(environment, wanted_tokens)
-    live_candidates = [row for row in pre_rows.values() if row.archived_at is None]
+    pre_rows = _rows_for_keys(environment, wanted)
+    live_by_pk = {row.pk: row for row in pre_rows.values() if row.archived_at is None}
+    live_candidates = list(live_by_pk.values())
     prepacked = _prepare_archive_snapshots(environment, live_candidates)
 
     archived_keys: list[str] = []
@@ -898,31 +934,19 @@ def archive_scenarios(
         if _suite_snapshot_marker(locked) != pre_marker:
             prepacked = {}
         drafted = draft_rows(locked) or []
-        added_tokens = {
-            scenario_token(one.scenario_key)
-            for one in drafted
-            if one.draft_change == "added"
-        }
-        rows_by_token = _rows_by_token(locked, wanted_tokens)
+        added_keys = [
+            one.scenario_key for one in drafted if one.draft_change == "added"
+        ]
+        rows_by_key = _rows_for_keys(locked, wanted)
         now = timezone.now()
         actor = user if getattr(user, "is_authenticated", False) else None
         cleaned_reason = (reason or "")[:255]
         to_update: list[HostedHarnessScenario] = []
-        seen_archived_tokens: set[str] = set()
+        seen_archived_ids: set[Any] = set()
         for key in wanted:
-            token = scenario_token(key)
-            if token in seen_archived_tokens:
-                skipped.append(
-                    BulkArchiveSkipped(
-                        scenario_key=key,
-                        code="scenario_archived",
-                        message="This scenario is already archived",
-                    )
-                )
-                continue
-            row = rows_by_token.get(token)
+            row = rows_by_key.get(key)
             if row is None:
-                if token in added_tokens:
+                if any(_matches_scenario_key(added, key) for added in added_keys):
                     skipped.append(
                         BulkArchiveSkipped(
                             scenario_key=key,
@@ -939,7 +963,7 @@ def archive_scenarios(
                         )
                     )
                 continue
-            if row.archived_at is not None:
+            if row.archived_at is not None or row.pk in seen_archived_ids:
                 skipped.append(
                     BulkArchiveSkipped(
                         scenario_key=key,
@@ -949,7 +973,7 @@ def archive_scenarios(
                 )
                 continue
             to_update.append(row)
-            seen_archived_tokens.add(token)
+            seen_archived_ids.add(row.pk)
             archived_keys.append(row.scenario_key)
         unpacked = [row for row in to_update if row.scenario_key not in prepacked]
         if unpacked:
