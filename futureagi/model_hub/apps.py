@@ -23,6 +23,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "create_user",
         "createsuperuser",
         "reset_password",
+        # Operator CLI for Omega product rollout grants and org/workspace
+        # admission (audited, requires --actor / --by superuser).
+        "omega_rollout",
         # Lists the staff accounts the admin code step would refuse, before
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
@@ -404,7 +407,10 @@ class ModelHubConfig(AppConfig):
                     "STARTUP_DB_MUTATION_MODE=operator, or via the explicit "
                     "local migration mode (NO_STARTUP_DB_MUTATIONS=false outside "
                     "a hosted deployment, as ./bin/dev manage runs), which also "
-                    f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}"
+                    f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
+                    "For operator account and rollout tasks without a shell, "
+                    "use `manage.py create_user --staff --superuser` and "
+                    "`manage.py omega_rollout`."
                 )
             if command == "migrate":
                 post_migrate.connect(

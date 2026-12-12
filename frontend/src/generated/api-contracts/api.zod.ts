@@ -158352,10 +158352,6 @@ export const TracerUserAlertsListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
-
 export const tracerUserAlertsListResponseResultsItemMetricMax = 2556;
 
 export const tracerUserAlertsListResponseResultsItemThresholdMetricValueMax = 255;
@@ -158370,6 +158366,10 @@ export const tracerUserAlertsListResponseResultsItemAlertFrequencyMax = 21474836
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
+
 export const TracerUserAlertsListResponse = zod.object({
   count: zod.number(),
   next: zod.string().url().optional(),
@@ -158381,16 +158381,6 @@ export const TracerUserAlertsListResponse = zod.object({
       name: zod.string().min(1),
       metric_name: zod.string().optional(),
       notification_emails: zod.array(zod.string().email().min(1)).optional(),
-      slack_webhook_url: zod
-        .string()
-        .url()
-        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
-        .optional(),
-      webhook_url: zod
-        .string()
-        .url()
-        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
-        .optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       deleted: zod.boolean().optional(),
@@ -158457,7 +158447,17 @@ export const TracerUserAlertsListResponse = zod.object({
         .optional()
         .describe("The last time the monitor was checked for alerts."),
       last_derived_run_id: zod.string().uuid().optional(),
+      slack_webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
+        .optional(),
       slack_notes: zod.string().optional(),
+      webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
+        .optional(),
       is_mute: zod.boolean().optional(),
       filters: zod.object({}).passthrough().optional(),
       logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -158467,10 +158467,6 @@ export const TracerUserAlertsListResponse = zod.object({
     }),
   ),
 });
-
-export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsCreateBodyMetricMax = 2556;
 
@@ -158486,20 +158482,14 @@ export const tracerUserAlertsCreateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
+
 export const TracerUserAlertsCreateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
-    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -158556,7 +158546,17 @@ export const TracerUserAlertsCreateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
@@ -158733,10 +158733,6 @@ export const TracerUserAlertsMetricOptionsResponse = zod.object({
 Accepts monitor configuration in the request body.
  */
 
-export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
-
 export const tracerUserAlertsPreviewGraphBodyMetricMax = 2556;
 
 export const tracerUserAlertsPreviewGraphBodyThresholdMetricValueMax = 255;
@@ -158751,20 +158747,14 @@ export const tracerUserAlertsPreviewGraphBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
+
 export const TracerUserAlertsPreviewGraphBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
-    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -158821,7 +158811,17 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
@@ -158865,10 +158865,6 @@ export const TracerUserAlertsReadParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
-
 export const tracerUserAlertsReadResponseMetricMax = 2556;
 
 export const tracerUserAlertsReadResponseThresholdMetricValueMax = 255;
@@ -158883,22 +158879,16 @@ export const tracerUserAlertsReadResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
+
 export const TracerUserAlertsReadResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsReadResponseWebhookUrlMax)
-    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -158965,7 +158955,17 @@ export const TracerUserAlertsReadResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -158977,10 +158977,6 @@ export const TracerUserAlertsReadResponse = zod.object({
 export const TracerUserAlertsUpdateParams = zod.object({
   id: zod.string(),
 });
-
-export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateBodyMetricMax = 2556;
 
@@ -158996,20 +158992,14 @@ export const tracerUserAlertsUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
+
 export const TracerUserAlertsUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
-    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -159066,17 +159056,23 @@ export const TracerUserAlertsUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
-
-export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateResponseMetricMax = 2556;
 
@@ -159092,22 +159088,16 @@ export const tracerUserAlertsUpdateResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
+
 export const TracerUserAlertsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
-    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -159174,7 +159164,17 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -159186,10 +159186,6 @@ export const TracerUserAlertsUpdateResponse = zod.object({
 export const TracerUserAlertsPartialUpdateParams = zod.object({
   id: zod.string(),
 });
-
-export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateBodyMetricMax = 2556;
 
@@ -159205,20 +159201,14 @@ export const tracerUserAlertsPartialUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
+
 export const TracerUserAlertsPartialUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
-    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -159275,17 +159265,23 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
-
-export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateResponseMetricMax = 2556;
 
@@ -159301,22 +159297,16 @@ export const tracerUserAlertsPartialUpdateResponseAlertFrequencyMax = 2147483647
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
+
 export const TracerUserAlertsPartialUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
-    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -159383,7 +159373,17 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -159400,10 +159400,6 @@ export const TracerUserAlertsMonitorDetailsParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
-
 export const tracerUserAlertsMonitorDetailsResponseMetricMax = 2556;
 
 export const tracerUserAlertsMonitorDetailsResponseThresholdMetricValueMax = 255;
@@ -159418,22 +159414,16 @@ export const tracerUserAlertsMonitorDetailsResponseAlertFrequencyMax = 214748364
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMax = 2147483647;
 
+export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
+
 export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
-    .optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
-    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -159500,7 +159490,17 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
+    .optional(),
   slack_notes: zod.string().optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
+    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -165262,8 +165262,17 @@ export const UsageRetentionPolicyPartialUpdateResponse = zod.object({
  */
 
 export const agentccAccountPoolsListResponseAccountsItemModelsDefault = [];
+export const agentccAccountPoolsListResponseAccountsItemUserModelsDefault = [];
+export const agentccAccountPoolsListResponseAccountsItemDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsListResponseAccountsItemModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsListResponseAccountsItemDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
+  created_at: null,
 };
 export const agentccAccountPoolsListResponseAccountsDefault = [];
 
@@ -165282,7 +165291,31 @@ export const AgentccAccountPoolsListResponse = zod.object({
           models: zod
             .array(zod.string().min(1))
             .default(agentccAccountPoolsListResponseAccountsItemModelsDefault),
+          user_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsListResponseAccountsItemUserModelsDefault,
+            ),
+          discovered_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsListResponseAccountsItemDiscoveredModelsDefault,
+            ),
+          models_verified: zod
+            .boolean()
+            .default(
+              agentccAccountPoolsListResponseAccountsItemModelsVerifiedDefault,
+            ),
+          models_status: zod.string().optional(),
           oauth_provider: zod.string().optional(),
+          owner_name: zod.string().optional(),
+          owner_email: zod.string().optional(),
+          priority: zod.number().optional(),
+          weight: zod.number().optional(),
+          daily_token_cap: zod.number().optional(),
+          monthly_usd_cap: zod.number().optional(),
+          needs_reconnect: zod.boolean().optional(),
+          created_at: zod.string().optional(),
         })
         .default(agentccAccountPoolsListResponseAccountsItemDefault),
     )
@@ -165294,23 +165327,34 @@ export const AgentccAccountPoolsListResponse = zod.object({
 /**
  * GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.
  */
-export const agentccAccountPoolsCreateBodyAuthTypeDefault = `oauth`;
 export const agentccAccountPoolsCreateBodyScopeDefault = `personal`;
 
 export const AgentccAccountPoolsCreateBody = zod.object({
   id: zod.string().optional(),
   provider: zod.string().optional(),
   label: zod.string().optional(),
-  auth_type: zod.string().default(agentccAccountPoolsCreateBodyAuthTypeDefault),
+  auth_type: zod.string().optional(),
   scope: zod.string().default(agentccAccountPoolsCreateBodyScopeDefault),
   owner_user_id: zod.string().optional(),
   credentials: zod.record(zod.string(), zod.string()).optional(),
   models: zod.array(zod.string().min(1)).optional(),
+  user_models: zod.array(zod.string().min(1)).optional(),
   oauth_provider: zod.string().optional(),
 });
 
 export const agentccAccountPoolsCreateResponseAccountModelsDefault = [];
-export const agentccAccountPoolsCreateResponseAccountDefault = { models: [] };
+export const agentccAccountPoolsCreateResponseAccountUserModelsDefault = [];
+export const agentccAccountPoolsCreateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsCreateResponseAccountModelsVerifiedDefault =
+  false;
+export const agentccAccountPoolsCreateResponseAccountDefault = {
+  models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
+  created_at: null,
+};
 
 export const AgentccAccountPoolsCreateResponse = zod.object({
   id: zod.string().optional(),
@@ -165327,7 +165371,27 @@ export const AgentccAccountPoolsCreateResponse = zod.object({
       models: zod
         .array(zod.string().min(1))
         .default(agentccAccountPoolsCreateResponseAccountModelsDefault),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(agentccAccountPoolsCreateResponseAccountUserModelsDefault),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsCreateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(agentccAccountPoolsCreateResponseAccountModelsVerifiedDefault),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
+      owner_name: zod.string().optional(),
+      owner_email: zod.string().optional(),
+      priority: zod.number().optional(),
+      weight: zod.number().optional(),
+      daily_token_cap: zod.number().optional(),
+      monthly_usd_cap: zod.number().optional(),
+      needs_reconnect: zod.boolean().optional(),
+      created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsCreateResponseAccountDefault),
 });
@@ -165424,8 +165488,18 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
 
 export const agentccAccountPoolsHealthListResponseAccountsItemModelsDefault =
   [];
+export const agentccAccountPoolsHealthListResponseAccountsItemUserModelsDefault =
+  [];
+export const agentccAccountPoolsHealthListResponseAccountsItemDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsHealthListResponseAccountsItemModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsHealthListResponseAccountsItemDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
+  created_at: null,
 };
 export const agentccAccountPoolsHealthListResponseAccountsDefault = [];
 
@@ -165447,7 +165521,31 @@ export const AgentccAccountPoolsHealthListResponse = zod.object({
             .default(
               agentccAccountPoolsHealthListResponseAccountsItemModelsDefault,
             ),
+          user_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsHealthListResponseAccountsItemUserModelsDefault,
+            ),
+          discovered_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsHealthListResponseAccountsItemDiscoveredModelsDefault,
+            ),
+          models_verified: zod
+            .boolean()
+            .default(
+              agentccAccountPoolsHealthListResponseAccountsItemModelsVerifiedDefault,
+            ),
+          models_status: zod.string().optional(),
           oauth_provider: zod.string().optional(),
+          owner_name: zod.string().optional(),
+          owner_email: zod.string().optional(),
+          priority: zod.number().optional(),
+          weight: zod.number().optional(),
+          daily_token_cap: zod.number().optional(),
+          monthly_usd_cap: zod.number().optional(),
+          needs_reconnect: zod.boolean().optional(),
+          created_at: zod.string().optional(),
         })
         .default(agentccAccountPoolsHealthListResponseAccountsItemDefault),
     )
@@ -165484,8 +165582,18 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
 
 export const agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault =
   [];
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountUserModelsDefault =
+  [];
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsOauthExchangeCreateResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
+  created_at: null,
 };
 
 export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
@@ -165505,7 +165613,31 @@ export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
         .default(
           agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault,
         ),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthExchangeCreateResponseAccountUserModelsDefault,
+        ),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthExchangeCreateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(
+          agentccAccountPoolsOauthExchangeCreateResponseAccountModelsVerifiedDefault,
+        ),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
+      owner_name: zod.string().optional(),
+      owner_email: zod.string().optional(),
+      priority: zod.number().optional(),
+      weight: zod.number().optional(),
+      daily_token_cap: zod.number().optional(),
+      monthly_usd_cap: zod.number().optional(),
+      needs_reconnect: zod.boolean().optional(),
+      created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthExchangeCreateResponseAccountDefault),
 });
@@ -165535,6 +165667,10 @@ export const AgentccAccountPoolsPolicyListResponse = zod.object({
   allow_personal_accounts: zod.boolean().optional(),
   allow_workspace_accounts: zod.boolean().optional(),
   require_admin_approval: zod.boolean().optional(),
+  fallback_to_byok: zod.boolean().optional(),
+  fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
+  source: zod.string().optional(),
 });
 
 export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
@@ -165542,6 +165678,9 @@ export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   allow_personal_accounts: zod.boolean().optional(),
   allow_workspace_accounts: zod.boolean().optional(),
   require_admin_approval: zod.boolean().optional(),
+  fallback_to_byok: zod.boolean().optional(),
+  fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
@@ -165549,6 +165688,10 @@ export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   allow_personal_accounts: zod.boolean().optional(),
   allow_workspace_accounts: zod.boolean().optional(),
   require_admin_approval: zod.boolean().optional(),
+  fallback_to_byok: zod.boolean().optional(),
+  fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
+  source: zod.string().optional(),
 });
 
 /**
@@ -165558,18 +165701,44 @@ export const AgentccAccountPoolsPartialUpdateParams = zod.object({
   account_id: zod.string(),
 });
 
+export const agentccAccountPoolsPartialUpdateBodyDailyTokenCapMin = 0;
+
+export const agentccAccountPoolsPartialUpdateBodyMonthlyUsdCapMin = 0;
+
 export const AgentccAccountPoolsPartialUpdateBody = zod.object({
   label: zod.string().optional(),
   auth_type: zod.string().optional(),
   scope: zod.string().optional(),
   paused: zod.boolean().optional(),
   models: zod.array(zod.string().min(1)).optional(),
+  user_models: zod.array(zod.string().min(1)).optional(),
   oauth_provider: zod.string().optional(),
+  priority: zod.number().optional(),
+  weight: zod.number().optional(),
+  daily_token_cap: zod
+    .number()
+    .min(agentccAccountPoolsPartialUpdateBodyDailyTokenCapMin)
+    .optional(),
+  monthly_usd_cap: zod
+    .number()
+    .min(agentccAccountPoolsPartialUpdateBodyMonthlyUsdCapMin)
+    .optional(),
+  strategy: zod.string().optional(),
 });
 
 export const agentccAccountPoolsPartialUpdateResponseAccountModelsDefault = [];
+export const agentccAccountPoolsPartialUpdateResponseAccountUserModelsDefault =
+  [];
+export const agentccAccountPoolsPartialUpdateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsPartialUpdateResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsPartialUpdateResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
+  created_at: null,
 };
 
 export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
@@ -165587,7 +165756,31 @@ export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
       models: zod
         .array(zod.string().min(1))
         .default(agentccAccountPoolsPartialUpdateResponseAccountModelsDefault),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsPartialUpdateResponseAccountUserModelsDefault,
+        ),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsPartialUpdateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(
+          agentccAccountPoolsPartialUpdateResponseAccountModelsVerifiedDefault,
+        ),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
+      owner_name: zod.string().optional(),
+      owner_email: zod.string().optional(),
+      priority: zod.number().optional(),
+      weight: zod.number().optional(),
+      daily_token_cap: zod.number().optional(),
+      monthly_usd_cap: zod.number().optional(),
+      needs_reconnect: zod.boolean().optional(),
+      created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsPartialUpdateResponseAccountDefault),
 });
@@ -165600,7 +165793,18 @@ export const AgentccAccountPoolsDeleteParams = zod.object({
 });
 
 export const agentccAccountPoolsDeleteResponseAccountModelsDefault = [];
-export const agentccAccountPoolsDeleteResponseAccountDefault = { models: [] };
+export const agentccAccountPoolsDeleteResponseAccountUserModelsDefault = [];
+export const agentccAccountPoolsDeleteResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsDeleteResponseAccountModelsVerifiedDefault =
+  false;
+export const agentccAccountPoolsDeleteResponseAccountDefault = {
+  models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
+  created_at: null,
+};
 
 export const AgentccAccountPoolsDeleteResponse = zod.object({
   id: zod.string().optional(),
@@ -165617,7 +165821,27 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
       models: zod
         .array(zod.string().min(1))
         .default(agentccAccountPoolsDeleteResponseAccountModelsDefault),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(agentccAccountPoolsDeleteResponseAccountUserModelsDefault),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsDeleteResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(agentccAccountPoolsDeleteResponseAccountModelsVerifiedDefault),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
+      owner_name: zod.string().optional(),
+      owner_email: zod.string().optional(),
+      priority: zod.number().optional(),
+      weight: zod.number().optional(),
+      daily_token_cap: zod.number().optional(),
+      monthly_usd_cap: zod.number().optional(),
+      needs_reconnect: zod.boolean().optional(),
+      created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsDeleteResponseAccountDefault),
 });
@@ -165630,8 +165854,18 @@ export const AgentccAccountPoolsOauthRefreshCreateBody = zod.object({});
 
 export const agentccAccountPoolsOauthRefreshCreateResponseAccountModelsDefault =
   [];
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountUserModelsDefault =
+  [];
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsOauthRefreshCreateResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
+  created_at: null,
 };
 
 export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
@@ -165651,7 +165885,31 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
         .default(
           agentccAccountPoolsOauthRefreshCreateResponseAccountModelsDefault,
         ),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthRefreshCreateResponseAccountUserModelsDefault,
+        ),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthRefreshCreateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(
+          agentccAccountPoolsOauthRefreshCreateResponseAccountModelsVerifiedDefault,
+        ),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
+      owner_name: zod.string().optional(),
+      owner_email: zod.string().optional(),
+      priority: zod.number().optional(),
+      weight: zod.number().optional(),
+      daily_token_cap: zod.number().optional(),
+      monthly_usd_cap: zod.number().optional(),
+      needs_reconnect: zod.boolean().optional(),
+      created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthRefreshCreateResponseAccountDefault),
 });

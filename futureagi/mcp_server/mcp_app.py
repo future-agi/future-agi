@@ -585,7 +585,11 @@ def get_mcp_oauth_app():
             )
             return _oauth_app
 
-        from mcp_server.oauth_routes import registration_route
+        from mcp_server.oauth_routes import (
+            authorization_server_metadata_route,
+            registration_route,
+            revocation_route,
+        )
 
         provider = FutureAGIOAuthProvider()
         client_registration_options = ClientRegistrationOptions(
@@ -603,6 +607,10 @@ def get_mcp_oauth_app():
         auth_routes = [
             registration_route(provider, client_registration_options)
             if route.path == "/register"
+            else revocation_route(provider)
+            if route.path == "/revoke"
+            else authorization_server_metadata_route(route)
+            if route.path == "/.well-known/oauth-authorization-server"
             else route
             for route in auth_routes
         ]

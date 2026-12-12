@@ -215,6 +215,14 @@
       "migrations": true
     },
     {
+      "label": "omega_rollout",
+      "module": "omega_rollout",
+      "source_root": "omega_rollout",
+      "location": "backend",
+      "condition": "if_present",
+      "migrations": true
+    },
+    {
       "label": "prism",
       "module": "agentcc",
       "source_root": "agentcc",

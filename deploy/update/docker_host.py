@@ -32,7 +32,7 @@ SOURCE_DIGESTS = {
     "daemon_overlay2.py": "575b9968ad17d8126bf300ec9f029d34803a17822b595cd94e5d6cbd0ed4b84d",
     "standalone.py": "729b3b5c142b40c4d6f7a667bc8128c42f007f75aadde4997a362bc4f002037e",
     "volume_storage.py": "b4be2088a0fdf80fa82b3d92b0dd7766f9d73706cebe0a84e2a5cef5ab69a31a",
-    "migration-apps.json": "6364745c99ab3b7671dcad813de8462a279ea7c8db07d76f91a647a49ae3dba7",
+    "migration-apps.json": "79b4f4304a4acf8b9c6d6b6a6fe4fdfa3572c85950a77de66b607bda572da3be",
     "automatic-layout.json": "99910d7fbef73f3a3d976c10b9d5ff06f9c1ce566f0b31aa15bbf83cbe2b07a4",
 }
 
