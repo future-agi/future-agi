@@ -55,7 +55,9 @@ def test_compute_cost_keeps_org_custom_positive_without_catalogue_lookup(monkeyp
     assert calls == []
 
 
-@pytest.mark.parametrize("bad_cost", [-1, None, "0", True, float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "bad_cost", [-1, None, "0", True, float("nan"), float("inf"), "Infinity"]
+)
 def test_compute_cost_reprices_unusable_org_custom_cost(monkeypatch, bad_cost):
     calls = _stub_catalogue_price(monkeypatch, 0.42)
     entry = {
