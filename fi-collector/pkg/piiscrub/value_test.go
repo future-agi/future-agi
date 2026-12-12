@@ -1,6 +1,7 @@
 package piiscrub
 
 import (
+	"encoding/base64"
 	"errors"
 	"strconv"
 	"strings"
@@ -156,8 +157,8 @@ func TestScrubValueJSONStrings(t *testing.T) {
 		},
 		{
 			name: "media inside JSON keeps its payload",
-			in:   `{"img": "data:image/png;base64,AAAA", "to": "jane.doe@example.com"}`,
-			want: `{"img": "data:image/png;base64,AAAA", "to": "<EMAIL_ADDRESS>"}`,
+			in:   `{"img": "data:image/png;base64,iVBORw0KGgo=", "to": "jane.doe@example.com"}`,
+			want: `{"img": "data:image/png;base64,iVBORw0KGgo=", "to": "<EMAIL_ADDRESS>"}`,
 		},
 		{
 			name: "a lone surrogate masks its string (conservative)",
@@ -588,25 +589,39 @@ func TestScrubValueTypes(t *testing.T) {
 	}
 }
 
+func valueTestB64(size int, signature []byte) string {
+	buf := make([]byte, size)
+	copy(buf, signature)
+	for i := len(signature); i < size; i++ {
+		buf[i] = byte((i - len(signature)) % 256)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
 func TestScrubValueMedia(t *testing.T) {
+	pngPayload := valueTestB64(48, []byte("\x89PNG\r\n\x1a\n"))
+	wavPayload := valueTestB64(48, []byte("RIFF\x2a\x00\x00\x00WAVE"))
+	longUnsigned := valueTestB64(192, nil)
+	shortUnsigned := valueTestB64(189, nil)
+	longSVG := base64.StdEncoding.EncodeToString([]byte("<svg>" + strings.Repeat("<rect/>", 32) + "</svg>"))
+
 	cases := []struct {
 		name, in, want string
 	}{
 		{"png", "data:image/png;base64,iVBORw0KGgo=", "data:image/png;base64,iVBORw0KGgo="},
-		{"audio", "data:audio/wav;base64,UklGRg==", "data:audio/wav;base64,UklGRg=="},
-		{"octet-stream", "data:application/octet-stream;base64,AAAA", "data:application/octet-stream;base64,AAAA"},
+		{"audio", "data:audio/wav;base64," + wavPayload, "data:audio/wav;base64," + wavPayload},
+		{"octet-stream", "data:application/octet-stream;base64," + longUnsigned, "data:application/octet-stream;base64," + longUnsigned},
 		{"empty payload", "data:video/mp4;base64,", "data:video/mp4;base64,"},
 		{
-			"header is scanned",
-			"data:image/png;name=jane.doe@example.com;base64,AAAA",
-			"data:image/png;name=<EMAIL_ADDRESS>;base64,AAAA",
+			"address in parameter is scanned",
+			"data:image/png;name=jane.doe@example.com;base64," + pngPayload,
+			"data:image/png;name=<EMAIL_ADDRESS>;base64," + pngPayload,
 		},
 		{
-			// Python keeps any text after a media prefix; here text after the
-			// payload makes the whole value text, which is scanned.
+			// Text after the payload makes the whole value text, which is scanned.
 			"text after the payload is scanned",
-			"data:image/png;base64,AAAA jane.doe@example.com",
-			"data:image/png;base64,AAAA <EMAIL_ADDRESS>",
+			"data:image/png;base64," + pngPayload + " jane.doe@example.com",
+			"data:image/png;base64," + pngPayload + " <EMAIL_ADDRESS>",
 		},
 		{
 			"not base64",
@@ -627,41 +642,228 @@ func TestScrubValueMedia(t *testing.T) {
 		})
 	}
 
-	s := newValueTestScanner()
-	valueScrubTestString(t, s, "data:image/png;base64,iVBORw0KGgo=")
-	if s.calls["data:image/png;base64"] != 1 || len(s.calls) != 1 {
-		t.Errorf("scanned %v, want only the header", s.calls)
+	// Accepted media URIs scan only the header, never the payload.
+	for _, uri := range []string{
+		"data:image/png;base64,iVBORw0KGgo=",
+		"data:image/png;tel=14155550134;base64," + pngPayload,
+		"data:application/octet-stream;base64," + longUnsigned,
+	} {
+		s := newValueTestScanner()
+		header, _, _ := strings.Cut(uri, ",")
+		valueScrubTestString(t, s, uri)
+		if s.calls[header] != 1 || len(s.calls) != 1 {
+			t.Errorf("for %q: scanned %v, want only header %q", uri, s.calls, header)
+		}
+	}
+
+	// Rejected media URIs (empty payload, mismatched signature, short unsigned,
+	// SVG, uppercase ;BASE64, non-token parameter) are scanned whole.
+	for _, uri := range []string{
+		"data:video/mp4;base64,",
+		"data:image/png;base64,4111111111111111",
+		"data:application/octet-stream;base64," + shortUnsigned,
+		"data:image/svg+xml;base64," + longSVG,
+		"data:image/png;BASE64," + pngPayload,
+		"data:image/png;charset;base64," + pngPayload,
+	} {
+		s := newValueTestScanner()
+		valueScrubTestString(t, s, uri)
+		if s.calls[uri] != 1 || len(s.calls) != 1 {
+			t.Errorf("for %q: scanned %v, want whole value scanned once", uri, s.calls)
+		}
+	}
+
+	// Real recognizers: kept payloads retain embedded card-shaped digits, while
+	// rejected URIs and kept headers redact them.
+	const pngWithCard = "iVBORw0KGgoAAAA/4111111111111111"
+	unsignedLongWithCard := strings.Repeat("A", 239) + "/4111111111111111"
+	unsignedShortWithCard := strings.Repeat("A", 235) + "/4111111111111111"
+	svgLongWithCard := "PHN2Zy8+" + strings.Repeat("A", 231) + "/4111111111111111"
+	if len(unsignedLongWithCard) != 256 || len(unsignedShortWithCard) != 252 || len(svgLongWithCard) != 256 {
+		t.Fatalf("unexpected test payload lengths: %d, %d, %d", len(unsignedLongWithCard), len(unsignedShortWithCard), len(svgLongWithCard))
+	}
+
+	realCases := []struct {
+		name, in, want string
+	}{
+		{
+			"valid png keeps payload",
+			"data:image/png;base64," + pngWithCard,
+			"data:image/png;base64," + pngWithCard,
+		},
+		{
+			"valid png scans header parameter and keeps payload",
+			"data:image/png;ref=4111111111111111;base64," + pngWithCard,
+			"data:image/png;ref=<CREDIT_CARD>;base64," + pngWithCard,
+		},
+		{
+			"mismatched signature redacts payload",
+			"data:image/jpeg;base64," + pngWithCard,
+			"data:image/jpeg;base64,iVBORw0KGgoAAAA/<CREDIT_CARD>",
+		},
+		{
+			"bare digits declared as png are redacted",
+			"data:image/png;base64,4111111111111111",
+			"data:image/png;base64,<CREDIT_CARD>",
+		},
+		{
+			"unsigned type at 256 chars keeps payload",
+			"data:application/octet-stream;base64," + unsignedLongWithCard,
+			"data:application/octet-stream;base64," + unsignedLongWithCard,
+		},
+		{
+			"unsigned type below 256 chars redacts payload",
+			"data:application/octet-stream;base64," + unsignedShortWithCard,
+			"data:application/octet-stream;base64," + strings.TrimSuffix(unsignedShortWithCard, "4111111111111111") + "<CREDIT_CARD>",
+		},
+		{
+			"svg at 256 chars redacts payload",
+			"data:image/svg+xml;base64," + svgLongWithCard,
+			"data:image/svg+xml;base64," + strings.TrimSuffix(svgLongWithCard, "4111111111111111") + "<CREDIT_CARD>",
+		},
+		{
+			"uppercase BASE64 marker redacts payload",
+			"data:image/png;BASE64," + pngWithCard,
+			"data:image/png;BASE64,iVBORw0KGgoAAAA/<CREDIT_CARD>",
+		},
+	}
+	for _, tc := range realCases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := pcommon.NewValueStr(tc.in)
+			if err := ScrubValue(v, NewCache()); err != nil {
+				t.Fatalf("ScrubValue: %v", err)
+			}
+			if got := v.Str(); got != tc.want {
+				t.Errorf("ScrubValue(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }
 
 func TestValueSplitMediaDataURI(t *testing.T) {
-	cases := []struct {
+	pngSig := []byte("\x89PNG\r\n\x1a\n")
+	png48 := valueTestB64(48, pngSig)
+	png6K := valueTestB64(6*1024, pngSig)
+	longUnsigned := valueTestB64(192, nil)  // 256 base64 chars
+	shortUnsigned := valueTestB64(189, nil) // 252 base64 chars
+	longSVG := base64.StdEncoding.EncodeToString([]byte("<svg xmlns='http://www.w3.org/2000/svg'>" + strings.Repeat("<rect/>", 40) + "</svg>"))
+
+	type splitCase struct {
+		name            string
 		in              string
 		header, payload string
 		ok              bool
-	}{
-		{"data:image/png;base64,AAAA", "data:image/png;base64", "AAAA", true},
-		{"data:image/svg+xml;charset=utf-8;BASE64,AA+/", "data:image/svg+xml;charset=utf-8;BASE64", "AA+/", true},
-		{"data:application/octet-stream;base64,AA==", "data:application/octet-stream;base64", "AA==", true},
-		{"data:application/octet-stream;base64,A===", "", "", false},
-		{"data:application/octet-streams;base64,AA", "", "", false},
-		{"data:application/json;base64,AA", "", "", false},
-		{"data:image/;base64,AA", "", "", false},
-		{"data:image/png;base64", "", "", false},
-		{"data:image/png,AAAA", "", "", false},
-		{"data:image/png;base64,AA AA", "", "", false},
-		{"data:image/png;base64,AA_-", "", "", false},
-		{"data:image/png;base64,AA=A", "", "", false},
-		{"DATA:image/png;base64,AA", "", "", false},
-		{" data:image/png;base64,AA", "", "", false},
-		{"data:Image/png;base64,AA", "", "", false},
+	}
+	valid := func(name, header, payload string) splitCase {
+		return splitCase{name: name, in: header + "," + payload, header: header, payload: payload, ok: true}
+	}
+	rejected := func(name, in string) splitCase {
+		return splitCase{name: name, in: in}
+	}
+
+	cases := []splitCase{
+		// Signed types (all 13 signature groups and aliases).
+		valid("png minimal 8-byte signature", "data:image/png;base64", "iVBORw0KGgo="),
+		valid("png 48 bytes", "data:image/png;base64", png48),
+		valid("png uppercase subtype", "data:image/PNG;base64", png48),
+		valid("png 6 KiB payload", "data:image/png;base64", png6K),
+		valid("jpeg", "data:image/jpeg;base64", valueTestB64(49, []byte("\xff\xd8\xff\xe0"))),
+		valid("jpg alias", "data:image/jpg;base64", valueTestB64(48, []byte("\xff\xd8\xff"))),
+		valid("gif87a", "data:image/gif;base64", valueTestB64(48, []byte("GIF87a"))),
+		valid("gif89a", "data:image/gif;base64", valueTestB64(48, []byte("GIF89a"))),
+		valid("webp", "data:image/webp;base64", valueTestB64(48, []byte("RIFF\x28\x00\x00\x00WEBP"))),
+		valid("bmp minimal 2-byte signature", "data:image/bmp;base64", valueTestB64(2, []byte("BM"))),
+		valid("audio/wav", "data:audio/wav;base64", valueTestB64(50, []byte("RIFF\x2a\x00\x00\x00WAVE"))),
+		valid("audio/x-wav", "data:audio/x-wav;base64", valueTestB64(48, []byte("RIFF\x28\x00\x00\x00WAVE"))),
+		valid("audio/wave", "data:audio/wave;base64", valueTestB64(48, []byte("RIFF\x28\x00\x00\x00WAVE"))),
+		valid("audio/mpeg ID3", "data:audio/mpeg;base64", valueTestB64(48, []byte("ID3\x04"))),
+		valid("audio/mpeg frame sync", "data:audio/mpeg;base64", valueTestB64(48, []byte{0xff, 0xfb, 0x90})),
+		valid("audio/mp3 frame sync lower bound", "data:audio/mp3;base64", valueTestB64(48, []byte{0xff, 0xe0})),
+		valid("audio/ogg with parameter", "data:audio/ogg;codecs=opus;base64", valueTestB64(48, []byte("OggS"))),
+		valid("video/ogg", "data:video/ogg;base64", valueTestB64(48, []byte("OggS"))),
+		valid("audio/flac", "data:audio/flac;base64", valueTestB64(48, []byte("fLaC"))),
+		valid("audio/x-flac", "data:audio/x-flac;base64", valueTestB64(48, []byte("fLaC"))),
+		valid("audio/mp4", "data:audio/mp4;base64", valueTestB64(48, []byte("\x00\x00\x00\x18ftypM4A "))),
+		valid("audio/m4a", "data:audio/m4a;base64", valueTestB64(48, []byte("\x00\x00\x00\x1cftypM4A "))),
+		valid("audio/x-m4a", "data:audio/x-m4a;base64", valueTestB64(48, []byte("\x00\x00\x00\x1cftypM4A "))),
+		valid("video/mp4", "data:video/mp4;base64", valueTestB64(48, []byte("\x00\x00\x00\x18ftypmp42"))),
+		valid("video/quicktime ftyp", "data:video/quicktime;base64", valueTestB64(48, []byte("\x00\x00\x00\x14ftypqt  "))),
+		valid("video/quicktime wide", "data:video/quicktime;base64", valueTestB64(48, []byte("\x00\x00\x00\x08wide"))),
+		valid("video/quicktime mdat", "data:video/quicktime;base64", valueTestB64(48, []byte("\x00\x00\x00\x08mdat"))),
+		valid("video/quicktime moov", "data:video/quicktime;base64", valueTestB64(48, []byte("\x00\x00\x02\x00moov"))),
+		valid("video/quicktime free", "data:video/quicktime;base64", valueTestB64(48, []byte("\x00\x00\x00\x08free"))),
+		valid("video/quicktime skip", "data:video/quicktime;base64", valueTestB64(48, []byte("\x00\x00\x00\x08skip"))),
+		valid("video/quicktime pnot", "data:video/quicktime;base64", valueTestB64(48, []byte("\x00\x00\x00\x08pnot"))),
+		valid("audio/webm", "data:audio/webm;base64", valueTestB64(48, []byte{0x1a, 0x45, 0xdf, 0xa3})),
+		valid("video/webm", "data:video/webm;base64", valueTestB64(48, []byte{0x1a, 0x45, 0xdf, 0xa3})),
+		valid("video/x-matroska", "data:video/x-matroska;base64", valueTestB64(48, []byte{0x1a, 0x45, 0xdf, 0xa3})),
+		valid("video/x-msvideo", "data:video/x-msvideo;base64", valueTestB64(48, []byte("RIFF\x28\x00\x00\x00AVI "))),
+		valid("video/avi", "data:video/avi;base64", valueTestB64(48, []byte("RIFF\x28\x00\x00\x00AVI "))),
+		// Unsigned types at the 256-char floor.
+		valid("octet-stream 256 chars", "data:application/octet-stream;base64", longUnsigned),
+		valid("image/heic 256 chars", "data:image/heic;base64", longUnsigned),
+		valid("image/avif 256 chars", "data:image/avif;base64", longUnsigned),
+		valid("video/x-unlisted 256 chars", "data:video/x-unlisted;base64", longUnsigned),
+		// Signature mismatches.
+		rejected("png with zero bytes", "data:image/png;base64,AAAA"),
+		rejected("png with bare digits", "data:image/png;base64,4111111111111111"),
+		rejected("gif declared as png", "data:image/png;base64,"+valueTestB64(48, []byte("GIF89a"))),
+		rejected("long gif declared as png", "data:image/png;base64,"+valueTestB64(6*1024, []byte("GIF89a"))),
+		rejected("png declared as jpeg", "data:image/jpeg;base64,"+png48),
+		rejected("wav declared as webp", "data:image/webp;base64,"+valueTestB64(48, []byte("RIFF\x28\x00\x00\x00WAVE"))),
+		rejected("webp declared as wav", "data:audio/wav;base64,"+valueTestB64(48, []byte("RIFF\x28\x00\x00\x00WEBP"))),
+		rejected("truncated wav riff", "data:audio/wav;base64,UklGRg=="),
+		rejected("mpeg without frame sync", "data:audio/mpeg;base64,"+valueTestB64(48, []byte{0xff, 0x1f})),
+		rejected("mpeg 1-byte payload", "data:audio/mpeg;base64,"+valueTestB64(1, []byte{0xff})),
+		rejected("mp4 ftyp at offset 0", "data:video/mp4;base64,"+valueTestB64(48, []byte("ftyp"))),
+		rejected("mp4 payload shorter than 8 bytes", "data:video/mp4;base64,"+valueTestB64(7, []byte("\x00\x00\x00\x18fty"))),
+		rejected("ogg declared as webm", "data:video/webm;base64,"+valueTestB64(48, []byte("OggS"))),
+		rejected("unknown quicktime atom", "data:video/quicktime;base64,"+valueTestB64(48, []byte("\x00\x00\x00\x08zzzz"))),
+		// Unsigned types below the 256-char floor.
+		rejected("octet-stream 4 chars", "data:application/octet-stream;base64,AA=="),
+		rejected("octet-stream 252 chars", "data:application/octet-stream;base64,"+shortUnsigned),
+		rejected("image/heic 252 chars", "data:image/heic;base64,"+shortUnsigned),
+		// SVG is always rejected, even when >= 256 chars and in any subtype case.
+		rejected("svg lowercase", "data:image/svg+xml;charset=utf-8;base64,"+longSVG),
+		rejected("svg uppercase", "data:image/SVG+XML;charset=utf-8;base64,"+longSVG),
+		// Empty payloads are rejected.
+		rejected("empty png payload", "data:image/png;base64,"),
+		rejected("empty mp4 payload", "data:video/mp4;base64,"),
+		rejected("empty octet-stream payload", "data:application/octet-stream;base64,"),
+		// Case-sensitive ;base64 marker (matches backend scrubber).
+		rejected("uppercase BASE64 marker", "data:image/png;BASE64,"+png48),
+		rejected("mixed-case Base64 marker", "data:image/png;Base64,"+png48),
+		// Malformed base64 and URI syntax.
+		rejected("length not multiple of 4", "data:image/png;base64,"+png48[:len(png48)-1]),
+		rejected("three padding chars", "data:image/png;base64,"+png48+"A==="),
+		rejected("all padding chars", "data:image/png;base64,===="),
+		rejected("padding inside payload", "data:image/png;base64,iVBORw0KGgo=AAAA"),
+		rejected("whitespace in payload", "data:image/png;base64,"+png48[:32]+" "+png48[32:]),
+		rejected("trailing newline", "data:image/png;base64,"+png48+"\n"),
+		rejected("url-safe alphabet", "data:image/png;base64,"+png48+"AA_-"),
+		rejected("parameter without value", "data:image/png;charset;base64,"+png48),
+		rejected("empty parameter", "data:image/png;;base64,"+png48),
+		rejected("non-token char in parameter", "data:image/png;x=a@b.com;base64,"+png48),
+		rejected("non-token char in subtype", "data:image/a@b;base64,"+longUnsigned),
+		rejected("slash in subtype", "data:image/a/b;base64,"+longUnsigned),
+		rejected("octet-streams typo", "data:application/octet-streams;base64,"+longUnsigned),
+		rejected("uppercase octet-stream", "data:application/OCTET-STREAM;base64,"+longUnsigned),
+		rejected("application/json", "data:application/json;base64,"+longUnsigned),
+		rejected("empty subtype", "data:image/;base64,"+longUnsigned),
+		rejected("missing comma", "data:image/png;base64"),
+		rejected("missing base64 marker", "data:image/png,"+png48),
+		rejected("uppercase DATA scheme", "DATA:image/png;base64,"+png48),
+		rejected("leading space", " data:image/png;base64,"+png48),
+		rejected("uppercase Image type", "data:Image/png;base64,"+png48),
 	}
 	for _, tc := range cases {
-		header, payload, ok := valueSplitMediaDataURI(tc.in)
-		if ok != tc.ok || header != tc.header || payload != tc.payload {
-			t.Errorf("valueSplitMediaDataURI(%q) = %q, %q, %v; want %q, %q, %v",
-				tc.in, header, payload, ok, tc.header, tc.payload, tc.ok)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			header, payload, ok := valueSplitMediaDataURI(tc.in)
+			if ok != tc.ok || header != tc.header || payload != tc.payload {
+				t.Errorf("valueSplitMediaDataURI(%q) = %q, %q, %v; want %q, %q, %v",
+					tc.in, header, payload, ok, tc.header, tc.payload, tc.ok)
+			}
+		})
 	}
 }
 
@@ -789,7 +991,7 @@ func TestCallNumberAttributes(t *testing.T) {
 	for _, scrub := range []func(pcommon.Map, *Cache) error{ScrubContentAttributes, ScrubAllAttributes} {
 		for _, key := range []string{"gen_ai.voice.from_number", "GEN_AI.VOICE.TO_NUMBER"} {
 			m := pcommon.NewMap()
-			for _, in := range []string{"unavailable", " ", "data:image/png;base64,AAAA", "", "<PHONE_NUMBER>"} {
+			for _, in := range []string{"unavailable", " ", "data:image/png;base64,iVBORw0KGgo=", "data:image/png;base64,AAAA", "", "<PHONE_NUMBER>"} {
 				m.PutStr(key, in)
 				if err := scrub(m, NewCache()); err != nil {
 					t.Fatal("attribute scrub failed")

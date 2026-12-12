@@ -2696,6 +2696,27 @@
     "value-media-video-01": {
       "scrubbed": "data:video/mp4;base64,AAAA <CREDIT_CARD>"
     },
+    "value-media-whole-base64-upper-01": {
+      "scrubbed": "data:image/png;BASE64,iVBORw0KGgoAAAA/<CREDIT_CARD>"
+    },
+    "value-media-whole-header-01": {
+      "scrubbed": "data:image/png;ref=<CREDIT_CARD>;base64,iVBORw0KGgoAAAA/4111111111111111"
+    },
+    "value-media-whole-mismatch-01": {
+      "scrubbed": "data:image/jpeg;base64,iVBORw0KGgoAAAA/<CREDIT_CARD>"
+    },
+    "value-media-whole-png-01": {
+      "scrubbed": "data:image/png;base64,iVBORw0KGgoAAAA/4111111111111111"
+    },
+    "value-media-whole-svg-01": {
+      "scrubbed": "data:image/svg+xml;base64,PHN2Zy8+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/<CREDIT_CARD>"
+    },
+    "value-media-whole-unsigned-long-01": {
+      "scrubbed": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/4111111111111111"
+    },
+    "value-media-whole-unsigned-short-01": {
+      "scrubbed": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/<CREDIT_CARD>"
+    },
     "value-messages-blocks-01": {
       "scrubbed": "[{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"call <PHONE_NUMBER> or ip <IP_ADDRESS>\"}]}]"
     },

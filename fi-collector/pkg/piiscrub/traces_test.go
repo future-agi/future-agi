@@ -159,7 +159,8 @@ func TestScrubResourceSpansCountsNewUnscannableValues(t *testing.T) {
 func TestStatusMessageValueRules(t *testing.T) {
 	for _, tc := range []struct{ name, text, want string }{
 		{"escaped leaf", `[{"content":"` + valueTestEscapedAddress + `"}]`, `[{"content": "<EMAIL_ADDRESS>"}]`},
-		{"media payload", "data:audio/wav;base64,4111111111111111", "data:audio/wav;base64,4111111111111111"},
+		{"media payload", "data:audio/wav;base64,UklGRgAAAAFXQVZFAAA/4111111111111111", "data:audio/wav;base64,UklGRgAAAAFXQVZFAAA/4111111111111111"},
+		{"mismatched media payload", "data:audio/wav;base64,4111111111111111", "data:audio/wav;base64,<CREDIT_CARD>"},
 		{"repeated key", `{"a":1,"a":2}`, `{"a": 2}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,8 +276,8 @@ func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 			list.AppendEmpty().SetEmptyMap().PutStr("ab", "y")
 			list.AppendEmpty().SetInt(20_000_000_000)
 			list.AppendEmpty().SetInt(20_000_000_000)
-			list.AppendEmpty().SetStr("data:image/png;base64,AAAA")
-			list.AppendEmpty().SetStr("data:image/png;base64,BBBB")
+			list.AppendEmpty().SetStr("data:image/png;base64,iVBORw0KGgoAAAAA")
+			list.AppendEmpty().SetStr("data:image/png;base64,iVBORw0KGgoAAAAB")
 		}, len("ab") + len("x") + len("y") + 11 + len("data:image/png;base64")},
 		{"repeated JSON document", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
 			sp.Attributes().PutStr("input.value", `{"a":1}`)
