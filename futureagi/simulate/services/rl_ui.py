@@ -1247,17 +1247,20 @@ def _hosted_has_log(execution: HostedHarnessExecution) -> bool:
     ).exists():
         return True
     call_exec = getattr(execution, "call_execution", None)
-    if call_exec is not None and str(call_exec.error_message or "").strip():
-        # The reader always shows the call's own error as a line, even with no harness events.
-        return True
-    attempt = _latest_hosted_attempts([execution.job_id]).get(execution.job_id)
-    if attempt is None:
-        return False
-    if (
-        not attempt.diagnostics_object_key
-        and not attempt.events.filter(accepted=True).exists()
-    ):
-        return False
+    # The reader adds the call's own error as a line even with no harness events, unless the trial's
+    # logs have expired; so a call error only skips the cheap "nothing to read" exits, and the reader decides.
+    has_call_error = call_exec is not None and bool(
+        str(call_exec.error_message or "").strip()
+    )
+    if not has_call_error:
+        attempt = _latest_hosted_attempts([execution.job_id]).get(execution.job_id)
+        if attempt is None:
+            return False
+        if (
+            not attempt.diagnostics_object_key
+            and not attempt.events.filter(accepted=True).exists()
+        ):
+            return False
     return bool(_hosted_sandbox_log_lines(execution)[0])
 
 

@@ -2103,6 +2103,31 @@ def test_pathb_call_error_alone_gives_has_log_and_one_error_line(lock, user, wor
     assert "exited before the first turn" in lines[0]["text"]
 
 
+def test_pathb_expired_trial_with_a_call_error_has_no_log_link(lock, user, workspace):
+    from simulate.models import HostedHarnessAttempt
+    from simulate.services import sandbox_logs
+
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment.id}"
+    _run, execs, attempt = _two_trial_pathb_run(lock)
+    ex = execs[0]
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        diagnostics_captured_at=timezone.now()
+        - timedelta(days=sandbox_logs.DEFAULT_KEPT_DAYS + 1)
+    )
+    CallExecution.objects.filter(id=ex.call_execution_id).update(
+        status=CallExecution.CallStatus.COMPLETED,
+        error_message="Agent process exited before the first turn",
+    )
+
+    detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+    log_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
+
+    assert detail.json()["has_log"] is False
+    assert log_res.status_code == 404
+    assert log_res.json()["error"] == "log_not_kept"
+
+
 def test_pathb_run_list_counts_match_the_trial_log_reader(lock, user, workspace):
     from simulate.services import sandbox_logs
 

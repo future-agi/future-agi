@@ -2663,7 +2663,8 @@ def count_trial_event_lines(
     For list pages: a fixed number of queries for any number of trials, and no diagnostics read. It uses
     the reader's own rules (latest attempt, ``_event_line``, ``_trial_match_keys``, the key regex for lines
     without a trial key, ``_trial_logs_expired``, and the call's error line), so the counts agree with the
-    reader for event-backed lines. Lines that come only from the diagnostics bundle are not counted.
+    reader for event-backed lines. Lines that come only from the diagnostics bundle, ``job.failure`` or
+    ``stage_outputs`` are not counted, so a count can only be lower than the reader's, never higher.
     Keyed by ``call_execution_id``; a trial with no lines, or with expired logs, is left out.
     """
     from simulate.services.harness_failure_attribution import (
