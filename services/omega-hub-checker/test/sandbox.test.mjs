@@ -62,7 +62,7 @@ test("the runner daemon's default runtime is the one this run expects, and under
 test("docker run carries every isolation flag of SPEC §4.4, the judge's two capabilities and nothing more, and the judge shell is the command", () => {
   const argv = dockerArgs({ name: "ohc-12345678", image: "img", id: "good-agent" });
   const args = argv.join(" ");
-  for (const flag of ["--rm", "--network none", "--read-only", "--tmpfs /tmp:rw,size=256m", "--tmpfs /work:rw,size=64m,uid=10001",
+  for (const flag of ["--rm", "--network none", "--read-only", "--tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m", "--tmpfs /work:rw,noexec,nosuid,nodev,size=64m,uid=10001",
     "--user 0:0", "--cap-drop ALL", "--cap-add SETUID --cap-add SETGID", "--security-opt no-new-privileges", "--pids-limit 256", "--memory 1g", "--cpus 1",
     "--env OMEGA_HUB_KEYLESS=1"]) assert.ok(args.includes(flag), flag);
   assert.deepEqual(argv.flatMap((arg, index) => (arg === "--cap-add" ? [argv[index + 1]] : [])), ["SETUID", "SETGID"]);
