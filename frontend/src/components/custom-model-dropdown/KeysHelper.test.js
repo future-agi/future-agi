@@ -61,7 +61,7 @@ describe("filterAndSortProviders: search by card name or provider id", () => {
     expect(found(search)).toContain(name);
   });
 
-  it("keeps every non-deprecated card for an empty search and none for a search that matches nothing", () => {
+  it("keeps every card for an empty search and none for a search that matches nothing", () => {
     expect(found("")).toHaveLength(
       SERVER_PROVIDERS.length - DEPRECATED_PROVIDERS.length,
     );
