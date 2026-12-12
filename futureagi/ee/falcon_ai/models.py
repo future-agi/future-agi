@@ -2,6 +2,8 @@ import uuid
 
 import structlog
 from django.db import models, transaction
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 from django.utils import timezone
 
 from tfc.utils.base_model import BaseModel
@@ -456,6 +458,22 @@ class MCPConnector(BaseModel):
         logger.warning("mcp_connector_target_changed", connector_id=str(self.pk))
         self.clear_credentials()
         return False
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.is_active or self.deleted:
+            _evict_connector_sessions(self.pk)
+
+
+def _evict_connector_sessions(connector_id) -> None:
+    from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+    MCPConnectorProxy.evict_sessions(connector_id)
+
+
+@receiver(post_delete, sender=MCPConnector)
+def _evict_sessions_on_connector_delete(sender, instance, **kwargs) -> None:
+    _evict_connector_sessions(instance.pk)
 
 
 class FalconFile(models.Model):
