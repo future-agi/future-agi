@@ -1600,6 +1600,7 @@ def _connector_credential_readiness(
     values: Mapping[str, Any] | None = None,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     scan_required_envs=(),
+    scan_required_choices=(),
 ):
     """Readiness report the create form renders: which target aliases are still missing.
 
@@ -1627,14 +1628,14 @@ def _connector_credential_readiness(
         for name in (payload["source"].get("environment_values") or {})
     }
     from simulate.services.harness_credential_probes import (
-        LLM_API_KEYS,
+        MODEL_PROVIDER_API_KEYS,
         VALIDATED_API_KEYS,
     )
 
     family_aliases = {
         alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
     }
-    verifiable = VALIDATED_API_KEYS - family_aliases
+    verifiable = (VALIDATED_API_KEYS | MODEL_PROVIDER_API_KEYS) - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
     # heuristic regexes). How the code reads a verifiable key decides whether it is
     # required, over `scan_required_envs`, except a model key the scan requires;
@@ -1648,8 +1649,9 @@ def _connector_credential_readiness(
         (safe_optional_keys | safe_nullable_keys) - hard_keys
     ) & verifiable
     safe_scan_required = set(filter_user_environment_names(scan_required_envs)) - (
-        conditional_keys - LLM_API_KEYS
+        conditional_keys - MODEL_PROVIDER_API_KEYS
     )
+    safe_scan_choices = user_env_choices(scan_required_choices, safe_scan_required)
     file_aliases = (
         set()
         if remote
@@ -1669,6 +1671,7 @@ def _connector_credential_readiness(
             *safe_optional_keys,
             *nullable_source_api_keys,
             *safe_scan_required,
+            *(name for choice in safe_scan_choices for name in choice),
         ],
         provided,
     )
@@ -1679,10 +1682,42 @@ def _connector_credential_readiness(
         else ((safe_source_keys & verifiable) | (safe_scan_required - family_aliases))
         - required_files
     )
+    strict_model_keys = (
+        (hard_keys & verifiable) | (safe_scan_required - family_aliases)
+    ) & MODEL_PROVIDER_API_KEYS
+    llm_options: list[str] = []
+    if not remote and not strict_model_keys:
+        scan_model_choices = [
+            choice
+            for choice in safe_scan_choices
+            if any(name in MODEL_PROVIDER_API_KEYS for name in choice)
+        ]
+        if scan_model_choices:
+            llm_options = sorted(
+                {
+                    name
+                    for choice in scan_model_choices
+                    for name in choice
+                    if name not in required_files
+                }
+            )
+            required_api_keys -= set(llm_options)
+        else:
+            cond_llm = sorted(
+                name
+                for name in (required_api_keys | (conditional_keys - required_files))
+                if name in MODEL_PROVIDER_API_KEYS and name in conditional_keys
+            )
+            if len(cond_llm) == 1:
+                required_api_keys.add(cond_llm[0])
+            elif len(cond_llm) >= 2:
+                llm_options = cond_llm
     api_keys = (
         []
         if remote
-        else sorted(required_api_keys | (conditional_keys - required_files))
+        else sorted(
+            required_api_keys | (conditional_keys - required_files) | set(llm_options)
+        )
     )
     unverifiable_api_keys = (
         []
@@ -1695,14 +1730,6 @@ def _connector_credential_readiness(
             - set(api_keys)
         )
     )
-    # Only conditionally read keys can form an OR model-provider choice; hard reads like
-    # Python ``os.environ["X"]`` stay strictly required because the agent raises KeyError
-    # without them.
-    llm_options = [
-        name for name in api_keys if name in LLM_API_KEYS and name in conditional_keys
-    ]
-    if len(llm_options) <= 1:
-        llm_options = []
     llm_met = any(name in provided for name in llm_options)
     llm_alternatives = {name for name in llm_options if name not in provided}
     api_missing = [
@@ -1987,12 +2014,18 @@ def _validate_required_credential_files(
         str(name).upper()
         for name in (payload["source"].get("environment_values") or {})
     }
-    scan_required = _scan_required_env_names(
+    scan_required, scan_choices = _scan_required_env_spec(
         organization, payload, workspace_id=workspace_id
     )
     required = _required_credential_files(
         file_aliases,
-        [*api_keys, *optional_api_keys, *nullable_api_keys, *scan_required],
+        [
+            *api_keys,
+            *optional_api_keys,
+            *nullable_api_keys,
+            *scan_required,
+            *(name for choice in scan_choices for name in choice),
+        ],
         carried,
     )
     required = set(
@@ -2517,20 +2550,17 @@ def _normalize_scan_subfolder(value: Any) -> str:
     return "" if folder == "." else folder
 
 
-def _scan_required_env_names(
+def _scan_required_env_spec(
     organization, payload: Mapping[str, Any], workspace_id=None
-) -> list[str]:
-    """Return LLM-classified `required_env_names` from the latest completed AgentScan
-    matching this source and selected subfolder/entry, or `[]` when no scan matches.
-    A repository scan matches on the payload's commit, else on the same ref. A named
-    entry the scan does not list matches nothing."""
+) -> tuple[list[str], list[list[str]]]:
+    """The latest matching completed AgentScan's required env names and choices."""
     source = payload.get("source") or {}
     kind = str(source.get("kind") or "").strip().lower()
     if kind not in {"github", "archive"}:
-        return []
+        return [], []
     org_id = getattr(organization, "id", None)
     if not org_id:
-        return []
+        return [], []
     wanted_commit = str(source.get("commit_sha") or "").strip().lower()
     wanted_ref = str(source.get("ref") or "").strip()
     wanted_subfolder = _normalize_scan_subfolder(source.get("subfolder"))
@@ -2551,7 +2581,7 @@ def _scan_required_env_names(
         if kind == "archive":
             artifact_id = str(source.get("archive_artifact_id") or "").strip()
             if not artifact_id:
-                return []
+                return [], []
             qs = qs.filter(
                 source__kind="archive",
                 source__archive_artifact_id=artifact_id,
@@ -2559,7 +2589,7 @@ def _scan_required_env_names(
         else:
             repository = str(source.get("repository") or "").strip()
             if not repository:
-                return []
+                return [], []
             matches = (
                 Q(source__ref=wanted_ref)
                 if wanted_ref
@@ -2581,9 +2611,9 @@ def _scan_required_env_names(
             org_id,
             exc_info=True,
         )
-        return []
+        return [], []
     if not scans:
-        return []
+        return [], []
 
     if kind == "github":
 
@@ -2641,9 +2671,25 @@ def _scan_required_env_names(
             )
         else:
             matched = in_folder[0] if len(in_folder) == 1 else None
-        if matched is not None and isinstance(matched.get("required_env_names"), list):
-            return filter_user_environment_names(matched["required_env_names"])
-    return []
+        if matched is not None and (
+            isinstance(matched.get("required_env_names"), list)
+            or isinstance(matched.get("required_env_choices"), list)
+        ):
+            req_names = filter_user_environment_names(
+                matched.get("required_env_names") or []
+            )
+            req_choices = user_env_choices(
+                matched.get("required_env_choices") or [], req_names
+            )
+            return req_names, req_choices
+    return [], []
+
+
+def _scan_required_env_names(
+    organization, payload: Mapping[str, Any], workspace_id=None
+) -> list[str]:
+    """The latest matching completed AgentScan's required env names."""
+    return _scan_required_env_spec(organization, payload, workspace_id=workspace_id)[0]
 
 
 def run_preflight_checks(
@@ -2654,10 +2700,11 @@ def run_preflight_checks(
     *,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     scan_required_envs: list[str] | None = None,
+    scan_required_choices: list[list[str]] | None = None,
 ):
     """The build preflight's checks of a payload; ``analysis`` (detected connectors,
     required files, scanned files) stands for scanning its source again, and
-    ``scan_required_envs`` for looking up the agent scan again.
+    ``scan_required_envs`` / ``scan_required_choices`` for looking up the agent scan again.
 
     Returns the checks, the credential readiness, the probe, any source error and the
     analysis used.
@@ -2729,10 +2776,14 @@ def run_preflight_checks(
         optional_api_keys,
         nullable_api_keys,
     ) = scan_parts(analysis)
-    if scan_required_envs is None:
-        scan_required_envs = _scan_required_env_names(
+    if scan_required_envs is None or scan_required_choices is None:
+        found_envs, found_choices = _scan_required_env_spec(
             organization, secret_payload, workspace_id=workspace_id
         )
+        if scan_required_envs is None:
+            scan_required_envs = found_envs
+        if scan_required_choices is None:
+            scan_required_choices = found_choices
     secret_readiness = _connector_credential_readiness(
         secret_payload,
         detected,
@@ -2743,6 +2794,7 @@ def run_preflight_checks(
         nullable_api_keys,
         stored_secrets=stored_secrets,
         scan_required_envs=scan_required_envs,
+        scan_required_choices=scan_required_choices,
     )
     if source_inspection is not None:
         secret_readiness["source_inspection"] = source_inspection
