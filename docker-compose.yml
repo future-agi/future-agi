@@ -27,7 +27,13 @@ name: futureagi
 
 services:
   app:
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-latest}
+    # Pinned to the release this compose file ships with (kept in sync by
+    # release-please) instead of floating :latest. On an unreleased checkout
+    # before this tag is published, run `./bin/install --from-source` (which
+    # writes FUTURE_AGI_VERSION=local).
+    # x-release-please-start-version
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.65.0}
+    # x-release-please-end
     env_file:
       - path: .env
         required: false
@@ -52,7 +58,9 @@ services:
       # Temporal drain inside the app, no PeerDB.
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+      # x-release-please-start-version
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+      # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
       FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
@@ -322,6 +330,8 @@ services:
       # reached through another host name.
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
     ports:
@@ -435,7 +445,9 @@ services:
   # --profile ml: embedding model server for embedding-based evals and
   # knowledge bases (a few GB of RAM once models load).
   serving:
-    image: futureagi/serving:${SERVING_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/serving:${SERVING_VERSION:-v1.65.0}
+    # x-release-please-end
     profiles: ["ml"]
     env_file:
       - path: .env
