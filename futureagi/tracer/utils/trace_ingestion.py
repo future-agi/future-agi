@@ -1138,19 +1138,36 @@ def _insert_admitted_spans(spans, parsed) -> set[int]:
     return omitted
 
 
+def _coerce_uuid(value: Any) -> uuid.UUID | None:
+    """Return *value* as a UUID, or None when it is not a valid UUID."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if isinstance(value, str):
+        try:
+            return uuid.UUID(value)
+        except ValueError:
+            return None
+    return None
+
+
 def _bulk_update_traces(
-    traces_to_update: dict[str, dict[str, Any]], all_traces: dict[uuid.UUID, Trace]
-):
-    """Bulk updates trace fields like input, output, and session.
+    traces_to_update: dict[str, dict[str, Any]],
+    all_traces: dict[uuid.UUID, Trace],
+    project_id: uuid.UUID | str,
+) -> None:
+    """Bulk updates trace fields like input, output, and session for one project.
 
     ``session`` is staged under its ATTNAME ``session_id`` (a bare deterministic
     UUID; see ``_prepare_trace_update_data``). ``setattr`` uses that attname, but
     ``bulk_update``'s ``update_fields`` needs the FIELD NAME — so map
     ``session_id`` → ``session`` for the update-field set.
 
-    ``traces_to_update`` holds only live traces staged by spans of the owning
-    project: ``_prepare_observation_spans_and_trace_updates`` stages nothing
-    for a span it refuses or skips.
+    ``traces_to_update`` is expected to hold only live traces of ``project_id``:
+    ``_eligible_trace_spans`` removes spans targeting another project or a
+    soft-deleted trace earlier in the pipeline. As defence in depth, this helper
+    also checks each trace's ``project_id`` before mutating it and restricts the
+    database updates to ``project_id``, leaving any trace owned by another
+    project unchanged.
 
     A float that is not finite in a staged value is written as null
     (``_sanitize_nonfinite_floats``), as COPY writes it in the span's row. A
@@ -1158,34 +1175,93 @@ def _bulk_update_traces(
     it: ``bulk_update`` is given None there, and those fields are then set to
     ``_json_null()``.
     """
+    target_project_id = _coerce_uuid(project_id)
+    if target_project_id is None:
+        return
+
     # attname (used for setattr) → model field name (used by bulk_update).
     _UPDATE_FIELD_NAMES = {"session_id": "session"}
-    traces_to_bulk_update = []
-    update_fields = set()
+    traces_to_bulk_update: list[Trace] = []
+    update_fields: set[str] = set()
     # By field: the traces whose staged value is a float that is not finite.
     json_null_ids: dict[str, list[uuid.UUID]] = defaultdict(list)
+    skipped_foreign = 0
 
     for trace_id_str, updates in traces_to_update.items():
+        if not updates:
+            continue
         try:
             trace_id = uuid.UUID(trace_id_str)
             trace = all_traces.get(trace_id)
-            if trace:
-                for field, value in updates.items():
-                    if _is_nonfinite_float(value) and isinstance(
-                        Trace._meta.get_field(_UPDATE_FIELD_NAMES.get(field, field)),
-                        models.JSONField,
-                    ):
-                        json_null_ids[field].append(trace_id)
-                    setattr(trace, field, _sanitize_nonfinite_floats(value))
-                    update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
-                traces_to_bulk_update.append(trace)
+            if not trace:
+                continue
+            if _coerce_uuid(trace.project_id) != target_project_id:
+                skipped_foreign += 1
+                continue
+            if trace.deleted:
+                continue
+            for field, value in updates.items():
+                if _is_nonfinite_float(value) and isinstance(
+                    Trace._meta.get_field(_UPDATE_FIELD_NAMES.get(field, field)),
+                    models.JSONField,
+                ):
+                    json_null_ids[field].append(trace_id)
+                setattr(trace, field, _sanitize_nonfinite_floats(value))
+                update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
+            traces_to_bulk_update.append(trace)
         except (ValueError, TypeError):
             continue
 
-    if traces_to_bulk_update:
-        Trace.objects.bulk_update(traces_to_bulk_update, list(update_fields))
+    if skipped_foreign:
+        # Counts only: the ids and contents belong to another project.
+        logger.warning(
+            "trace_bulk_update_foreign_project_skipped",
+            skipped_traces=skipped_foreign,
+        )
+
+    scoped_traces = Trace.objects.filter(project_id=target_project_id)
+    if traces_to_bulk_update and update_fields:
+        scoped_traces.bulk_update(traces_to_bulk_update, list(update_fields))
     for field, trace_ids in json_null_ids.items():
-        Trace.objects.filter(pk__in=trace_ids).update(**{field: _json_null()})
+        scoped_traces.filter(pk__in=trace_ids).update(**{field: _json_null()})
+
+
+def _bulk_update_traces_for_parsed_spans(
+    parsed_data_list: list[dict[str, Any]],
+    traces_to_update: dict[str, dict[str, Any]],
+    all_traces: dict[uuid.UUID, Trace],
+    all_session_ids: dict[tuple[Any, ...], uuid.UUID],
+) -> None:
+    """Apply staged trace updates scoped to each span's resolved project."""
+    if not traces_to_update:
+        return
+    project_ids: set[uuid.UUID] = set()
+    for data in parsed_data_list:
+        project = data.get("project")
+        project_id = _coerce_uuid(getattr(project, "id", None))
+        if project_id is not None:
+            project_ids.add(project_id)
+    if len(project_ids) == 1:
+        _bulk_update_traces(traces_to_update, all_traces, next(iter(project_ids)))
+        return
+    updates_by_project: dict[uuid.UUID, dict[str, dict[str, Any]]] = {}
+    for data in parsed_data_list:
+        project = data.get("project")
+        project_id = _coerce_uuid(getattr(project, "id", None))
+        if project_id is None:
+            continue
+        project_updates = updates_by_project.get(project_id)
+        if project_updates is None:
+            project_updates = defaultdict(dict)
+            updates_by_project[project_id] = project_updates
+        _prepare_trace_update_data(
+            project_updates,
+            data,
+            data["observation_span"],
+            all_session_ids,
+        )
+    for project_id, project_updates in updates_by_project.items():
+        _bulk_update_traces(project_updates, all_traces, project_id)
 
 
 def _record_inline_omega_roots(spans: list[ObservationSpan], organization_id: str):
@@ -1470,6 +1546,7 @@ def bulk_create_observation_span_task(
             omitted = _insert_admitted_spans(
                 observation_spans_to_create, parsed_data_list
             )
+            accepted = parsed_data_list
             if omitted:
                 # Only inserted spans contribute updates and dimensions.
                 observation_spans_to_create = [
@@ -1490,7 +1567,9 @@ def bulk_create_observation_span_task(
                         data["observation_span"],
                         all_session_ids,
                     )
-            _bulk_update_traces(traces_to_update, all_traces)
+            _bulk_update_traces_for_parsed_spans(
+                accepted, traces_to_update, all_traces, all_session_ids
+            )
 
             # The traces this batch wrote a span to. A trace another project
             # owns, or a deleted one, had its spans skipped above and is left
