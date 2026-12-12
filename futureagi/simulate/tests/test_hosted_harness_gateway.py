@@ -2232,6 +2232,26 @@ def test_guest_job_document_drops_server_only_chat_state():
     assert "evidence_adds" in payload["metadata"]
 
 
+def test_guest_job_document_tells_the_guest_its_protected_evidence_bytes():
+    budget = 1_073_741_824
+    payload = {
+        "schema_version": "futureagi.harness-job.v1",
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": budget,
+        },
+        "metadata": {},
+    }
+
+    document = guest_job_document(payload)
+
+    assert document["artifacts"]["protected_evidence_bytes"] == budget // 10
+    assert document["artifacts"]["max_artifact_bytes"] == budget
+    assert "protected_evidence_bytes" not in payload["artifacts"]
+
+
 def test_dispatch_and_certify_jobs_pass_alk_secret_check_with_chat_state():
     from simulate.services.harness_versioning.assembly import certify_job_payload
 

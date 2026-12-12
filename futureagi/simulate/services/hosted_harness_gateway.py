@@ -46,6 +46,7 @@ from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
 )
+from simulate.constants.hosted_harness import protected_evidence_bytes
 from simulate.constants.remote_browser import remote_browser_egress_domains
 from simulate.models import (
     CallExecution,
@@ -9787,6 +9788,12 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     from simulate.services.browser_surface import effective_surface_metadata
 
     document = dict(payload)
+    if isinstance(document.get("artifacts"), Mapping):
+        budget = int(document["artifacts"].get("max_artifact_bytes") or 0)
+        document["artifacts"] = {
+            **document["artifacts"],
+            "protected_evidence_bytes": protected_evidence_bytes(budget),
+        }
     if (document.get("source") or {}).get("kind") == "bundle":
         # Bundle provenance stays in the platform; the guest acquires the original archive.
         document["source"] = {
