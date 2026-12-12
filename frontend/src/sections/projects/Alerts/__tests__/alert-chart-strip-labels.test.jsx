@@ -9,7 +9,7 @@ import {
 } from "src/utils/test-utils";
 import AlertsChart from "../components/AlertsChart";
 
-// OME-146 item 11: on a phone the Create Alerts wizard moves the chart's
+// On a phone the Create Alerts wizard moves the chart's
 // resize controls into a strip above the date range. They were two bare icon
 // boxes. Each keeps its screen-reader name, shows the same words as a tooltip,
 // and the strip carries a visible "Chart height" caption so a touch user can
@@ -51,7 +51,7 @@ afterEach(() => {
   window.matchMedia.mockReset();
 });
 
-describe("OME-146 alerts chart strip control labels at 390", () => {
+describe("Alerts chart strip control labels at 390", () => {
   it("shows a visible Chart height caption next to the strip controls", async () => {
     setWidth(390);
     render(<WizardChart />);
