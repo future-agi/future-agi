@@ -27,6 +27,13 @@ def install_reader(monkeypatch, project, trace_id):
             output="Own output",
             metadata={},
             span_events=[],
+            project_id=str(project.pk),
+            trace_id=trace_id,
+            attrs_string={},
+            attrs_number={},
+            attrs_bool={},
+            attributes_extra="",
+            resource_attrs="",
         )
     ]
     cm = MagicMock()
