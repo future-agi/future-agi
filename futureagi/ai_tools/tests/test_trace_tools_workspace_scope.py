@@ -217,6 +217,7 @@ def collision(tool_context, other_workspace, monkeypatch):
     return {
         "trace_id": trace_id,
         "own": own,
+        "own_before": _row(own),
         "other": other,
         "other_before": _row(other),
     }
@@ -234,6 +235,14 @@ def test_scores_for_a_shared_trace_id_stay_in_the_callers_project(
         params["analysis_id"] = other_id
 
     result = run_tool("submit_trace_scores", params, tool_context)
+
+    if pass_other_id:
+        assert result.is_error and result.error_code == "NOT_FOUND"
+        assert result.data is None
+        assert _row(collision["own"]) == collision["own_before"]
+        assert _row(collision["other"]) == collision["other_before"]
+        TraceErrorAnalysisDB.ingest_trace_error_embeddings.assert_not_called()
+        return
 
     assert not result.is_error, result.content
     assert result.data["analysis_id"] == str(collision["own"].pk)
