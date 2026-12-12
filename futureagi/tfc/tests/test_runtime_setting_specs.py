@@ -5,14 +5,21 @@ from types import SimpleNamespace
 import pytest
 
 from tfc.settings import runtime_setting_specs
+from tfc.settings import settings as settings_module
 from tfc.settings.runtime_setting_specs import (
+    COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS,
+    COLLECTOR_END_USER_CLIENT_TIMEOUT_SECONDS,
+    COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS,
+    COLLECTOR_END_USER_SETTING_SPECS,
     DATASET_READ_SETTING_SPECS,
     INTERACTIVE_READ_SETTING_SPECS,
     LONGEST_RUNNING_ENTRY_SECONDS,
     PROPERTY_CATALOG_RUNTIME_SETTING_SPECS,
     RUNTIME_NUMERIC_SETTING_SPECS,
     bounded_bulk_worst_case_query_count,
+    load_collector_end_user_settings,
     load_numeric_settings,
+    validate_collector_end_user_settings,
     validate_dataset_read_settings,
     validate_eval_execution_settings,
     validate_interactive_read_settings,
@@ -947,3 +954,186 @@ def test_the_declared_stale_threshold_range_cannot_race_a_live_worker():
         spec.parse(
             "EVAL_TASK_SWEEP_STALE_RUNNING_SECONDS", LONGEST_RUNNING_ENTRY_SECONDS
         )
+
+
+# --- Users-view parity for collector spans: the resolver's knobs -------------
+
+_COLLECTOR_PREFIX = "TRACER_COLLECTOR_END_USER_"
+
+
+def test_the_collector_end_user_defaults_validate_and_are_loaded_on_their_own():
+    """The resolver's knobs are not in the shared group that every process
+    validates at import, so they cannot stop a process from starting."""
+    values = load_numeric_settings(COLLECTOR_END_USER_SETTING_SPECS, source={})
+
+    validate_collector_end_user_settings(values)
+    assert len(COLLECTOR_END_USER_SETTING_SPECS) == 16
+    for name in COLLECTOR_END_USER_SETTING_SPECS:
+        assert name.startswith(_COLLECTOR_PREFIX)
+        assert name not in RUNTIME_NUMERIC_SETTING_SPECS
+    assert values[f"{_COLLECTOR_PREFIX}PASS_DEADLINE_S"] == 200
+    assert values[f"{_COLLECTOR_PREFIX}LOCK_LEASE_S"] == 300
+    assert values[f"{_COLLECTOR_PREFIX}CHUNK_ROWS"] == 2_000
+
+
+def test_the_collector_end_user_constants_keep_deadline_limit_and_lease_ordered():
+    """The activity's time limit sits between the pass deadline and both the
+    lease and the schedule interval, and the client outlasts every statement,
+    for every value the spec bounds let an operator set."""
+
+    def spec(name):
+        return COLLECTOR_END_USER_SETTING_SPECS[f"{_COLLECTOR_PREFIX}{name}"]
+
+    time_limit = COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS
+    assert time_limit == 240
+    assert spec("PASS_DEADLINE_S").maximum + 20 <= time_limit
+    assert time_limit < spec("LOCK_LEASE_S").minimum
+    assert time_limit < COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS
+    assert (
+        spec("STATEMENT_MAX_S").maximum + 10
+        <= COLLECTOR_END_USER_CLIENT_TIMEOUT_SECONDS
+    )
+    assert spec("STATEMENT_MAX_S").maximum + 15 <= spec("LOCK_LEASE_S").minimum
+    assert spec("CHUNK_ROWS").maximum == 2_000
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"PASS_DEADLINE_S": 221}, "pass deadline must end at least 20 s"),
+        ({"LOCK_LEASE_S": 240}, "lease must outlast the activity time limit"),
+        (
+            {"STATEMENT_MAX_S": 230, "LOCK_LEASE_S": 241},
+            "15 s inside the lease",
+        ),
+        ({"STATEMENT_MAX_S": 81}, "10 s inside the client timeout"),
+        (
+            {"GAUGE_STATEMENT_MAX_S": 61, "STATEMENT_MAX_S": 60},
+            "gauge statement limit cannot exceed",
+        ),
+        ({"GAUGE_BUDGET_S": 200}, "gauge budget must be below the pass deadline"),
+        ({"LOOKBACK_S": 300, "LAG_S": 300}, "lookback must exceed the lag"),
+        ({"LOOKBACK_S": 300, "LAG_S": 600}, "lookback must exceed the lag"),
+        ({"LOOKBACK_S": 86_401}, "lookback cannot exceed the backfill reach"),
+        ({"MAX_BACKFILL_S": 604_801}, "backfill reach cannot exceed the gauge range"),
+        ({"SLICE_S": 600}, "slice must be longer than the overlap"),
+    ],
+)
+def test_each_collector_end_user_invariant_is_checked_on_resolved_values(
+    overrides, message
+):
+    """Patched into the resolved mapping, as the stale-threshold test does: a
+    deadline of 221 s or a lease of 240 s is already refused by the spec
+    bounds, so only the resolved values can show that the validator holds
+    each relation on its own."""
+    values = load_numeric_settings(COLLECTOR_END_USER_SETTING_SPECS, source={})
+    for name, value in overrides.items():
+        values[f"{_COLLECTOR_PREFIX}{name}"] = value
+
+    with pytest.raises(ValueError, match=message):
+        validate_collector_end_user_settings(values)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("PASS_DEADLINE_S", 221),
+        ("LOCK_LEASE_S", 240),
+        ("STATEMENT_MAX_S", 81),
+        ("CHUNK_ROWS", 2_001),
+    ],
+)
+def test_collector_end_user_env_overrides_past_their_bounds_are_refused(name, value):
+    """The env override path: a value the spec bounds refuse stops settings
+    import before any relation is checked."""
+    with pytest.raises(ValueError, match="must be between"):
+        load_numeric_settings(
+            COLLECTOR_END_USER_SETTING_SPECS,
+            source={f"{_COLLECTOR_PREFIX}{name}": str(value)},
+        )
+
+
+def test_collector_end_user_env_overrides_that_break_a_relation_are_refused():
+    """The gauge must cover the backfill window even with valid overrides."""
+    values = load_numeric_settings(
+        COLLECTOR_END_USER_SETTING_SPECS,
+        source={
+            f"{_COLLECTOR_PREFIX}MAX_BACKFILL_S": "604800",
+            f"{_COLLECTOR_PREFIX}GAUGE_DAYS": "6",
+        },
+    )
+
+    with pytest.raises(ValueError, match="backfill reach cannot exceed"):
+        validate_collector_end_user_settings(values)
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ({f"{_COLLECTOR_PREFIX}CHUNK_ROWS": "2001"}, "must be between"),
+        ({f"{_COLLECTOR_PREFIX}LOCK_LEASE_S": "not-a-number"}, "must be an integer"),
+        (
+            {
+                f"{_COLLECTOR_PREFIX}MAX_BACKFILL_S": "604800",
+                f"{_COLLECTOR_PREFIX}GAUGE_DAYS": "6",
+            },
+            "backfill reach cannot exceed",
+        ),
+    ],
+    ids=["out-of-bounds", "not-a-number", "broken-relation"],
+)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_bad_collector_end_user_knob_turns_the_resolver_off_instead_of_raising(
+    source, message, enabled
+):
+    """Loading never raises: a bad knob turns the resolver off, the defaults
+    stand in and the error is returned for settings to log. Fails if the
+    loader lets the ValueError through, as the shared group did."""
+    values, resolver_enabled, error = load_collector_end_user_settings(
+        source, enabled=enabled
+    )
+
+    assert resolver_enabled is False
+    assert message in error
+    assert values == load_numeric_settings(COLLECTOR_END_USER_SETTING_SPECS, source={})
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_valid_collector_end_user_knobs_keep_the_flag_as_set(enabled):
+    source = {f"{_COLLECTOR_PREFIX}CHUNK_ROWS": "500"}
+
+    values, resolver_enabled, error = load_collector_end_user_settings(
+        source, enabled=enabled
+    )
+
+    assert (resolver_enabled, error) == (enabled, None)
+    assert values[f"{_COLLECTOR_PREFIX}CHUNK_ROWS"] == 500
+
+
+def test_settings_load_the_collector_end_user_knobs_through_the_lenient_loader():
+    """settings.py takes the knobs, the flag and the error from the loader, so
+    a bad value at deploy time is logged and the resolver stays off."""
+    source = Path(settings_module.__file__).read_text()
+    assert "_load_collector_end_user_settings(" in source
+    assert settings_module.TRACER_COLLECTOR_END_USER_SETTINGS_ERROR is None
+    for name in COLLECTOR_END_USER_SETTING_SPECS:
+        assert hasattr(settings_module, name)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("true", True),
+        ("1", True),
+        ("yes", True),
+        (" TRUE ", True),
+        ("Yes", True),
+        ("false", False),
+        ("0", False),
+        ("on", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_the_collector_end_user_flag_is_on_only_for_true_1_or_yes(raw, expected):
+    assert settings_module._collector_end_user_resolve_enabled(raw) is expected

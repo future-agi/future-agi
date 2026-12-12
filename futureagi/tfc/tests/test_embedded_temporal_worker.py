@@ -520,7 +520,13 @@ def fake_temporal(monkeypatch):
     )
     monkeypatch.setattr(EmbeddedTemporalWorker, "_register_temporal_state", register)
     monkeypatch.setenv("TEMPORAL_RELOAD_DISPATCHER_ON_START", "false")
-    return SimpleNamespace(pools=pools, worker_cls=_FakeWorker)
+    published = []
+    monkeypatch.setattr(
+        embedded,
+        "_publish_signer_fingerprint",
+        lambda plans: published.append([plan.queue for plan in plans]),
+    )
+    return SimpleNamespace(pools=pools, worker_cls=_FakeWorker, published=published)
 
 
 def _events(fake_temporal, kind, generation=None):
@@ -529,6 +535,41 @@ def _events(fake_temporal, kind, generation=None):
         for event_kind, queue, gen in fake_temporal.worker_cls.events
         if event_kind == kind and generation in (None, gen)
     }
+
+
+def test_the_worker_publishes_its_signer_fingerprint_for_the_plans_it_polls(
+    fake_temporal,
+):
+    """The standalone multi-queue worker runs no management command, so it
+    publishes the id-signer fingerprint itself, for the plans it starts."""
+    fake_temporal.worker_cls.fail["tasks_xl"] = ValueError("stop after start")
+    worker = EmbeddedTemporalWorker()
+
+    asyncio.run(asyncio.wait_for(worker._supervise(), timeout=10))
+
+    assert fake_temporal.published == [["default", "tasks_xl", "exact_aggregation"]]
+
+
+@pytest.mark.parametrize(
+    ("queues", "role"),
+    [
+        (["default", "trace_ingestion", "tasks_l"], "ingest"),
+        (["default", "tasks_l", "exact_aggregation"], "worker"),
+    ],
+)
+def test_the_fingerprint_role_is_ingest_only_when_a_plan_polls_ingestion(
+    monkeypatch, queues, role
+):
+    from tracer.utils import id_signer_fingerprint as fp
+
+    started = []
+    monkeypatch.setattr(fp, "start_fingerprint_publisher", started.append)
+
+    embedded._publish_signer_fingerprint(
+        [embedded._QueuePlan(queue, [], [], 1, 1) for queue in queues]
+    )
+
+    assert started == [role]
 
 
 def test_fatal_worker_error_drains_every_sibling_before_stopping(fake_temporal):

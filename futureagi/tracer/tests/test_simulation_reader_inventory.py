@@ -456,6 +456,15 @@ _CDC_LAG_CHECK = filed(
     why="health check reads the lag of the change-data-capture tables",
     table="tracer_trace, trace_session and tracer_eval_logger",
 )
+_COLLECTOR_END_USER_RESOLVER = filed(
+    NOT_A_USER_READ,
+    why=(
+        "scheduled collector end-user resolver and its operator command: finds "
+        "collector spans with no end user and returns only "
+        "value-free counts; it skips simulation projects by their column and no "
+        "request reaches it"
+    ),
+)
 _CONTINUOUS_CANDIDATES = filed(
     ROW_DRIVEN,
     why=(
@@ -1736,6 +1745,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.collector_end_users": {
+        "_DAYS_SQL": _COLLECTOR_END_USER_RESOLVER,
+        "_GAUGE_CANDIDATES_SQL": _COLLECTOR_END_USER_RESOLVER,
+        "_GAUGE_UNITS_SQL": _COLLECTOR_END_USER_RESOLVER,
+        "_SIM_TRACES_SQL": _COLLECTOR_END_USER_RESOLVER,
+        "_STEP_A_SQL": _COLLECTOR_END_USER_RESOLVER,
+        "_STEP_B_SQL": _COLLECTOR_END_USER_RESOLVER,
+    },
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
@@ -2981,6 +2998,7 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/services/clickhouse/v2/collector_end_users.py": "loads each project its scan found, hidden ones included, so it can skip simulation projects by their column",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3122,6 +3140,9 @@ def operator_tooling(module):
         or module.startswith("ee.cloud.internal.scripts.")
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
+        # The scheduled collector end-user resolver, run by its activity and
+        # its operator command; no view imports it.
+        or module == "tracer.services.clickhouse.v2.collector_end_users"
         # Benchmarks, run by hand against a disposable test database.
         or module.startswith("tracer.benchmarks.")
     )
