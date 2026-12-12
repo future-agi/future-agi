@@ -290,7 +290,7 @@ describe("Run from code", () => {
       ),
     ).toBeVisible();
     expect(
-      within(panel).getByText(/Needs @future-agi\/cli 0\.3\.0 or later/),
+      within(panel).getByText(/Needs @future-agi\/cli 0\.3\.1 or later/),
     ).toBeVisible();
   });
 
@@ -298,11 +298,11 @@ describe("Run from code", () => {
     renderMenu();
     const { user, panel } = await openPanel();
     const cliInstall =
-      'npm install -g "@future-agi/cli@>=0.3.0" && fagi auth login';
+      'npm install -g "@future-agi/cli@>=0.3.1" && fagi auth login';
     const tabs = [
       {
         tab: "CLI",
-        needs: "Needs @future-agi/cli 0.3.0 or later.",
+        needs: "Needs @future-agi/cli 0.3.1 or later.",
         install: cliInstall,
       },
       {
@@ -317,7 +317,7 @@ describe("Run from code", () => {
       },
       {
         tab: "Improve",
-        needs: "Needs @future-agi/cli 0.3.0 or later.",
+        needs: "Needs @future-agi/cli 0.3.1 or later.",
         install: cliInstall,
       },
     ];

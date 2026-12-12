@@ -68,7 +68,7 @@ export type RunFromCodeTab = TabBase &
 // can't bring in an older release. Once those SDK releases ship, name each by
 // its first release, as the CLI is.
 const SDK_LAST_WITHOUT = Object.freeze({ python: "0.8.1", node: "0.3.1" });
-const CLI_FIRST_WITH = "0.3.0";
+const CLI_FIRST_WITH = "0.3.1";
 
 export const CLIENT_NEEDS = Object.freeze({
   python: `the futureagi Python SDK release after ${SDK_LAST_WITHOUT.python}`,
