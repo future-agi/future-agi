@@ -14,9 +14,8 @@ from uuid import UUID
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.services.knowledge_base_scope import (
     KnowledgeBaseUnavailable,
-    scope_workspace,
+    knowledge_base_files_for_scope,
 )
-from model_hub.utils.workspace_scope import workspace_filter
 
 _KB_SINGLE_KEYS = ("kb_id", "knowledge_base_id")
 _KB_LIST_KEYS = ("knowledge_bases",)
@@ -51,7 +50,13 @@ def _is_empty_kb_value(value: Any) -> bool:
     return False
 
 
-def _collect_kb_items(raw: Any, collected: list[Any], *, allow_list: bool) -> None:
+def _collect_kb_items(
+    raw: Any,
+    collected: list[Any],
+    *,
+    allow_list: bool,
+    dict_keys_as_ids: bool = False,
+) -> None:
     if _is_empty_kb_value(raw):
         return
     if isinstance(raw, str):
@@ -62,11 +67,28 @@ def _collect_kb_items(raw: Any, collected: list[Any], *, allow_list: bool) -> No
             except (TypeError, ValueError):
                 collected.append(raw)
                 return
-            _collect_kb_items(parsed, collected, allow_list=True)
+            _collect_kb_items(
+                parsed,
+                collected,
+                allow_list=True,
+                dict_keys_as_ids=dict_keys_as_ids,
+            )
             return
         collected.append(stripped)
         return
     if isinstance(raw, Mapping):
+        if dict_keys_as_ids:
+            if len(raw) == 1:
+                only_key, only_value = next(iter(raw.items()))
+                if only_key in _KB_ITEM_ID_KEYS and not _is_empty_kb_value(only_value):
+                    _collect_kb_items(only_value, collected, allow_list=False)
+                    return
+            for key, value in raw.items():
+                if value:
+                    collected.append(key)
+                    if key in _KB_ITEM_ID_KEYS and not _is_empty_kb_value(value):
+                        _collect_kb_items(value, collected, allow_list=False)
+            return
         matched = False
         for key in _KB_ITEM_ID_KEYS:
             if key in raw and not _is_empty_kb_value(raw[key]):
@@ -102,7 +124,12 @@ def extract_config_knowledge_base_ids(config: Any) -> list[Any]:
                 _collect_kb_items(current[key], collected, allow_list=False)
         for key in _KB_LIST_KEYS:
             if key in current:
-                _collect_kb_items(current[key], collected, allow_list=True)
+                _collect_kb_items(
+                    current[key],
+                    collected,
+                    allow_list=True,
+                    dict_keys_as_ids=True,
+                )
         for nested_key in _KB_NESTED_KEYS:
             nested = current.get(nested_key)
             if isinstance(nested, Mapping):
@@ -111,24 +138,7 @@ def extract_config_knowledge_base_ids(config: Any) -> list[Any]:
 
 
 def _scoped_kb_queryset(organization: Any, workspace: Any) -> Any:
-    organization_id = getattr(organization, "pk", organization)
-    workspace_id = getattr(workspace, "pk", workspace)
-    if not organization_id:
-        return KnowledgeBaseFile.no_workspace_objects.none()
-    resolved_workspace = scope_workspace(organization_id, workspace_id)
-    if resolved_workspace is not None:
-        return KnowledgeBaseFile.no_workspace_objects.filter(
-            workspace_filter(resolved_workspace),
-            organization_id=resolved_workspace.organization_id,
-            deleted=False,
-        )
-    if workspace_id:
-        return KnowledgeBaseFile.no_workspace_objects.none()
-    return KnowledgeBaseFile.no_workspace_objects.filter(
-        organization_id=organization_id,
-        workspace__isnull=True,
-        deleted=False,
-    )
+    return knowledge_base_files_for_scope(organization, workspace)
 
 
 def resolve_eval_knowledge_base(
@@ -147,8 +157,16 @@ def validate_eval_knowledge_base_ids(
 ) -> dict[UUID, KnowledgeBaseFile]:
     """Validate every non-empty KB id against ``(organization, workspace)``."""
     candidates: list[Any] = []
-    for raw in kb_ids:
-        _collect_kb_items(raw, candidates, allow_list=True)
+    if isinstance(kb_ids, Mapping):
+        _collect_kb_items(
+            kb_ids,
+            candidates,
+            allow_list=True,
+            dict_keys_as_ids=True,
+        )
+    else:
+        for raw in kb_ids:
+            _collect_kb_items(raw, candidates, allow_list=True)
     if not candidates:
         return {}
     unique_ids: list[UUID] = []
@@ -176,6 +194,40 @@ def validate_eval_config_knowledge_bases(
         return {}
     return validate_eval_knowledge_base_ids(
         candidates, organization=organization, workspace=workspace
+    )
+
+
+def _extract_existing_kb_uuids(config: Any) -> set[UUID]:
+    existing: set[UUID] = set()
+    for candidate in extract_config_knowledge_base_ids(config):
+        try:
+            existing.add(_parse_kb_uuid(candidate))
+        except KnowledgeBaseUnavailable:
+            continue
+    return existing
+
+
+def validate_added_eval_config_knowledge_bases(
+    new_config: Any,
+    existing_config: Any,
+    *,
+    organization: Any,
+    workspace: Any,
+) -> dict[UUID, KnowledgeBaseFile]:
+    """Validate only KB references added relative to ``existing_config``."""
+    candidates = extract_config_knowledge_base_ids(new_config)
+    if not candidates:
+        return {}
+    existing_ids = _extract_existing_kb_uuids(existing_config)
+    added = [
+        parsed
+        for candidate in candidates
+        if (parsed := _parse_kb_uuid(candidate)) not in existing_ids
+    ]
+    if not added:
+        return {}
+    return validate_eval_knowledge_base_ids(
+        added, organization=organization, workspace=workspace
     )
 
 

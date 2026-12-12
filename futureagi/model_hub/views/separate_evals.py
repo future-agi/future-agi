@@ -8741,21 +8741,16 @@ class UpdateEvalTemplateView(APIView):
                         KnowledgeBaseUnavailable,
                     )
                     from model_hub.utils.eval_knowledge_base import (
-                        validate_eval_config_knowledge_bases,
+                        validate_added_eval_config_knowledge_bases,
                     )
 
                     try:
-                        validate_eval_config_knowledge_bases(
+                        validate_added_eval_config_knowledge_bases(
                             validated_data.get("config"),
+                            eval_template.config,
                             organization=org,
                             workspace=getattr(request, "workspace", None),
                         )
-                        if function_eval:
-                            validate_eval_config_knowledge_bases(
-                                config,
-                                organization=org,
-                                workspace=getattr(request, "workspace", None),
-                            )
                     except KnowledgeBaseUnavailable as exc:
                         return self._gm.bad_request(str(exc))
 

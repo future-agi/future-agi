@@ -10,15 +10,23 @@ updating records.
 from __future__ import annotations
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 from rest_framework import status
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import OwnerChoices
-from model_hub.models.develop_dataset import KnowledgeBaseFile
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    OwnerChoices,
+    SourceChoices,
+    StatusType,
+)
+from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
 from model_hub.utils.eval_knowledge_base import (
@@ -26,6 +34,7 @@ from model_hub.utils.eval_knowledge_base import (
     resolve_eval_knowledge_base,
     validate_eval_config_knowledge_bases,
 )
+from model_hub.views.eval_runner import EvalTemplateCreateView
 from simulate.models import AgentDefinition, RunTest, Scenarios, SimulateEvalConfig
 from simulate.services.eval_config_edit import EvalConfigEditRefused, update_eval_config
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -230,6 +239,41 @@ def test_helper_extracts_nested_carriers_and_enforces_workspace_scope(
                 workspace=workspace,
             )
 
+    # A dict directly under knowledge_bases checks every truthy key while
+    # keeping single id-key items and list items usable.
+    assert set(
+        validate_eval_config_knowledge_bases(
+            {"knowledge_bases": {str(own.id): True}},
+            organization=organization,
+            workspace=workspace,
+        )
+    ) == {own.pk}
+    assert set(
+        validate_eval_config_knowledge_bases(
+            {"knowledge_bases": {"id": str(own.id)}},
+            organization=organization,
+            workspace=workspace,
+        )
+    ) == {own.pk}
+    for bad_dict in (
+        {"id": str(own.id), str(scoped_kbs["other_org"].id): True},
+        {str(sibling_kb.id): True},
+    ):
+        with pytest.raises(KnowledgeBaseUnavailable):
+            validate_eval_config_knowledge_bases(
+                {"knowledge_bases": bad_dict},
+                organization=organization,
+                workspace=workspace,
+            )
+
+    # Without an active default workspace, org-level KBs are not resolvable.
+    no_default_org = Organization.objects.create(name="KB Scope No Default Org")
+    no_default_kb = _make_kb("orphan", organization=no_default_org, workspace=None)
+    with pytest.raises(KnowledgeBaseUnavailable):
+        resolve_eval_knowledge_base(
+            no_default_kb.id, organization=no_default_org, workspace=None
+        )
+
 
 @pytest.mark.parametrize("case", ("own", "org_level"))
 def test_add_eval_config_accepts_scoped_kb_in_config(
@@ -262,13 +306,22 @@ def test_add_eval_config_accepts_scoped_kb_in_config(
 @pytest.mark.parametrize(
     ("case", "entry_patch"),
     [
-        ("other_org", lambda kb_id: {"config": {"knowledge_base_id": kb_id}}),
-        ("sibling", lambda kb_id: {"config": {"knowledge_bases": [kb_id]}}),
+        ("other_org", lambda _own, kb_id: {"config": {"knowledge_base_id": kb_id}}),
+        ("sibling", lambda _own, kb_id: {"config": {"knowledge_bases": [kb_id]}}),
         (
             "other_org",
-            lambda kb_id: {"config": {"run_config": {"knowledge_base_id": kb_id}}},
+            lambda _own, kb_id: {
+                "config": {"run_config": {"knowledge_base_id": kb_id}}
+            },
         ),
-        ("deleted", lambda kb_id: {"kb_id": kb_id, "config": {}}),
+        (
+            "other_org",
+            lambda own, kb_id: {
+                "config": {"knowledge_bases": {"id": own, kb_id: True}}
+            },
+        ),
+        ("inactive", lambda _own, kb_id: {"config": {"knowledge_base_id": kb_id}}),
+        ("deleted", lambda _own, kb_id: {"kb_id": kb_id, "config": {}}),
     ],
 )
 def test_add_eval_config_rejects_out_of_scope_kb_atomically(
@@ -288,7 +341,7 @@ def test_add_eval_config_rejects_out_of_scope_kb_atomically(
                 {
                     "template_id": str(eval_template.id),
                     "name": "Blocked KB entry",
-                    **entry_patch(str(bad_kb.id)),
+                    **entry_patch(str(own_kb.id), str(bad_kb.id)),
                 },
             ]
         },
@@ -395,16 +448,26 @@ def test_update_eval_config_scopes_both_config_and_kb_id(
     assert eval_config.kb_id_id == scoped_kbs["own"].id
     assert eval_config.config["knowledge_bases"] == [str(scoped_kbs["org_level"].id)]
 
-    # Service-level check without ambient workspace context rejects sibling/foreign.
+    # Service-level check without ambient workspace context rejects sibling/foreign
+    # across both config and kb_id.
     clear_workspace_context()
-    for bad in (scoped_kbs["sibling"].id, scoped_kbs["other_org"].id):
-        with pytest.raises(EvalConfigEditRefused, match="Knowledge base not found"):
-            update_eval_config(
-                eval_config,
-                {"config": {"knowledge_base_id": str(bad)}},
-                organization=organization,
-                workspace=None,
-            )
+    kb_missing = "Knowledge base not found"
+    for bad in (
+        scoped_kbs["sibling"].id,
+        scoped_kbs["other_org"].id,
+        scoped_kbs["deleted"].id,
+    ):
+        for bad_update in (
+            {"config": {"knowledge_base_id": str(bad)}},
+            {"kb_id": str(bad)},
+        ):
+            with pytest.raises(EvalConfigEditRefused, match=kb_missing):
+                update_eval_config(
+                    eval_config,
+                    bad_update,
+                    organization=organization,
+                    workspace=None,
+                )
 
 
 def test_prompt_simulation_create_scopes_kb_in_evaluations_config(
@@ -530,6 +593,12 @@ def test_legacy_eval_template_create_and_update_reject_out_of_scope_kbs(
     for config in (
         {"knowledge_base_id": str(scoped_kbs["other_org"].id)},
         {"knowledge_bases": [str(scoped_kbs["sibling"].id)]},
+        {
+            "knowledge_bases": {
+                "id": str(scoped_kbs["own"].id),
+                str(scoped_kbs["other_org"].id): True,
+            }
+        },
     ):
         resp = auth_client.post(
             "/model-hub/eval-template/create/",
@@ -549,11 +618,14 @@ def test_legacy_eval_template_create_and_update_reject_out_of_scope_kbs(
             "name": f"custom-create-{uuid.uuid4().hex[:8]}",
             "required_keys": ["response"],
             "criteria": "Check {{response}}.",
-            "config": {"knowledge_base_id": str(scoped_kbs["other_org"].id)},
+            "config": {
+                "config": {"knowledge_base_id": str(scoped_kbs["other_org"].id)}
+            },
         },
         format="json",
     )
     assert custom_resp.status_code == status.HTTP_400_BAD_REQUEST, custom_resp.data
+    assert "Knowledge base not found in this workspace." in str(custom_resp.data)
     assert EvalTemplate.no_workspace_objects.count() == before_count
 
     original_config = dict(eval_template.config or {})
@@ -571,6 +643,56 @@ def test_legacy_eval_template_create_and_update_reject_out_of_scope_kbs(
     assert legacy_update.status_code == status.HTTP_400_BAD_REQUEST, legacy_update.data
     eval_template.refresh_from_db()
     assert eval_template.config == original_config
+
+    ok_legacy_update = auth_client.post(
+        "/model-hub/update-eval-template/",
+        {
+            "eval_template_id": str(eval_template.id),
+            "function_eval": True,
+            "config": {"config": {"knowledge_base_id": str(scoped_kbs["own"].id)}},
+        },
+        format="json",
+    )
+    assert ok_legacy_update.status_code == status.HTTP_200_OK, ok_legacy_update.data
+    eval_template.refresh_from_db()
+    assert eval_template.config["config"]["knowledge_base_id"] == str(
+        scoped_kbs["own"].id
+    )
+
+    # A previously deleted stored KB reference must not block unrelated
+    # function_eval edits, while newly added out-of-scope KBs are still refused.
+    eval_template.config = {
+        **(eval_template.config or {}),
+        "knowledge_base_id": str(scoped_kbs["deleted"].id),
+    }
+    eval_template.save(update_fields=["config"])
+    unrelated_update = auth_client.post(
+        "/model-hub/update-eval-template/",
+        {
+            "eval_template_id": str(eval_template.id),
+            "function_eval": True,
+            "config": {"config": {"threshold": 0.7}},
+        },
+        format="json",
+    )
+    assert unrelated_update.status_code == status.HTTP_200_OK, unrelated_update.data
+    eval_template.refresh_from_db()
+    assert eval_template.config["config"] == {"threshold": 0.7}
+
+    config_after_unrelated = dict(eval_template.config or {})
+    sibling_kb_id = str(scoped_kbs["sibling"].id)
+    bad_update = auth_client.post(
+        "/model-hub/update-eval-template/",
+        {
+            "eval_template_id": str(eval_template.id),
+            "function_eval": True,
+            "config": {"config": {"knowledge_base_id": sibling_kb_id}},
+        },
+        format="json",
+    )
+    assert bad_update.status_code == status.HTTP_400_BAD_REQUEST, bad_update.data
+    eval_template.refresh_from_db()
+    assert eval_template.config == config_after_unrelated
 
     ok_legacy = auth_client.post(
         "/model-hub/eval-template/create/",
@@ -590,8 +712,107 @@ def test_legacy_eval_template_create_and_update_reject_out_of_scope_kbs(
             "name": f"custom-create-ok-{uuid.uuid4().hex[:8]}",
             "required_keys": ["response"],
             "criteria": "Check {{response}}.",
-            "config": {"knowledge_base_id": str(scoped_kbs["own"].id)},
+            "config": {"config": {"knowledge_base_id": str(scoped_kbs["own"].id)}},
         },
         format="json",
     )
     assert ok_custom.status_code == status.HTTP_200_OK, ok_custom.data
+
+
+def test_dataset_eval_metric_edit_scopes_kb_to_workspace(
+    auth_client, user, organization, workspace, eval_template, scoped_kbs
+):
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"KB Scope Dataset {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        source=DatasetSourceChoices.BUILD.value,
+        column_order=[],
+    )
+    output_column = Column.no_workspace_objects.create(
+        name="Output Column",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    dataset.column_order = [str(output_column.id)]
+    dataset.save(update_fields=["column_order"])
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name="kb-scope-edit-metric",
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        template=eval_template,
+        status=StatusType.NOT_STARTED.value,
+        config={"mapping": {"response": "Output Column"}},
+    )
+    url = f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/"
+    original_config = dict(metric.config)
+
+    for case in ("sibling", "other_org", "deleted", "inactive"):
+        resp = auth_client.post(
+            url,
+            {
+                "config": {"mapping": {"response": "Output Column"}},
+                "kb_id": str(scoped_kbs[case].id),
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "Knowledge base not found in this workspace." in str(resp.data)
+        metric.refresh_from_db()
+        assert metric.kb_id is None
+        assert metric.config == original_config
+
+    with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
+        ok_resp = auth_client.post(
+            url,
+            {
+                "config": {"mapping": {"response": "Output Column"}},
+                "kb_id": str(scoped_kbs["own"].id),
+            },
+            format="json",
+        )
+    assert ok_resp.status_code == status.HTTP_200_OK, ok_resp.data
+    metric.refresh_from_db()
+    assert metric.kb_id == scoped_kbs["own"].id
+
+    # Missing request.organization must not fall back to request.user.organization.
+    no_org_client = APIClient()
+    no_org_client.force_authenticate(user=user)
+    no_org_resp = no_org_client.post(
+        url,
+        {
+            "config": {"mapping": {"response": "Output Column"}},
+            "kb_id": str(scoped_kbs["org_level"].id),
+        },
+        format="json",
+    )
+    assert no_org_resp.status_code == status.HTTP_400_BAD_REQUEST, no_org_resp.data
+    assert "Knowledge base not found in this workspace." in str(no_org_resp.data)
+    metric.refresh_from_db()
+    assert metric.kb_id == scoped_kbs["own"].id
+
+
+def test_inactive_workspace_endpoint_rejects_kb(
+    user, organization, inactive_workspace, scoped_kbs
+):
+    before_count = EvalTemplate.no_workspace_objects.count()
+    request = APIRequestFactory().post(
+        "/model-hub/eval-template/create/",
+        {
+            "name": f"inactive-ws-{uuid.uuid4().hex[:8]}",
+            "owner": OwnerChoices.USER.value,
+            "config": {"knowledge_base_id": str(scoped_kbs["inactive"].id)},
+            "eval_tags": ["llm"],
+        },
+        format="json",
+    )
+    force_authenticate(request, user=user)
+    request.organization = organization
+    request.workspace = inactive_workspace
+
+    response = EvalTemplateCreateView.as_view()(request)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    assert "Knowledge base not found in this workspace." in str(response.data)
+    assert EvalTemplate.no_workspace_objects.count() == before_count
