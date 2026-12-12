@@ -783,8 +783,7 @@ def _release_fit(
         }
     progress.done(
         "count",
-        f"{sum(any(route <= reached for route in routes) for _k, _n, routes in scenarios)}"
-        f" of {len(scenarios)} cases",
+        f"{len(measurable)} of {len(scenarios)} cases",
     )
     return {
         "split_coverage": split_coverage,
