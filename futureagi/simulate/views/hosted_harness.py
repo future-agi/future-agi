@@ -148,6 +148,18 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
         receive that bearer and therefore cannot expose arbitrary sandbox ports themselves.
         """
 
+        # Refused before anything else: a provider without public ingress never has one.
+        from simulate.services.hosted_sandbox import (
+            sandbox_provider_name,
+            sandbox_supports_public_ingress,
+        )
+
+        if not sandbox_supports_public_ingress():
+            raise HostedHarnessError(
+                "ingress_unsupported",
+                f"public callbacks are not supported on {sandbox_provider_name()} sandboxes",
+                status_code=501,
+            )
         attempt = self._attempt
         if not attempt.provider_ref:
             raise HostedHarnessError(

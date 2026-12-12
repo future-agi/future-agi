@@ -273,7 +273,7 @@ granian==2.8.3
     # via core-backend
 grpc-google-iam-v1==0.14.3
     # via google-cloud-pubsub
-grpcio==1.76.0
+grpcio==1.80.1
     # via
     #   google-api-core
     #   google-cloud-pubsub

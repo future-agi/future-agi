@@ -6355,6 +6355,7 @@ class HostedHarnessProvider:
         from simulate.services.hosted_sandbox import (
             sandbox_provider_name,
             sandbox_runtime_reference,
+            sandbox_supports_public_ingress,
         )
 
         provider = sandbox_provider_name()
@@ -6366,16 +6367,28 @@ class HostedHarnessProvider:
                 and runtime_build_id
                 and int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0)) > 0
             )
+        elif provider == "boxd":
+            configured = bool(
+                getattr(settings, "BOXD_API_KEY", "")
+                and runtime_name
+                and runtime_build_id
+            )
         else:
             configured = bool(getattr(settings, "DAYTONA_API_KEY", "") and runtime_name)
-        return {
+        # Daytona and E2B expose callbacks through the platform relay; the provider-specific
+        # traffic credential never reaches the guest. boxd takes no callbacks.
+        public_ingress = sandbox_supports_public_ingress()
+        health = {
             "configured": configured,
             "provider": provider,
             "sandbox_provider": provider,
-            # Both managed providers now expose callbacks through the platform relay;
-            # the provider-specific traffic credential never reaches the guest.
-            "public_ingress": True,
+            "public_ingress": public_ingress,
         }
+        if not public_ingress:
+            health["public_ingress_detail"] = (
+                f"public callbacks are not supported on {provider} sandboxes"
+            )
+        return health
 
     def _job(self, request, pk):
         return _scoped_job(request, pk)

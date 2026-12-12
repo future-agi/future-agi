@@ -1487,6 +1487,33 @@ def test_ingress_without_selected_provider_sdk_is_a_typed_502(organization):
 
 
 @pytest.mark.django_db
+def test_ingress_on_a_provider_without_public_ingress_is_a_typed_501(
+    organization, settings
+):
+    settings.HOSTED_SANDBOX_PROVIDER = "boxd"
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="attempt-ingress-boxd-key"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    capability.attempt.provider_ref = "boxd-machine-id"
+    capability.attempt.save(update_fields=["provider_ref", "updated_at"])
+
+    with patch("simulate.services.hosted_sandbox.get_sandbox_provider") as provider:
+        response = APIClient().post(
+            f"{BASE}/{capability.attempt.id}/ingress/",
+            {"port": 8080, "expires_in_seconds": 7200},
+            format="json",
+            **_headers(capability),
+        )
+
+    assert response.status_code == 501, response.content
+    assert response.json()["error"] == "ingress_unsupported"
+    assert response.json()["retryable"] is False
+    assert "not supported on boxd sandboxes" in response.json()["message"]
+    provider.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_new_attempt_atomically_replaces_prior_scenario_receipt(organization):
     job, _ = create_hosted_job(
         organization, _payload(), idempotency_key="receipt-rerun-key"

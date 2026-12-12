@@ -1397,6 +1397,18 @@ ALK_E2B_TEMPLATE_CPU_UNITS = int(os.getenv("ALK_E2B_TEMPLATE_CPU_UNITS", "4"))
 ALK_E2B_TEMPLATE_MEMORY_MB = int(os.getenv("ALK_E2B_TEMPLATE_MEMORY_MB", "8192"))
 ALK_E2B_TEMPLATE_DISK_GB = int(os.getenv("ALK_E2B_TEMPLATE_DISK_GB", "10"))
 ALK_E2B_MAX_TTL_SECONDS = int(os.getenv("ALK_E2B_MAX_TTL_SECONDS", "0"))
+# boxd: an isolated machine restored from a snapshot that runs the hosted ALK image as the
+# futureagi-alk container. The digest is that container's image ID; a sandbox whose container
+# runs another image is refused. A machine has its snapshot's size, set at snapshot time.
+BOXD_API_KEY = os.getenv("BOXD_API_KEY", "")
+BOXD_ORG = os.getenv("BOXD_ORG", "")
+BOXD_REGION = os.getenv("BOXD_REGION", "")
+BOXD_MACHINE_NAME_PREFIX = os.getenv("BOXD_MACHINE_NAME_PREFIX", "futureagi-")
+ALK_BOXD_SNAPSHOT = os.getenv("ALK_BOXD_SNAPSHOT", "")
+ALK_BOXD_SNAPSHOT_DIGEST = os.getenv("ALK_BOXD_SNAPSHOT_DIGEST", "")
+ALK_BOXD_SNAPSHOT_CPU_UNITS = int(os.getenv("ALK_BOXD_SNAPSHOT_CPU_UNITS", "4"))
+ALK_BOXD_SNAPSHOT_MEMORY_MB = int(os.getenv("ALK_BOXD_SNAPSHOT_MEMORY_MB", "16384"))
+ALK_BOXD_SNAPSHOT_DISK_GB = int(os.getenv("ALK_BOXD_SNAPSHOT_DISK_GB", "100"))
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
@@ -1754,8 +1766,8 @@ HARNESS_MAX_EXECUTIONS_PER_RUN = int(
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
 # Comma-separated allowlist of provider runtime identifiers certified for W>1.
-# For Daytona these are snapshot digests; for E2B they are template build IDs.
-# Empty (the default) fails closed for pinned runtimes.
+# For Daytona these are snapshot digests; for E2B they are template build IDs; for boxd
+# they are ALK_BOXD_SNAPSHOT_DIGEST values. Empty (the default) fails closed for pinned runtimes.
 HARNESS_PARALLEL_SNAPSHOT_DIGESTS = [
     digest.strip()
     for digest in os.getenv("HARNESS_PARALLEL_SNAPSHOT_DIGESTS", "").split(",")

@@ -572,7 +572,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HOSTED_SANDBOX_PROVIDER"]
     default = "`daytona`"
     setups = ["S", "D", "H"]
-    text = "`daytona` or `e2b`. Any other value is refused."
+    text = "`daytona`, `e2b` or `boxd`. Any other value is refused."
 
     [[part.section.row]]
     keys = ["DAYTONA_API_KEY"]
@@ -627,6 +627,36 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "E2B template reference for the Epoch improvement engine sandbox (built on the hosted ALK template). Required to launch full Epoch runs; while empty, full Epoch launches fail with `fix_sandbox_unavailable`."
+
+    [[part.section.row]]
+    keys = ["BOXD_API_KEY"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "boxd API key. An org key makes machines owned by the org rather than by a person."
+
+    [[part.section.row]]
+    keys = ["BOXD_ORG", "BOXD_REGION"]
+    default = "the key's org and its default region"
+    setups = ["S", "D", "H"]
+    text = "boxd org and region (`fra` or `nyc`) the sandboxes are created in. The region must hold `ALK_BOXD_SNAPSHOT`."
+
+    [[part.section.row]]
+    keys = ["BOXD_MACHINE_NAME_PREFIX"]
+    default = "`futureagi-`"
+    setups = ["S", "D", "H"]
+    text = "Start of each sandbox machine's name; the rest is random."
+
+    [[part.section.row]]
+    keys = ["ALK_BOXD_SNAPSHOT", "ALK_BOXD_SNAPSHOT_DIGEST"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "boxd snapshot of a machine that runs the hosted ALK image as the `futureagi-alk` container ([Hosted agent runs on boxd](repo:INSTALLATION.md#hosted-agent-runs-on-boxd)), and that container's image ID (`sha256:...`). Name a saved version (`alk-hosted@1`) to pin the snapshot. A sandbox whose container runs another image is refused."
+
+    [[part.section.row]]
+    keys = ["ALK_BOXD_SNAPSHOT_CPU_UNITS", "ALK_BOXD_SNAPSHOT_MEMORY_MB", "ALK_BOXD_SNAPSHOT_DISK_GB"]
+    default = "`4`, `16384`, `100`"
+    setups = ["S", "D", "H"]
+    text = "Size of the machine the boxd snapshot was taken from. Every sandbox has that size; a job that needs more is refused."
 
     [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
@@ -932,7 +962,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]
-    text = "Sandbox images cleared for parallel scenarios, comma-separated: Daytona snapshot digests (`ALK_DAYTONA_SNAPSHOT_DIGEST`, or a profile's `snapshot_digest`) and E2B template build IDs (`ALK_E2B_TEMPLATE_BUILD_ID`)."
+    text = "Sandbox images cleared for parallel scenarios, comma-separated: Daytona snapshot digests (`ALK_DAYTONA_SNAPSHOT_DIGEST`, or a profile's `snapshot_digest`), E2B template build IDs (`ALK_E2B_TEMPLATE_BUILD_ID`) and boxd image IDs (`ALK_BOXD_SNAPSHOT_DIGEST`)."
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_WORLD_SLOTS"]

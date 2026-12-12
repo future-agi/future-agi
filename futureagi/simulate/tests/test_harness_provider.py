@@ -153,6 +153,21 @@ def test_e2b_health_exposes_relayed_public_ingress(settings):
     }
 
 
+def test_boxd_health_says_public_callbacks_are_unsupported(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "boxd"
+    settings.BOXD_API_KEY = "configured"
+    settings.ALK_BOXD_SNAPSHOT = "alk-hosted"
+    settings.ALK_BOXD_SNAPSHOT_DIGEST = "sha256:" + "ab" * 32
+
+    assert HostedHarnessProvider().health() == {
+        "configured": True,
+        "provider": "boxd",
+        "sandbox_provider": "boxd",
+        "public_ingress": False,
+        "public_ingress_detail": "public callbacks are not supported on boxd sandboxes",
+    }
+
+
 def test_daytona_health_preserves_public_provider_name(settings):
     settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.DAYTONA_API_KEY = "configured"

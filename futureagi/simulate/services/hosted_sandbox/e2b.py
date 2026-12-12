@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import shlex
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import structlog
@@ -12,7 +11,6 @@ from .base import (
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
-    SandboxCommandStep,
     SandboxExecResult,
     SandboxFileNotFoundError,
     SandboxIsolationUnavailable,
@@ -25,6 +23,13 @@ from .base import (
     SandboxRuntimeProvider,
 )
 from .command_env import hosted_command_env
+from .session_commands import (
+    COMMAND_DIR,
+    ISOLATION_MARKER,
+    command_paths,
+    isolated_session_command,
+    plain_session_command,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -94,11 +99,8 @@ class E2BFilesystem:
 
 
 class E2BProcess:
-    _COMMAND_DIR = "/run/futureagi/provider-commands"
-    # An ALK image whose harness can run each customer process as its own OS user has this.
-    _ISOLATION_MARKER = "/opt/alk/process-isolation"
-    # What that harness holds: start a declared user, then stop and remove what it owns.
-    _ISOLATION_CAPABILITIES = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
+    _COMMAND_DIR = COMMAND_DIR
+    _ISOLATION_MARKER = ISOLATION_MARKER
 
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
@@ -161,8 +163,7 @@ class E2BProcess:
                 status="finished",
             )
         command_token = uuid.uuid4().hex
-        log_path = f"{self._COMMAND_DIR}/{command_token}.log"
-        exit_path = f"{self._COMMAND_DIR}/{command_token}.exit"
+        log_path, exit_path = command_paths(command_token)
         isolate = False
         if request.steps:
             isolate = self.exec(f"test -f {self._ISOLATION_MARKER}").exit_code == 0
@@ -175,16 +176,12 @@ class E2BProcess:
                     sandbox_id=getattr(self._sandbox, "sandbox_id", None),
                 )
         if isolate:
-            wrapped = self._isolated_command(request.steps, log_path, exit_path)
+            wrapped = isolated_session_command(
+                request.steps, self._os_user, log_path, exit_path
+            )
             user = "root"
         else:
-            wrapped = (
-                f"mkdir -p {shlex.quote(self._COMMAND_DIR)}; set +e; "
-                f"( {request.command} ) > {shlex.quote(log_path)} 2>&1; "
-                "_futureagi_code=$?; "
-                f"printf '%s' \"$_futureagi_code\" > {shlex.quote(exit_path)}; "
-                'exit "$_futureagi_code"'
-            )
+            wrapped = plain_session_command(request.command, log_path, exit_path)
             user = self._os_user
         handle = _call(
             self._sandbox.commands.run,
@@ -195,42 +192,6 @@ class E2BProcess:
             user=user,
         )
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
-
-    def _isolated_command(
-        self, steps: Sequence[SandboxCommandStep], log_path: str, exit_path: str
-    ) -> str:
-        """The root shell of an isolated session. It only wraps each step: every step runs as the
-        sandbox user, and only a harness step holds the capabilities and asks for isolation. Root
-        locks /work down first, since it can hold files a declared user owns, and writes the exit
-        file, so a step that could not even start still ends with its code."""
-        name = self._os_user
-        user = shlex.quote(name)
-        caps = self._ISOLATION_CAPABILITIES
-
-        def drop(step: SandboxCommandStep) -> str:
-            grant = (
-                f"--inh-caps={caps} --ambient-caps={caps} "
-                if step.harness
-                else "--inh-caps=-all --ambient-caps=-all "
-            )
-            required = " ALK_PROCESS_ISOLATION=required" if step.harness else ""
-            return (
-                f"setpriv --reuid={user} --regid={user} --init-groups {grant}-- "
-                f"env HOME=/home/{name} USER={name} LOGNAME={name}{required} "
-                f"sh -c {shlex.quote(f'umask 077; {step.command}')}"
-            )
-
-        chain = " && ".join(drop(step) for step in steps)
-        log, exit_file = shlex.quote(log_path), shlex.quote(exit_path)
-        return (
-            f"install -d -m 0700 -o {user} -g {user} {shlex.quote(self._COMMAND_DIR)} && "
-            f"install -m 0600 -o {user} -g {user} /dev/null {log}; set +e; "
-            f"( chmod -R go-rwx /work && chmod 0711 /work && {chain} ) >> {log} 2>&1; "
-            "_futureagi_code=$?; "
-            f"printf '%s' \"$_futureagi_code\" > {exit_file}; "
-            f"chown {user}:{user} {exit_file}; "
-            'exit "$_futureagi_code"'
-        )
 
     @staticmethod
     def _command_parts(command_id: str) -> tuple[int, str]:

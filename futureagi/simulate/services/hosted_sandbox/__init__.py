@@ -16,6 +16,7 @@ from .base import (
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
 )
+from .boxd import BoxdSandboxRuntimeProvider
 from .daytona import DaytonaSandboxRuntimeProvider
 from .e2b import E2BSandboxRuntimeProvider
 from .factory import (
@@ -24,10 +25,12 @@ from .factory import (
     sandbox_provider_name,
     sandbox_runtime_policy,
     sandbox_runtime_reference,
+    sandbox_supports_public_ingress,
     validate_sandbox_requirements,
 )
 
 __all__ = [
+    "BoxdSandboxRuntimeProvider",
     "DaytonaSandboxRuntimeProvider",
     "E2BSandboxRuntimeProvider",
     "SANDBOX_ISOLATION_UNAVAILABLE",
@@ -51,5 +54,6 @@ __all__ = [
     "sandbox_provider_name",
     "sandbox_runtime_policy",
     "sandbox_runtime_reference",
+    "sandbox_supports_public_ingress",
     "validate_sandbox_requirements",
 ]

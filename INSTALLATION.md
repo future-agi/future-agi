@@ -650,7 +650,7 @@ the image:
 | Prompt optimization (Optuna, GEPA)                                                                                                                                                                                                | `prompt-opt`                  |
 | Vector-DB dataset columns (Pinecone, Qdrant, Weaviate, Chroma)                                                                                                                                                                    | `vectordb`                    |
 | Vertex AI partner models (Claude, Llama, Mistral, Jamba and Codestral on Vertex), Model Garden, Gemma and PaLM, and Vertex tracing. Gemini, Imagen and embeddings on Vertex work without it                                       | `gcp`                         |
-| Hosted agent runs on Daytona or E2B sandboxes                                                                                                                                                                                     | `sandbox`                     |
+| Hosted agent runs on Daytona, E2B or boxd sandboxes                                                                                                                                                                               | `sandbox`                     |
 | RabbitMQ channel layer (`CHANNEL_LAYER_BACKEND=rabbitmq`)                                                                                                                                                                         | `rabbitmq`                    |
 | Error localization with the Claude Agent SDK (`ERROR_LOCALIZER_BACKEND=claude_agent_sdk`, the default outside Standalone; needed to localize simulation call audio). Standalone runs the `legacy` localizer, which needs no extra | `localizer`                   |
 | Stripe billing tooling, Celery Flower, LangChain (none are used by the open-source app)                                                                                                                                           | `billing`, `ops`, `langchain` |
@@ -660,8 +660,8 @@ the image:
 and clustering paths degrade gracefully and log that the capability is
 unavailable. Voice simulation is gated up front and returns a clear "not
 available in this build" API error. Without `gcp` the model picker does not
-offer the Vertex partner models. Without `sandbox`, hosted runs on Daytona or
-E2B answer `501 sandbox_sdk_missing`. Standalone's slim backend has neither
+offer the Vertex partner models. Without `sandbox`, hosted runs on Daytona,
+E2B or boxd answer `501 sandbox_sdk_missing`. Standalone's slim backend has neither
 `gcp` nor `sandbox`. Standalone's slim backend has no `pii` either.
 
 **PII redaction and where it applies:** a project's PII redaction runs on the
@@ -719,6 +719,53 @@ value you pass wins. Every image's build arguments are in
 The model-serving image (`futureagi/model_serving/Dockerfile.oss`) takes
 `TORCH_BACKEND`: `cpu` by default, `cu124` for the CUDA build that releases
 publish as `futureagi/serving:<version>-gpu`.
+
+### Hosted agent runs on boxd
+
+With `HOSTED_SANDBOX_PROVIDER=boxd`, each hosted run gets its own
+[boxd](https://boxd.sh/?ref=future-agi) machine, restored from a snapshot you
+make once. The machine is created isolated: it is not on your boxd org's
+private network and holds no boxd credentials. The run's allowed domains and
+CIDRs become the machine's egress allowlist in the same call that creates it,
+and nothing else on the internet is reachable from it. The machine runs the
+hosted ALK image as the `futureagi-alk` container, and every command and file
+of the run goes through that container. A command's environment reaches it on
+stdin, never in a command line or a file. The run deletes its machine when it
+ends; a delete-after timer, renewed with the run's lease, deletes it if the
+platform loses track of it. Before a sandbox is used, the platform checks that
+its machine is isolated, has SSH off, has exactly the run's egress allowlist,
+has every HTTPS route behind a boxd sign-in and exposes no raw port.
+
+boxd sandboxes take no public callbacks. Each machine's HTTPS address
+requires a boxd sign-in and its SSH is off, the harness health check reports
+`public_ingress: false`, the hosted callback endpoint answers
+`501 ingress_unsupported`, and RL sessions answer `501 rl_ingress_unsupported`.
+
+To make the snapshot, create a new isolated machine (`--isolated`, or
+`isolated=True` in the SDK) of the size every sandbox should have. An isolated
+machine holds no logins or tokens of yours, so the snapshot carries none into
+the sandboxes. 4 vCPU and 16 GiB match the default `ALK_BOXD_SNAPSHOT_*`
+sizes. Run in it:
+
+```bash
+git clone https://github.com/future-agi/agent-learning-kit && cd agent-learning-kit
+git checkout <the ALK revision you run>
+docker build -f Dockerfile.hosted -t alk-hosted .
+docker run -d --name futureagi-alk --init --privileged --network host \
+  --restart unless-stopped alk-hosted
+docker inspect --format '{{.Image}}' futureagi-alk   # ALK_BOXD_SNAPSHOT_DIGEST
+```
+
+The container is privileged so the harness can give each customer process its
+own user and namespaces, as it does in an E2B sandbox; the machine is the
+boundary. Then save the snapshot from your computer
+(`boxd snapshots save <machine> alk-hosted`) and set `BOXD_API_KEY`,
+`ALK_BOXD_SNAPSHOT`, `ALK_BOXD_SNAPSHOT_DIGEST` and, for another size,
+`ALK_BOXD_SNAPSHOT_CPU_UNITS` and `ALK_BOXD_SNAPSHOT_MEMORY_MB`. Name the
+version you saved (`alk-hosted@1`, from `boxd snapshots versions alk-hosted`),
+so saving the snapshot again does not change running installs. Every key is
+in the
+[Configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference).
 
 ---
 
