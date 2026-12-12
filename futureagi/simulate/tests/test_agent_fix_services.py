@@ -27,6 +27,7 @@ from urllib3.exceptions import HTTPError
 from integrations.services import github_app
 from simulate.models import (
     AgentFixCandidate,
+    AgentFixEvalTopUp,
     AgentFixRun,
     AgentVersion,
     CallExecution,
@@ -108,7 +109,10 @@ from simulate.services.agent_fix_runs import (
 from simulate.services.agent_setup import store_agent
 from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
 from simulate.services.harness_github import GitHubResponse
-from simulate.services.harness_run_evals import queue_evals_for_finished_calls
+from simulate.services.harness_run_evals import (
+    _dispatch_one,
+    queue_evals_for_finished_calls,
+)
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
@@ -125,6 +129,10 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.run_traces_v3 import CallUsage
+from simulate.services.test_executor import (
+    TestExecutor,
+    _run_simulate_evaluations_task,
+)
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import COMMIT
@@ -5059,6 +5067,35 @@ class TestWinnerGrading:
             assert str(second.id) not in (call.eval_outputs or {})
             assert call.call_metadata["eval_completed"] is True
 
+    def test_a_top_up_job_names_its_payer_and_the_eval_task_bills_it(self, source_run):
+        """A job a later winner's top-up hands off names the fix that pays, and the eval
+        task passes it on; every other job keeps the shape it had."""
+        fix_run, _, runs, config = self._fix(source_run)
+        call_id = str(_executions(runs["base"])[0].call_execution_id)
+        with patch(
+            "simulate.services.test_executor._run_simulate_evaluations_task.apply_async"
+        ) as hand_off:
+            _dispatch_one(call_id, [str(config.id)])
+            _dispatch_one(call_id, [str(config.id)], bill_to=str(fix_run.id))
+
+        assert [one.kwargs["kwargs"] for one in hand_off.call_args_list] == [
+            {"eval_config_ids": [str(config.id)], "skip_existing": True},
+            {
+                "eval_config_ids": [str(config.id)],
+                "skip_existing": True,
+                "bill_to": str(fix_run.id),
+            },
+        ]
+        # Unpatched, closing old connections closes the one the test transaction runs on.
+        with (
+            patch("simulate.services.test_executor.close_old_connections"),
+            patch.object(TestExecutor, "_run_simulate_evaluations") as grade,
+        ):
+            _run_simulate_evaluations_task._original_func(
+                call_id, **hand_off.call_args_list[1].kwargs["kwargs"]
+            )
+        assert grade.call_args.kwargs["bill_to"] == str(fix_run.id)
+
     def test_a_fix_with_no_winner_pays_for_no_evals(self, source_run):
         fix_run, candidate, _, _ = self._fix(source_run)
 
@@ -5189,6 +5226,39 @@ class TestRetryGrading:
         )
         assert now[retried.id] - spent[retried.id] == Decimal("0.25")
         assert now[failed.id] == spent[failed.id]
+
+    def test_a_top_up_of_a_run_a_retry_adopted_is_its_payer_s_spend_alone(
+        self, source_run, user, temporal
+    ):
+        """A later winner's top-up of a baseline a retry adopted bills that winner only:
+        the adopter keeps what its own grading billed, and the failed fix nothing."""
+        _mapped_eval(source_run)
+        failed, retried, finished = self._retry(source_run, user)
+        _check(retried, label="baseline-r1")
+        run = finished["baseline-r1"]
+        run.refresh_from_db()
+        assert run.graded_for_id == retried.id
+        later = _fix_run(source_run, state=State.READY)
+        AgentFixEvalTopUp.no_workspace_objects.create(fix_run=later, run=run)
+        ids = [failed.id, retried.id, later.id]
+
+        def spent():
+            return dict(
+                with_spend(
+                    AgentFixRun.no_workspace_objects.filter(id__in=ids)
+                ).values_list("id", "fix_spent_usd")
+            )
+
+        before = spent()
+        accrue_run_eval_cost(run.test_execution_id, 25)
+        accrue_run_eval_cost(run.test_execution_id, 100, top_up_for=str(later.id))
+        now = spent()
+
+        assert {one: now[one] - before[one] for one in ids} == {
+            failed.id: 0,
+            retried.id: Decimal("0.25"),
+            later.id: Decimal("1.00"),
+        }
 
     def test_the_same_baseline_asked_for_twice_at_once_is_adopted_once(
         self, source_run, user, settings, temporal

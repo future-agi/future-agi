@@ -46,6 +46,7 @@ from django.utils import timezone
 from simulate.constants.harness_environment import AGENT_TYPE_VOICE
 from simulate.models import (
     AgentFixCandidate,
+    AgentFixEvalTopUp,
     AgentFixIssueJob,
     AgentFixRun,
     AgentVersion,
@@ -1335,18 +1336,39 @@ def with_spend(
 
     A retry reads again the runs the failed fix finished, and grades them: their evals count
     for the retry (``graded_for``), never for the failed fix that paid their simulation.
+    A later winner's top-up of a run another fix claimed counts for the fix that queued it
+    (``AgentFixEvalTopUp``), never for the run's owner or adopter, so a closed fix's spend
+    stays as it ended.
 
     ``eval_count`` replaces the queued/live count of billed evals in the holds: a winner's
     grading passes 0 to read what is held without them, and prices the evals it queues
     itself."""
     live = Q(check_runs__deleted=False)
     money = DecimalField(max_digits=12, decimal_places=4)
+    top_ups = AgentFixEvalTopUp.no_workspace_objects
+
+    def topped_up(runs: QuerySet[AgentFixEvalTopUp, Any], key: str) -> Coalesce:
+        """What later winners' top-ups billed on ``runs``, summed by ``key``."""
+        return Coalesce(
+            Subquery(
+                runs.values(key).annotate(total=Sum("eval_cost_usd")).values("total")
+            ),
+            Value(Decimal(0)),
+            output_field=money,
+        )
+
+    # A run's evals, less what later winners' top-ups billed on it: they are theirs.
+    own_evals = ExpressionWrapper(
+        F("check_runs__fix_eval_cost_usd")
+        - topped_up(top_ups.filter(run=OuterRef("check_runs__id")), "run"),
+        output_field=money,
+    )
     actual = ExpressionWrapper(
         Coalesce(F("check_runs__fix_cost_usd"), Value(Decimal(0)))
         + Case(
             When(
                 check_runs__graded_for__isnull=True,
-                then=F("check_runs__fix_eval_cost_usd"),
+                then=own_evals,
             ),
             default=Value(Decimal(0)),
             output_field=money,
@@ -1457,9 +1479,16 @@ def with_spend(
     adopted = HostedHarnessJob.no_workspace_objects.filter(
         graded_for=OuterRef("pk"), deleted=False
     ).values("graded_for")
-    adopted_billed = Coalesce(
-        Subquery(adopted.annotate(total=Sum("fix_eval_cost_usd")).values("total")),
-        Value(Decimal(0)),
+    adopted_billed = ExpressionWrapper(
+        Coalesce(
+            Subquery(adopted.annotate(total=Sum("fix_eval_cost_usd")).values("total")),
+            Value(Decimal(0)),
+            output_field=money,
+        )
+        - topped_up(
+            top_ups.filter(run__graded_for=OuterRef("pk"), run__deleted=False),
+            "run__graded_for",
+        ),
         output_field=money,
     )
 
@@ -1475,6 +1504,29 @@ def with_spend(
             then=ExpressionWrapper(
                 adopted_executions(grading) * eval_per_execution,
                 output_field=money,
+            ),
+        ),
+        default=Value(Decimal(0)),
+        output_field=money,
+    )
+    # The runs another fix claimed that this fix's winner topped up: what their evals
+    # billed it, and the worst case of its queued evals while their grading is in progress.
+    mine = top_ups.filter(fix_run=OuterRef("pk"), run__deleted=False)
+    top_up_billed = topped_up(mine, "fix_run")
+    top_up_grading = Coalesce(
+        Subquery(
+            mine.exclude(run__test_execution__status__in=_SETTLED_RUN_STATUSES)
+            .values("fix_run")
+            .annotate(total=Sum("run__scenario_count"))
+            .values("total")
+        ),
+        0,
+    )
+    top_up_held = Case(
+        When(
+            IsNull(winner_version, False),
+            then=ExpressionWrapper(
+                top_up_grading * eval_per_execution, output_field=money
             ),
         ),
         default=Value(Decimal(0)),
@@ -1500,10 +1552,17 @@ def with_spend(
     )
     return runs.annotate(
         fix_spent_usd=ExpressionWrapper(
-            F("spent_usd") + spent + adopted_billed, output_field=money
+            F("spent_usd") + spent + adopted_billed + top_up_billed,
+            output_field=money,
         ),
         committed_usd=ExpressionWrapper(
-            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
+            F("spent_usd")
+            + model_held
+            + committed
+            + adopted_billed
+            + adopted_held
+            + top_up_billed
+            + top_up_held,
             output_field=money,
         ),
     )

@@ -4630,6 +4630,7 @@ class TestExecutor:
         eval_config_ids=None,
         skip_existing=False,
         skip_status_update=False,
+        bill_to=None,
     ):
         """
         Run evaluations from SimulateEvalConfig for a completed call execution
@@ -4638,6 +4639,7 @@ class TestExecutor:
             call_execution: CallExecution instance
             eval_config_ids: Optional list of specific eval config IDs to run. If None, runs all configs for the run_test
             skip_existing: If True, skip evaluations that already exist for this call execution
+            bill_to: The fix that pays for these evals when it is not the run's owner
             skip_status_update: If True, do not transition status to COMPLETED. Used when
                 the caller (e.g. Temporal workflow) manages the status transition itself.
 
@@ -4841,6 +4843,8 @@ class TestExecutor:
                             )
                             continue
                         extra = {"harness_run": True} if harness_run else {}
+                        if bill_to:
+                            extra["bill_to"] = bill_to
                         mark_eval_progress(call_execution)
                         self._run_single_simulate_evaluation(
                             eval_config, call_execution, transcript_data, **extra
@@ -5458,6 +5462,7 @@ class TestExecutor:
         call_execution: CallExecution,
         transcript_data,
         harness_run=False,
+        bill_to=None,
     ):
         """
         Run a single SimulateEvalConfig evaluation
@@ -5469,6 +5474,8 @@ class TestExecutor:
             harness_run: Whether a harness environment owns the run test; a
                 result column the harness fills is then graded with the
                 inputs the harness gives it, and the config is not changed.
+            bill_to: The fix that pays for this eval when it is not the run's
+                owner: a later winner's top-up of a check run another fix claimed.
         """
         try:
             close_old_connections()
@@ -5758,7 +5765,9 @@ class TestExecutor:
                 source=source,
                 call_context=_call_context,
                 on_billed=partial(
-                    accrue_run_eval_cost, call_execution.test_execution_id
+                    accrue_run_eval_cost,
+                    call_execution.test_execution_id,
+                    top_up_for=bill_to,
                 ),
             )
 
@@ -6500,7 +6509,7 @@ class TestExecutor:
     queue="tasks_xl",
 )
 def _run_simulate_evaluations_task(
-    call_execution_id, eval_config_ids=None, skip_existing=False
+    call_execution_id, eval_config_ids=None, skip_existing=False, bill_to=None
 ):
     """
     Temporal activity to run simulate evaluations for a call execution.
@@ -6509,6 +6518,7 @@ def _run_simulate_evaluations_task(
         call_execution_id: CallExecution ID to run evaluations on
         eval_config_ids: Optional list of specific eval config IDs to run. If None, runs all configs for the run_test
         skip_existing: If True, skip evaluations that already exist for this call execution
+        bill_to: The fix that pays for these evals when it is not the run's owner
     """
     try:
         close_old_connections()
@@ -6526,7 +6536,10 @@ def _run_simulate_evaluations_task(
         # a LiveKit, Retell, chat, or connect-only run.
         test_executor = TestExecutor(initialize_voice_service=False)
         test_executor._run_simulate_evaluations(
-            call_execution, eval_config_ids=eval_config_ids, skip_existing=skip_existing
+            call_execution,
+            eval_config_ids=eval_config_ids,
+            skip_existing=skip_existing,
+            bill_to=bill_to,
         )
         return True
     except Exception as e:

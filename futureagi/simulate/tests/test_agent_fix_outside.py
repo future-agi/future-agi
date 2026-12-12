@@ -39,6 +39,7 @@ from simulate.authentication import CODING_AGENT_ROUTES
 from simulate.models import (
     AgentDefinition,
     AgentFixCandidate,
+    AgentFixEvalTopUp,
     AgentFixIssueJob,
     AgentFixRun,
     AgentVersion,
@@ -71,6 +72,7 @@ from simulate.selectors.agent_fix import (
     graded_check_runs,
     outside_attempt_hold_usd,
     split_held_back,
+    with_spend,
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
@@ -105,6 +107,7 @@ from simulate.services.harness_run_evals import EVAL_QUEUE_STAMP_WINDOW
 from simulate.services.harness_verify import ensure_held_back, start_verify
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.test_executor import TestExecutor
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_fix_api import ENGINE_MODEL, _armed, _engine
 from simulate.tests.test_agent_fix_api import (  # noqa: F401 - fixture
@@ -157,6 +160,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.tests.test_harness_versioning_picks import _second_agent
 from simulate.tests.test_harness_versioning_record import _authoring
+from simulate.utils.test_execution_utils import accrue_run_eval_cost
 from tracer.models.project import Project
 from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
@@ -288,7 +292,7 @@ def _grade(fix_run, winner_id, *, evals=("relevance",), queued=1, lands=True):
     configs = _Configs(SimpleNamespace(id=name) for name in evals)
     sent = []
 
-    def queue(execution, chosen, *, keep_replaced):
+    def queue(execution, chosen, *, keep_replaced, bill_to=None):
         # A fix's own check is a machine regrade: it never keeps a replaced answer.
         assert keep_replaced is False
         sent.append(execution.id)
@@ -1252,10 +1256,10 @@ class TestLineage:
         return first, won, baseline, str(config.id)
 
     @staticmethod
-    def _won(fix_run, candidate, dispatch=None):
+    def _jobs(fix_run, candidate, dispatch=None):
         """The winner's grading through the real queue, to its commit: only the hand-off
-        to the broker is faked, with ``dispatch`` as its side effect. Returns the
-        configs each call's job carried, by call."""
+        to the broker is faked, with ``dispatch`` as its side effect. Returns each job
+        handed off, as the call it was handed off with."""
         with (
             patch(
                 "simulate.services.harness_run_evals._dispatch_one",
@@ -1267,7 +1271,55 @@ class TestLineage:
                 fix_run,
                 EngineReport(stage="Select", winner_candidate_id=str(candidate.id)),
             )
-        return {one.args[0]: sorted(one.args[1]) for one in dispatched.call_args_list}
+        return dispatched.call_args_list
+
+    @classmethod
+    def _won(cls, fix_run, candidate, dispatch=None):
+        """The configs each call's job carried, by call (``_jobs``)."""
+        return {
+            one.args[0]: sorted(one.args[1])
+            for one in cls._jobs(fix_run, candidate, dispatch)
+        }
+
+    @staticmethod
+    def _payers(jobs):
+        """The configs each call's job carried and the fix it bills, by call."""
+        return {
+            one.args[0]: (sorted(one.args[1]), one.kwargs["bill_to"]) for one in jobs
+        }
+
+    @classmethod
+    def _sealed(cls, run, *config_ids):
+        """Every finished call of ``run`` holds a verdict of each of ``config_ids``."""
+        for call in cls._calls(run):
+            call.eval_outputs = {
+                one: {"status": "completed", "output": True} for one in config_ids
+            }
+            call.call_metadata = {**call.call_metadata, "eval_completed": True}
+            call.save(update_fields=["eval_outputs", "call_metadata"])
+
+    @staticmethod
+    def _spend(*fix_runs):
+        """Each fix's spent and committed, by fix."""
+        rows = with_spend(
+            AgentFixRun.no_workspace_objects.filter(id__in=[one.id for one in fix_runs])
+        ).values_list("id", "fix_spent_usd", "committed_usd")
+        return {fix_id: (spent, committed) for fix_id, spent, committed in rows}
+
+    @classmethod
+    def _billed(cls, fix_runs, run, credits, **payer):
+        """What one eval billing ``credits`` on ``run`` moves of each fix's spent and
+        committed."""
+        before = cls._spend(*fix_runs)
+        accrue_run_eval_cost(run.test_execution_id, credits, **payer)
+        after = cls._spend(*fix_runs)
+        return [
+            tuple(
+                now - was
+                for now, was in zip(after[one.id], before[one.id], strict=True)
+            )
+            for one in fix_runs
+        ]
 
     def _second(self, auth_client, source_run, first, baseline):
         """Attempt 2 on the run, with a winner, after attempt 1 closed: it reads the
@@ -1304,7 +1356,7 @@ class TestLineage:
         failed = {config_id: {"status": "Failed", "error": "error"}}
         self._calls(baseline).update(eval_outputs=failed)
 
-        def broker_down(*_args):
+        def broker_down(*_args, **_payer):
             raise RuntimeError("broker unreachable")
 
         self._won(first, won, dispatch=broker_down)
@@ -1337,7 +1389,11 @@ class TestLineage:
             str(call.id): [config_id] for call in self._calls(baseline)
         }
         baseline.refresh_from_db()
+        # Attempt 1 keeps its claim; attempt 2 pays for the top-up.
         assert baseline.graded_for_id is None
+        assert AgentFixEvalTopUp.no_workspace_objects.filter(
+            fix_run=second, run=baseline
+        ).exists()
 
     def test_a_claimed_baseline_still_being_graded_is_not_graded_twice(
         self, auth_client, source_run, temporal
@@ -1354,6 +1410,8 @@ class TestLineage:
         assert self._won(second, winner) == {}
         baseline.refresh_from_db()
         assert baseline.graded_for_id is None
+        # Nothing queued, so attempt 2 has no top-up to pay or hold.
+        assert not AgentFixEvalTopUp.no_workspace_objects.filter(run=baseline).exists()
 
     def test_an_eval_added_after_a_claimed_baseline_is_graded_on_it_alone(
         self, auth_client, source_run, temporal
@@ -1394,7 +1452,7 @@ class TestLineage:
         first, won, baseline, config_id = self._graded_first(auth_client, source_run)
         handed = []
 
-        def second_hand_off_fails(call_id, _config_ids):
+        def second_hand_off_fails(call_id, _config_ids, **_payer):
             handed.append(call_id)
             if len(handed) > 1:
                 raise RuntimeError("broker unreachable")
@@ -1411,26 +1469,177 @@ class TestLineage:
         baseline.refresh_from_db()
         assert baseline.graded_for_id is None
 
-    def test_a_claimed_baseline_read_again_keeps_its_bill_with_its_claim(
+    def test_a_claimed_baseline_keeps_its_bill_and_its_top_up_bills_the_next_winner(
         self, auth_client, source_run, temporal
     ):
+        """The next winner grades again what attempt 1's grading failed: that top-up is
+        attempt 2's to pay, and attempt 1, closed, keeps only what its own grading billed."""
         first, won, baseline, config_id = self._graded_first(auth_client, source_run)
         self._won(first, won)
         # What its grading billed attempt 1, and a verdict that failed.
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            fix_eval_cost_usd=Decimal("0.04")
-        )
+        accrue_run_eval_cost(baseline.test_execution_id, 4)
         self._graded_failed(self._calls(baseline), config_id)
         second, winner = self._second(auth_client, source_run, first, baseline)
         hold = outside_attempt_hold_usd(
             source_run, FixRequest.model_validate(second.request), first
         )
+        spent = self._spend(first)[first.id][0]
 
-        self._won(second, winner)
+        jobs = self._jobs(second, winner)
 
+        assert self._payers(jobs) == {
+            str(call.id): ([config_id], str(second.id))
+            for call in self._calls(baseline)
+        }
         baseline.refresh_from_db()
         assert baseline.graded_for_id is None
         assert engine.committed_usd(second) <= hold
+        assert self._billed(
+            [first, second], baseline, 100, top_up_for=str(second.id)
+        ) == [(0, 0), (Decimal("1.00"), Decimal("1.00"))]
+        assert self._spend(first)[first.id][0] == spent
+        # The run's own cost still counts every eval billed on it.
+        baseline.refresh_from_db()
+        assert baseline.fix_eval_cost_usd == Decimal("1.04")
+
+    def test_each_later_winner_pays_for_its_own_top_up_of_a_claimed_baseline(
+        self, auth_client, source_run, temporal
+    ):
+        """An eval added after attempt 1 graded its baseline is topped up by attempt 2's
+        winner, and one added after that by attempt 3's. Each pays for its own top-up, a
+        bill of attempt 2's that lands after attempt 3 queued included, and no closed
+        attempt's spend moves."""
+        first, won, baseline, first_eval = self._graded_first(auth_client, source_run)
+        self._won(first, won)
+        self._sealed(baseline, first_eval)
+        added = str(
+            _mapped_eval(
+                source_run, name="Accuracy", template_name="accuracy_regrade"
+            ).id
+        )
+        second, winner = self._second(auth_client, source_run, first, baseline)
+        assert second.attempt_of_id == first.id
+
+        assert self._payers(self._jobs(second, winner)) == {
+            str(call.id): ([added], str(second.id)) for call in self._calls(baseline)
+        }
+        assert self._billed(
+            [first, second], baseline, 100, top_up_for=str(second.id)
+        ) == [(0, 0), (Decimal("1.00"), Decimal("1.00"))]
+
+        self._sealed(baseline, first_eval, added)
+        later = str(
+            _mapped_eval(source_run, name="Tone", template_name="tone_regrade").id
+        )
+        close_fix_run(second.id, State.READY)
+        other = {**FIXED, "agent.py": b"PROMPT = 'y'\n"}
+        third = _running(
+            AgentFixRun.no_workspace_objects.get(
+                id=_submit(auth_client, source_run, other).json()["id"]
+            )
+        )
+        assert third.attempt_of_id == second.id
+        last = _add(third, other)
+        assert _check(third, label="baseline-r1", keys=KEYS).id == baseline.id
+
+        assert self._payers(self._jobs(third, last)) == {
+            str(call.id): ([later], str(third.id)) for call in self._calls(baseline)
+        }
+        # Attempt 2's late bill stays attempt 2's; attempt 3's is attempt 3's alone.
+        assert [
+            spent
+            for spent, _ in self._billed(
+                [first, second, third], baseline, 50, top_up_for=str(second.id)
+            )
+        ] == [0, Decimal("0.50"), 0]
+        assert [
+            spent
+            for spent, _ in self._billed(
+                [first, second, third], baseline, 200, top_up_for=str(third.id)
+            )
+        ] == [0, 0, Decimal("2.00")]
+        assert dict(
+            AgentFixEvalTopUp.no_workspace_objects.filter(run=baseline).values_list(
+                "fix_run_id", "eval_cost_usd"
+            )
+        ) == {second.id: Decimal("1.50"), third.id: Decimal("2.00")}
+
+    def test_a_top_up_eval_the_executor_bills_is_charged_to_the_job_s_payer(
+        self, auth_client, source_run, temporal
+    ):
+        """The eval task bills a top-up job's evals to the fix the job names. Attempt 1,
+        with another check run of its own, spends exactly what its own runs billed."""
+        first, won, baseline, first_eval = self._graded_first(auth_client, source_run)
+        self._won(first, won)
+        self._sealed(baseline, first_eval)
+        added = _mapped_eval(
+            source_run, name="Accuracy", template_name="accuracy_regrade"
+        )
+        second, winner = self._second(auth_client, source_run, first, baseline)
+        # A second check run of attempt 1's, so a join that fans out shows in its spend.
+        other = _finished(first, "c1-target-r1")
+        HostedHarnessJob.no_workspace_objects.filter(id=other.id).update(
+            fix_cost_usd=Decimal("0.30"), fix_eval_cost_usd=Decimal("0.07")
+        )
+        payers = self._payers(self._jobs(second, winner))
+        call_id, (_configs, payer) = next(iter(payers.items()))
+        call = CallExecution.objects.select_related(
+            "test_execution", "test_execution__run_test"
+        ).get(id=call_id)
+        executor = TestExecutor(initialize_voice_service=False)
+        billed = []
+
+        def grade(**kwargs):
+            billed.append(kwargs["on_billed"])
+            kwargs["on_billed"](100)
+
+        with (
+            patch("simulate.services.test_executor.close_old_connections"),
+            patch("simulate.services.test_executor.run_eval_func", side_effect=grade),
+        ):
+            executor._run_single_simulate_evaluation(
+                added, call, executor._get_call_transcript_data(call), bill_to=payer
+            )
+
+        assert len(billed) == 1
+        assert AgentFixEvalTopUp.no_workspace_objects.get(
+            fix_run=second, run=baseline
+        ).eval_cost_usd == Decimal("1.00")
+        own = [
+            run
+            for run in HostedHarnessJob.no_workspace_objects.filter(fix_run=first)
+            if run.graded_for_id is None
+        ]
+        topped = sum(
+            AgentFixEvalTopUp.no_workspace_objects.filter(run__in=own).values_list(
+                "eval_cost_usd", flat=True
+            ),
+            Decimal(0),
+        )
+        first.refresh_from_db()
+        assert self._spend(first)[first.id][0] == (
+            Decimal(first.spent_usd or 0)
+            + sum(
+                (run.fix_cost_usd or Decimal(0)) + run.fix_eval_cost_usd for run in own
+            )
+            - topped
+        )
+
+    def test_a_top_up_with_no_record_of_its_payer_bills_the_run_s_owner(
+        self, auth_client, source_run, temporal
+    ):
+        """A payer the run has no top-up of is a bill nothing can place: the run's owner
+        pays it, as before top-ups were tracked."""
+        first, won, baseline, _config_id = self._graded_first(auth_client, source_run)
+        self._won(first, won)
+
+        assert [
+            spent
+            for spent, _ in self._billed(
+                [first], baseline, 100, top_up_for=str(uuid4())
+            )
+        ] == [Decimal("1.00")]
+        assert not AgentFixEvalTopUp.no_workspace_objects.filter(run=baseline).exists()
 
     @pytest.mark.parametrize(
         ("verdicts", "holds_evals"),
