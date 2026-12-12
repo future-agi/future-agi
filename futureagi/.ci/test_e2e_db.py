@@ -155,6 +155,15 @@ if args == ["compose", "down", "-v"]:
 if args == ["compose", "config", "--format", "json"]:
     print('{"name": "e2e-project", "volumes": {"postgres-data": {}}}')
     sys.exit(0)
+if args == ["compose", "ps", "--status", "running", "--services"]:
+    running = os.environ.get("FAKE_RUNNING_SERVICES", "")
+    if running:
+        print(running)
+    sys.exit(0)
+if args[:2] == ["compose", "stop"]:
+    sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
+if args[:5] == ["compose", "exec", "-T", "app", "sh"]:
+    sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
 assert args[:4] == ["compose", "exec", "-T", "postgres"], args
 program, rest = args[4], args[5:]
 if program == "createdb":
@@ -1269,10 +1278,12 @@ class ReceiverTest(Workspace):
         ("agent_playground/apps.py", "_seed_after_migrate"),
         ("ee/usage/apps.py", "self.create_usage_entries_after_migrate"),
         ("model_hub/apps.py", "_seed_prompt_labels_after_migrate"),
+        ("omega_hub/apps.py", "provision_after_migrate"),
         (
             "tfc/management/commands/bootstrap_install.py",
             "_seed_prompt_labels_after_migrate",
         ),
+        ("tracer/apps.py", "_encrypt_monitor_webhooks_after_migrate"),
     ]
 
     def test_the_projects_post_migrate_receivers_are_these(self):
@@ -2612,6 +2623,114 @@ class ControlTest(Workspace):
         result = self.control(PRODUCE="false")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.migrates(), 0)
+
+    def test_quiesce_stack_stops_non_infra_services_before_fresh_migrate_on_distributed(
+        self,
+    ):
+        running = "\n".join(
+            [
+                "postgres",
+                "redis",
+                "clickhouse",
+                "temporal",
+                "backend",
+                "worker",
+                "peerdb-server",
+                "frontend",
+                "mock-llm",
+            ]
+        )
+        self.save(samples.sql())
+        result = self.control(
+            FOUND="true", PRODUCE="false", FAKE_RUNNING_SERVICES=running
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        stop_call = "compose stop -t 5 backend worker peerdb-server frontend mock-llm"
+        migrate_call = (
+            "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_fresh"
+            " --entrypoint python postgres-schema-bootstrap -c <wrapper>"
+        )
+        self.assertIn(stop_call, calls)
+        self.assertLess(calls.index(stop_call), calls.index(migrate_call))
+        for kept in ("postgres", "redis", "clickhouse", "temporal"):
+            self.assertNotIn(kept, stop_call.split())
+        self.assertFalse(any("compose down" in c or "compose rm" in c for c in calls))
+
+        # Opting out via QUIESCE_STACK=false skips compose stop altogether.
+        (self.state / "calls").unlink()
+        result_off = self.control(
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES=running,
+            QUIESCE_STACK="false",
+        )
+        self.assertEqual(
+            result_off.returncode, 0, result_off.stdout + result_off.stderr
+        )
+        off_calls = (self.state / "calls").read_text().splitlines()
+        self.assertFalse(any(c.startswith("compose stop") for c in off_calls))
+
+    def test_quiesce_stack_stops_app_servers_and_helpers_on_standalone(self):
+        running = "\n".join(
+            ["postgres", "clickhouse", "app", "code-executor", "mock-llm"]
+        )
+        self.save(samples.sql())
+        result = self.control(
+            E2E_STACK="standalone",
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES=running,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        sup_call = (
+            "compose exec -T app sh -c"
+            " if [ -f /run/futureagi/supervisord.conf ]; then"
+            " exec supervisorctl -c /run/futureagi/supervisord.conf"
+            " stop api worker collector gateway sandbox web objects;"
+            " else exec supervisorctl -c /etc/futureagi/supervisord.conf"
+            " stop api collector gateway sandbox web objects; fi"
+        )
+        stop_call = "compose stop -t 5 code-executor mock-llm"
+        migrate_call = (
+            "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_fresh"
+            " -e NO_STARTUP_DB_MUTATIONS=false -e SERVICE_TYPE=bootstrap"
+            " -w /app/backend app python -c <wrapper>"
+        )
+        self.assertIn(sup_call, calls)
+        self.assertIn(stop_call, calls)
+        self.assertLess(calls.index(sup_call), calls.index(migrate_call))
+        self.assertLess(calls.index(stop_call), calls.index(migrate_call))
+        for kept in ("postgres", "clickhouse", "app"):
+            self.assertNotIn(kept, stop_call.split())
+
+    def test_quiesce_stack_is_noop_on_error_feed_and_nonfatal_when_stop_fails(self):
+        self.save(self.BASE)
+        (self.state / "forward.sql").write_text(self.FORWARD)
+        result = self.control(
+            E2E_STACK="error-feed",
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES="postgres\nredis\nclickhouse\ntemporal",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        self.assertFalse(any(c.startswith("compose stop") for c in calls))
+
+        # A failing stop never aborts the dump comparison.
+        shutil.rmtree(self.record)
+        self.save(samples.sql())
+        result_fail = self.control(
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES="postgres\nbackend\nworker",
+            FAKE_STOP_FAILS="1",
+        )
+        self.assertEqual(
+            result_fail.returncode, 0, result_fail.stdout + result_fail.stderr
+        )
+        self.assertIn("equals a fresh migrate", result_fail.stdout)
 
 
 class WorkflowTest(unittest.TestCase):

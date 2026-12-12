@@ -96,7 +96,7 @@ def _rerun_stamps_after_load(execution_id):
 def test_detail_read_keeps_a_sink_stamped_after_it_loaded_the_execution(
     auth_client, organization, workspace, starting_sink
 ):
-    # No Provider flag stored, so the read writes its default column order back.
+    # No Provider flag stored; the read derives the default order and writes nothing.
     execution = _execution(organization, workspace, _starting_metadata(starting_sink))
     assert is_sdk_owned_execution(execution)
 
@@ -107,8 +107,8 @@ def test_detail_read_keeps_a_sink_stamped_after_it_loaded_the_execution(
     assert stamped == [execution.id]
     execution.refresh_from_db()
     stored = execution.execution_metadata
-    assert stored["Provider"] is True
-    assert stored["column_order"]
+    assert "Provider" not in stored
+    assert response.data["column_order"]
     assert stored.get("result_sink") == HOSTED_HARNESS_RESULT_SINK
     assert not is_sdk_owned_execution(execution)
 
