@@ -744,9 +744,9 @@ class TestGatewayErrorCode:
         "body, code",
         [
             (
-                b'{"error":{"type":"server_error","code":"key_not_held_id_broadcast",'
+                b'{"error":{"type":"server_error","code":"key_not_held_tombstoned",'
                 b'"message":"key not held here"}}',
-                "key_not_held_id_broadcast",
+                "key_not_held_tombstoned",
             ),
             (b'{"error":{"code":"Not A Code!"}}', "gateway_error"),
             (b"upstream unavailable", "gateway_error"),
@@ -769,7 +769,8 @@ class TestGatewayErrorCode:
 @pytest.mark.integration
 class TestRetireKeyNotHeldByTheReplica:
     """A delete completes when the receiving gateway replica did not hold the key
-    and sent its revocation by id; every other refusal keeps the key."""
+    and recorded its revocation for every replica; every other refusal keeps the
+    key."""
 
     @staticmethod
     def _key(organization, workspace, key_id):
@@ -791,7 +792,7 @@ class TestRetireKeyNotHeldByTheReplica:
         mock_client.revoke_key.side_effect = GatewayClientError(
             "Gateway returned 503: key not held here",
             status_code=503,
-            error_code=auth_bridge.KEY_NOT_HELD_ID_BROADCAST,
+            error_code=auth_bridge.KEY_NOT_HELD_TOMBSTONED,
         )
         mock_get_client.return_value = mock_client
 
@@ -807,21 +808,21 @@ class TestRetireKeyNotHeldByTheReplica:
             "gateway_key_id": "key_not_held",
             "gateway_unconfirmed": True,
             "gateway_error_class": "GatewayClientError",
-            "gateway_error_code": auth_bridge.KEY_NOT_HELD_ID_BROADCAST,
+            "gateway_error_code": auth_bridge.KEY_NOT_HELD_TOMBSTONED,
         }
 
     @pytest.mark.parametrize(
         "status_code, error_code",
         [
             (503, "revocation_not_broadcast"),
-            (503, "key_not_held_not_broadcast"),
+            (503, "key_not_held_id_broadcast"),
             (503, None),
-            (502, "key_not_held_id_broadcast"),
+            (502, "key_not_held_tombstoned"),
             (None, None),
         ],
         ids=[
             "not-broadcast",
-            "not-held-not-sent",
+            "unknown-code",
             "no-code",
             "other-status",
             "transport",

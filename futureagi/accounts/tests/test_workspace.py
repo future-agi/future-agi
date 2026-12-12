@@ -1173,13 +1173,14 @@ class TestWorkspaceDeleteAPI:
     def test_delete_workspace_completes_when_a_replica_did_not_hold_a_key(
         self, auth_client, organization, second_workspace
     ):
-        """A gateway replica that did not hold a key and sent its revocation by id
-        lets the delete complete; the key is audited as not confirmed there."""
+        """A gateway replica that did not hold a key and recorded its revocation for
+        every replica lets the delete complete; the key is audited as not confirmed
+        there."""
         from accounts.models.audit_log import AuditLog
 
         key = _gateway_key(organization, second_workspace, "gw-other-replica")
         gateway = _Gateway(
-            refuse={"gw-other-replica": (503, "key_not_held_id_broadcast")}
+            refuse={"gw-other-replica": (503, "key_not_held_tombstoned")}
         )
 
         with patch(_GATEWAY_CLIENT, return_value=gateway):
@@ -1194,7 +1195,7 @@ class TestWorkspaceDeleteAPI:
         assert second_workspace.is_active is False
         (entry,) = AuditLog.no_workspace_objects.filter(target_id=key.id)
         assert entry.metadata["gateway_unconfirmed"] is True
-        assert entry.metadata["gateway_error_code"] == "key_not_held_id_broadcast"
+        assert entry.metadata["gateway_error_code"] == "key_not_held_tombstoned"
 
     def test_delete_workspace_is_refused_while_a_revoke_is_not_broadcast(
         self, auth_client, organization, second_workspace
