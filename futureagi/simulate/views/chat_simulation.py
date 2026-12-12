@@ -148,6 +148,9 @@ class RunTestNameView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
 
+            # Same workspace scope as chat-execute, so the id returned here is
+            # one the caller can run; another workspace's run test of the same
+            # name is not a match.
             qs = RunTest.no_workspace_objects.filter(
                 run_test_workspace_filter(request),
                 name=run_test_name,
@@ -160,6 +163,10 @@ class RunTestNameView(APIView):
                     run_test_name=run_test_name,
                     organization_id=str(organization.id),
                     count=count,
+                )
+                return self.gm.bad_request(
+                    f"{count} run tests are named '{run_test_name}' in your "
+                    "workspace. Rename one or run it by id."
                 )
             run_test = qs.first()
             if not run_test:
