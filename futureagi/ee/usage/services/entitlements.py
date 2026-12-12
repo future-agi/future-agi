@@ -270,9 +270,13 @@ class Entitlements:
         """Get retention period in days for a data type.
 
         data_type: 'traces', 'gateway_logs', 'eval_results', 'sim_recordings'
+        (also accepts the 'simulation_recordings' alias).
         Returns -1 for unlimited retention.
         """
-        feature_key = f"retention_{data_type}_days"
+        normalized_type = (
+            "sim_recordings" if data_type == "simulation_recordings" else data_type
+        )
+        feature_key = f"retention_{normalized_type}_days"
         days = (
             Entitlements.get_limit(org_id, feature_key)
             if use_cache
@@ -331,8 +335,29 @@ def invalidate_plan_caches(org_id: str) -> None:
     Entitlements.invalidate_cache(str(org_id))
 
 
+_SECURITY_PACK_FEATURES = frozenset(
+    {
+        "has_custom_roles",
+        "custom_roles",
+        "has_saml_sso",
+        "saml_sso",
+        "has_audit_logs",
+        "audit_logs",
+        "has_data_masking",
+        "data_masking",
+        "has_hipaa_baa",
+        "hipaa_baa",
+    }
+)
+
+
 def _find_upgrade_cta(org_id: str, feature: str) -> UpgradeCTA | None:
     """Find the next plan that has a higher limit for this feature."""
+    if feature in _SECURITY_PACK_FEATURES:
+        return UpgradeCTA(
+            text="Add Security Pack",
+            plan="business",
+        )
     plan = _get_cached_plan(org_id)
     config = BillingConfig.get()
 
