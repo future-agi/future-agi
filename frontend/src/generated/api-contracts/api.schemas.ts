@@ -39029,6 +39029,37 @@ export interface HarnessNudgeVariablesApi {
   unknown: string[];
 }
 
+export type HarnessNudgeReuseApiStatus =
+  (typeof HarnessNudgeReuseApiStatus)[keyof typeof HarnessNudgeReuseApiStatus];
+
+export const HarnessNudgeReuseApiStatus = {
+  checking: "checking",
+  keep: "keep",
+  start_over: "start_over",
+} as const;
+
+export type HarnessNudgeReuseApiRunsAgainFrom =
+  (typeof HarnessNudgeReuseApiRunsAgainFrom)[keyof typeof HarnessNudgeReuseApiRunsAgainFrom];
+
+export const HarnessNudgeReuseApiRunsAgainFrom = {
+  start: "start",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
+  checks: "checks",
+} as const;
+
+/**
+ * What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.
+ */
+export interface HarnessNudgeReuseApi {
+  status: HarnessNudgeReuseApiStatus;
+  runs_again_from: HarnessNudgeReuseApiRunsAgainFrom;
+  steps_again: string[];
+  /** @minLength 1 */
+  reason: string;
+}
+
 /**
  * The agent source's kind, whether it changed, and its from/to ids.
  */
@@ -39054,6 +39085,9 @@ export interface HarnessNudgeFactsApi {
   settings_changed?: string[];
   /** Whether the agent version is already this environment's default. */
   agent_default_moved?: boolean;
+  /** An offer to try a stopped first build again on a newer version. */
+  first_build?: boolean;
+  reuse?: HarnessNudgeReuseApi;
   environment_diff?: HarnessNudgeFactsApiEnvironmentDiff | null;
   environment_summary?: string;
   from_environment_version_id?: string | null;

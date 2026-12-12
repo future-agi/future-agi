@@ -21,6 +21,7 @@ import useSimulationAccess from "../hooks/useSimulationAccess";
 import { refusalText } from "./evals/refusalText";
 import BuildMissingInputForm from "./BuildMissingInputForm";
 import BuildPhaseTable from "./BuildPhaseTable";
+import NewerVersionRetry from "./NewerVersionRetry";
 import {
   BUILD_STEP_TOTAL,
   keptLine,
@@ -116,6 +117,7 @@ export default function BuildStoppedStrip({
   agentId,
   buildLog = null,
   onOpenLogs,
+  newerOffer = null,
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -174,7 +176,7 @@ export default function BuildStoppedStrip({
   const allowRetry = publicFailure
     ? attribution !== "outside_scope" && actions.includes("retry")
     : Boolean(retryFrom);
-  const showRetry = !isNeedsInput && allowRetry;
+  const showRetry = !isNeedsInput && allowRetry && !newerOffer;
   const showAnswer = Boolean(
     publicFailure && actions.includes("answer") && onAnswer,
   );
@@ -209,6 +211,8 @@ export default function BuildStoppedStrip({
         failureSummary.action_hint),
   );
   const hasMidPipelineResume = Boolean(retryFrom && retryFrom !== "start");
+  const showStartOver =
+    !isNeedsInput && hasMidPipelineResume && allowRetry && !newerOffer;
 
   const metaParts = [
     step ? keptLine(step, counts, { designApproved, retryFrom }) : "",
@@ -380,7 +384,7 @@ export default function BuildStoppedStrip({
               {C.answerQuestion}
             </Button>
           )}
-          {!isNeedsInput && hasMidPipelineResume && allowRetry && (
+          {showStartOver && (
             <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.retry}>
               <span>
                 <Button
@@ -422,6 +426,14 @@ export default function BuildStoppedStrip({
             </ViewerLock>
           )}
         </Stack>
+
+        {newerOffer && !isNeedsInput && (
+          <NewerVersionRetry
+            envId={envId}
+            offer={newerOffer}
+            canEdit={canEdit}
+          />
+        )}
 
         {showCodeCallout && (
           <Box
@@ -586,4 +598,9 @@ BuildStoppedStrip.propTypes = {
   agentId: PropTypes.string,
   buildLog: PropTypes.object,
   onOpenLogs: PropTypes.func,
+  newerOffer: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    triggerAgentVersion: PropTypes.object,
+    facts: PropTypes.object,
+  }),
 };
