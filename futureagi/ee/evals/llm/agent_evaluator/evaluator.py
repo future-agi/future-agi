@@ -440,6 +440,8 @@ def _build_openai_media_blocks(
     from urllib.request import Request as _Request
     from urllib.request import urlopen as _urlopen
 
+    from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+
     media_types = url_media_types or {}
     blocks: list = []
     for img_url in image_urls:
@@ -484,9 +486,9 @@ def _build_openai_media_blocks(
             logger.warning(
                 "media_download_failed",
                 key=key,
-                url=url[:200],
+                url=redact_media_url(url),
                 media_type=url_type,
-                error=str(dl_err),
+                error=redact_media_error(dl_err, raw_url=url),
             )
             raise MediaNotAccessibleError(key=key) from dl_err
     return blocks

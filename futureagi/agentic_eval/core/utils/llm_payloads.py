@@ -18,6 +18,7 @@ import structlog
 
 from agentic_eval.core.utils.model_config import LiteLlmProvider
 from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.storage import download_image_from_url
 
 logger = structlog.get_logger(__name__)
@@ -447,9 +448,9 @@ def build_media_content_block(
                     logger.warning(
                         "media_download_failed",
                         key=key,
-                        url=img_str[:200],
+                        url=redact_media_url(img_str),
                         media_type="image",
-                        error=str(e),
+                        error=redact_media_error(e, raw_url=img_str),
                     )
                     raise MediaNotAccessibleError(key=key) from e
                 mime = mimetypes.guess_type(img_str)[0] or "image/jpeg"
@@ -484,9 +485,9 @@ def build_media_content_block(
                 logger.warning(
                     "media_download_failed",
                     key=key,
-                    url=val_str[:200],
+                    url=redact_media_url(val_str),
                     media_type="audio",
-                    error=str(e),
+                    error=redact_media_error(e, raw_url=val_str),
                 )
                 raise MediaNotAccessibleError(key=key) from e
             data_uri = f"data:audio/{audio_fmt};base64,{b64_data}"
@@ -606,7 +607,7 @@ def detect_and_build_media_blocks(
                     logger.warning(
                         "media_unreachable_stage2",
                         key=key,
-                        url=val[:200],
+                        url=redact_media_url(val),
                     )
                     raise MediaNotAccessibleError(key=key)
 

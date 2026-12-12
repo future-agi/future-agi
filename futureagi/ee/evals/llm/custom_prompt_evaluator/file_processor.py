@@ -13,6 +13,8 @@ from typing import Optional
 from urllib.request import urlopen
 from urllib.error import URLError
 
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+
 logger = structlog.get_logger(__name__)
 
 
@@ -149,11 +151,15 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
         except ImportError:
             pass
 
-        logger.warning("pdf_extraction_no_library", url=url)
+        logger.warning("pdf_extraction_no_library", url=redact_media_url(url))
         return None
 
     except Exception as e:
-        logger.warning("pdf_extraction_failed", url=url, error=str(e))
+        logger.warning(
+            "pdf_extraction_failed",
+            url=redact_media_url(url),
+            error=redact_media_error(e, raw_url=url),
+        )
         return None
 
 
@@ -164,5 +170,9 @@ def _fetch_text_content(url: str, max_chars: int = 10000) -> Optional[str]:
         content = response.read().decode("utf-8", errors="ignore")
         return content[:max_chars] if content.strip() else None
     except Exception as e:
-        logger.warning("text_fetch_failed", url=url, error=str(e))
+        logger.warning(
+            "text_fetch_failed",
+            url=redact_media_url(url),
+            error=redact_media_error(e, raw_url=url),
+        )
         return None
