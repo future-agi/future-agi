@@ -14,6 +14,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.user import User
 from accounts.services.organization_access import is_organization_admin
 from accounts.utils import get_request_organization
 from tfc.middleware.db_health_check import db_connection_required
@@ -370,11 +371,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _can_delete_observe_projects(self) -> bool:
         """Org admins, or admins of the request's own workspace, as in the UI role matrix."""
         workspace = getattr(self.request, "workspace", None)
+        user = self.request.user
         if workspace is None:
-            return is_organization_admin(
-                self.request.user, self._request_organization()
+            return isinstance(user, User) and is_organization_admin(
+                user, self._request_organization()
             )
-        return is_workspace_admin(self.request.user, workspace)
+        return is_workspace_admin(user, workspace)
 
     def _ensure_can_delete(self, projects: models.QuerySet) -> None:
         if (
