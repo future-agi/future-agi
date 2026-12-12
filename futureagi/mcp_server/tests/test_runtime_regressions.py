@@ -386,6 +386,135 @@ def test_usage_keeps_publish_file_summaries_up_to_the_file_cap(
     assert stored[3:] == ["[Filtered]"]
 
 
+_PUBLISH_MARKER = "PRIVATE-SKILL-TEXT-MARKER"
+
+
+@pytest.fixture
+def publish_limits(monkeypatch):
+    from types import SimpleNamespace
+
+    from model_hub.services.skills_hub import limits
+
+    defaults = limits.derive(SimpleNamespace())
+    for name in ("MAX_FILES", "MAX_FILE_BYTES", "MAX_VERSION_BYTES"):
+        monkeypatch.setattr(limits, name, defaults[name])
+    return limits
+
+
+def _publish_file(index, size, batch=0):
+    path = f"references/{index}.md"
+    text = f"{_PUBLISH_MARKER}-{batch}-{index} 雪\n"
+    if index == 0:
+        path = "SKILL.md"
+        text = (
+            "---\nname: usage-skill\n"
+            "description: Use when checking usage records for published skills.\n"
+            f"---\n\n{text}"
+        )
+    return {"path": path, "content": text + "x" * (size - len(text.encode()))}
+
+
+def _publish_files_at_limit(limits, *, batch=0, extra_files=0):
+    # Reserve one full-size reference and spread the remaining bytes over the rest.
+    count = limits.MAX_FILES + extra_files - 1
+    size, remainder = divmod(limits.MAX_VERSION_BYTES - limits.MAX_FILE_BYTES, count)
+    sizes = [size] * count
+    sizes[0] += remainder
+    sizes.append(limits.MAX_FILE_BYTES)
+    return [_publish_file(i, size, batch) for i, size in enumerate(sizes)]
+
+
+def _expected_publish_summaries(files):
+    return [
+        {
+            "path": file["path"],
+            "size_bytes": len(file["content"].encode()),
+            "sha256": hashlib.sha256(file["content"].encode()).hexdigest(),
+        }
+        for file in files
+    ]
+
+
+def _record_publish_usage(session, files):
+    from mcp_server.usage_helpers import record_usage
+
+    record_usage(
+        session, "publish_skill", "skills", {"files": files}, "success", "", 10
+    )
+
+
+@pytest.mark.django_db
+def test_usage_keeps_only_digests_at_publish_limits(mcp_session, publish_limits):
+    files = _publish_files_at_limit(publish_limits)
+    sizes = [len(file["content"].encode()) for file in files]
+    assert len(files) == publish_limits.MAX_FILES
+    assert max(sizes) == publish_limits.MAX_FILE_BYTES
+    assert sum(sizes) == publish_limits.MAX_VERSION_BYTES
+
+    expected = _expected_publish_summaries(files)
+    _record_publish_usage(mcp_session, files)
+    stored = mcp_session.usage_records.get().request_params
+    assert stored == {"files": expected}
+    assert _PUBLISH_MARKER not in json.dumps(stored)
+
+
+@pytest.mark.django_db
+def test_publish_usage_size_grows_only_by_size_digits(mcp_session, publish_limits):
+    small_size, large_size = 256, publish_limits.MAX_FILE_BYTES
+    expected = []
+    for size in (small_size, large_size):
+        files = [_publish_file(0, size)]
+        expected.append({"files": _expected_publish_summaries(files)})
+        _record_publish_usage(mcp_session, files)
+
+    small, large = mcp_session.usage_records.order_by("called_at")
+    assert [small.request_params, large.request_params] == expected
+    small_bytes = len(json.dumps(small.request_params))
+    large_bytes = len(json.dumps(large.request_params))
+    assert large_bytes - small_bytes == len(str(large_size)) - len(str(small_size))
+
+
+@pytest.mark.django_db
+def test_usage_marks_one_file_past_the_publish_limit(mcp_session, publish_limits):
+    files = _publish_files_at_limit(publish_limits, extra_files=1)
+    assert len(files) == publish_limits.MAX_FILES + 1
+    expected = _expected_publish_summaries(files[: publish_limits.MAX_FILES])
+    _record_publish_usage(mcp_session, files)
+    stored = mcp_session.usage_records.get().request_params
+    assert stored == {"files": [*expected, "[Filtered]"]}
+    assert _PUBLISH_MARKER not in json.dumps(stored)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_publish_usage_keeps_digests_separate(mcp_session, publish_limits):
+    batches = [_publish_files_at_limit(publish_limits, batch=i) for i in range(4)]
+    expected = [{"files": _expected_publish_summaries(files)} for files in batches]
+    barrier = Barrier(4)
+
+    def record(files):
+        try:
+            with workspace_context(
+                user=mcp_session.user,
+                organization=mcp_session.organization,
+                workspace=mcp_session.workspace,
+            ):
+                barrier.wait(timeout=10)
+                _record_publish_usage(mcp_session, files)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(record, files) for files in batches]
+        for future in futures:
+            future.result(timeout=30)
+
+    stored = list(mcp_session.usage_records.values_list("request_params", flat=True))
+    assert len(stored) == 4
+    assert _PUBLISH_MARKER not in json.dumps(stored)
+    for params in expected:
+        assert params in stored
+
+
 @pytest.mark.django_db
 def test_usage_stores_no_unknown_publish_argument_name(mcp_session):
     from mcp_server.usage_helpers import FILTERED_NAMES_KEY, record_usage
