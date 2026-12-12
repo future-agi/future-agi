@@ -7098,20 +7098,54 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     def annotations_list(self, request, queue_id=None, pk=None):
         """List all annotations for a queue item (across all annotators)."""
         try:
-            item = QueueItem.objects.get(
+            item = QueueItem.objects.select_related("queue").get(
                 pk=pk,
                 queue_id=queue_id,
+                queue__deleted=False,
                 organization=request.organization,
                 deleted=False,
             )
         except QueueItem.DoesNotExist:
             return self._gm.not_found("Queue item not found.")
 
+        is_queue_member = _has_queue_role(
+            queue_id,
+            request.user,
+            AnnotatorRole.ANNOTATOR.value,
+            AnnotatorRole.REVIEWER.value,
+            AnnotatorRole.MANAGER.value,
+        )
+        if not is_queue_member:
+            return self._gm.forbidden_response(
+                "Only queue members can view annotations for this item."
+            )
+
+        is_reviewer = _has_queue_role(
+            queue_id,
+            request.user,
+            AnnotatorRole.REVIEWER.value,
+            AnnotatorRole.MANAGER.value,
+        )
+        if not is_reviewer and _targeted_rework_denies_user(item, request.user):
+            return self._gm.forbidden_response(
+                "This item was sent back to a different annotator."
+            )
+        if not is_reviewer:
+            assignment_denial_reason = _manual_assignment_denial_reason(
+                item.queue,
+                item,
+                request.user,
+            )
+            if assignment_denial_reason:
+                return self._gm.forbidden_response(assignment_denial_reason)
+
         annotations = (
             _scores_for_queue_item(item)
             .select_related("annotator", "label")
             .order_by("-created_at")
         )
+        if not is_reviewer:
+            annotations = annotations.filter(annotator=request.user)
         serializer = ScoreSerializer(annotations, many=True)
         return self._gm.success_response(serializer.data)
 
