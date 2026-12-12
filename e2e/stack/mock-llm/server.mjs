@@ -519,6 +519,8 @@ function answer(req, res, path, serving, raw, options = {}) {
   // 200 application/json {"status":"healthy"}.
   if (path === "/health" && req.method === "GET")
     return json(res, 200, { status: "healthy" });
+  if (path.startsWith("/vapi/"))
+    return json(res, 404, { error: { message: "not found" } });
   if (
     req.method !== "POST" &&
     !["/v1/models", "/model/v1/models"].includes(path)

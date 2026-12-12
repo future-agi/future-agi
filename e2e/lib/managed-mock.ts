@@ -129,6 +129,7 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
     // None of these grants a provider route or credential override.
     if (key.startsWith('AGENTCC_')) requireSafe(allowed[key] === value || wiring[key] === value ||
       (key === 'AGENTCC_WEBHOOK_SECRET' && value === 'e2e-agentcc-webhook-secret') ||
+      (key === 'AGENTCC_GATEWAY_PORT' && (value === '28090' || value === '28091')) ||
       ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);
     if (/_API_KEY$/.test(key) || ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].includes(key)) {

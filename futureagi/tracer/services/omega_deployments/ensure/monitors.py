@@ -26,10 +26,6 @@ from typing import Any
 import structlog
 from django.db.models import F
 from django.utils import timezone
-from tracer.services.omega_deployments.ensure.quota import (
-    AlertsDeferred,
-    defaults_deferred,
-)
 
 from accounts.models import User
 from tracer.models.monitor import UserAlertMonitor
@@ -44,6 +40,10 @@ from tracer.services.omega_deployments.ensure.defaults import (
     MonitorSpec,
     default_monitors_for,
     filters_for,
+)
+from tracer.services.omega_deployments.ensure.quota import (
+    AlertsDeferred,
+    defaults_deferred,
 )
 
 logger = structlog.get_logger(__name__)

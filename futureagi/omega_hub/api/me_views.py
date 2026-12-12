@@ -46,15 +46,14 @@ from omega_hub.throttles import (
 
 readiness: Any
 try:
-    from omega_rollout.hub_gate import require_hub_part
-
     from omega_rollout import readiness as _readiness
+    from omega_rollout.hub_gate import require_hub_part
 
     readiness = _readiness
 except ImportError:
     readiness = None
 
-    def require_hub_part(part, request):
+    def require_hub_part(part: str, request=None) -> None:
         if getattr(settings, "OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT", False):
             return None
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)
