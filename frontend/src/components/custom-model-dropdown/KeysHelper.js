@@ -1,3 +1,5 @@
+import { localProviderLogo } from "src/utils/localProviderLogo";
+import { providerDisplayName } from "src/utils/providerDisplayName";
 export const editorOptions = {
   selectOnLineNumbers: true,
   roundedSelection: false,
@@ -139,16 +141,37 @@ export const filterAndSortProviders = (
   return typeof sortFn === "function" ? sortFn(filtered) : filtered;
 };
 
-export const normalizeProviderStatus = (provider = {}) => ({
-  ...provider,
-  display_name:
-    provider.display_name || provider.displayName || provider.provider || "",
-  displayName:
-    provider.displayName || provider.display_name || provider.provider || "",
-  hasKey: provider.hasKey ?? provider.has_key ?? false,
-  maskedKey: provider.maskedKey ?? provider.masked_key ?? null,
-  logoUrl: provider.logoUrl ?? provider.logo_url ?? "",
-});
+// A card names its provider with providerDisplayName
+// (src/utils/providerDisplayName.js), as a model's missing-key hint does, so
+// the card and the hint always read the same: "OpenAI" and "PaLM" where the
+// server's list reads "Openai" and "Palm", and the server's own name for a
+// provider without a brand entry ("Cohere Chat").
+export const normalizeProviderStatus = (provider = {}) => {
+  const name = provider.provider ? providerDisplayName(provider.provider) : "";
+  return {
+    ...provider,
+    display_name:
+      name ||
+      provider.display_name ||
+      provider.displayName ||
+      provider.provider ||
+      "",
+    displayName:
+      name ||
+      provider.displayName ||
+      provider.display_name ||
+      provider.provider ||
+      "",
+    hasKey: provider.hasKey ?? provider.has_key ?? false,
+    maskedKey: provider.maskedKey ?? provider.masked_key ?? null,
+    // The server's sentence when it marks the stored key or settings as not
+    // valid; null otherwise. Cards show it as the server words it.
+    configurationError:
+      provider.configurationError ?? provider.configuration_error ?? null,
+    logoUrl: localProviderLogo(provider),
+    logo_url: localProviderLogo(provider),
+  };
+};
 
 export const getFilterOptions = ({
   defaultModelProviders = [],

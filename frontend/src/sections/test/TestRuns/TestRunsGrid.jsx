@@ -397,9 +397,9 @@ const TestRunsGrid = ({ agentType, simulationType }) => {
 
   const rowSelection = useMemo(() => {
     const map = {};
-    items.forEach((item, idx) => {
+    items.forEach((item) => {
       if (toggledNodes.includes(item.id)) {
-        map[idx] = true;
+        map[item.id] = true;
       }
     });
     return map;
@@ -407,10 +407,9 @@ const TestRunsGrid = ({ agentType, simulationType }) => {
 
   const handleRowSelectionChange = useCallback(
     (newSel) => {
-      const ids = Object.keys(newSel)
-        .filter((k) => newSel[k])
-        .map((k) => items[parseInt(k, 10)]?.id)
-        .filter(Boolean);
+      const ids = items
+        .filter((item) => Boolean(newSel[item.id]))
+        .map((item) => item.id);
       useTestRunsGridStore.setState({
         toggledNodes: ids,
         selectAll: false,
