@@ -578,6 +578,10 @@ class SourceProjectScopeTooLarge(RuntimeError):
     """Raised on strict CH source resolution when a tenant exceeds the project cap."""
 
 
+class QueueExportSourceUnavailable(RuntimeError):
+    """A collector batch failed before queue export could verify its sources."""
+
+
 def _parse_uuid_or_none(value):
     import uuid
 
@@ -1111,6 +1115,8 @@ def _ch_batch_read_failed(
     ``except`` block: re-raise it on a write path (``raise_on_error``), else log
     ``ch_bulk_resolve_failed`` with the traceback so the caller can FAIL OPEN."""
     if raise_on_error:
+        if caller == "export":
+            raise QueueExportSourceUnavailable(source_type) from exc
         raise exc  # the write fails; its request boundary logs it once
     logger.warning(
         "ch_bulk_resolve_failed",

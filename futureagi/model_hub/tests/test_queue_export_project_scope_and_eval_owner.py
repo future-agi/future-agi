@@ -281,6 +281,54 @@ class TestCustomEvalConfigProjectImmutability:
 @pytest.mark.django_db
 @pytest.mark.usefixtures("trace_evidence_names_nothing")
 class TestHistoricalEvalOwnershipOnExport:
+    @pytest.mark.parametrize("source", ["trace", "observation_span"])
+    def test_failed_collector_batch_stops_export_before_writing(
+        self, auth_client, organization, workspace, user, source
+    ):
+        project = _make_project(organization, workspace)
+        queue = _make_queue(organization, workspace, user, project)
+        span = _make_chspan(project_id=project.id)
+        EvalLogger.objects.create(
+            custom_eval_config=_make_eval_config(project, "collector metric"),
+            trace_id=span.trace_id,
+            observation_span_id=span.id,
+            eval_type_id="quality",
+            output_float=0.88,
+        )
+        QueueItem.objects.create(
+            queue=queue,
+            source_type=source,
+            trace_id=span.trace_id if source == "trace" else None,
+            observation_span_id=span.id if source == "observation_span" else None,
+            project=project,
+            organization=organization,
+            workspace=workspace,
+            status=QueueItemStatus.COMPLETED.value,
+        )
+        reader = _ScopedReaderCM([span])
+        method = "roots_by_trace_ids" if source == "trace" else "list_by_ids"
+        name = f"Interrupted queue export {source}"
+        with (
+            mock.patch(CH_READER_PATH, return_value=reader),
+            mock.patch.object(reader, method, side_effect=RuntimeError("unavailable")),
+        ):
+            download = auth_client.get(
+                f"{QUEUE_URL}{queue.id}/export/", {"export_format": "json"}
+            )
+            save = auth_client.post(
+                f"{QUEUE_URL}{queue.id}/export-to-dataset/",
+                {
+                    "dataset_name": name,
+                    "column_mapping": [{"field": "input", "column": "input"}],
+                },
+                format="json",
+            )
+        for response in (download, save):
+            assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+            assert response.data["code"] == "service_unavailable"
+            assert "retry" in response.data["message"].lower()
+        assert not Dataset.objects.filter(name=name).exists()
+
     def test_moved_eval_config_historical_pg_trace_excluded_from_export_and_dataset(
         self, auth_client, organization, workspace, user
     ):
@@ -723,6 +771,10 @@ class TestOversizedProjectScopeExportFailure:
 
         assert export_resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert dataset_resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        for response in (export_resp, dataset_resp):
+            assert response.data["code"] == "service_unavailable"
+            assert "cannot be scoped" in response.data["message"]
+            assert "retry" not in response.data["message"].lower()
         assert not Dataset.objects.filter(
             name="Oversized Scope Should Not Exist"
         ).exists()
