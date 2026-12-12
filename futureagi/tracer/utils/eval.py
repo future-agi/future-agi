@@ -3719,7 +3719,9 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                 # Earliest-root-span ordering stays a PG correlated Subquery; the
                 # trace SET is CH-derived above, the ORDERING remains PG.
                 ObservationSpan.objects.filter(
-                    trace_id=OuterRef("id"), parent_span_id__isnull=True
+                    project_id=OuterRef("project_id"),
+                    trace_id=OuterRef("id"),
+                    parent_span_id__isnull=True,
                 )
                 .order_by("start_time")
                 .values("start_time")[:1]
