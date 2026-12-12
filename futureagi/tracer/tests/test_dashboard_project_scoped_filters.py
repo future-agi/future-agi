@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from django.core.cache import cache
+from django.core.cache import caches
 from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
@@ -50,6 +50,7 @@ MODES = ("base", "v2-physical", "v2-latest")
 DAY_GAP1 = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
 DAY_GAP2 = datetime(2026, 10, 24, 12, 0, 0, tzinfo=UTC)
 DAY_GAP3 = datetime(2026, 10, 26, 12, 0, 0, tzinfo=UTC)
+DAY_SCORES = datetime(2026, 10, 28, 12, 0, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -64,6 +65,30 @@ def skip_template_lookup(monkeypatch):
 
 def _compact(sql: str) -> str:
     return " ".join(sql.split())
+
+
+@pytest.fixture
+def widget_query_cache(settings):
+    # Isolate HTTP reads, including the two join modes, from other test caches.
+    settings.CACHES = {
+        **settings.CACHES,
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": f"widget-query-{uuid4()}",
+        },
+    }
+    return caches["default"]
+
+
+def _eval_metric() -> dict:
+    return {
+        "id": "eval-range",
+        "name": TEMPLATE_MAIN,
+        "type": "eval_metric",
+        "config_id": TEMPLATE_MAIN,
+        "output_type": "SCORE",
+        "aggregation": "count",
+    }
 
 
 def _compile(config: dict, mode: str) -> tuple[str, dict]:
@@ -234,6 +259,8 @@ def test_eval_metric_range_filters_compile_predicate_and_root_span_guard(
     assert "ifNull(s.span_matched, 0) = 1" in compact
     assert "LEFT JOIN ( SELECT *, toUInt8(1) AS span_matched" in compact
     assert (params["_evf_0_lo"], params["_evf_0_hi"]) == expected_bounds
+    if case == "custom_legacy_number":
+        assert f"mapContains(s.{attr_map}, %(_evf_0_attr_key)s)" in compact
 
 
 @pytest.mark.unit
@@ -292,6 +319,107 @@ def test_eval_metric_range_filter_validation_and_score_range(mode):
     assert "ev_f0.eval_score NOT BETWEEN %(_evf_0_lo)s AND %(_evf_0_hi)s" in compact
     assert params["_evf_0_lo"] == 0.2
     assert params["_evf_0_hi"] == 0.8
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    ("template", "alias", "scan"),
+    [
+        (TEMPLATE_MAIN, "e", "usage_main_scan"),
+        (TEMPLATE_OTHER, "ev_f0", "usage_cross_ev_f0_scan"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("operator", "value"),
+    [
+        ("between", [0, 1]),
+        ("not_between", [1, 2]),
+        ("equal_to", 0),
+        ("is_set", None),
+        ("is_not_set", None),
+    ],
+)
+def test_eval_filter_compares_typed_output_on_the_winner(
+    mode, template, alias, scan, operator, value
+):
+    leaf = {
+        "metric_type": "eval_metric",
+        "metric_name": template,
+        "output_type": "SCORE",
+        "operator": operator,
+        "value": value,
+    }
+    sql, _ = _compile(_window_config(_eval_metric(), filters=[leaf]), mode)
+    compact = _compact(sql)
+    path = f"JSONExtractString({scan}.config), 'output', 'output'"
+    assert f"JSONType({path}) IN ('Double', 'Int64', 'UInt64')" in compact
+    assert f"JSONType({path}, 'score') IN ('Double', 'Int64', 'UInt64')" in compact
+    present = 0 if operator == "is_not_set" else 1
+    assert f"ifNull({alias}.eval_output_present, 0) = {present}" in compact
+    if alias != "e":
+        assert "selected_result.4 AS eval_output_present" in compact
+        assert "usage_cross_ev_f0_latest.eval_output_present) AS result" in compact
+        matched = "ifNull(ev_f0.eval_matched, 0) = 1" in compact
+        assert matched == (operator != "is_not_set")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("bad", ["bad", "NaN", "inf", True, None])
+def test_eval_filter_rejects_invalid_numeric_bounds(mode, bad):
+    for leaf in (
+        {"metric_type": "eval_metric", "metric_name": TEMPLATE_MAIN},
+        {"metric_type": "eval_metric", "metric_name": TEMPLATE_OTHER},
+        {"metric_type": "system_metric", "metric_name": "latency"},
+        {
+            "metric_type": "custom_attribute",
+            "metric_name": "score_attr",
+            "attribute_type": "number",
+        },
+    ):
+        leaf.update(operator="between", value=[0, bad])
+        with pytest.raises(InvalidMetricCombinationError, match="numeric"):
+            _compile(_window_config(_eval_metric(), filters=[leaf]), mode)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", MODES)
+def test_eval_filter_rejects_unknown_operator_and_resolves_missing_hint(
+    mode, monkeypatch
+):
+    leaf = {
+        "metric_type": "eval_metric",
+        "metric_name": TEMPLATE_MAIN,
+        "operator": "unknown_op",
+        "value": "Ready",
+        "canonical_filter": {"column_id": TEMPLATE_MAIN},
+    }
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.query_builders.dashboard."
+        "resolve_eval_filter_metadata",
+        lambda *_: SimpleNamespace(output_type="CHOICE"),
+    )
+    with pytest.raises(InvalidMetricCombinationError, match="unknown_op"):
+        _compile(_window_config(_eval_metric(), filters=[leaf]), mode)
+    leaf["operator"] = "equal_to"
+    sql, params = _compile(_window_config(_eval_metric(), filters=[leaf]), mode)
+    assert "e.eval_output_str = %(_evf_0_val)s" in sql
+    assert params["_evf_0_val"] == "Ready"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", MODES)
+def test_eval_chain_retains_annotation_membership(mode):
+    leaf = {
+        "metric_type": "annotation_metric",
+        "metric_name": LABEL_B,
+        "output_type": "text",
+        "operator": "is_not_set",
+    }
+    sql, params = _compile(_window_config(_eval_metric(), filters=[leaf]), mode)
+    assert "(e.eval_project_id, e.eval_trace_id) NOT IN (" in _compact(sql)
+    assert params["eval_ann_0_label_id_0"] == LABEL_B
 
 
 @pytest.mark.unit
@@ -393,7 +521,7 @@ def ch_project_scope_rows():
                     gap1_ts,
                     "OK",
                     10,
-                    {"env": "dev"},
+                    {"env": "dev", "region": "west"},
                     1,
                 ),
             ],
@@ -444,6 +572,17 @@ def ch_project_scope_rows():
                     "gap1-root-b",
                     PROJECT_B,
                     json.dumps({"value": 200}),
+                    gap1_ts,
+                    1,
+                ),
+                (
+                    str(uuid4()),
+                    LABEL_B,
+                    ORG,
+                    gap1_trace,
+                    None,
+                    PROJECT_B,
+                    json.dumps({"text": "west"}),
                     gap1_ts,
                     1,
                 ),
@@ -593,7 +732,151 @@ def ch_project_scope_rows():
             ],
         )
 
+        # One trace per result so the latest-row election keeps all cases.
+        score_ts = DAY_SCORES + timedelta(minutes=5)
+        outputs = [
+            {},
+            {"output": None},
+            {"output": "unknown"},
+            {"output": 0},
+            {"output": {"score": 0.5}},
+            {"output": 2},
+        ]
+        score_traces = [str(uuid4()) for _ in outputs]
+        client.execute(
+            "INSERT INTO traces (id, project_id, _version) VALUES",
+            [(tid, PROJECT_A, 1) for tid in score_traces],
+        )
+        client.execute(
+            "INSERT INTO spans "
+            "(id, trace_id, project_id, start_time, attrs_number, _version) VALUES",
+            [
+                (
+                    f"score-root-{i}",
+                    tid,
+                    PROJECT_A,
+                    score_ts,
+                    {"score_attr": 0.0} if i == 3 else {},
+                    1,
+                )
+                for i, tid in enumerate(score_traces)
+            ],
+        )
+        score_rows = []
+        for i, (tid, output) in enumerate(zip(score_traces, outputs, strict=True)):
+            config = {"trace_id": tid, "project_id": PROJECT_A, "output": output}
+            for template in (TEMPLATE_MAIN, TEMPLATE_OTHER):
+                # The last trace has no companion in either join-null mode.
+                if template == TEMPLATE_OTHER and i == len(outputs) - 1:
+                    continue
+                score_rows.append(
+                    (
+                        100 + len(score_rows),
+                        template,
+                        ORG,
+                        "success",
+                        score_ts,
+                        json.dumps(json.dumps(config)),
+                        1,
+                    )
+                )
+        client.execute(
+            "INSERT INTO usage_apicalllog "
+            "(id, source_id, organization_id, status, created_at, config, "
+            "_peerdb_version) VALUES",
+            score_rows,
+        )
         yield client
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("mode", ("v2-physical", "v2-latest"))
+@pytest.mark.parametrize("join_use_nulls", (0, 1))
+@pytest.mark.parametrize("path", ("root", "membership"))
+@pytest.mark.parametrize("operator", ("equal_to", "is_not_set"))
+def test_single_selected_project_excludes_other_project_score(
+    ch_project_scope_rows, mode, join_use_nulls, path, operator
+):
+    # Both projects own the same trace. Only B has region=west and a
+    # matching label B. A has two primary scores, worth 10 and 20.
+    metric = {
+        "id": LABEL_A,
+        "name": "quality",
+        "type": "annotation_metric",
+        "label_id": LABEL_A,
+        "output_type": "numeric",
+        "aggregation": "sum",
+    }
+    leaf = {
+        "metric_type": "custom_attribute" if path == "root" else "annotation_metric",
+        "metric_name": "region" if path == "root" else LABEL_B,
+        "output_type": "text",
+        "operator": operator,
+        "value": "west" if operator == "equal_to" else None,
+    }
+    sql, params = _compile(
+        _window_config(metric, project_ids=[PROJECT_A], filters=[leaf]), mode
+    )
+    project_expr, trace_expr = _annotation_subject_exprs(mode)
+    assert f"({project_expr}, {trace_expr})" in _compact(sql)
+    rows = ch_project_scope_rows.execute(
+        sql, params, settings={"join_use_nulls": join_use_nulls}
+    )
+    expected = [] if operator == "equal_to" else [pytest.approx(30.0)]
+    assert [value for _, value in rows] == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("join_use_nulls", (0, 1))
+@pytest.mark.parametrize("template", (TEMPLATE_MAIN, TEMPLATE_OTHER))
+def test_score_range_counts_zero_but_excludes_missing_output(
+    ch_project_scope_rows, join_use_nulls, template
+):
+    companion = template == TEMPLATE_OTHER
+    for operator, value, expected in (
+        ("between", [0, 1], 2),
+        ("not_between", [1, 3], 2),
+        ("equal_to", 0, 1),
+        ("is_set", None, 2 if companion else 3),
+        ("is_not_set", None, 4 if companion else 3),
+    ):
+        leaf = {
+            "metric_type": "eval_metric",
+            "metric_name": template,
+            "output_type": "SCORE",
+            "operator": operator,
+            "value": value,
+        }
+        config = _window_config(
+            _eval_metric(), project_ids=[PROJECT_A], start=DAY_SCORES, filters=[leaf]
+        )
+        sql, params = _compile(config, "v2-latest")
+        rows = ch_project_scope_rows.execute(
+            sql, params, settings={"join_use_nulls": join_use_nulls}
+        )
+        assert [count for _, count in rows] == [expected], operator
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("join_use_nulls", (0, 1))
+def test_legacy_numeric_range_requires_an_attribute_key(
+    ch_project_scope_rows, join_use_nulls
+):
+    leaf = {
+        "metric_type": "custom_attribute",
+        "metric_name": "score_attr",
+        "attribute_type": "number",
+        "operator": "between",
+        "value": [0, 1],
+    }
+    config = _window_config(
+        _eval_metric(), project_ids=[PROJECT_A], start=DAY_SCORES, filters=[leaf]
+    )
+    sql, params = _compile(config, "v2-latest")
+    rows = ch_project_scope_rows.execute(
+        sql, params, settings={"join_use_nulls": join_use_nulls}
+    )
+    assert [count for _, count in rows] == [1]
 
 
 @pytest.mark.integration
@@ -1196,7 +1479,7 @@ def _seed_http_project_scope_tables(
 @pytest.mark.api
 @pytest.mark.django_db
 def test_dashboard_widget_http_query_emits_project_scoped_trace_filters(
-    user, workspace, monkeypatch
+    user, workspace, monkeypatch, widget_query_cache
 ):
     project_a, project_b = _create_observe_projects(user, workspace)
     project_ids = [str(project_a.id), str(project_b.id)]
@@ -1233,7 +1516,7 @@ def test_dashboard_widget_http_query_emits_project_scoped_trace_filters(
         lambda *_args, **_kwargs: analytics,
     )
 
-    cache.clear()
+    widget_query_cache.clear()
     try:
         dashboard_resp = client.post(
             "/tracer/dashboard/",
@@ -1391,13 +1674,13 @@ def test_dashboard_widget_http_query_emits_project_scoped_trace_filters(
         assert foreign_resp.status_code == 400
         assert len(analytics.calls) == 3
     finally:
-        cache.clear()
+        widget_query_cache.clear()
 
 
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_dashboard_widget_http_query_returns_scoped_values_from_clickhouse(
-    user, workspace, monkeypatch
+    user, workspace, monkeypatch, widget_query_cache
 ):
     project_a, project_b = _create_observe_projects(user, workspace)
     project_ids = [str(project_a.id), str(project_b.id)]
@@ -1480,7 +1763,7 @@ def test_dashboard_widget_http_query_returns_scoped_values_from_clickhouse(
 
         try:
             for join_use_nulls in (0, 1):
-                cache.clear()
+                widget_query_cache.clear()
                 live_analytics.join_use_nulls = join_use_nulls
 
                 # Gap 1: saved widget status=ERROR admits only project_a (10 + 20).
@@ -1571,4 +1854,4 @@ def test_dashboard_widget_http_query_returns_scoped_values_from_clickhouse(
                     )
                     assert _series_total_values(ann_resp) == expected
         finally:
-            cache.clear()
+            widget_query_cache.clear()

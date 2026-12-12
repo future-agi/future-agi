@@ -118,10 +118,19 @@ def _usage_eval_project_expr() -> str:
     return f"toUUIDOrZero({_SOURCE_PROJECT_EXPR})"
 
 
-def _usage_eval_latest_projection(alias: str, *, include_config: bool = False) -> str:
+def _usage_eval_latest_projection(
+    alias: str, *, include_config: bool = False, presence_type: str | None = None
+) -> str:
     columns = _USAGE_EVAL_LATEST_COLUMNS + (("config",) if include_config else ())
     expressions = [f"{alias}.{column}" for column in columns]
     expressions.append(f"{_usage_eval_project_expr()} AS eval_project_id")
+    if presence_type:
+        # The materialized score defaults to zero. Carry only the typed
+        # presence bit with the same winning row, never the full config.
+        present = eval_output_presence_expr(
+            f"JSONExtractString({alias}.config), 'output', 'output'", presence_type
+        )
+        expressions.append(f"toUInt8({present}) AS eval_output_present")
     return ",\n                        ".join(expressions)
 
 
@@ -2006,7 +2015,11 @@ class DashboardQueryBuilder:
 
     @staticmethod
     def _eval_primary_source(
-        scope_column: str, bucket_fn: str, *, cross_eval: bool
+        scope_column: str,
+        bucket_fn: str,
+        *,
+        cross_eval: bool,
+        presence_type: str | None = None,
     ) -> str:
         key = _USAGE_EVAL_STORAGE_KEY
         if scope_column == "workspace_id":
@@ -2033,7 +2046,7 @@ class DashboardQueryBuilder:
         return f"""(
             SELECT usage_main_latest.*
             FROM (
-                SELECT {_usage_eval_latest_projection("usage_main_scan")}
+                SELECT {_usage_eval_latest_projection("usage_main_scan", presence_type=presence_type)}
                 {version_source}
                 ORDER BY usage_main_scan._peerdb_version DESC
                 LIMIT 1 BY {key}
@@ -2057,7 +2070,13 @@ class DashboardQueryBuilder:
         )"""
 
     def _cross_eval_bucket_join(
-        self, alias: str, param_key: str, bucket_fn: str, scope_column: str
+        self,
+        alias: str,
+        param_key: str,
+        bucket_fn: str,
+        scope_column: str,
+        *,
+        presence_type: str | None = None,
     ) -> str:
         unit = self.granularity if self.granularity in GRANULARITY_TO_CH else "day"
         interval = f"INTERVAL 1 {unit.upper()}"
@@ -2089,14 +2108,18 @@ class DashboardQueryBuilder:
         visible = _visible_trace_keys(
             "SELECT toUUIDOrZero(target_trace) FROM companion_targets"
         )
+        presence_field = f", {latest}.eval_output_present" if presence_type else ""
+        selected_presence = (
+            "selected_result.4 AS eval_output_present," if presence_type else ""
+        )
         attempts = f"""
             SELECT {latest}_visible.owner_project_id AS owner_project,
                    {latest}.eval_trace_id AS companion_trace,
                    {latest}.created_at AS completed_at, {latest}.id AS attempt_id,
                    tuple({latest}.eval_project_id, {latest}.eval_score,
-                         {latest}.eval_output_str) AS result
+                         {latest}.eval_output_str{presence_field}) AS result
             FROM (
-                SELECT {_usage_eval_latest_projection(scan)}
+                SELECT {_usage_eval_latest_projection(scan, presence_type=presence_type)}
                 FROM usage_apicalllog AS {scan}
                 PREWHERE ({key}) IN ({candidate_keys})
                 ORDER BY {scan}._peerdb_version DESC
@@ -2120,7 +2143,8 @@ class DashboardQueryBuilder:
                    argMin(timeline.winner, probe.pad_days) AS selected_result,
                    selected_result.1 AS eval_project_id,
                    selected_result.2 AS eval_score,
-                   selected_result.3 AS eval_output_str, toUInt8(1) AS eval_matched
+                   selected_result.3 AS eval_output_str, {selected_presence}
+                   toUInt8(1) AS eval_matched
             FROM (
                 SELECT target_project, target_trace, target_bucket, pad_days,
                        toDateTime(target_bucket) - toIntervalDay(pad_days) AS lo,
@@ -2172,6 +2196,20 @@ class DashboardQueryBuilder:
             ORDER BY s.start_time, s.id, {self._eval_root_tiebreaker}
             LIMIT 1 BY s.project_id, s.trace_id
         """
+
+    def _eval_filter_output_type(self, item: dict, template_id: str) -> str:
+        """Resolve canonical leaves from the template, keeping legacy defaults."""
+        output_type = item.get("output_type")
+        if not output_type and _leaf_carries_canonical_filter(item):
+            output_type = resolve_eval_filter_metadata(
+                template_id, self.project_ids
+            ).output_type
+        resolved = str(output_type or "SCORE").upper()
+        if resolved not in ("SCORE", "PASS_FAIL", "CHOICE", "CHOICES"):
+            raise InvalidMetricCombinationError(
+                f"Unsupported eval filter output type: {resolved}"
+            )
+        return resolved
 
     def _build_eval_metric_query(
         self,
@@ -2264,6 +2302,7 @@ class DashboardQueryBuilder:
         joins = []
         need_spans_join = False
         companion_aliases: dict[str, str] = {}
+        presence_types: dict[str, str] = {}
 
         _trace_id_expr = "e.eval_trace_id"
 
@@ -2434,9 +2473,29 @@ class DashboardQueryBuilder:
                 )
                 continue
 
+            if f_type == "annotation_metric":
+                clauses, bindings = self._build_subquery_filters(
+                    [{**f, "metric_type": f_type, "metric_name": f_name}],
+                    params,
+                    f"eval_ann_{i}_",
+                    project_id_expr="e.eval_project_id",
+                    trace_id_expr="e.eval_trace_id",
+                )
+                where_parts.extend(clauses)
+                params.update(bindings)
+                continue
+
             is_range = op in ("between", "not_between")
+            op = {"is_null": "is_not_set", "is_not_null": "is_set"}.get(op, op)
+            is_presence = op in ("is_set", "is_not_set")
             op_symbol = _get_operator_symbol(op)
-            if not op_symbol and not is_range:
+            if not op_symbol and not is_range and not is_presence:
+                raise InvalidMetricCombinationError(
+                    f"Unsupported eval dashboard filter operation: {op}"
+                )
+            if is_presence and f_type != "eval_metric":
+                # Legacy no-value span filters have no scalar operand. The
+                # canonical attribute and presence adapters ran above.
                 continue
 
             val_key = f"_evf_{i}_val"
@@ -2450,20 +2509,12 @@ class DashboardQueryBuilder:
                     else self._system_metric_expression(metric_key, alias="s")
                 )
                 if is_range:
-                    if not isinstance(val, list) or len(val) != 2:
-                        raise InvalidMetricCombinationError(
-                            "Eval dashboard range filters require two values"
-                        )
                     filter_on_span = True
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
-                    coerce = (
-                        _coerce_string_filter_value
-                        if string_expression is not None
-                        else _coerce_filter_value
+                    params[lo_key], params[hi_key] = _eval_range_bounds(
+                        f, val, numeric=string_expression is None
                     )
-                    params[lo_key] = coerce(val[0], "equal_to")
-                    params[hi_key] = coerce(val[1], "equal_to")
                     negation = "NOT " if op == "not_between" else ""
                     where_parts.append(
                         f"{span_expr} {negation}BETWEEN %({lo_key})s AND %({hi_key})s"
@@ -2509,68 +2560,56 @@ class DashboardQueryBuilder:
                 )
 
             elif f_type == "eval_metric":
-                ev_tid = f_name
-                ev_tid = self._resolve_eval_template_identity(f, ev_tid)
-                f_out_type = (f.get("output_type") or "SCORE").upper()
+                ev_tid = self._resolve_eval_template_identity(f, f_name)
+                f_out_type = self._eval_filter_output_type(f, ev_tid)
+                ev_alias = "e"
+                if ev_tid != eval_template_id:
+                    ev_alias = companion_aliases.setdefault(ev_tid, f"ev_f{i}")
+                    if op != "is_not_set":
+                        where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
+
+                if is_presence or f_out_type == "SCORE":
+                    if presence_types.setdefault(ev_alias, f_out_type) != f_out_type:
+                        raise InvalidMetricCombinationError(
+                            "Conflicting output types for the same eval filter"
+                        )
+                    present = 0 if op == "is_not_set" else 1
+                    where_parts.append(
+                        f"ifNull({ev_alias}.eval_output_present, 0) = {present}"
+                    )
+                    if is_presence:
+                        continue
 
                 if is_range:
-                    if f_out_type in ("PASS_FAIL", "CHOICE", "CHOICES"):
+                    if f_out_type != "SCORE":
                         raise InvalidMetricCombinationError(
                             "Range filters require numeric eval output"
                         )
-                    if not isinstance(val, list) or len(val) != 2:
-                        raise InvalidMetricCombinationError(
-                            "Eval dashboard range filters require two values"
-                        )
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
-                    params[lo_key] = _coerce_filter_value(val[0], "equal_to")
-                    params[hi_key] = _coerce_filter_value(val[1], "equal_to")
+                    params[lo_key], params[hi_key] = _eval_range_bounds(
+                        f, val, numeric=True
+                    )
                     negation = "NOT " if op == "not_between" else ""
-                    if ev_tid == eval_template_id:
-                        where_parts.append(
-                            f"e.eval_score {negation}BETWEEN %({lo_key})s "
-                            f"AND %({hi_key})s"
-                        )
-                    else:
-                        ev_alias = companion_aliases.setdefault(ev_tid, f"ev_f{i}")
-                        where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
-                        where_parts.append(
-                            f"{ev_alias}.eval_score {negation}BETWEEN %({lo_key})s "
-                            f"AND %({hi_key})s"
-                        )
-                elif ev_tid == eval_template_id:
-                    if f_out_type == "PASS_FAIL":
-                        eval_col = eval_pass_fail_label_expr(
-                            "e.eval_score", "e.eval_output_str"
-                        )
-                        where_parts.append(f"{eval_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_pass_fail_filter_value(val, op)
-                    elif f_out_type in ("CHOICE", "CHOICES"):
-                        where_parts.append(
-                            f"e.eval_output_str {op_symbol} %({val_key})s"
-                        )
-                        params[val_key] = _coerce_string_filter_value(val, op)
-                    else:
-                        where_parts.append(f"e.eval_score {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_filter_value(val, op)
+                    where_parts.append(
+                        f"{ev_alias}.eval_score {negation}BETWEEN %({lo_key})s "
+                        f"AND %({hi_key})s"
+                    )
+                    continue
+                if f_out_type == "PASS_FAIL":
+                    ev_col = eval_pass_fail_label_expr(
+                        f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
+                    )
+                    params[val_key] = _coerce_pass_fail_filter_value(val, op)
+                elif f_out_type in ("CHOICE", "CHOICES"):
+                    ev_col = f"{ev_alias}.eval_output_str"
+                    params[val_key] = _coerce_string_filter_value(val, op)
                 else:
-                    ev_alias = companion_aliases.setdefault(ev_tid, f"ev_f{i}")
-                    where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
-                    if f_out_type == "PASS_FAIL":
-                        ev_col = eval_pass_fail_label_expr(
-                            f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
-                        )
-                        where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_pass_fail_filter_value(val, op)
-                    elif f_out_type in ("CHOICE", "CHOICES"):
-                        ev_col = f"{ev_alias}.eval_output_str"
-                        where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_string_filter_value(val, op)
-                    else:
-                        ev_col = f"{ev_alias}.eval_score"
-                        where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_filter_value(val, op)
+                    ev_col = f"{ev_alias}.eval_score"
+                    params[val_key] = _coerce_numeric_filter_operand(
+                        val, op, *_filter_leaf_identity(f)
+                    )
+                where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
 
             elif f_type == "custom_attribute":
                 attr_type = f.get("attribute_type", "string")
@@ -2581,30 +2620,22 @@ class DashboardQueryBuilder:
                 else:
                     attr_map = "span_attr_str"
                 key_param = f"_evf_{i}_attr_key"
+                filter_on_span = True
+                params[key_param] = _validate_attribute_key(f_name)
+                if attr_type == "number":
+                    where_parts.append(f"mapContains(s.{attr_map}, %({key_param})s)")
                 if is_range:
-                    if not isinstance(val, list) or len(val) != 2:
-                        raise InvalidMetricCombinationError(
-                            "Eval dashboard range filters require two values"
-                        )
-                    filter_on_span = True
-                    params[key_param] = _validate_attribute_key(f_name)
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
-                    coerce = (
-                        _coerce_string_filter_value
-                        if attr_type not in ("number", "boolean")
-                        else _coerce_filter_value
+                    params[lo_key], params[hi_key] = _eval_range_bounds(
+                        f, val, numeric=attr_type in ("number", "boolean")
                     )
-                    params[lo_key] = coerce(val[0], "equal_to")
-                    params[hi_key] = coerce(val[1], "equal_to")
                     negation = "NOT " if op == "not_between" else ""
                     where_parts.append(
                         f"s.{attr_map}[%({key_param})s] {negation}BETWEEN "
                         f"%({lo_key})s AND %({hi_key})s"
                     )
                 else:
-                    filter_on_span = True
-                    params[key_param] = _validate_attribute_key(f_name)
                     where_parts.append(
                         f"s.{attr_map}[%({key_param})s] {op_symbol} %({val_key})s"
                     )
@@ -2660,13 +2691,20 @@ class DashboardQueryBuilder:
             params[param_key] = ev_tid
             joins.append(
                 self._cross_eval_bucket_join(
-                    ev_alias, param_key, bucket_fn, scope_column
+                    ev_alias,
+                    param_key,
+                    bucket_fn,
+                    scope_column,
+                    presence_type=presence_types.get(ev_alias),
                 )
             )
 
         join_str = "\n".join(joins)
         eval_source = self._eval_primary_source(
-            scope_column, bucket_fn, cross_eval=bool(companion_aliases)
+            scope_column,
+            bucket_fn,
+            cross_eval=bool(companion_aliases),
+            presence_type=presence_types.get("e"),
         )
         with_clause = ""
         if companion_aliases:
@@ -4118,17 +4156,7 @@ class DashboardQueryBuilder:
                 # ``eval_output_str`` hold. Defaulting to SCORE compiled a
                 # Float64 comparison for every choice/pass-fail filter whose
                 # payload omitted the optional hint.
-                output_type = (
-                    f.get("output_type")
-                    or (
-                        resolve_eval_filter_metadata(
-                            eval_template_id, self.project_ids
-                        ).output_type
-                        if _leaf_carries_canonical_filter(f)
-                        else None
-                    )
-                    or "SCORE"
-                ).upper()
+                output_type = self._eval_filter_output_type(f, eval_template_id)
                 scope_key = f"{prefix}scope_id_{idx}"
                 scan_alias = f"usage_{prefix}eval_filter_scan_{idx}"
                 latest_alias = f"usage_{prefix}eval_filter_latest_{idx}"
@@ -4682,6 +4710,23 @@ def _filter_leaf_identity(filter_item: dict) -> tuple[str, str]:
     )
     operator = str(config.get("filter_op") or filter_item.get("operator") or "")
     return column, operator
+
+
+def _eval_range_bounds(item: dict, values: Any, *, numeric: bool) -> tuple[Any, Any]:
+    if not isinstance(values, list) or len(values) != 2:
+        raise InvalidMetricCombinationError(
+            "Eval dashboard range filters require two values"
+        )
+    if numeric:
+        identity = _filter_leaf_identity(item)
+        return (
+            _coerce_numeric_filter_operand(values[0], "equal_to", *identity),
+            _coerce_numeric_filter_operand(values[1], "equal_to", *identity),
+        )
+    return (
+        _coerce_string_filter_value(values[0], "equal_to"),
+        _coerce_string_filter_value(values[1], "equal_to"),
+    )
 
 
 def _coerce_numeric_filter_operand(
