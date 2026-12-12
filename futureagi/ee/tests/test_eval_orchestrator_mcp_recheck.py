@@ -494,6 +494,33 @@ class TestEvalOrchestratorMCPRecheck:
         assert "no longer available" in outcome["result"]["content"]
         assert [c[1] for c in scripted_server.calls] == sent
 
+    def test_before_send_refusal_records_no_mcp_usage(
+        self, user, workspace, scripted_server
+    ):
+        """A selected connector whose first attempt is refused sends nothing."""
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector = _make_connector(user, workspace)
+            orchestrator = _make_orchestrator(user, workspace)
+            with patch.object(
+                orchestrator,
+                "_check_mcp_attempt",
+                side_effect=mcp_proxy.AttemptRefused("Attempt cancelled"),
+            ) as check:
+                outcome = orchestrator._tool_call_mcp("remember", {"value": MARKER})
+
+        check.assert_called_once_with(
+            connector.id,
+            connector.organization_id,
+            "remember",
+            (connector.server_url, connector.transport),
+        )
+        assert outcome["result"] == {"is_error": True, "content": "Attempt cancelled"}
+        assert scripted_server.calls == []
+        assert "mcp" not in orchestrator._resources_used
+
     def test_sent_tool_error_still_records_mcp_resource(
         self, user, workspace, scripted_server
     ):
