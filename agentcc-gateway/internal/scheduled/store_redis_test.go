@@ -719,6 +719,55 @@ func TestRedisStore_ErrorSanitizationAndCrossReplicaLimit(t *testing.T) {
 	}
 }
 
+func TestRedisStore_CreatePrunesMissingPendingJob(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR unset")
+	}
+	client, prefix := newTestRedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix, 1, time.Hour)
+	ctx := context.Background()
+	job := pendingJob(NewJobID())
+	index := store.orgPendingKey(job.OrgID)
+	if err := client.Redis().SAdd(ctx, index, "expired").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(job); err != nil {
+		t.Fatalf("create after expiry: %v", err)
+	}
+	ids, err := client.Redis().SMembers(ctx, index).Result()
+	if err != nil || len(ids) != 1 || ids[0] != job.ID {
+		t.Fatalf("pending ids = %v, err = %v, want only the live job", ids, err)
+	}
+	if err := store.Create(pendingJob(NewJobID())); !errors.Is(err, ErrOrgLimitExceeded) {
+		t.Fatalf("create at capacity = %v, want organization limit", err)
+	}
+}
+
+func TestRedisStore_CreateRollsBackPartialIndexes(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR unset")
+	}
+	client, prefix := newTestRedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix, 10, time.Hour)
+	ctx := context.Background()
+	job := pendingJob(NewJobID())
+	// An incompatible org index makes one command fail. Redis still executes
+	// the other pipeline commands, which must all be rolled back.
+	if err := client.Redis().Set(ctx, store.orgKey(job.OrgID), "occupied", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(job); err == nil {
+		t.Fatal("expected the index write to fail")
+	}
+	for _, key := range []string{store.jobKey(job.ID), store.dueKey(), store.orgPendingKey(job.OrgID), store.principalKey(job.Principal)} {
+		if exists, err := client.Redis().Exists(ctx, key).Result(); err != nil || exists != 0 {
+			t.Fatalf("unexpected record after rollback: exists=%d, err=%v", exists, err)
+		}
+	}
+}
+
 func TestRedisStore_GetDueJobsRecoversRunningIndex(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {

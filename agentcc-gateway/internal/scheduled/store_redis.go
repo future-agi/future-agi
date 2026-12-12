@@ -469,10 +469,17 @@ func (s *RedisStore) Create(job *ScheduledJob) error {
 		return err
 	})
 	if err != nil {
-		// Roll back the unindexed job hash so callers retrying after a 503 do
-		// not leave orphaned records behind.
+		// An index pipeline can partially succeed before its deadline.
+		// Give cleanup its own deadline even when the create context expired.
+		cleanup, stop := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+		defer stop()
 		_ = s.do("create rollback", func(rdb redis.UniversalClient) error {
-			return rdb.Del(ctx, s.jobKey(c.ID)).Err()
+			_, cleanupErr := rdb.Pipelined(cleanup, func(pipe redis.Pipeliner) error {
+				pipe.Del(cleanup, s.jobKey(c.ID))
+				s.removeIndexes(cleanup, pipe, c)
+				return nil
+			})
+			return cleanupErr
 		})
 		return err
 	}
@@ -641,18 +648,22 @@ func (s *RedisStore) Delete(id string) error {
 	}
 	_ = s.do("delete index", func(rdb redis.UniversalClient) error {
 		_, err := rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.ZRem(ctx, s.dueKey(), id)
-			pipe.SRem(ctx, s.runningKey(), id)
-			pipe.ZRem(ctx, s.orgKey(job.OrgID), id)
-			pipe.SRem(ctx, s.orgPendingKey(job.OrgID), id)
-			if job.Principal != "" {
-				pipe.ZRem(ctx, s.principalKey(job.Principal), id)
-			}
+			s.removeIndexes(ctx, pipe, job)
 			return nil
 		})
 		return err
 	})
 	return nil
+}
+
+func (s *RedisStore) removeIndexes(ctx context.Context, pipe redis.Pipeliner, job *ScheduledJob) {
+	pipe.ZRem(ctx, s.dueKey(), job.ID)
+	pipe.SRem(ctx, s.runningKey(), job.ID)
+	pipe.ZRem(ctx, s.orgKey(job.OrgID), job.ID)
+	pipe.SRem(ctx, s.orgPendingKey(job.OrgID), job.ID)
+	if job.Principal != "" {
+		pipe.ZRem(ctx, s.principalKey(job.Principal), job.ID)
+	}
 }
 
 func (s *RedisStore) listFromIndex(ctx context.Context, indexKey string, match func(*ScheduledJob) bool, status string, limit int) ([]*ScheduledJob, error) {
@@ -1045,6 +1056,16 @@ func (s *RedisStore) countPendingByOrg(ctx context.Context, orgID string) (int, 
 			}
 			return nil
 		})
+		// A missing job is reported both here and on its own HGET. Inspect
+		// every command so a missing job cannot hide a different read error.
+		if errors.Is(err, redis.Nil) {
+			for _, cmd := range cmds {
+				if readErr := cmd.Err(); readErr != nil && !errors.Is(readErr, redis.Nil) {
+					return readErr
+				}
+			}
+			return nil
+		}
 		return err
 	})
 	if err != nil {
