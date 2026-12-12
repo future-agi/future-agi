@@ -9,6 +9,7 @@ import io
 import ipaddress
 import json
 import logging
+import math
 import os
 import posixpath
 import re
@@ -10116,7 +10117,7 @@ def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
     """One attempt's spend from the build CLI's ledger and the builder chat's.
 
     A stage both ledgers name keeps the chat's under a ``chat:`` prefix: billing prices each
-    stage once by name and refuses an attempt whose stages share one.
+    stage once by name. Repeated snapshots within a source retain the same name.
     """
     if not isinstance(builder, dict):
         return cli if isinstance(cli, dict) else None
@@ -10124,6 +10125,20 @@ def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
         return builder
     try:
         taken = {stage.get("stage") for stage in cli.get("stages") or []}
+        renamed = {}
+        builder_stages = []
+        for stage in builder.get("stages") or []:
+            name = stage.get("stage")
+            # Never turn an absent/blank stage name into a billable "chat:None".
+            if isinstance(name, str) and name.strip():
+                if name not in renamed:
+                    candidate = name
+                    while candidate in taken:
+                        candidate = f"chat:{candidate}"
+                    renamed[name] = candidate
+                    taken.add(candidate)
+                stage = {**stage, "stage": renamed[name]}
+            builder_stages.append(stage)
         return {
             "total_usd": float(cli.get("total_usd") or 0.0)
             + float(builder.get("total_usd") or 0.0),
@@ -10131,12 +10146,7 @@ def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
             + int(builder.get("unpriced_turns") or 0),
             "stages": [
                 *(cli.get("stages") or []),
-                *(
-                    {**stage, "stage": f"chat:{stage.get('stage')}"}
-                    if stage.get("stage") in taken
-                    else stage
-                    for stage in builder.get("stages") or []
-                ),
+                *builder_stages,
             ],
         }
     except (AttributeError, TypeError, ValueError):
@@ -10151,15 +10161,27 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     try:
         total = float(ledger.get("total_usd") or 0.0)
         unpriced = int(ledger.get("unpriced_turns") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(total) or total < 0 or unpriced < 0:
         return None
     stages = ledger.get("stages") or []
     # _combined_spend reads every stage's name, so a stage it cannot read must not be kept.
-    if not isinstance(stages, list) or not all(
-        isinstance(stage, dict) and isinstance(stage.get("stage"), (str, type(None)))
-        for stage in stages
-    ):
+    if not isinstance(stages, list):
         return None
+    usable = [
+        {
+            **stage,
+            "stage": stage["stage"].strip()
+            if isinstance(stage.get("stage"), str)
+            else None,
+        }
+        for stage in stages
+        if isinstance(stage, dict) and isinstance(stage.get("stage"), (str, type(None)))
+    ]
+    if stages and not usable:
+        return None
+    stages = usable
     return {"total_usd": total, "unpriced_turns": unpriced, "stages": stages}
 
 
@@ -10175,9 +10197,14 @@ def _record_harness_spend(
     Per attempt because a retry's ledger starts at zero, so attempts are summed rather than
     maxed. The build CLI's ledger and the builder chat's are kept apart (``sources``): a read
     that fails or finds no ledger leaves that ledger's last good snapshot, and within an
-    attempt each ledger only grows, so a reset ledger cannot erase an earlier read. The
-    attempt's figure combines the two snapshots.
+    attempt each ledger retains the snapshot with the highest platform-priced usage.
+    Guest totals only break ties; they cannot replace billable stages with an empty ledger.
+    Compare the combined snapshot as well, then sum distinct attempts.
     """
+    from itertools import product
+
+    from simulate.services.harness_usage import authoring_ledger_rank
+
     fresh = {
         name: snapshot
         for name, ledger in (("cli", cli), ("builder", builder))
@@ -10203,18 +10230,46 @@ def _record_harness_spend(
         mine = mine if isinstance(mine, dict) else {}
         held = mine.get("sources")
         sources = dict(held) if isinstance(held, dict) else {}
-        for name, snapshot in fresh.items():
+        # Compare complete candidates, too: collision handling and duplicate stage
+        # names can make a pair bill less than either snapshot would on its own.
+        options = []
+        for name in ("cli", "builder"):
             kept = _ledger_snapshot(sources.get(name))
-            if kept is None or snapshot["total_usd"] >= kept["total_usd"]:
-                sources[name] = snapshot
-        spend = _combined_spend(sources.get("cli"), sources.get("builder"))
+            incoming = fresh.get(name)
+            eligible = incoming is not None and (
+                kept is None
+                or authoring_ledger_rank(incoming) >= authoring_ledger_rank(kept)
+            )
+            options.append([kept] + ([incoming] if eligible else []))
+        candidates = []
+        for cli_snapshot, builder_snapshot in product(*options):
+            combined = _combined_spend(cli_snapshot, builder_snapshot)
+            if combined is not None:
+                candidates.append(
+                    (
+                        authoring_ledger_rank(combined),
+                        cli_snapshot,
+                        builder_snapshot,
+                        combined,
+                    )
+                )
+        if not candidates:
+            return
+        _, cli_snapshot, builder_snapshot, spend = max(
+            candidates, key=lambda candidate: candidate[0]
+        )
+        sources = {
+            name: value
+            for name, value in (("cli", cli_snapshot), ("builder", builder_snapshot))
+            if value is not None
+        }
         if spend is None:
             return
         total = float(spend.get("total_usd") or 0.0)
         if not isinstance(held, dict):
             # Recorded before the ledgers were kept apart: only a combined figure to beat.
             try:
-                if float(mine.get("total_usd") or 0.0) > total:
+                if authoring_ledger_rank(mine) > authoring_ledger_rank(spend):
                     return
             except (TypeError, ValueError):
                 pass

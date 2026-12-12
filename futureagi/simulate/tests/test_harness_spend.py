@@ -402,3 +402,183 @@ def test_an_unreadable_builder_ledger_is_logged_with_its_path(
     assert "attempt=attempt-7" in errors[0].getMessage()
     # The CLI's ledger, read fine, is still recorded.
     assert _spend(job)["total_usd"] == 0.42
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", ["cli", "builder"])
+@pytest.mark.parametrize(
+    "bad_stages", [[], [{"stage": "bad", "models": ["unpriced-model"], "tokens_in": 1}]]
+)
+def test_guest_total_cannot_erase_billable_authoring(
+    organization, monkeypatch, source, bad_stages
+):
+    from simulate.services import harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    stage = {
+        "stage": "build",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1000,
+        "tokens_out": 1000,
+    }
+    _record_harness_spend(job, **{source: _ledger(1, stage)})
+    _record_harness_spend(job, **{source: _ledger(1000000, *bad_stages)})
+    assert _spend(job)["attempts"]["1"]["stages"] == [stage]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "bad_stage",
+    [
+        None,
+        {"stage": "bad", "tokens_in": -1},
+        {"stage": "bad", "models": ["unpriced-model"], "tokens_in": 1},
+    ],
+)
+def test_cleanup_bills_valid_siblings_and_replays_same_events(
+    organization, monkeypatch, django_capture_on_commit_callbacks, bad_stage
+):
+    from django.utils import timezone
+
+    from ee.usage.services import emitter
+    from simulate.services import harness_usage
+    from simulate.services.hosted_harness import register_attempt
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    events = []
+    monkeypatch.setattr(emitter, "emit", events.append)
+    job = _job(organization)
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    ).attempt
+    stage = {
+        "stage": "build",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1000,
+        "tokens_out": 1000,
+    }
+    _record_harness_spend(job, cli=_ledger(1, stage, bad_stage))
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.save(update_fields=["cleanup_verified_at"])
+    with django_capture_on_commit_callbacks(execute=True):
+        harness_usage.replay_harness_usage(attempt)
+    attempt.refresh_from_db()
+    assert [
+        record["stage"] for record in attempt.authoring_usage_report["records"]
+    ] == ["build"]
+    first = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(first) == 1
+    assert first[0].properties["input_tokens"] == 1000
+    with django_capture_on_commit_callbacks(execute=True):
+        harness_usage.replay_harness_usage(attempt)
+    billed = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(billed) == 2
+    assert billed[0].event_id == billed[1].event_id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ledger_path", ["authoring/cost.json", "builder-cost.json"])
+def test_overwritten_spend_file_keeps_charge_through_cleanup(
+    organization, monkeypatch, tmp_path, django_capture_on_commit_callbacks, ledger_path
+):
+    """Poll real files, overwrite the guest report, then run cleanup and its seal."""
+    import json
+    from types import SimpleNamespace
+
+    from ee.usage.services import emitter
+    from simulate.models import HostedHarnessCleanupReceipt
+    from simulate.services import harness_usage
+    from simulate.services.hosted_harness import record_cleanup, register_attempt
+    from simulate.services.hosted_harness_gateway import _read_harness_spend
+    from simulate.tasks.hosted_harness_usage import seal_hosted_harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    events = []
+    monkeypatch.setattr(emitter, "emit", events.append)
+    monkeypatch.setattr(
+        seal_hosted_harness_usage,
+        "apply_async",
+        lambda args, **_: seal_hosted_harness_usage._original_func(*args),
+    )
+    job = _job(organization)
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    ).attempt
+    path = tmp_path / ledger_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stage = {
+        "stage": "build",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1000,
+        "tokens_out": 1000,
+    }
+    path.write_text(json.dumps(_ledger(1, stage)))
+
+    def download_file(remote_path):
+        local = tmp_path / remote_path.removeprefix("/work/")
+        if not local.exists():
+            raise SandboxFileNotFoundError(remote_path)
+        return local.read_bytes()
+
+    sandbox = SimpleNamespace(fs=SimpleNamespace(download_file=download_file))
+    _read_harness_spend(attempt, sandbox)
+    path.write_text(json.dumps(_ledger(1e12)))
+    _read_harness_spend(attempt, sandbox)
+    with django_capture_on_commit_callbacks(execute=True):
+        record_cleanup(attempt.id, provider_ref="", verified_absent=True)
+    attempt.refresh_from_db()
+    records = attempt.authoring_usage_report["records"]
+    assert len(records) == 1
+    assert records[0]["tokens_in"] == 1000
+    assert records[0]["credits"] > 0
+    first = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(first) == 1
+    receipt = HostedHarnessCleanupReceipt.no_workspace_objects.get(attempt=attempt)
+    assert receipt.details["usage_sealed_at"]
+    with django_capture_on_commit_callbacks(execute=True):
+        seal_hosted_harness_usage._original_func(str(attempt.id))
+    again = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(again) == 2
+    assert first[0].event_id == again[1].event_id
+
+
+@pytest.mark.django_db
+def test_combined_stage_collisions_and_duplicates_keep_each_sources_bill(
+    organization, monkeypatch
+):
+    from simulate.services import harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    stage = {"stage": "build", "models": ["gemini-3.7-flash"], "tokens_in": 1000}
+    _record_harness_spend(
+        job,
+        cli=_ledger(1, stage, {**stage, "stage": "chat:build"}),
+        builder=_ledger(1, {**stage, "stage": " build "}, {**stage, "tokens_in": 2000}),
+    )
+    kept = _spend(job)["attempts"]["1"]
+    records, errors = harness_usage.priced_authoring_records(kept)
+    assert {r["stage"]: r["tokens_in"] for r in records} == {
+        "build": 1000,
+        "chat:build": 1000,
+        "chat:chat:build": 2000,
+    }
+    assert errors == [{"index": 3, "code": "authoring_stage_repeated"}]
+    _record_harness_spend(
+        job, cli=_ledger(1e12), builder=_ledger(0.1, {**stage, "tokens_in": 3000})
+    )
+    now = _spend(job)["attempts"]["1"]
+    assert now["sources"]["cli"] == kept["sources"]["cli"]
+    assert now["sources"]["builder"]["stages"][0]["tokens_in"] == 3000
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("total", [float("nan"), float("inf"), -1])
+def test_nonfinite_or_negative_totals_do_not_poison_persisted_spend(
+    organization, total
+):
+    job = _job(organization)
+    _record_harness_spend(job, cli=_ledger(1, _CLI_STAGE))
+    _record_harness_spend(job, cli=_ledger(total))
+    assert _spend(job)["total_usd"] == 1
