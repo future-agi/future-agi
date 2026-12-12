@@ -123,8 +123,13 @@ def assert_retired(source):
     source.run.refresh_from_db()
     assert source.run.cancelled_at is not None
     assert not EvalLogger.no_workspace_objects.filter(trace=source.trace).exists()
-    assert not InstantEvalRow.objects.filter(task=source.task).exists()
-    assert not InstantEvalAnswer.objects.filter(task=source.task).exists()
+    # Soft delete only: the fixture's row and answer stay behind the deleted
+    # task, and no late answer copy lands on them.
+    assert source.task.status == EvalTaskStatus.DELETED
+    rows = InstantEvalRow.objects.filter(task=source.task)
+    assert list(rows.values_list("pk", flat=True)) == [source.row.pk]
+    assert InstantEvalAnswer.objects.filter(task=source.task).count() == 1
+    assert not InstantEvalAnswer.objects.filter(config_id=source.config.id).exists()
     expired(source.insight)
 
 
@@ -363,6 +368,40 @@ def test_lost_worker_recovery_releases_entry_before_answer_copy(
     assert_retired(source)
 
 
+@pytest.mark.parametrize("edge", ["trace", "version"])
+@pytest.mark.parametrize("copy", ["record_answer", "record_answers"])
+def test_answer_copy_after_run_lock_wait_sees_retirement(source, edge, copy):
+    entry, _ = add_membership(source)
+
+    def copy_answer():
+        if copy == "record_answer":
+            return instant_eval_answers.record_answer(entry.pk)
+        return instant_eval_answers.record_answers(source.task.id, [entry.pk])
+
+    late = InstantEvalAnswer.objects.filter(config_id=source.config.id)
+    # Control: on the live task this settled entry is copied onto the kept row,
+    # so the refusal below comes from the fence, not from a mismatch.
+    assert copy_answer() == 1
+    assert list(late.values_list("row_id", flat=True)) == [source.row.pk]
+    late.delete()
+    ready, pid = Event(), []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            # Retirement holds the run lock and has marked the task deleted.
+            delete_source(source, edge)
+            result = pool.submit(worker, copy_answer, ready, pid)
+            assert ready.wait(5)
+            # The copy now waits on the run lock (record_answer has already
+            # read its live entry). The activity text can be cut before FOR
+            # UPDATE; the table name is enough.
+            assert InstantEvalRun._meta.db_table in blocked_query(pid[0])
+        # Retirement has committed. After the wait READ COMMITTED re-reads only
+        # the locked run, not the joined task: a separate task re-check refuses.
+        assert result.result(timeout=10) == 0
+    assert not late.exists()
+    assert_retired(source)
+
+
 @pytest.mark.parametrize("enclosing", [False, True])
 def test_answer_copy_is_immediate_only_without_an_enclosing_transaction(
     monkeypatch, enclosing
@@ -475,7 +514,7 @@ def test_version_api_retires_analysis_evals_and_preserves_direct_cascade(
         second_trace = Trace.objects.create(
             project=source.project, project_version=second_version
         )
-        completed, _, _ = instant(
+        completed, _, completed_row = instant(
             source.project, timezone.now(), row_id=str(second_trace.id)
         )
         EvalTask._base_manager.filter(pk=completed.pk).update(
@@ -490,8 +529,11 @@ def test_version_api_retires_analysis_evals_and_preserves_direct_cascade(
         for obj in (second_version, second_trace, completed):
             obj.refresh_from_db()
             assert obj.deleted
-        assert not InstantEvalRow.objects.filter(task=completed).exists()
-        assert not InstantEvalAnswer.objects.filter(task=completed).exists()
+        # Soft delete only: the completed run's row and answer stay.
+        assert completed.status == EvalTaskStatus.DELETED
+        kept = InstantEvalRow.objects.filter(task=completed)
+        assert list(kept.values_list("pk", flat=True)) == [completed_row.pk]
+        assert InstantEvalAnswer.objects.filter(task=completed).count() == 1
     assert_retired(source)
     for obj in (source.version, source.winner, direct_span, entry, member):
         obj.refresh_from_db()
