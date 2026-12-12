@@ -1435,7 +1435,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 				StatusCode: 200,
 			}
 		}
-		m.ExecuteAsyncChecked(&reqCopy, rc.Provider, rc.Model, prod, h.mirrorTargetCheck(rc))
+		m.ExecuteAsyncCheckedWithSecrets(&reqCopy, rc.Provider, rc.Model, prod, h.mirrorTargetCheck(rc), rc.LogSecrets()...)
 	}
 }
 

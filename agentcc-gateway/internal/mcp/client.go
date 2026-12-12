@@ -480,3 +480,11 @@ func (c *Client) createTransport(ctx context.Context) (Transport, error) {
 		return NewHTTPTransport(c.cfg.URL, c.cfg.Auth), nil
 	}
 }
+
+// LogSecrets returns the credentials configured on this MCP client for log redaction.
+func (c *Client) LogSecrets() []string {
+	if c == nil {
+		return nil
+	}
+	return c.cfg.Auth.Secrets()
+}

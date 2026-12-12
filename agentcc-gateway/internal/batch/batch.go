@@ -269,14 +269,15 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				return
 			}
 
-			resp, metadata, err := p.handler(withItem(ctx, b.ID, idx), r)
+			itemCtx := models.WithLogSecretBag(withItem(ctx, b.ID, idx))
+			resp, metadata, err := p.handler(itemCtx, r)
 
 			result := &Result{Index: idx}
 			if err != nil {
 				result.Status = "error"
 				// Kept with the batch and served until it expires: no
 				// credential the upstream quoted back.
-				result.Error = models.RedactSecrets(err.Error())
+				result.Error = models.RedactForContext(itemCtx, err.Error())
 				b.failed.Add(1)
 			} else {
 				result.Status = "success"

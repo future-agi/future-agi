@@ -171,6 +171,13 @@ func (hm *HealthMonitor) RecordSuccess(providerID string) {
 
 // RecordError records a failed request for a provider.
 func (hm *HealthMonitor) RecordError(providerID string, err error) {
+	hm.RecordErrorWithSecrets(providerID, err)
+}
+
+// RecordErrorWithSecrets records a failed request for a provider, removing the
+// request's own secrets in addition to global config secrets before storing
+// lastError.
+func (hm *HealthMonitor) RecordErrorWithSecrets(providerID string, err error, secrets ...string) {
 	if hm == nil {
 		return
 	}
@@ -182,7 +189,7 @@ func (hm *HealthMonitor) RecordError(providerID string, err error) {
 	if err != nil {
 		// Served on the provider health endpoints: no credential the upstream
 		// quoted back.
-		errMsg = models.RedactSecrets(err.Error())
+		errMsg = models.RedactSecrets(err.Error(), secrets...)
 	}
 	s.mu.Lock()
 	s.lastError = errMsg
