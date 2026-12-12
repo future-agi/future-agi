@@ -2773,6 +2773,9 @@ class TestOneAgentPerAssistant:
         self, auth_client, client, user, workspace, gates
     ):
         agent_id = _agents_page_vapi(auth_client).json()["agent"]["id"]
+        _check_passed(
+            AgentDefinition.no_workspace_objects.get(id=agent_id).latest_version
+        )
 
         job = _job(_post(client, workspace, _vapi()))
 
@@ -2858,6 +2861,7 @@ class TestOneAgentPerAssistant:
             page = [name for name in taken if name.startswith("harness-agent:")]
         definition = AgentDefinition.no_workspace_objects.get(id=agent_id)
         admitted = definition.active_version or definition.latest_version
+        _check_passed(admitted)
 
         newer = []
 
