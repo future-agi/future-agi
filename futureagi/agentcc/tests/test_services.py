@@ -580,6 +580,43 @@ class TestAuthBridgeKeyIdsAndSync:
         mock_client.import_keys.assert_not_called()
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_never_stores_a_deleted_key_again(
+        self, mock_get_client, organization, workspace
+    ):
+        deleted = AgentccAPIKey.objects.create(
+            gateway_key_id="key_deleted",
+            name="deleted-key",
+            organization=organization,
+            workspace=workspace,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+        )
+        deleted.delete()
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_deleted",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id="key_deleted"
+        ).exists()
+        assert (
+            AgentccAPIKey._base_manager.filter(gateway_key_id="key_deleted").count()
+            == 1
+        )
+        mock_client.revoke_key.assert_called_once_with("key_deleted")
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_sync_leaves_a_row_alone_when_its_id_was_reissued(
         self, mock_get_client, organization, workspace
     ):

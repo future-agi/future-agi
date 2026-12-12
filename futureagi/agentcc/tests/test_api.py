@@ -28,6 +28,7 @@ from agentcc.models import (
 )
 from agentcc.services import analytics as analytics_service
 from agentcc.services.config_push import _transform_budgets
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
@@ -1042,7 +1043,7 @@ class TestAgentccAPIKeyAPI:
             ("patch", "", "update_key"),
             ("put", "", "update_key"),
             ("post", "revoke/", "revoke_key"),
-            ("delete", "", None),
+            ("delete", "", "retire_key"),
         ],
     )
     @patch("agentcc.views.api_key.auth_bridge")
@@ -1078,6 +1079,7 @@ class TestAgentccAPIKeyAPI:
         assert refused.json()["code"] == "support_session"
         mock_bridge.update_key.assert_not_called()
         mock_bridge.revoke_key.assert_not_called()
+        mock_bridge.retire_key.assert_not_called()
         key.refresh_from_db()
         assert key.name == "kept-name"
         assert key.deleted is False
@@ -1090,12 +1092,7 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_200_OK,
             status.HTTP_204_NO_CONTENT,
         ), own.content
-        if bridge_call is None:
-            assert not AgentccAPIKey.objects.filter(
-                pk=key.pk, deleted=False
-            ).exists()
-        else:
-            getattr(mock_bridge, bridge_call).assert_called_once()
+        getattr(mock_bridge, bridge_call).assert_called_once()
 
     def test_create_api_key_missing_gateway(self, auth_client):
         response = auth_client.post(
@@ -1311,13 +1308,18 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_403_FORBIDDEN,
         ]
 
-    def test_destroy_api_key_removes_row(self, auth_client, organization, workspace):
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_api_key_removes_row(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
         key = AgentccAPIKey.objects.create(
             gateway_key_id="gw-destroy",
             name="destroy-me",
             organization=organization,
             workspace=workspace,
         )
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
 
         response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
@@ -1325,11 +1327,37 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_200_OK,
             status.HTTP_204_NO_CONTENT,
         )
-        # DELETE either soft-deletes (deleted=True) or hard-deletes; either way
-        # the key must not appear on a subsequent list call.
+        # The gateway revokes the key before the row is deleted.
+        mock_client.revoke_key.assert_called_once_with("gw-destroy")
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert stored.deleted is True
+        assert stored.status == AgentccAPIKey.REVOKED
         list_response = auth_client.get("/agentcc/api-keys/")
         ids = {item["id"] for item in list_response.json()["result"]}
         assert str(key.id) not in ids
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_keeps_the_key_when_the_gateway_cannot_revoke_it(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-destroy-down",
+            name="still-here",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = GatewayClientError(
+            "unreachable", status_code=503
+        )
+        mock_get_client.return_value = mock_client
+
+        response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        key.refresh_from_db()
+        assert key.deleted is False
+        assert key.status == AgentccAPIKey.ACTIVE
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_sync_api_keys_calls_bridge_sync_keys(

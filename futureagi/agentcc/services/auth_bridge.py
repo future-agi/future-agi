@@ -278,6 +278,26 @@ def revoke_key(api_key):
     return api_key, gateway_failed
 
 
+def retire_key(api_key):
+    """
+    Revoke an API key on the Go gateway, then delete it locally.
+
+    The gateway answers first, so a deleted key stops authenticating at once.
+    A gateway that does not hold the key (404) counts as revoked; any other
+    gateway error raises ``GatewayClientError`` and leaves the key as it was.
+    """
+    if api_key.gateway_key_id:
+        try:
+            get_gateway_client().revoke_key(api_key.gateway_key_id)
+        except GatewayClientError as e:
+            if e.status_code != 404:
+                raise
+    api_key.status = AgentccAPIKey.REVOKED
+    api_key.save(update_fields=["status", "updated_at"])
+    api_key.delete()
+    return api_key
+
+
 def sync_keys(org=None):
     """
     Bidirectional sync between Go gateway and Django DB.
@@ -315,6 +335,13 @@ def sync_keys(org=None):
         k.gateway_key_id: k
         for k in AgentccAPIKey.no_workspace_objects.filter(
             gateway_key_id__in=all_gw_ids,
+        )
+    }
+    # Keys deleted in Django stay deleted: Sync never stores them again.
+    deleted_keys = {
+        k.gateway_key_id: k
+        for k in AgentccAPIKey._base_manager.filter(
+            gateway_key_id__in=all_gw_ids, deleted=True
         )
     }
 
@@ -356,6 +383,12 @@ def sync_keys(org=None):
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
+        elif gateway_key_id in deleted_keys and _is_same_key(
+            deleted_keys[gateway_key_id], key_prefix=gk.get("key_prefix", "")
+        ):
+            # Deleted in Django: revoke it on the gateway if still active.
+            if gk.get("status", "active") != "revoked":
+                client.revoke_key(gateway_key_id)
         else:
             gw_org = org
             gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
