@@ -343,15 +343,62 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       "LLM Tracing",
       "/dashboard/observe/project-1/llm-tracing",
       "/tracer/trace/get_trace_export_data/",
+      {
+        selectedTab: "trace",
+        filterTrace: [
+          {
+            id: "ui-filter-1",
+            column_id: "status",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "ERROR",
+            },
+          },
+        ],
+      },
+      [
+        {
+          column_id: "status",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "ERROR",
+          },
+        },
+      ],
     ],
     [
       "Sessions",
       "/dashboard/observe/project-1/sessions",
       "/tracer/trace-session/get_trace_session_export_data/",
+      {
+        filterSession: [
+          {
+            id: "ui-session-1",
+            column_id: "session_name",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "contains",
+              filter_value: "checkout",
+            },
+          },
+        ],
+      },
+      [
+        {
+          column_id: "session_name",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "contains",
+            filter_value: "checkout",
+          },
+        },
+      ],
     ],
   ])(
-    "exports a bounded CSV for %s from the Observe header",
-    async (text, pathname, expectedEndpoint) => {
+    "exports a bounded CSV for %s honoring active local filters and disclosing row-limit truncation",
+    async (text, pathname, expectedEndpoint, filterProps, expectedFilters) => {
       h.pathname = pathname;
       axios.get.mockResolvedValueOnce({
         data: "id,name\n1,demo\n# truncated: narrow filters for remaining rows\n",
@@ -367,7 +414,13 @@ describe("ObserveHeader exact aggregation refresh state", () => {
         .mockImplementation(() => {});
 
       try {
-        render(<ObserveHeader text={text} refreshData={vi.fn()} />);
+        render(
+          <ObserveHeader
+            text={text}
+            refreshData={vi.fn()}
+            {...filterProps}
+          />,
+        );
 
         const exportButton = screen.getByRole("button", {
           name: "Export CSV (bounded)",
@@ -378,14 +431,17 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
         await waitFor(() =>
           expect(axios.get).toHaveBeenCalledWith(expectedEndpoint, {
-            params: { project_id: "project-1" },
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify(expectedFilters),
+            },
             responseType: "text",
           }),
         );
         expect(clickSpy).toHaveBeenCalledTimes(1);
         expect(revokeObjectURL).toHaveBeenCalledWith("blob:bounded-csv");
         expect(enqueueSnackbar).toHaveBeenCalledWith(
-          "Exported bounded CSV (narrow filters for remaining rows)",
+          "Exported bounded CSV (row limit reached; narrow filters for remaining rows)",
           { variant: "info" },
         );
       } finally {
@@ -395,6 +451,61 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       }
     },
   );
+
+  it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    const urlFilters = [
+      {
+        column_id: "status",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: "OK",
+        },
+      },
+    ];
+    window.history.replaceState(
+      {},
+      "",
+      `/dashboard/observe/project-1/llm-tracing?primaryTraceFilter=${encodeURIComponent(JSON.stringify(urlFilters))}`,
+    );
+    axios.get.mockResolvedValueOnce({ data: "id,name\n1,demo\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:url-fallback");
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      render(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+      await waitFor(() =>
+        expect(axios.get).toHaveBeenCalledWith(
+          "/tracer/trace/get_trace_export_data/",
+          {
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify(urlFilters),
+            },
+            responseType: "text",
+          },
+        ),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Exported CSV (bounded to current export row limit)",
+        { variant: "success" },
+      );
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      window.history.replaceState({}, "", "/");
+    }
+  });
 
   it("keeps the Users export control hidden", () => {
     h.pathname = "/dashboard/observe/project-1/users";

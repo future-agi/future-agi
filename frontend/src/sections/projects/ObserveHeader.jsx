@@ -22,6 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
+import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 // palette import removed — no longer used
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { getStorage, setStorage } from "src/hooks/use-local-storage";
@@ -42,7 +43,34 @@ import {
   OBSERVE_PAGE_CHANGED_EVENT,
 } from "./observeEvents";
 
-const ObserveHeader = ({ text, refreshData, resetFilters }) => {
+const parseUrlFilterArray = (raw) => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export const normalizeObserveExportFilters = (filters) =>
+  (Array.isArray(filters) ? filters : [])
+    .filter((item) => item && typeof item === "object")
+    .map(({ id: _id, registryId, _meta, col_type: _colType, ...rest }) => ({
+      ...rest,
+      ...(registryId && !rest.property_id ? { property_id: registryId } : {}),
+    }));
+
+const ObserveHeader = ({
+  text,
+  filterTrace,
+  filterSpan,
+  selectedTab,
+  filterSession,
+  refreshData,
+  resetFilters,
+}) => {
+  const { headerConfig, getViewConfig } = useObserveHeader() || {};
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
   const queryClient = useQueryClient();
   const [openShareUrl, setOpenShareUrl] = useState(false);
@@ -284,18 +312,52 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
       : endpoints.project.getTraceForObserveExport;
     if (!endpoint) return;
 
-    const params = { project_id: observeId };
-    try {
-      const searchParams = new URLSearchParams(window.location.search);
-      const rawFilters = searchParams.get("filters");
-      if (rawFilters) {
-        const parsed = JSON.parse(rawFilters);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          params.filters = rawFilters;
+    const searchParams = new URLSearchParams(
+      location.search || window.location.search,
+    );
+    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
+    const localFilters = isSessionsExport
+      ? (filterSession ?? headerConfig?.filterSession)
+      : activeTab === "span"
+        ? (filterSpan ?? headerConfig?.filterSpan)
+        : (filterTrace ?? headerConfig?.filterTrace);
+
+    let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
+    const viewConfig =
+      typeof getViewConfig === "function" ? getViewConfig() : null;
+    if (
+      combinedFilters.length === 0 &&
+      Array.isArray(viewConfig?.filters) &&
+      viewConfig.filters.length > 0
+    ) {
+      combinedFilters = [...viewConfig.filters];
+    }
+    if (
+      !isSessionsExport &&
+      Array.isArray(viewConfig?.extra_filters) &&
+      viewConfig.extra_filters.length > 0
+    ) {
+      combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
+    }
+    if (combinedFilters.length === 0) {
+      const urlKeys = isSessionsExport
+        ? ["sessionFilter", "filters"]
+        : activeTab === "span"
+          ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
+          : ["primaryTraceFilter", "filters"];
+      for (const key of urlKeys) {
+        const parsed = parseUrlFilterArray(searchParams.get(key));
+        if (parsed.length > 0) {
+          combinedFilters = parsed;
+          break;
         }
       }
-    } catch {
-      // Ignore malformed URL filter query strings and export unfiltered bounded page.
+    }
+
+    const normalizedFilters = normalizeObserveExportFilters(combinedFilters);
+    const params = { project_id: observeId };
+    if (normalizedFilters.length > 0) {
+      params.filters = JSON.stringify(normalizedFilters);
     }
 
     setIsExportingCsv(true);
@@ -305,13 +367,14 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
         responseType: "text",
       });
       const csvText =
-        typeof response?.data === "string" ? response.data : String(response?.data ?? "");
-      const projectSlug = String(
-        currentProject?.label || projectDetail?.name || observeId,
-      )
-        .trim()
-        .replace(/[^a-zA-Z0-9._-]+/g, "_")
-        .replace(/^_+|_+$/g, "") || "project";
+        typeof response?.data === "string"
+          ? response.data
+          : String(response?.data ?? "");
+      const projectSlug =
+        String(currentProject?.label || projectDetail?.name || observeId)
+          .trim()
+          .replace(/[^a-zA-Z0-9._-]+/g, "_")
+          .replace(/^_+|_+$/g, "") || "project";
       const fileSlug = isSessionsExport ? "sessions" : "traces";
       const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
@@ -326,8 +389,8 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
       const isTruncated = /^#/m.test(csvText);
       enqueueSnackbar(
         isTruncated
-          ? "Exported bounded CSV (narrow filters for remaining rows)"
-          : "Exported CSV",
+          ? "Exported bounded CSV (row limit reached; narrow filters for remaining rows)"
+          : "Exported CSV (bounded to current export row limit)",
         { variant: isTruncated ? "info" : "success" },
       );
     } catch {
@@ -337,7 +400,23 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
     } finally {
       setIsExportingCsv(false);
     }
-  }, [currentProject?.label, isExportingCsv, observeId, projectDetail?.name, text]);
+  }, [
+    currentProject?.label,
+    filterSession,
+    filterSpan,
+    filterTrace,
+    getViewConfig,
+    headerConfig?.filterSession,
+    headerConfig?.filterSpan,
+    headerConfig?.filterTrace,
+    headerConfig?.selectedTab,
+    isExportingCsv,
+    location.search,
+    observeId,
+    projectDetail?.name,
+    selectedTab,
+    text,
+  ]);
 
   return (
     <Box display="flex" flexDirection="column" width="100%">
@@ -666,12 +745,14 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
               </ObserveIconButton>
             </CustomTooltip>
 
-            {/* Bounded workspace-scoped CSV export (terminal comment row discloses truncation). */}
+            {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation). */}
             {(text === "LLM Tracing" || text === "Sessions") && (
               <CustomTooltip
                 show
                 title={
-                  isExportingCsv ? "Exporting CSV…" : "Export CSV (bounded)"
+                  isExportingCsv
+                    ? "Exporting CSV…"
+                    : "Export CSV (bounded page; respects active filters)"
                 }
                 arrow
                 size="small"
@@ -768,6 +849,10 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
 
 ObserveHeader.propTypes = {
   text: PropTypes.string,
+  filterTrace: PropTypes.array,
+  filterSpan: PropTypes.array,
+  selectedTab: PropTypes.string,
+  filterSession: PropTypes.array,
   refreshData: PropTypes.func,
   resetFilters: PropTypes.func,
 };

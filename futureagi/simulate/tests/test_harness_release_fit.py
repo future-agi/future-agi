@@ -1,6 +1,7 @@
 """How a connected agent fits a ready environment, an adaptation's design awaiting approval, and
 one asked to run its measurable cases."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -167,7 +168,7 @@ INSTRUCTIONS = (
 def _model_says(monkeypatch, answer):
     """The model answers `answer`, or raises it when it is an exception."""
 
-    def ask(task, material):
+    def ask(task, material, **_options):
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -348,6 +349,139 @@ class TestReleaseFit:
         with pytest.raises(HostedHarnessError) as refused:
             release_fit(retail, shopmate)
         assert refused.value.code == "agent_tools_unavailable"
+
+    def test_the_page_reads_each_step_of_a_fit_while_it_runs(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        progress_id = str(uuid.uuid4())
+        url = f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        before = auth_client.get(url)
+        assert before.status_code == 200, before.content
+        before = before.json().get("result", before.json())
+        assert before["done"] == 0
+        assert {step["state"] for step in before["steps"]} == {"pending"}
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+        after = auth_client.get(url).json()
+        after = after.get("result", after)
+        steps = {step["key"]: step for step in after["steps"]}
+        assert [step["key"] for step in after["steps"]] == ["agent", "map", "count"]
+        assert steps["agent"] == {
+            "key": "agent",
+            "label": "Reading your agent's tools",
+            "state": "done",
+            "detail": "5 tools",
+        }
+        # The model is down in this fixture: the names pair what they can, and only real
+        # pairs count as mapped.
+        assert steps["map"] == {
+            "key": "map",
+            "label": "Mapping tools",
+            "state": "done",
+            "detail": "5 of 8 tools mapped",
+        }
+        assert steps["count"] == {
+            "key": "count",
+            "label": "Counting the cases it can measure",
+            "state": "done",
+            "detail": "4 of 5 cases",
+        }
+        assert after["done"] == after["total"] == 3
+        assert after["current"] is None and after["failed"] is False
+
+    def test_a_page_without_randomuuid_follows_its_fit_with_another_id(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        # Outside a secure context the browser has no `crypto.randomUUID`, so the page sends
+        # another random key; the fit must neither refuse it nor lose its steps.
+        progress_id = "harness-lx2k9a1b-4f8q0z3w"
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["done"] == body["total"] == 3
+
+    def test_a_progress_id_outside_the_safe_characters_is_refused(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        for progress_id in ("x" * 65, "a b", "a:b"):
+            response = auth_client.post(
+                "/simulate/api/harness-releases/fit/",
+                {
+                    "suite_id": str(retail.id),
+                    "agent_version_id": str(shopmate.id),
+                    "progress_id": progress_id,
+                },
+                format="json",
+            )
+            assert response.status_code == 400, (progress_id, response.content)
+
+    def test_a_failed_fit_names_the_step_and_why(
+        self, auth_client, retail, shopmate, fitted, monkeypatch
+    ):
+        monkeypatch.setattr(harness_fit, "profile_for_version", lambda version: None)
+        progress_id = str(uuid.uuid4())
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 409
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["failed"] is True
+        assert body["steps"][0] == {
+            "key": "agent",
+            "label": "Reading your agent's tools",
+            "state": "failed",
+            "detail": "this agent's tools can't be read from its provider",
+        }
+        assert {step["state"] for step in body["steps"][1:]} == {"pending"}
+
+    def test_a_fit_is_followed_only_within_its_organization(
+        self, auth_client, retail, shopmate, fitted, organization
+    ):
+        progress_id = str(uuid.uuid4())
+        harness_fit.cache.set(
+            f"harness-fit:progress:{uuid.uuid4()}:{progress_id}",
+            {"steps": [], "done": 9, "total": 9, "current": None, "failed": False},
+        )
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["done"] == 0
 
     def test_the_fit_is_served_for_the_organizations_release(
         self, auth_client, retail, shopmate, fitted
@@ -1048,6 +1182,54 @@ def test_review_the_design_reads_the_ready_world_and_the_pairing(
     assert body["check"] == {"total": 4, "scorable": 3}
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_failed_adaptation_offers_the_request_that_starts_it_again(
+    auth_client, organization, retail, shopmate, fitted
+):
+    """TH-14896: a builder that stalled fails the adaptation; its design says why and carries
+    the create request for the same ready environment, agent version and pairing."""
+    from simulate.serializers.harness_release import (
+        HarnessReleaseAgentRequestSerializer,
+    )
+
+    job = _reviewed(organization, retail, shopmate, pairing={"cancel_order": None})
+    body = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/").json()
+    assert body.get("result", body)["retry"] is None
+
+    stalled = {
+        "domain": "environment",
+        "stage": "adapting",
+        "code": "build_stalled",
+        "message": "The build made no progress in three turns, so it stopped",
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED, failure=stalled
+    )
+    response = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    body = body.get("result", body)
+    assert body["state"] == "failed"
+    assert body["failure"]["message"] == stalled["message"]
+    retry = body["retry"]
+    assert retry["suite_id"] == str(retail.id)
+    assert retry["agent_version_id"] == str(shopmate.id)
+    assert retry["pairing"] == {"cancel_order": None}
+    assert retry["mode"] == "review"
+    request = HarnessReleaseAgentRequestSerializer(
+        data={**retry, "idempotency_key": f"retry:{job.id}"}
+    )
+    assert request.is_valid(), request.errors
+
+    # An ending the person chose in the chat is not retried.
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        failure={**stalled, "code": "adaptation_declined"}
+    )
+    body = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/").json()
+    assert body.get("result", body)["retry"] is None
+
+
 @pytest.mark.django_db
 def test_design_remains_readable_after_agent_version_discard(
     auth_client, organization, retail, shopmate, fitted
@@ -1346,6 +1528,182 @@ def test_a_model_call_that_hits_a_gateway_error_is_tried_once_more(monkeypatch):
 
     assert harness_fit._ask_model("task", {}) == {"pairs": []}
     assert calls == ["https://gw/v1/chat/completions"] * 2
+
+
+def _agent(*tools):
+    return {"tools": list(tools), "digest": str(uuid.uuid4())}
+
+
+def _described(name, description, **arguments):
+    return {
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                a: {"type": t, "description": "x" * 50} for a, t in arguments.items()
+            },
+            "required": list(arguments)[:1],
+        },
+    }
+
+
+class TestOneModelCall:
+    """The pairing is one model call over every tool, at low effort, with each tool described
+    briefly; its answer is held to real tools, and without it the names pair."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_cache(self):
+        harness_fit.cache.clear()
+
+    def test_one_call_at_low_effort_with_each_tool_described_briefly(self, monkeypatch):
+        import httpx
+
+        monkeypatch.setenv("ALK_HARNESS_MODEL", "vertex_ai/gemini-3.8-flash")
+        monkeypatch.setattr(
+            harness_fit, "platform_model_gateway", lambda: ("https://gw", "k")
+        )
+        sent = []
+
+        def post(url, **kwargs):
+            sent.append(kwargs["json"])
+            answer = '{"pairs": [{"agent": "order_details", "world": "get_order"}]}'
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": answer}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        monkeypatch.setattr(harness_fit.httpx, "post", post)
+        world = [
+            _described("get_order", "Read an order. " * 60, order_id="string"),
+            _described("cancel_order", "Cancel an order.", order_id="string"),
+        ]
+        agent = _agent(_described("order_details", "Reads one order.", order="string"))
+
+        pairing = harness_fit.model_pairing(agent, world, "w1")
+
+        assert pairing == {"get_order": "order_details", "cancel_order": None}
+        assert len(sent) == 1
+        body = sent[0]
+        assert body["reasoning_effort"] == "low"
+        material = json.loads(body["messages"][1]["content"])
+        assert [t["name"] for t in material["world_tools"]] == [
+            "get_order",
+            "cancel_order",
+        ]
+        assert material["world_tools"][0] == {
+            "name": "get_order",
+            "description": ("Read an order. " * 60)[:400],
+            "arguments": {"order_id": "string"},
+            "required": ["order_id"],
+        }
+        assert material["agent_tools"] == [
+            {
+                "name": "order_details",
+                "description": "Reads one order.",
+                "arguments": {"order": "string"},
+                "required": ["order"],
+            }
+        ]
+
+    @pytest.mark.parametrize(
+        "answer, expected",
+        [
+            # A coarse agent tool may take several world tools.
+            (
+                [
+                    {"world": "report_lost_card", "agent": "card_help"},
+                    {"world": "dispute_charge", "agent": "card_help"},
+                ],
+                {"report_lost_card": "card_help", "dispute_charge": "card_help"},
+            ),
+            # A world tool is paired once: the first answer for it stands.
+            (
+                [
+                    {"world": "get_balance", "agent": "balance"},
+                    {"world": "get_balance", "agent": "card_help"},
+                ],
+                {"get_balance": "balance"},
+            ),
+            # Names the agent or the world doesn't have pair nothing.
+            (
+                [
+                    {"world": "get_balance", "agent": "no_such_tool"},
+                    {"world": "no_such_world_tool", "agent": "balance"},
+                    {"world": None, "agent": "balance"},
+                    "not a pair",
+                ],
+                {},
+            ),
+            # The same names stay paired whatever the model says.
+            (
+                [{"world": "transfer_funds", "agent": "balance"}],
+                {"transfer_funds": "transferFunds"},
+            ),
+        ],
+        ids=["coarse", "once", "unknown-names", "same-name-stands"],
+    )
+    def test_the_answer_is_held_to_real_tools(self, monkeypatch, answer, expected):
+        _model_says(monkeypatch, {"pairs": answer})
+        world = [
+            _tool("report_lost_card", "card_id"),
+            _tool("dispute_charge", "charge_id"),
+            _tool("get_balance", "account_id"),
+            _tool("transfer_funds", "from", "to"),
+        ]
+        agent = _agent(
+            _tool("card_help", "card"),
+            _tool("balance", "account"),
+            _tool("transferFunds", "source", "target"),
+        )
+
+        pairing = harness_fit.model_pairing(agent, world, "w2")
+
+        assert {w: a for w, a in pairing.items() if a} == {
+            "transfer_funds": "transferFunds",
+            **expected,
+        }
+
+    def test_an_agent_with_every_tool_by_name_needs_no_model(self, monkeypatch):
+        def never(*_arguments, **_options):
+            raise AssertionError("every world tool has its namesake")
+
+        monkeypatch.setattr(harness_fit, "_ask_model", never)
+        world = [_tool("get_order", "order_id"), _tool("search_orders", "email")]
+        agent = _agent(_tool("getOrder", "id"), _tool("SearchOrders", "email"))
+
+        assert harness_fit.model_pairing(agent, world, "w3") == {
+            "get_order": "getOrder",
+            "search_orders": "SearchOrders",
+        }
+
+    def test_a_plural_is_another_name(self, monkeypatch):
+        _model_says(monkeypatch, {"pairs": []})
+        world = [_tool("get_transaction", "transaction_id")]
+        agent = _agent(_tool("getTransactions", "account_id"))
+
+        assert harness_fit.model_pairing(agent, world, "w5") == {
+            "get_transaction": None
+        }
+
+    def test_without_the_model_the_names_pair_and_it_isnt_asked_again_at_once(
+        self, monkeypatch
+    ):
+        asked = []
+
+        def down(task, material, **options):
+            asked.append(options)
+            raise HostedHarnessError("agentcc_not_configured", "no gateway")
+
+        monkeypatch.setattr(harness_fit, "_ask_model", down)
+        agent = _agent(*AGENT)
+
+        first = harness_fit.model_pairing(agent, WORLD, "w4")
+        again = harness_fit.model_pairing(agent, WORLD, "w4")
+
+        assert first == again == suggested_pairing(AGENT, WORLD)
+        assert asked == [{"effort": "low"}]
 
 
 @pytest.mark.django_db
@@ -2212,7 +2570,9 @@ def test_fit_requires_review_only_for_schema_required_fields(
         },
     )
     monkeypatch.setattr(
-        harness_fit, "model_pairing", lambda *args: {world["name"]: agent["name"]}
+        harness_fit,
+        "model_pairing",
+        lambda *args, **kwargs: {world["name"]: agent["name"]},
     )
     monkeypatch.setattr(harness_fit, "_download", lambda key: b"sealed")
     monkeypatch.setattr(harness_fit, "archive_files", lambda archive: {})
