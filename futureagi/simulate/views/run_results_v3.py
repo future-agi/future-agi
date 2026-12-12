@@ -1798,6 +1798,12 @@ class RunReliabilityV3View(APIView):
         return Response(reliability)
 
 
+_CSV_UNSCORED_LABELS = {
+    "not_applicable": "Not applicable",
+    "unmeasured": "Not measured",
+}
+
+
 class _CsvEcho:
     def write(self, value: str) -> str:
         return value
@@ -1900,14 +1906,20 @@ def _csv_rows(
         evaluations = {item["id"]: item for item in row["evaluations"]}
         sub_goals = []
         for goal in row["sub_goal_results"]:
-            verdict = (
-                "passed"
-                if goal["passed"] is True
-                else "failed"
-                if goal["passed"] is False
-                else "inconclusive"
-            )
-            sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
+            # passed is None for three different verdicts; result tells them apart.
+            if goal.get("result") in _CSV_UNSCORED_LABELS:
+                label = _CSV_UNSCORED_LABELS[goal["result"]]
+            else:
+                verdict = (
+                    "passed"
+                    if goal["passed"] is True
+                    else "failed"
+                    if goal["passed"] is False
+                    else "inconclusive"
+                )
+                label = OUTCOME_LABELS[verdict]
+            # display_name carries the worker, so same-named checks stay distinct.
+            sub_goals.append(f"{goal.get('display_name') or goal['name']} ({label})")
         rollup = rollups.get(str(row["id"]))
         yield writer.writerow(
             [
