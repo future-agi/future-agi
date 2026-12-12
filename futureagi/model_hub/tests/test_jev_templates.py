@@ -792,7 +792,7 @@ def test_playground_bills_jev_with_the_metering_events(auth_client, user, jev_ga
     billing = BillingConfig.get()
     assert event.event_type == "jev_evaluator"
     assert event.amount == billing.calculate_ai_credits(billing.get_eval_per_run_fee())
-    assert event.event_id == usage_event_id(result["log_id"], 1)
+    assert event.event_id == usage_event_id(result["log_id"])
     assert event.org_id == str(user.organization.id)
     assert event.properties["provider"] == "typesafe"
     assert event.properties["requested_model"] == "jev-latest"

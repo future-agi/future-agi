@@ -97,12 +97,14 @@ export default defineConfig({
   base: "/",
   plugins: [
     react(),
-    // Vitest starts a Vite server per run; nothing reads the lint result
-    // there, and Frontend Develop lints separately.
+    // Vitest starts a Vite server per run and Frontend Develop lints separately;
+    // keep the ESLint checker on dev serve only so production/E2E builds do not
+    // run full-repo ESLint in parallel with Vite bundling.
     ...(process.env.VITEST
       ? []
       : [
           checker({
+            enableBuild: false,
             overlay: false,
             eslint: {
               lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
@@ -133,6 +135,9 @@ export default defineConfig({
     // entry graph, which forces the browser to download 5MB+ of JS upfront
     // (including AG Grid 2.1MB, charts 543KB) even if the page doesn't need them.
     modulePreload: false,
+    // Skip per-chunk gzip reporting (750+ chunks): nginx compresses at serve
+    // time and nothing reads Vite's terminal gzip column.
+    reportCompressedSize: false,
     // Enable file hashing for better caching
     rollupOptions: {
       output: {
@@ -153,8 +158,9 @@ export default defineConfig({
         // See VENDOR_CHUNKS above for which libraries get their own chunk.
         manualChunks: vendorChunkFor,
       },
-      // Reduce memory usage during build
-      maxParallelFileOps: 2,
+      // Bound concurrent file ops below Rollup's default (20) to cap peak
+      // memory on 16 GiB CI runners without starving SWC across 11k+ modules.
+      maxParallelFileOps: 10,
     },
     // Disable source maps in production to save memory unless needed for debugging
     sourcemap: false,
@@ -195,18 +201,22 @@ export default defineConfig({
       // Prevent Clickjacking
       "X-Frame-Options": "DENY",
 
-      // Comprehensive CSP - relaxed for development
-      // "Content-Security-Policy": [
-      //   "default-src 'self'",
-      //   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      //   "style-src 'self' 'unsafe-inline'",
-      //   "img-src 'self' data: https:",
-      //   "font-src 'self'",
-      //   "frame-ancestors 'none'",
-      //   "connect-src 'self' ws: wss:",
-      //   "base-uri 'self'",
-      //   "form-action 'self'",
-      // ].join("; "),
+      // Content Security Policy aligned with security-headers.conf (relaxed for Vite dev HMR)
+      "Content-Security-Policy": [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self' https:",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.googletagmanager.com https://www.google-analytics.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net https://challenges.cloudflare.com https://js.stripe.com https://cdn.jsdelivr.net",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
+        "img-src 'self' data: blob: https:",
+        "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net",
+        "media-src 'self' data: blob: https:",
+        "connect-src 'self' http: https: ws: wss:",
+        "worker-src 'self' blob:",
+        "frame-src 'self' https://www.loom.com https://www.youtube.com https://app.arcade.software https://www.google.com https://www.recaptcha.net https://challenges.cloudflare.com https://js.stripe.com",
+      ].join("; "),
 
       // Enable HSTS
       "Strict-Transport-Security":

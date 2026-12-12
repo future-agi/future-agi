@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -169,11 +170,22 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 				// the code and status say what happened.
 				rec.ErrorMessage = http.StatusText(apiErr.Status)
 			}
+		} else if errors.Is(lastErr, context.Canceled) {
+			rec.StatusCode = 499
+			rec.ErrorCode = "client_cancelled"
+			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
 		} else {
 			if rec.StatusCode == 0 {
 				rec.StatusCode = 500
 			}
 			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
+		}
+	}
+
+	if rc.Metadata["outcome"] == "cancelled" && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK) {
+		rec.StatusCode = 499
+		if rec.ErrorCode == "" {
+			rec.ErrorCode = "client_cancelled"
 		}
 	}
 
@@ -214,6 +226,10 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.RequestBody = rc.Request
 		rec.ResponseBody = rc.Response
 		rec.RequestBodyJSON, rec.ResponseBodyJSON = payloads.ForEndpoint(rc)
+		if rc.EndpointType == "responses" && rec.StatusCode >= http.StatusBadRequest {
+			// A failed Responses call contributes metrics, not a response body.
+			rec.ResponseBody, rec.ResponseBodyJSON = nil, nil
+		}
 		if rc.RequestHeaders != nil {
 			rec.RequestHeaders = sanitizeHeaders(rc.RequestHeaders)
 		}

@@ -153,6 +153,7 @@ module.exports = {
       },
     ],
     "ds-no-bare-dialog": "error",
+    "ds-no-non-solar-icon": "error",
     "no-restricted-syntax": ["error", ...styleRestrictions],
   },
 };

@@ -1,6 +1,7 @@
 """Tests for integration Temporal activities."""
 
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from integrations.models import (
@@ -30,8 +32,16 @@ from integrations.temporal.activities import (
 )
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.models.ai_model import AIModel
+from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
+from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.tests.id_tokens import (
+    TEST_ID_TOKEN_SECRET,
+    assert_collision_logged,
+    expected_id_token,
+)
 from tracer.utils import langfuse_upsert, pii_scrubber
 from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
@@ -106,8 +116,11 @@ class TestPollActiveIntegrations:
         poll_active_integrations()
 
     @patch("integrations.temporal.activities.dispatch_connection_sync")
-    def test_skips_error_status(self, mock_dispatch, error_connection):
-        """Error connections are not polled for sync."""
+    def test_waits_out_the_retry_delay_of_an_error_connection(
+        self, mock_dispatch, error_connection
+    ):
+        """A connection that has just entered Error is retried only after its
+        sync interval (test_export_recovery.py covers the retries)."""
         poll_active_integrations()
         mock_dispatch.assert_not_called()
 
@@ -370,7 +383,9 @@ class TestSyncIntegrationConnection:
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "Authentication" in (integration_connection.status_message or "")
+        assert integration_connection.status_message == (
+            "Langfuse refused the credentials (HTTP 401). Replace them in Edit, then Sync Now."
+        )
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")
@@ -611,14 +626,27 @@ class TestSyncIntegrationConnection:
         integration_connection,
     ):
         """Credential decryption failure sets connection to ERROR."""
-        mock_cred_mgr.decrypt.side_effect = ValueError("Failed to decrypt")
+        mock_cred_mgr.decrypt.side_effect = ValueError(
+            "Failed to decrypt synthetic-sensitive-value"
+        )
         mock_get_tf.return_value = LangfuseTransformer()
 
         sync_integration_connection(str(integration_connection.id))
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "decrypt" in (integration_connection.status_message or "").lower()
+        assert "synthetic-sensitive-value" not in (
+            integration_connection.status_message or ""
+        )
+        log = SyncLog.objects.filter(connection=integration_connection).latest(
+            "started_at"
+        )
+        assert log.error_details == {
+            "kind": "unexpected",
+            "type": "ValueError",
+            "http_status": None,
+            "vendor_code": None,
+        }
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")
@@ -717,6 +745,8 @@ class TestSyncIntegrationConnection:
 # ---------------------------------------------------------------------------
 
 PII_EMAIL = "jane.roe@example.com"
+# A second user's email, recognised only where a test passes it to ``_pii_hits``.
+PII_EMAIL_2 = "sam.poe@example.org"
 PII_TOKEN = "<EMAIL_ADDRESS>"
 # A value the stand-in analyzer fails on, as a broken engine would.
 PII_FAIL_MARKER = "zq7-scrub-fails"
@@ -742,6 +772,17 @@ def _pii_engines(monkeypatch, *, fail_on: str | None = None) -> MagicMock:
     monkeypatch.setattr(pii_scrubber, "_anonymizer", anonymizer)
     monkeypatch.setattr(pii_scrubber, "_get_operator_config", lambda: {})
     return analyzer
+
+
+def _pii_hits(*, text, emails=(PII_EMAIL,), **_kwargs) -> list[SimpleNamespace]:
+    """Each planted email in *text* as a hit with its place."""
+    return [
+        SimpleNamespace(
+            entity_type="EMAIL_ADDRESS", start=hit.start(), end=hit.end(), score=1
+        )
+        for email in emails
+        for hit in re.finditer(re.escape(email), text)
+    ]
 
 
 def _pii_trace(trace_id: str, *, extra: str = "") -> dict:
@@ -870,6 +911,232 @@ class TestSyncPIIRedaction:
         assert log.status == SyncStatus.SUCCESS
         assert log.traces_fetched == 1
 
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """The fetched trace's userId, which the end user and its id are derived
+        from, is stored with the keyed token the OTLP paths give an end user id of
+        the connection's project: the same token for the same user."""
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        user_id = f"user-{PII_EMAIL}"
+        self._serve(
+            sync_env.svc,
+            {
+                "lf-user-1": {**_pii_trace("lf-user-1"), "userId": user_id},
+                "lf-user-2": {**_pii_trace("lf-user-2"), "userId": user_id},
+            },
+        )
+
+        sync_integration_connection(str(integration_connection.id))
+
+        assert integration_connection.project_id == int_project.pk
+        expected = f"user-{expected_id_token(int_project, PII_EMAIL)}"
+        assert sync_env.upsert.call_count == 2
+        for call in sync_env.upsert.call_args_list:
+            stored = call.kwargs["assembled_trace"]
+            assert stored["userId"] == expected
+            _assert_redacted(stored)
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_sync_logs_only_the_project_and_reason_for_an_id_collision(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        trace = _pii_trace("lf-collision-trace")
+        trace["observations"][0]["id"] = PII_EMAIL
+        trace["observations"].append({"id": PII_TOKEN})
+        self._serve(sync_env.svc, {trace["id"]: trace})
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_not_called()
+        assert_collision_logged(logs, int_project, PII_EMAIL, PII_TOKEN, trace["id"])
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_plain_id_refuses_only_second_trace_and_advances_the_window(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        self._set_window(
+            integration_connection, last_synced_at=None, backfill_completed=False
+        )
+        first, second = _pii_trace("lf-first"), _pii_trace("lf-second")
+        second["observations"][0]["id"] = PII_EMAIL
+        self._serve(sync_env.svc, {first["id"]: first, second["id"]: second})
+        sync_env.upsert.side_effect = langfuse_upsert.upsert_langfuse_trace
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_called_once()
+        stored = Trace.objects.filter(project=int_project)
+        assert list(stored.values_list("external_id", flat=True)) == [first["id"]]
+        log = SyncLog.objects.get(connection=integration_connection)
+        integration_connection.refresh_from_db()
+        assert log.status == SyncStatus.PARTIAL
+        assert integration_connection.last_synced_at == log.sync_to
+        assert integration_connection.backfill_completed
+        assert integration_connection.status_message == log.error_message
+        assert "would change without a key; 1 trace(s) not stored" in log.error_message
+        assert "PII redaction failed" not in log.error_message
+        assert_collision_logged(logs, int_project, PII_EMAIL, PII_TOKEN)
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_plain_sync_keeps_no_end_user_for_redacted_user_ids(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """Two traces of two users whose ids redaction changes, and one whose id
+        it leaves as sent. Without a key both changed ids become the same plain
+        token, so no span of those traces keeps an end user and no end user row
+        is built for them; the id left as sent keeps its end user."""
+        analyzer = _pii_engines(monkeypatch)
+
+        def find(**kwargs):
+            return _pii_hits(emails=(PII_EMAIL, PII_EMAIL_2), **kwargs)
+
+        analyzer.analyze.side_effect = find
+        self._set_redaction(int_project, True)
+        users = {
+            "lf-user-1": PII_EMAIL,
+            "lf-user-2": PII_EMAIL_2,
+            "lf-user-3": "customer-42",
+        }
+        self._serve(
+            sync_env.svc,
+            {
+                trace_id: {**_pii_trace(trace_id), "userId": user_id}
+                for trace_id, user_id in users.items()
+            },
+        )
+        sync_env.upsert.side_effect = langfuse_upsert.upsert_langfuse_trace
+
+        with (
+            patch.object(
+                langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+            ) as curated,
+            capture_logs() as logs,
+        ):
+            sync_integration_connection(str(integration_connection.id))
+
+        assert sync_env.upsert.call_count == 3
+        kept = deterministic_end_user_id(
+            str(int_project.id),
+            integration_connection.organization_id,
+            "customer-42",
+            "custom",
+        )
+        stored = ObservationSpan.no_workspace_objects.filter(project=int_project)
+        links: dict[str, set[str | None]] = {}
+        for external_id, end_user_id in stored.values_list(
+            "trace__external_id", "end_user_id"
+        ):
+            link = None if end_user_id is None else str(end_user_id)
+            links.setdefault(external_id, set()).add(link)
+        assert links == {
+            "lf-user-1": {None},
+            "lf-user-2": {None},
+            "lf-user-3": {str(kept)},
+        }
+        for trace_id in ("lf-user-1", "lf-user-2"):
+            obs = stored.get(id=f"{trace_id}-obs")
+            assert obs.span_attributes["user.id"] == PII_TOKEN
+        built = [call.kwargs["end_user_id"] for call in curated.call_args_list]
+        assert built == [kept]
+        drops = [e for e in logs if e["event"] == "span_end_user_dropped"]
+        # One for each span of the two traces: its generation and its root.
+        assert (
+            drops
+            == [
+                {
+                    "event": "span_end_user_dropped",
+                    "log_level": "warning",
+                    "project_id": str(int_project.pk),
+                    "reason": "end_user_id_redacted",
+                }
+            ]
+            * 4
+        )
+
+    @pytest.mark.parametrize("stage", ["sync", "retry", "backfill"])
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_every_sync_pass_refuses_literal_keyed_tokens(
+        self, monkeypatch, sync_env, integration_connection, int_project, stage
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        first, second = _pii_trace("lf-first"), _pii_trace("lf-second")
+        token = expected_id_token(int_project, PII_EMAIL)
+        first["observations"][0]["id"] = PII_EMAIL
+        second["observations"][0]["id"] = token
+        if stage == "backfill":
+            Trace.objects.create(project=int_project, external_id=second["id"])
+            self._serve(sync_env.svc, {first["id"]: first})
+            sync_env.svc.fetch_trace_detail.side_effect = [first, second]
+        else:
+            self._serve(sync_env.svc, {first["id"]: first, second["id"]: second})
+            if stage == "retry":
+                sync_env.svc.fetch_trace_detail.side_effect = [
+                    first,
+                    RuntimeError("temporary failure"),
+                    second,
+                ]
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_called_once()
+        assert sync_env.upsert.call_args.kwargs["assembled_trace"]["id"] == first["id"]
+        assert_collision_logged(logs, int_project, PII_EMAIL, token)
+
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_pagination_does_not_retain_earlier_observation_ids(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        import gc
+        import weakref
+
+        class ObservationId(str):
+            pass
+
+        _pii_engines(monkeypatch)
+        self._set_redaction(int_project, True)
+        refs = []
+        retained = []
+
+        def page(*, page, **kwargs):
+            gc.collect()
+            # The activity can still hold the last fetched trace.
+            retained.append(sum(ref() is not None for ref in refs[:-1]))
+            return {"traces": [{"id": f"page-{page}"}], "has_more": page < 5}
+
+        def detail(*, trace_id, **kwargs):
+            trace = _pii_trace(trace_id)
+            obs_id = ObservationId(f"abcdef{len(refs):010x}")
+            refs.append(weakref.ref(obs_id))
+            trace["observations"][0]["id"] = obs_id
+            return trace
+
+        sync_env.svc.fetch_traces.side_effect = page
+        sync_env.svc.fetch_trace_detail.side_effect = detail
+        # Do not let a mock writer's call history retain all its input traces.
+        with patch(
+            "integrations.temporal.activities.upsert_langfuse_trace",
+            new=upsert_langfuse_trace,
+        ):
+            sync_integration_connection(str(integration_connection.id))
+        assert retained == [0] * 5
+        log = SyncLog.objects.get(connection=integration_connection)
+        assert log.traces_created == 5
+
     def test_redaction_on_without_failures_advances_the_window(
         self, monkeypatch, sync_env, integration_connection, int_project
     ):
@@ -953,13 +1220,9 @@ class TestSyncPIIRedaction:
         fetched = _pii_trace("lf-plain-1")
         self._serve(sync_env.svc, {"lf-plain-1": fetched})
 
-        with (
-            patch("integrations.temporal.activities.redact_langfuse_traces") as redact,
-            patch.object(langfuse_upsert, "scrub_pii_in_value") as scrub,
-        ):
+        with patch.object(langfuse_upsert, "scrub_pii_in_value") as scrub:
             sync_integration_connection(str(integration_connection.id))
 
-        redact.assert_not_called()
         scrub.assert_not_called()
         sync_env.upsert.assert_called_once()
         assert sync_env.upsert.call_args.kwargs["assembled_trace"] is fetched
@@ -1150,11 +1413,10 @@ class TestSyncPIIRedaction:
         assert log.status == SyncStatus.PARTIAL
         assert log.traces_fetched == 1
         assert "1 trace" in log.error_message
-        assert "upstream unavailable" in log.error_message
+        assert "unexpected error" in log.error_message
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
         assert "1 trace" in integration_connection.status_message
-        assert "Partial sync" in integration_connection.status_message
         assert integration_connection.last_synced_at == last_synced
         assert integration_connection.backfill_completed is True
         self._assert_one_failure_logged(logs, trace_id="lf-bad-1", stage="sync")

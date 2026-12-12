@@ -259,11 +259,13 @@ def engine(tmp_path):
 
 
 def add_span_metadata(execute):
-    """Add the stored ``metadata`` column of the deployed spans table (v2
-    schema 002), which the table above leaves out. The span list's content
-    read selects it, as JSON text, for the simulation call link a span may
-    hold; a test that runs that read adds it first."""
+    """Add the stored ``metadata`` and ``resource_attrs`` columns of the
+    deployed spans table (v2 schema 002), which the table above leaves out. The
+    span list's content read selects ``metadata``, as JSON text, for the
+    simulation call link a span may hold, and tests its resource paths for the
+    resource-mark flag; a test that runs that read adds them first."""
     execute("ALTER TABLE spans ADD COLUMN metadata Map(String, String)")
+    execute("ALTER TABLE spans ADD COLUMN resource_attrs JSON(max_dynamic_paths=512)")
 
 
 @pytest.mark.integration

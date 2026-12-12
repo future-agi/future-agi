@@ -1,0 +1,372 @@
+package a2a
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+)
+
+const (
+	defaultRedisOpTimeout = 5 * time.Second
+	defaultTaskTTL        = 1 * time.Hour
+	defaultLeaseTTL       = 30 * time.Second
+	minLeaseTTL           = 50 * time.Millisecond
+)
+
+// StoreError reports a shared A2A task-store backend failure without naming
+// Redis keys, task IDs, task contents, or raw backend error text.
+type StoreError struct {
+	Op          string
+	CircuitOpen bool
+}
+
+func (e *StoreError) Error() string {
+	if e.CircuitOpen {
+		return "a2a task store " + e.Op + ": redis unavailable (circuit open)"
+	}
+	return "a2a task store " + e.Op + ": redis operation failed"
+}
+
+type taskLease struct {
+	TaskID string
+	Owner  string
+	Fence  int64
+}
+
+func (l taskLease) token() string {
+	if l.Fence <= 0 {
+		return ""
+	}
+	return l.Owner + ":" + strconv.FormatInt(l.Fence, 10)
+}
+
+// redisTaskStore persists A2A tasks in Redis with fenced leases for
+// returnImmediately workers and pub/sub cancellation across replicas:
+//
+//	{id}:task   hash    state, fence, payload (JSON Task)
+//	{id}:lease  string  "owner:fence" with PX TTL
+//	cancel      pubsub  channel carrying canceled task IDs
+type redisTaskStore struct {
+	client *redisstate.Client
+	prefix string
+	ttl    time.Duration
+	exec   func(fn func(rdb redis.UniversalClient) error) error
+}
+
+func newRedisTaskStore(client *redisstate.Client, prefix string) *redisTaskStore {
+	if prefix == "" {
+		prefix = "agentcc:a2a:v1:"
+	}
+	r := &redisTaskStore{
+		client: client,
+		prefix: prefix,
+		ttl:    defaultTaskTTL,
+	}
+	if client != nil {
+		r.exec = client.Do
+	}
+	return r
+}
+
+func (r *redisTaskStore) taskKey(id string) string  { return r.prefix + "{" + id + "}:task" }
+func (r *redisTaskStore) leaseKey(id string) string { return r.prefix + "{" + id + "}:lease" }
+func (r *redisTaskStore) cancelChannel() string     { return r.prefix + "cancel" }
+
+func (r *redisTaskStore) do(op string, fn func(rdb redis.UniversalClient) error) error {
+	if r.exec == nil {
+		return &StoreError{Op: op}
+	}
+	if err := r.exec(fn); err != nil {
+		return &StoreError{Op: op, CircuitOpen: errors.Is(err, redisstate.ErrCircuitOpen)}
+	}
+	return nil
+}
+
+func (r *redisTaskStore) ttlMs() int64 {
+	ms := r.ttl.Milliseconds()
+	if r.ttl > 0 && ms <= 0 {
+		ms = 1
+	}
+	return ms
+}
+
+var (
+	a2aStoreScript = redis.NewScript(`
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2])
+local ttl = tonumber(ARGV[3])
+if ttl > 0 then
+  redis.call('PEXPIRE', KEYS[1], ttl)
+end
+return 1
+`)
+	a2aClaimScript = redis.NewScript(`
+local fence = redis.call('HINCRBY', KEYS[1], 'fence', 1)
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2])
+local ttl = tonumber(ARGV[3])
+if ttl > 0 then
+  redis.call('PEXPIRE', KEYS[1], ttl)
+end
+redis.call('SET', KEYS[2], ARGV[4] .. ':' .. fence, 'PX', tonumber(ARGV[5]))
+return fence
+`)
+	a2aRenewScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+if redis.call('HGET', KEYS[1], 'state') == 'canceled' then return 0 end
+if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
+redis.call('PEXPIRE', KEYS[2], tonumber(ARGV[2]))
+return 1
+`)
+	a2aStoreUnlessCanceledScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 and redis.call('HGET', KEYS[1], 'state') == 'canceled' then
+  if ARGV[4] ~= '' and redis.call('GET', KEYS[2]) == ARGV[4] then
+    redis.call('DEL', KEYS[2])
+  end
+  return 0
+end
+if ARGV[4] ~= '' and redis.call('EXISTS', KEYS[2]) == 1 and redis.call('GET', KEYS[2]) ~= ARGV[4] then
+  return 0
+end
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2])
+local ttl = tonumber(ARGV[3])
+if ttl > 0 then
+  redis.call('PEXPIRE', KEYS[1], ttl)
+end
+if ARGV[4] ~= '' and redis.call('GET', KEYS[2]) == ARGV[4] then
+  redis.call('DEL', KEYS[2])
+end
+return 1
+`)
+	a2aCancelScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return {0, ''} end
+local state = redis.call('HGET', KEYS[1], 'state') or ''
+local payload = redis.call('HGET', KEYS[1], 'payload') or ''
+if state == 'completed' then
+  return {1, payload}
+end
+redis.call('HSET', KEYS[1], 'state', 'canceled')
+redis.call('DEL', KEYS[2])
+return {2, payload}
+`)
+)
+
+func (r *redisTaskStore) store(task *Task) error {
+	payload, err := json.Marshal(task)
+	if err != nil {
+		return &StoreError{Op: "store"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	return r.do("store", func(rdb redis.UniversalClient) error {
+		return a2aStoreScript.Run(ctx, rdb,
+			[]string{r.taskKey(task.ID)},
+			task.Status.State,
+			string(payload),
+			r.ttlMs(),
+		).Err()
+	})
+}
+
+func (r *redisTaskStore) claimLease(task *Task, owner string, leaseTTL time.Duration) (taskLease, error) {
+	if leaseTTL < minLeaseTTL {
+		leaseTTL = minLeaseTTL
+	}
+	payload, err := json.Marshal(task)
+	if err != nil {
+		return taskLease{}, &StoreError{Op: "claim"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	var fence int64
+	if err := r.do("claim", func(rdb redis.UniversalClient) error {
+		n, err := a2aClaimScript.Run(ctx, rdb,
+			[]string{r.taskKey(task.ID), r.leaseKey(task.ID)},
+			task.Status.State,
+			string(payload),
+			r.ttlMs(),
+			owner,
+			leaseTTL.Milliseconds(),
+		).Int64()
+		if err != nil {
+			return err
+		}
+		fence = n
+		return nil
+	}); err != nil {
+		return taskLease{}, err
+	}
+	return taskLease{TaskID: task.ID, Owner: owner, Fence: fence}, nil
+}
+
+func (r *redisTaskStore) renewLease(lease taskLease, leaseTTL time.Duration) (bool, error) {
+	if leaseTTL < minLeaseTTL {
+		leaseTTL = minLeaseTTL
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	var ok bool
+	err := r.do("renew", func(rdb redis.UniversalClient) error {
+		n, err := a2aRenewScript.Run(ctx, rdb,
+			[]string{r.taskKey(lease.TaskID), r.leaseKey(lease.TaskID)},
+			lease.token(),
+			leaseTTL.Milliseconds(),
+		).Int64()
+		if err != nil {
+			return err
+		}
+		ok = n == 1
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
+}
+
+func (r *redisTaskStore) storeUnlessCanceled(task *Task, lease taskLease) error {
+	payload, err := json.Marshal(task)
+	if err != nil {
+		return &StoreError{Op: "store_unless_canceled"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	return r.do("store_unless_canceled", func(rdb redis.UniversalClient) error {
+		return a2aStoreUnlessCanceledScript.Run(ctx, rdb,
+			[]string{r.taskKey(task.ID), r.leaseKey(task.ID)},
+			task.Status.State,
+			string(payload),
+			r.ttlMs(),
+			lease.token(),
+		).Err()
+	})
+}
+
+func (r *redisTaskStore) get(id string) (*Task, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	var task *Task
+	var found bool
+	if err := r.do("get", func(rdb redis.UniversalClient) error {
+		fields, err := rdb.HGetAll(ctx, r.taskKey(id)).Result()
+		if err != nil {
+			return err
+		}
+		if len(fields) == 0 {
+			return nil
+		}
+		decoded, err := decodeTask(fields["payload"], fields["state"])
+		if err != nil {
+			return err
+		}
+		task = decoded
+		found = true
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	return task, found, nil
+}
+
+func (r *redisTaskStore) cancelTask(id string) (*Task, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	var code int64
+	var payload string
+	if err := r.do("cancel", func(rdb redis.UniversalClient) error {
+		res, err := a2aCancelScript.Run(ctx, rdb,
+			[]string{r.taskKey(id), r.leaseKey(id)},
+		).Slice()
+		if err != nil {
+			return err
+		}
+		if len(res) >= 1 {
+			code, _ = res[0].(int64)
+		}
+		if len(res) >= 2 {
+			payload, _ = res[1].(string)
+		}
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+
+	if code == 0 {
+		return nil, false, nil
+	}
+
+	stateOverride := ""
+	if code == 2 {
+		stateOverride = TaskStatusCanceled
+		_ = r.do("cancel_publish", func(rdb redis.UniversalClient) error {
+			return rdb.Publish(ctx, r.cancelChannel(), id).Err()
+		})
+	}
+
+	task, err := decodeTask(payload, stateOverride)
+	if err != nil {
+		return nil, false, &StoreError{Op: "cancel_decode"}
+	}
+	return task, true, nil
+}
+
+func decodeTask(payload, state string) (*Task, error) {
+	var task Task
+	if err := json.Unmarshal([]byte(payload), &task); err != nil {
+		return nil, err
+	}
+	if state == TaskStatusCanceled {
+		task.Status = TaskStatus{
+			State:   TaskStatusCanceled,
+			Message: []MessagePart{{Type: "text", Text: "Task canceled"}},
+		}
+	}
+	return &task, nil
+}
+
+func (r *redisTaskStore) subscribeCancels(ctx context.Context, onCancel func(taskID string)) {
+	if r.client == nil {
+		<-ctx.Done()
+		return
+	}
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		r.subscribeCancelsOnce(ctx, onCancel)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func (r *redisTaskStore) subscribeCancelsOnce(ctx context.Context, onCancel func(taskID string)) {
+	sub := r.client.Redis().Subscribe(ctx, r.cancelChannel())
+	defer sub.Close()
+	ch := sub.Channel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-ch:
+			if !ok {
+				return
+			}
+			if msg.Payload != "" {
+				onCancel(msg.Payload)
+			}
+		}
+	}
+}
