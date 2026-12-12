@@ -3997,6 +3997,39 @@ export interface ApiTextErrorResponseApi {
   details?: ApiTextErrorResponseApiDetails;
 }
 
+export type AuditLogApiAction =
+  (typeof AuditLogApiAction)[keyof typeof AuditLogApiAction];
+
+export const AuditLogApiAction = {
+  memberinvited: "member.invited",
+  memberremoved: "member.removed",
+  memberrole_updated: "member.role_updated",
+  memberreactivated: "member.reactivated",
+  memberdeactivated: "member.deactivated",
+  inviteresent: "invite.resent",
+  invitecancelled: "invite.cancelled",
+  workspace_memberadded: "workspace_member.added",
+  workspace_memberremoved: "workspace_member.removed",
+  workspace_memberrole_updated: "workspace_member.role_updated",
+} as const;
+
+export type AuditLogApiScope =
+  (typeof AuditLogApiScope)[keyof typeof AuditLogApiScope];
+
+export const AuditLogApiScope = {
+  organization: "organization",
+  workspace: "workspace",
+} as const;
+
+export interface AuditLogApi {
+  readonly id?: string;
+  readonly created_at?: string;
+  readonly action?: AuditLogApiAction;
+  readonly scope?: AuditLogApiScope;
+  readonly actor_id?: string;
+  readonly target_id?: string;
+}
+
 export type CapabilitiesResponseApiDeploymentFlavor =
   (typeof CapabilitiesResponseApiDeploymentFlavor)[keyof typeof CapabilitiesResponseApiDeploymentFlavor];
 
@@ -64325,6 +64358,24 @@ export type AgentccWebhooksList200 = {
   next?: string;
   previous?: string;
   results: AgentccWebhookApi[];
+};
+
+export type ApiAuditLogsListParams = {
+  /**
+   * A page number within the paginated result set.
+   */
+  page?: number;
+  /**
+   * Number of results to return per page.
+   */
+  limit?: number;
+};
+
+export type ApiAuditLogsList200 = {
+  count: number;
+  next?: string;
+  previous?: string;
+  results: AuditLogApi[];
 };
 
 export type ApiTracesSpanAttributeDetailListParams = {

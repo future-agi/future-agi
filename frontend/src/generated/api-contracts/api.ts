@@ -258,6 +258,8 @@ import type {
   AnnotationTaskApi,
   AnnotationsApi,
   AnnotationsLabelsApi,
+  ApiAuditLogsList200,
+  ApiAuditLogsListParams,
   ApiDetailErrorResponseApi,
   ApiErrorResponseApi,
   ApiErrorWithDetailsResponseApi,
@@ -19301,6 +19303,60 @@ export const aiToolsToolsList = async (
   options?: RequestInit,
 ): Promise<aiToolsToolsListResponse> => {
   return apiMutator<aiToolsToolsListResponse>(getAiToolsToolsListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type apiAuditLogsListResponse200 = {
+  data: ApiAuditLogsList200;
+  status: 200;
+};
+
+export type apiAuditLogsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type apiAuditLogsListResponseSuccess = apiAuditLogsListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type apiAuditLogsListResponseError = apiAuditLogsListResponseDefault & {
+  headers: ApiResponseHeaders;
+};
+
+export type apiAuditLogsListResponse =
+  | apiAuditLogsListResponseSuccess
+  | apiAuditLogsListResponseError;
+
+export const getApiAuditLogsListUrl = (params?: ApiAuditLogsListParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/audit-logs/?${stringifiedParams}`
+    : `/api/audit-logs/`;
+};
+
+/**
+ * List audit events for an organization administered by the caller.
+ */
+export const apiAuditLogsList = async (
+  params?: ApiAuditLogsListParams,
+  options?: RequestInit,
+): Promise<apiAuditLogsListResponse> => {
+  return apiMutator<apiAuditLogsListResponse>(getApiAuditLogsListUrl(params), {
     ...options,
     method: "GET",
   });
