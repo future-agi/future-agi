@@ -209,8 +209,9 @@ class MCPToolCallView(APIView):
             logger.exception("usage_recording_failed", tool=tool_name)
         return response
 
-    # Only opening a prompt template skips the write check; see the helper.
-    post._workspace_write_exempt_when = _opens_a_prompt_template
+    # This transport dispatches both read and write tools; the inner route's
+    # write check runs inside executor.execute_sync for each tool call.
+    post._read_query_post = True
 
 
 class MCPToolListView(APIView):

@@ -121,6 +121,9 @@ class MCPOAuthApproveView(APIView):
     Requires JWT auth (authenticated user).
     """
 
+    # Consent issues a code for the signed-in user rather than mutating
+    # workspace resources; individual MCP tool calls still enforce write roles.
+    workspace_write_exempt = True
     permission_classes = [
         IsAuthenticated,
         RequiresIndependentAuth,

@@ -1836,17 +1836,27 @@ _is_local = _IS_LOCAL
 _ssl = "http://" if _is_local else "https://"
 ssl = _ssl  # exported — used by accounts.utils, accounts.views.workspace_management
 
+
+def _resolve_base_url(environ, *, cloud_deployment, is_local) -> str:
+    default = (
+        "https://api.futureagi.com"
+        if is_cloud_env(cloud_deployment) and not is_local
+        else "http://localhost:8000"
+    )
+    raw = environ.get("BASE_URL")
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned:
+            return cleaned
+    return default
+
+
 # Only Future AGI Cloud defaults to its public API. A self-hosted install
 # defaults to its own, whatever its ENV_TYPE: WEBSOCKET_ENDPOINT and the
 # gateway's futureagi-eval guardrail derive from BASE_URL, and both authenticate
 # with the org's system API key and secret.
-BASE_URL = os.getenv(
-    "BASE_URL",
-    (
-        "https://api.futureagi.com"
-        if is_cloud_env(CLOUD_DEPLOYMENT) and not _is_local
-        else "http://localhost:8000"
-    ),
+BASE_URL = _resolve_base_url(
+    os.environ, cloud_deployment=CLOUD_DEPLOYMENT, is_local=_is_local
 )
 
 

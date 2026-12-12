@@ -422,22 +422,34 @@ class DjangoAPIExecutor:
     @staticmethod
     def _is_queue_member_for_item(context, arguments) -> bool:
         """Allow a queue member's read to proceed to the view's item checks."""
-        from model_hub.models.annotation_queues import QueueItem
+        from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+        from tfc.utils.base_model import workspace_scope_q
 
-        try:
-            item_id = UUID(arguments["id"])
-        except ValueError:
+        if (
+            context.organization is None
+            or context.workspace is None
+            or context.workspace.organization_id != context.organization.id
+        ):
             return False
-        return QueueItem.objects.filter(
+        try:
+            item_id = UUID(str(arguments["id"]))
+            queue_id = UUID(str(arguments["queue_id"]))
+        except (KeyError, TypeError, ValueError):
+            return False
+        visible_queues = AnnotationQueue.no_workspace_objects.filter(
+            workspace_scope_q(AnnotationQueue, context.workspace),
+            pk=queue_id,
+            organization=context.organization,
+            deleted=False,
+            queue_annotators__user=context.user,
+            queue_annotators__deleted=False,
+        )
+        return QueueItem.no_workspace_objects.filter(
+            workspace_scope_q(QueueItem, context.workspace),
             pk=item_id,
             organization=context.organization,
-            workspace=context.workspace,
-            queue_id=arguments["queue_id"],
-            queue__organization=context.organization,
-            queue__workspace=context.workspace,
-            queue__deleted=False,
-            queue__queue_annotators__user=context.user,
-            queue__queue_annotators__deleted=False,
+            queue_id__in=visible_queues.values("id"),
+            deleted=False,
         ).exists()
 
     @staticmethod
